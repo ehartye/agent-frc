@@ -168,7 +168,7 @@ test('the game format accepts every declared form and refuses a malformed one by
     ['zone phase', g => { g.releaseZones['blue half'].phases = ['Overtime']; }, /releaseZones\.blue half.*Overtime/],
     ['unsourced zone', g => { delete g.releaseZones['blue half'].factId; }, /releaseZones\.blue half.*factId/],
     ['zone off the field', g => { g.releaseZones.anywhere.polygonMm[1] = [99999, 0]; }, /releaseZones\.anywhere\.polygonMm.*field/],
-    ['malformed geometry', g => { g.geometry = {shapes: []}; }, /gameModel\.geometry/]
+    ['a stored geometry', g => { g.geometry = {}; }, /^Error: gameModel\.geometry [^\n]*[Rr]emove[^\n]*$/]
   ];
   for (const [name, edit, message] of bad) {
     const game = invented();
@@ -255,19 +255,28 @@ test('a library with no piece-geometry command asks for an update instead of sho
   } finally { if (before === undefined) delete process.env.PYTHONPATH; else process.env.PYTHONPATH = before; }
 });
 
-test('rules compile stores the geometry the library computed, without naming the library', library, t => {
-  // Catches: geometry lost, reduced to a box, or a rules model tied to the library by name.
+test('rules compile writes no geometry, and normalizeGame computes it from the shapes as they are', library, t => {
+  // Catches: a hull kept in the model, where it can be of another shape; geometry reduced to a box; a model that names the library.
   const at = folder(t), done = compileIn(at, registerFor(), withGame(), {PYTHONIOENCODING: 'ascii', PYTHONUTF8: '0'});
   assert.equal(done.status, 0, done.stderr);
-  const model = JSON.parse(readFileSync(path.join(at, 'model.json'), 'utf8')), {geometry} = model.gameModel;
-  assert.equal(geometry.libraryVersion, (found.python ? found : findLibrary()).version.version);
-  assert.deepEqual(Object.keys(geometry.meshing).sort(), ['angularRad', 'linearMm']);
-  assert.deepEqual(Object.keys(geometry.shapes).sort(), ['bója', 'loop', 'target/bin/volume', 'target/post/element', 'target/shelf/surface', 'target/window/then/volume']);
+  const model = JSON.parse(readFileSync(path.join(at, 'model.json'), 'utf8'));
+  assert.deepEqual(model.gameModel, withGame().gameModel, 'the section as it was written, and nothing more');
+  assert.doesNotMatch(JSON.stringify(model), /hullMm|libraryVersion|"identity"/);
   assert.doesNotMatch(JSON.stringify(model.gameModel), /design.?kernel/i);
-  const {loop, 'bója': peg, 'target/post/element': post} = geometry.shapes;
+  assert.equal(typeof base.game, 'string');
+  assert.equal(model.game, base.game);
+  // Compiling again, from the profile or from its own model, changes nothing.
+  const first = compileRules(registerFor(), withGame());
+  assert.deepEqual(compileRules(registerFor(), withGame()), first);
+  assert.deepEqual(compileRules(registerFor(), first), first);
+  assert.deepEqual(rulesModel(model), model);
+  // Control: a model with a hull planted in it is refused.
+  const planted = {...model, gameModel: {...model.gameModel, geometry: computeGameGeometry(model.gameModel)}};
+  for (const refused of [() => validateProfile(planted), () => rulesModel(planted), () => compileRules(registerFor(), planted)]) assert.throws(refused, /^Error: gameModel\.geometry [^\n]*[Rr]emove/);
+
+  const geometry = computeGameGeometry(model.gameModel), {loop, 'bója': peg, 'target/post/element': post} = geometry;
+  assert.deepEqual(Object.keys(geometry).sort(), ['bója', 'loop', 'target/bin/volume', 'target/post/element', 'target/shelf/surface', 'target/window/then/volume']);
   assert.deepEqual(loop.bore, {diameterMm: 250, axis: [0, 0, 1], centreMm: [10, -5, 30]});
-  assert.equal(loop.symmetry.class, 'body of revolution');
-  assert.equal(loop.identity.kind, 'torus');
   assert.equal(peg.bore, null);
   assert.equal(post.bore.diameterMm, 50);
   // The hull holds the solid: at least as wide as the true ring in every direction, and not a square box about it.
@@ -276,13 +285,17 @@ test('rules compile stores the geometry the library computed, without naming the
     const a = turn * Math.PI / 180, span = reach([Math.cos(a), Math.sin(a)]);
     assert.ok(span >= 175 - 1e-6 && span < 177, turn + ' degrees: ' + span);
   }
-  assert.equal(typeof base.game, 'string');
-  assert.equal(model.game, base.game);
-  // The saved model is whole: it validates, and building from it changes nothing.
-  assert.deepEqual(rulesModel(model), model);
+  // A changed shape gives its own numbers at once.
   assert.equal(normalizeGame(model).pieces.loop.bore.diameterMm, 250);
-  // A compiled model needs the library too, even after these shapes were measured with another Python.
-  withPython(noLibrary, () => assert.throws(() => validateProfile(model), error => error.message.includes(designLibrary.install)));
+  const wider = structuredClone(model);
+  wider.gameModel.pieces.loop.shape.majorRadiusMm = 151;
+  assert.equal(normalizeGame(wider).pieces.loop.bore.diameterMm, 252);
+  // Numbers passed in need no Python. Without them the library is needed, even after these shapes were measured with another Python.
+  const numbers = normalizeGame(model);
+  withPython(noLibrary, () => {
+    assert.deepEqual(normalizeGame(model, geometry), numbers);
+    for (const refused of [() => normalizeGame(model), () => validateProfile(model)]) assert.throws(refused, error => error.message.includes(designLibrary.install));
+  });
 });
 
 test('a malformed shape is refused with the library\'s message at the game path', library, () => {
@@ -302,56 +315,50 @@ test('a malformed shape is refused with the library\'s message at the game path'
   assert.throws(() => validateProfile(withGame(game => { game.pieces.loop.shape = {kind: 'custom', use: 'knob', factId: 'loop-shape'}; })), /custom shape/);
 });
 
-test('stored geometry is stale when a solid changed, and only then', library, () => {
-  // Catches: an envelope read from geometry of a shape the profile no longer holds; and a rebuild forced by a note.
-  const model = compileRules(registerFor(), withGame());
-  const stale = (edit, names) => {
-    const copy = structuredClone(model);
-    edit(copy.gameModel);
-    assert.throws(() => validateProfile(copy), error => /stale/.test(error.message) && names.every(name => error.message.includes(name)) &&
-      !error.message.includes('gameModel.pieces.bója'), names.join());
-  };
-  stale(game => {
-    game.pieces.loop.shape.majorRadiusMm = 150.01;
-    Object.assign(game.targets.bin.condition.restIn.volume, {fromMm: [-249, -250, 0], toMm: [251, 250, 300]}); // the same volume, moved
-    game.targets.post.condition.contains.element.wallMm = 6; // the same bounds, another volume
-    game.pieces.spare = structuredClone(game.pieces.loop);
-    delete game.geometry.shapes['target/shelf/surface'];
-  }, ['gameModel.pieces.loop.shape', 'gameModel.targets.bin.condition.restIn.volume', 'gameModel.targets.post.condition.contains.element', 'gameModel.pieces.spare.shape', 'gameModel.targets.shelf.condition.supportedBy.surface']);
-  stale(game => { delete game.targets.post; }, ['target/post/element']);
-  // Controls: the same solid written another way, a note, a version, a mesh setting and a later record's extra fields.
-  const kept = structuredClone(model);
-  Object.assign(kept.gameModel.pieces.loop.shape, {majorRadiusMm: '=100 + 50'});
-  kept.gameModel.pieces.loop.wear.text = 'Now described at length.';
-  kept.gameModel.geometry.libraryVersion = '99.0';
-  kept.gameModel.geometry.meshing.linearMm = .1;
-  kept.gameModel.geometry.shapes.loop.later = 'unknown';
-  assert.deepEqual(rulesModel(kept).gameModel, kept.gameModel, 'a current record is kept as it is');
-  // Compiling again from a stale model makes it current.
-  const moved = structuredClone(model);
-  moved.gameModel.pieces.loop.shape.majorRadiusMm = 151;
-  const again = compileRules(registerFor(), moved);
-  assert.equal(again.gameModel.geometry.shapes.loop.bore.diameterMm, 252);
-  assert.doesNotThrow(() => validateProfile(again));
+test('the same shapes are measured once per process, and a changed one again', t => {
+  // Catches: every validation paying for the library, or one shape's numbers given for another. A stand-in package counts its runs.
+  const python = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+  if (spawnSync(python, ['-c', 'pass'], {timeout: 20000}).status !== 0) return t.skip('No Python here to run the stand-in library');
+  const at = folder(t), before = process.env.PYTHONPATH, log = path.join(at, 'runs.txt');
+  mkdirSync(path.join(at, 'frc_design_kernel'));
+  writeFileSync(path.join(at, 'frc_design_kernel', '__init__.py'), 'def generator():\n    return {"version": "0.0.1", "commit": None}\n');
+  writeFileSync(path.join(at, 'frc_design_kernel', '__main__.py'), ['import json, os, sys', 'pieces = json.load(open(sys.argv[2], encoding="utf-8"))["pieces"]',
+    'open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "runs.txt"), "a").write("run\\n")',
+    'found = {name: {"ok": True, "centreMm": [0, 0, 0], "hullMm": [[piece["shape"].get("majorRadiusMm", 0), 0, 0]], "bore": None, "later": 1} for name, piece in pieces.items()}',
+    'json.dump({"shapes": found}, open(sys.argv[4], "w", encoding="utf-8"))'].join('\n') + '\n');
+  process.env.PYTHONPATH = at;
+  try {
+    const runs = () => readFileSync(log, 'utf8').trim().split('\n').length, game = invented();
+    const hull = () => computeGameGeometry(game, {python}).loop.hullMm;
+    game.pieces.loop.shape.majorRadiusMm = 1234;
+    assert.deepEqual(hull(), [[1234, 0, 0]]);
+    // A caller that changes what it was given changes only its own copy.
+    hull()[0][0] = 5;
+    game.pieces.loop.wear.text = 'A note is not a shape.';
+    assert.deepEqual(hull(), [[1234, 0, 0]]);
+    assert.equal(runs(), 1);
+    game.pieces.loop.shape.majorRadiusMm = 1235; // control
+    assert.deepEqual(hull(), [[1235, 0, 0]]);
+    assert.equal(runs(), 2);
+  } finally { if (before === undefined) delete process.env.PYTHONPATH; else process.env.PYTHONPATH = before; }
 });
 
-// The engine's input, worked out from stored numbers alone: these need no library.
+// The engine's input, from geometry passed in: these need no library.
 const cube = (low, high) => [0, 1, 2, 3, 4, 5, 6, 7].map(i => [0, 1, 2].map(k => i >> k & 1 ? high[k] : low[k]));
-const record = (low, high, more = {}) => ({identity: {kind: 'box', volumeMm3: 1, boundsMm: [low, high]}, boundsMm: [low, high], volumeMm3: 1,
-  centreMm: low.map((v, k) => (v + high[k]) / 2), symmetry: {class: 'general'}, hullMm: cube(low, high), hullToleranceMm: .002, bore: null, ...more});
-const storedGame = () => ({...invented(), geometry: {libraryVersion: '0.0.0', meshing: {linearMm: .2, angularRad: .3}, shapes: {
+const record = (low, high, more = {}) => ({centreMm: low.map((v, k) => (v + high[k]) / 2), hullMm: cube(low, high), hullToleranceMm: .002, bore: null, ...more});
+const numbers = () => ({
   loop: record([-165, -180, 5], [185, 170, 55], {bore: {diameterMm: 250, axis: [0, 0, 1], centreMm: [10, -5, 30]}, hullToleranceMm: .228, later: 'unknown'}),
   'bója': record([-40, -40, 0], [40, 40, 200]),
   'target/window/then/volume': record([-600, -300, -400], [0, 300, 400]),
   'target/bin/volume': record([-250, -250, 0], [250, 250, 300]),
   'target/shelf/surface': record([-200, -200, 500], [200, 200, 510]),
   'target/post/element': record([-30, -30, 0], [30, 30, 400], {bore: {diameterMm: 50, axis: [0, 0, 1], centreMm: [0, 0, 200]}})
-}}});
-const stored = () => ({...structuredClone(base), gameModel: storedGame()});
+});
+const normalized = (profile = withGame()) => normalizeGame(profile, numbers());
 
 test('normalizeGame emits pieces about their centre, in plain numbers', () => {
   // Catches: a hull left about the drawing's origin, so a release height measured from the centre is wrong.
-  const {pieces} = normalizeGame(stored());
+  const {pieces} = normalized();
   assert.deepEqual(Object.keys(pieces), ['loop', 'bója']);
   near(pieces.loop.hullMm, cube([-175, -175, -25], [175, 175, 25]));
   near(pieces['bója'].hullMm, cube([-40, -40, -100], [40, 40, 100]));
@@ -366,12 +373,12 @@ test('normalizeGame emits pieces about their centre, in plain numbers', () => {
   assert.equal(pieces.loop.hullToleranceMm, .228);
   // The shift that was removed: adding it to a corner gives the corner as the piece is drawn.
   assert.deepEqual([pieces.loop.bodyOffsetMm, pieces['bója'].bodyOffsetMm], [[10, -5, 30], [0, 0, 100]]);
-  near(pieces.loop.hullMm.map(p => p.map((v, i) => v + pieces.loop.bodyOffsetMm[i])), storedGame().geometry.shapes.loop.hullMm);
+  near(pieces.loop.hullMm.map(p => p.map((v, i) => v + pieces.loop.bodyOffsetMm[i])), numbers().loop.hullMm);
 });
 
 test('normalizeGame puts each target condition in the field frame', () => {
   // Catches: an opening or support left in its own frame, or turned the wrong way. Expected values are worked out by hand.
-  const {targets} = normalizeGame(stored()), window = targets.window.condition.passThrough;
+  const {targets} = normalized(), window = targets.window.condition.passThrough;
   // Yaw 90 turns the target's +x to the field's +y: a target-frame (x, y, z) is at (4000 - y, 3000 + x, 900 + z).
   near(window.opening.plane.originMm, [4000, 3000, 900]);
   near(window.opening.plane.normal, [0, 1, 0]);
@@ -400,10 +407,10 @@ test('normalizeGame puts each target condition in the field frame', () => {
 test('a level opening has in-plane axes: u is the target\'s x, turned by its yaw, whichever way the normal points', () => {
   // Catches: a zero or undefined axis from z cross a vertical normal, or a level polygon that does not turn with its target.
   const level = (normal, yawDeg) => {
-    const profile = stored(), {hoop} = profile.gameModel.targets;
+    const profile = withGame(), {hoop} = profile.gameModel.targets;
     hoop.condition.passThrough.opening.plane.normal = normal;
     hoop.pose.yawDeg = yawDeg;
-    return normalizeGame(profile).targets.hoop.condition.passThrough.opening.plane;
+    return normalized(profile).targets.hoop.condition.passThrough.opening.plane;
   };
   const axes = plane => [plane.normal, plane.uAxis, plane.vAxis];
   near(axes(level([0, 0, 5], 0)), [[0, 0, 1], [1, 0, 0], [0, 1, 0]]);
@@ -413,15 +420,15 @@ test('a level opening has in-plane axes: u is the target\'s x, turned by its yaw
   const tilt = .1 * Math.PI / 180;
   near(level([Math.sin(tilt), 0, Math.cos(tilt)], 0).uAxis, [0, 1, 0]);
   // A piece whose body axis is vertical is unchanged by the target it is meant for.
-  near(normalizeGame(stored()).pieces['bója'].orientations[0].axisBody, [0, 0, 1]);
+  near(normalized().pieces['bója'].orientations[0].axisBody, [0, 0, 1]);
 });
 
 test('a piece orientation may state a tilt, passed on only when given', () => {
   // Catches: a tilt dropped on the way to the engine, so a piece flown nose-up is checked level; and a malformed one let through.
-  const tilted = tiltDeg => { const game = storedGame(); game.pieces.loop.allowedOrientations[1].tiltDeg = tiltDeg; return game; };
+  const tilted = tiltDeg => { const game = invented(); game.pieces.loop.allowedOrientations[1].tiltDeg = tiltDeg; return game; };
   for (const tiltDeg of [-90, -12.5, 0, 90]) {
     assert.doesNotThrow(() => validateGameModel(tilted(tiltDeg)), String(tiltDeg)); // control
-    assert.deepEqual(normalizeGame({...stored(), gameModel: tilted(tiltDeg)}).pieces.loop.orientations,
+    assert.deepEqual(normalized({...withGame(), gameModel: tilted(tiltDeg)}).pieces.loop.orientations,
       [{name: 'flat', axisBody: [0, 0, 1]}, {name: 'edge', axisBody: [1, 0, 0], tiltDeg}]);
   }
   for (const tiltDeg of [90.1, -91, '12', null, Number.NaN, Infinity, [12]]) {
@@ -436,9 +443,9 @@ test('a piece orientation may state a tilt, passed on only when given', () => {
 test('a target pose turns by roll, then pitch, then yaw, about the field axes', () => {
   // Catches: a tilted opening facing the wrong way. Pitch 90 alone takes +x to -z; roll 90 takes +y to +z.
   const facing = pose => {
-    const profile = stored();
+    const profile = withGame();
     Object.assign(profile.gameModel.targets.window.pose, {positionMm: [0, 0, 0], yawDeg: 0, pitchDeg: 0, ...pose});
-    return normalizeGame(profile).targets.window.condition.passThrough.opening.plane;
+    return normalized(profile).targets.window.condition.passThrough.opening.plane;
   };
   near(facing({}).normal, [1, 0, 0]);
   near(facing({pitchDeg: 90}).normal, [0, 0, -1]);
@@ -448,25 +455,27 @@ test('a target pose turns by roll, then pitch, then yaw, about the field axes', 
 
 test('normalizeGame gives zones, the field and the limits in millimetres', () => {
   // Catches: inches reaching the engine, or an unknown limit read as zero instead of unresolved.
-  const out = normalizeGame(stored());
+  const out = normalized();
   assert.deepEqual(out.releaseZones, [
     {id: 'blue half', polygonMm: invented().releaseZones['blue half'].polygonMm, targets: ['window'], phases: ['Opening']},
     {id: 'anywhere', polygonMm: invented().releaseZones.anywhere.polygonMm, targets: 'all'}]);
   // Two corner faces at 45 degrees cut the field, each 40 in from its corner along both walls.
   near(out.field.boundaryMm, [[40, 0], [480, 0], [480, 224], [440, 264], [0, 264], [0, 40]].map(p => p.map(v => v * 25.4)));
-  const square = stored();
+  const square = withGame();
   square.rehearsal.planes = [];
-  near(normalizeGame(square).field.boundaryMm, [[0, 0], [480, 0], [480, 264], [0, 264]].map(p => p.map(v => v * 25.4)));
+  near(normalized(square).field.boundaryMm, [[0, 0], [480, 0], [480, 264], [0, 264]].map(p => p.map(v => v * 25.4)));
   assert.deepEqual(out.field.obstaclesMm.map(o => [o.name, o.polygonMm.length, o.lowerMm]),
     [['West pedestal', 6, 0], ['East pedestal', 6, 0], ['Gate rail south', 4, 3 * 25.4], ['Gate rail north', 4, 3 * 25.4]]);
   near(out.field.obstaclesMm[2].polygonMm[0], [226 * 25.4, 122 * 25.4]);
   near([out.limits.maxHeightMm, out.limits.maxExtensionMm], [60 * 25.4, 12 * 25.4]);
-  const unknown = stored();
+  const unknown = withGame();
   unknown.rehearsal.robotLimits.maxExtensionIn = null;
-  assert.equal(normalizeGame(unknown).limits.maxExtensionMm, null);
+  assert.equal(normalized(unknown).limits.maxExtensionMm, null);
   delete unknown.rehearsal;
-  assert.deepEqual(normalizeGame(unknown).limits, {maxHeightMm: null, maxExtensionMm: null});
-  // No geometry, no numbers: nothing is guessed.
-  assert.throws(() => normalizeGame({...structuredClone(base), gameModel: invented()}), /geometry.*rules compile/);
-  assert.throws(() => normalizeGame(base), /no gameModel/);
+  assert.deepEqual(normalized(unknown).limits, {maxHeightMm: null, maxExtensionMm: null});
+  // Nothing is guessed: a shape with no numbers, or without its hull, is refused by name.
+  const {loop, ...rest} = numbers();
+  assert.throws(() => normalizeGame(withGame(), rest), /"loop"/);
+  assert.throws(() => normalizeGame(withGame(), {...rest, loop: {...loop, hullMm: []}}), /"loop"/);
+  for (const args of [[base], [base, numbers()]]) assert.throws(() => normalizeGame(...args), /no gameModel/);
 });

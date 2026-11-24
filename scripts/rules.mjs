@@ -10,10 +10,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 export { newRegister, reviewRegister } from './rule-register.mjs';
 
 export function compileRules(register, profile) {
-  const input={ ...profile, ruleRegister:register };
-  // Compiling measures the shapes as they are now; geometry from an earlier compile is left out.
-  if (profile.gameModel?.geometry !== undefined) { const { geometry, ...gameModel }=profile.gameModel; input.gameModel=gameModel; }
-  const model=rulesModel(input);
+  const model=rulesModel({ ...profile, ruleRegister:register });
   return { ...model, manualBinding:governingManual(register,profile) };
 }
 

@@ -183,19 +183,14 @@ function checkZone(zone, at, targets, {fieldMm, phases}) {
  * context {fieldMm: [length, width], phases: [names]} adds the checks that need the rest of the profile.
  */
 export function validateGameModel(game, context = {}) {
-  fields(game, 'gameModel', ['units', 'pieces', 'targets', 'releaseZones'], ['geometry']);
+  if (isObject(game) && Object.hasOwn(game, 'geometry')) fail('gameModel.geometry is not kept in a model, because geometry is computed when needed: remove it.');
+  fields(game, 'gameModel', ['units', 'pieces', 'targets', 'releaseZones']);
   if (game.units !== 'mm') fail('gameModel.units must be "mm".');
   const pieces = entries(game.pieces, 'gameModel.pieces');
   if (!pieces.length) fail('gameModel.pieces needs at least one piece.');
   for (const [id, piece] of pieces) checkPiece(piece, 'gameModel.pieces.' + id);
   for (const [id, target] of entries(game.targets, 'gameModel.targets')) checkTarget(target, 'gameModel.targets.' + id, game.pieces);
   for (const [id, zone] of entries(game.releaseZones, 'gameModel.releaseZones')) checkZone(zone, 'gameModel.releaseZones.' + id, game.targets, context);
-  if (game.geometry !== undefined) {
-    const {libraryVersion, meshing, shapes} = isObject(game.geometry) ? game.geometry : {};
-    const good = text(libraryVersion) && isObject(meshing) && isObject(shapes) && Object.values(shapes).every(s => isObject(s) && isObject(s.identity) &&
-      isVector(s.centreMm, 3) && Array.isArray(s.hullMm) && s.hullMm.every(p => isVector(p, 3)));
-    if (!good) fail('gameModel.geometry is not a geometry record. It is written by rules compile; remove it and compile again.');
-  }
   return game;
 }
 
@@ -207,8 +202,7 @@ export function verifyGameFacts(register, profile) {
     if (text(value.factId) && !known.has(value.factId)) fail(at + ' names fact ' + JSON.stringify(value.factId) + ', which the register does not hold.');
     for (const [key, item] of Object.entries(value)) walk(item, at + '.' + key);
   };
-  const {geometry, ...game} = isObject(profile.gameModel) ? profile.gameModel : {};
-  walk(game, 'gameModel');
+  walk(profile.gameModel, 'gameModel');
 }
 
 // --- Geometry from the design library -------------------------------------------------------------------------------
@@ -232,8 +226,8 @@ const needsLibrary = reason => Error('A gameModel needs the design library, and 
   designLibrary.install + '. PYTHON selects the interpreter; setup:check --task preliminary-design reports what is installed.');
 
 /**
- * Ask the design library for the geometry of every shape in a checked gameModel. Returns the record stored as
- * gameModel.geometry: {libraryVersion, meshing, shapes: {name: numbers}}. The same shapes are measured once per process.
+ * Ask the design library for the geometry of every shape in a checked gameModel: {name: its record}. It is computed when
+ * needed and kept only for the life of the process, where the same shapes are measured once.
  */
 export function computeGameGeometry(game, {python} = {}) {
   const rows = gameShapes(game), block = JSON.stringify({pieces: Object.fromEntries(rows.map(row => [row.name, {shape: row.shape}]))});
@@ -261,36 +255,15 @@ function measure(rows, block, python) {
       return row.at + ' was refused: ' + (error ? error.where + ': ' + error.problem + '. Fix: ' + error.fix : 'the design library reported nothing for it') + '.';
     });
     if (refused.length) fail(refused.join('\n'));
-    return {libraryVersion: record.used.library, meshing: record.used.meshing,
-      shapes: Object.fromEntries(rows.map(({name}) => { const {ok, ...numbers} = record.shapes[name]; return [name, numbers]; }))};
+    return record.shapes;
   } finally { rmSync(folder, {recursive: true, force: true}); }
 }
 
-/** Two records of one solid: the same kind, volume and bounds, within the last digits of those figures. */
-function sameSolid(a, b) {
-  const boxes = [a.boundsMm?.flat(), b.boundsMm.flat()];
-  return a.kind === b.kind && Math.abs(a.volumeMm3 - b.volumeMm3) <= Math.max(.002, 1e-6 * b.volumeMm3) &&
-    boxes[0]?.length === 6 && boxes[1].every((v, i) => Math.abs(v - boxes[0][i]) <= .0002);
-}
-
-/**
- * Check the gameModel of a profile: its format, then its shapes through the library. Stored geometry must be of
- * the shapes as they are now, told by each solid's identity. Returns the geometry: the stored one when it is current.
- *
- * Two limits. Staleness cannot be seen without the library, because the identity is read from the solid the library
- * builds. And the identity is the kind, volume and bounds only, so a change inside them, such as a hole moved within
- * the same solid, is not seen; compiling again always measures the shapes as they are.
- */
-export function checkedGeometry(profile) {
-  const game = profile.gameModel;
+/** Check the gameModel of a profile: its format, then its shapes through the library. */
+export function checkGameModel(profile) {
   const phases = [...(profile.scoring?.phases ?? []), ...(profile.rehearsal?.periods ?? [])].map(phase => phase.name);
-  validateGameModel(game, {fieldMm: [profile.field.length * IN_MM, profile.field.width * IN_MM], ...(phases.length && {phases})});
-  const fresh = computeGameGeometry(game), stored = game.geometry;
-  if (!stored) return fresh;
-  const stale = [...gameShapes(game).filter(({name}) => !stored.shapes[name] || !sameSolid(stored.shapes[name].identity, fresh.shapes[name].identity)).map(row => row.at),
-    ...Object.keys(stored.shapes).filter(name => !fresh.shapes[name])];
-  if (stale.length) fail('gameModel.geometry is stale: these shapes are not the ones it was computed from: ' + stale.join(', ') + '. Run rules compile again, or remove game.geometry.');
-  return stored;
+  validateGameModel(profile.gameModel, {fieldMm: [profile.field.length * IN_MM, profile.field.width * IN_MM], ...(phases.length && {phases})});
+  computeGameGeometry(profile.gameModel);
 }
 
 // --- The envelope engine's input ------------------------------------------------------------------------------------
@@ -312,16 +285,20 @@ function planeAxes(normal) {
   return {normal: n, uAxis, vAxis: cross(n, uAxis)};
 }
 
+const modelOf = profile => profile.gameModel ?? fail('This profile has no gameModel to normalize.');
+
 /**
- * The numbers the delivery envelope reads, from a compiled profile: pieces about their centre of volume in the body
+ * The numbers the delivery envelope reads, from a checked profile: pieces about their centre of volume in the body
  * frame, target conditions in the field frame with the pose applied, release zones, the field and the robot limits.
+ * The geometry is the library's, {name: record}; given here, no Python is needed.
  */
-export function normalizeGame(profile) {
-  const game = profile.gameModel;
-  if (!game) fail('This profile has no gameModel to normalize.');
-  if (!game.geometry) fail('This gameModel has no geometry. Compile it first with rules compile.');
-  const {shapes} = game.geometry;
-  const record = name => shapes[name] ?? fail('gameModel.geometry holds no shape ' + JSON.stringify(name) + '. Run rules compile again.');
+export function normalizeGame(profile, geometry = computeGameGeometry(modelOf(profile))) {
+  const game = modelOf(profile);
+  const record = name => {
+    const shape = geometry[name];
+    if (!isVector(shape?.centreMm, 3) || !Array.isArray(shape.hullMm) || !shape.hullMm.length) fail('The geometry holds no hull and centre for the shape ' + JSON.stringify(name) + '.');
+    return shape;
+  };
   // How far the library grew the hull outward so that it holds the solid.
   const margin = ({hullToleranceMm}) => Number.isFinite(hullToleranceMm) ? {hullToleranceMm} : {};
 
@@ -354,10 +331,10 @@ export function normalizeGame(profile) {
   }));
 
   const releaseZones = Object.entries(game.releaseZones).map(([id, zone]) => ({id, polygonMm: zone.polygonMm, targets: zone.targets, ...(zone.phases && {phases: zone.phases})}));
-  const geometry = fieldGeometry(profile), mm = polygon => polygon.map(p => p.map(v => v * IN_MM));
+  const plan = fieldGeometry(profile), mm = polygon => polygon.map(p => p.map(v => v * IN_MM));
   // The height under an obstacle can depend on the setup; the lowest is kept.
-  const perSetup = (profile.rehearsal?.setups ?? [undefined]).map(setup => geometry.obstacles(setup));
+  const perSetup = (profile.rehearsal?.setups ?? [undefined]).map(setup => plan.obstacles(setup));
   const obstaclesMm = perSetup[0].map(({name, poly}, i) => ({name, polygonMm: mm(poly), lowerMm: Math.min(...perSetup.map(list => list[i].low)) * IN_MM}));
   const limit = key => { const known = profile.rehearsal?.robotLimits?.[key]; return known ? known.value * IN_MM : null; };
-  return {pieces, targets, releaseZones, field: {boundaryMm: mm(geometry.boundary), obstaclesMm}, limits: {maxHeightMm: limit('maxHeightIn'), maxExtensionMm: limit('maxExtensionIn')}};
+  return {pieces, targets, releaseZones, field: {boundaryMm: mm(plan.boundary), obstaclesMm}, limits: {maxHeightMm: limit('maxHeightIn'), maxExtensionMm: limit('maxExtensionIn')}};
 }
