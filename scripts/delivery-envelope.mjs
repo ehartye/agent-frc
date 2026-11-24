@@ -28,6 +28,7 @@ export function createEnvelopeModel() {
     'Exit speeds are not capped, so the fastest ones are beyond any real launcher. A release point is on the field.',
     'A concave opening and a condition after passThrough are not assessed.',
     'A restIn target is judged by its level top: one filled from the side is not represented, and its walls and depth are not checked.',
+    'At tilt 0 a bore slanted to its named axis is judged over a post\'s middle, so a tall slanted post can read placeable too easily.',
     'Bouncing out (apart from an entry speed cap), rolling and settling after entry are not modelled.',
   ];
 

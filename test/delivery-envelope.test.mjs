@@ -14,7 +14,7 @@ const close = (actual, expected, tolerance, what) =>
 const revolve = (rings, n = 72) => rings.flatMap(([r, h]) => Array.from({length:n}, (_, i) =>
   [r * Math.cos(2 * Math.PI * i / n), r * Math.sin(2 * Math.PI * i / n), h]));
 const sphereHull = r => [[0, 0, r], [0, 0, -r], ...revolve(Array.from({length:35}, (_, i) =>
-  [r * Math.sin(Math.PI * (i + 1) / 36), r * Math.cos(Math.PI * (i + 1) / 36)]))];
+  [r * Math.sin(Math.PI * (i + 1) / 36), r * Math.cos(Math.PI * (i + 1) / 36)]), 24)];
 const cylinderHull = (r, height) => revolve([[r, height / 2], [r, -height / 2]]);
 const torusHull = (outer, tube) => revolve(Array.from({length:24}, (_, i) =>
   [outer - tube + tube * Math.cos(2 * Math.PI * i / 24), tube * Math.sin(2 * Math.PI * i / 24)]));
@@ -42,7 +42,13 @@ const game = (p, condition, {target = {}, zones = [], limits = {}, obstacles = [
   pieces:{p}, targets:{t:{pieces:['p'], condition, ...target}},
   releaseZones:zones.map((polygonMm, i) => ({id:'z' + i, polygonMm, targets:'all'})),
   field:{boundaryMm:block(0, 8000), obstaclesMm:obstacles}, limits:{maxHeightMm:1200, maxExtensionMm:300, ...limits}});
-const run = (...args) => model.envelope(game(...args));
+// The engine is a pure function of its input, so an input several tests share is computed once.
+const computed = new Map();
+const run = (...args) => {
+  const g = game(...args), key = JSON.stringify(g);
+  if (!computed.has(key)) computed.set(key, model.envelope(g));
+  return computed.get(key);
+};
 const only = (...args) => { const r = run(...args).results; assert.equal(r.length, 1); return r[0]; };
 const at = (bands, bearing) => bands.find(b => b.bearingDeg === bearing);
 
@@ -400,7 +406,8 @@ test('the report names its schema, grids, roll treatment and stated limits, and 
   const limits = report.statedLimits.join(' ');
   for (const phrase of [/no spin/i, /no lift/i, /no accuracy/i, /collision/i, /assumed drag/i, /roll/i, /restIn target is judged by its level top.*filled from the side is not represented/i,
     /exit speeds are not capped.*beyond any real launcher/i, /stand-off range is drag-free/i, /concave opening and a condition after passThrough are not assessed/i,
-    /a piece's tilt is fixed in flight and doesn't follow its path/i]) assert.match(limits, phrase);
+    /a piece's tilt is fixed in flight and doesn't follow its path/i,
+    /at tilt 0 a bore slanted to its named axis is judged over a post's middle.*a tall slanted post can read placeable too easily/i]) assert.match(limits, phrase);
   assert.deepEqual(Object.keys(report.grid), ['entryStepDeg', 'distanceStepMm', 'bearingStepDeg', 'releaseHeight', 'curveEntryStepDeg', 'curveDistanceStepMm']);
   assert.deepEqual(JSON.parse(JSON.stringify(report)), report); // no NaN, Infinity or undefined
 });
@@ -532,7 +539,7 @@ test('a window narrower than one entry step is found, not dropped', () => {
 
 test('the stand-off answer carries the signed margin to the limit that decided it', () => {
   // Catches: a no with no measure of how far off, and a speed margin given as a distance.
-  const c = wall(1100, {circle:{radiusMm:131}}), flat = {maxHeightMm:200, maxExtensionMm:0};
+  const c = wall(1100, rectangle(262, 262)), flat = {maxHeightMm:200, maxExtensionMm:0};
   // Released at 100 mm from 5000 mm or more, the least arrival speed 1 m up is √(g(√26 - 1)) = 6.3402 m/s.
   const capped = value => only(ball(100), c, {limits:flat, zones:[block(0, 1000)], target:{maxEntrySpeedMps:{value}}}).standOff;
   assert.equal(capped(6).status, 'none');
@@ -549,7 +556,7 @@ test('the stand-off answer carries the signed margin to the limit that decided i
   // A piece that does not fit under the height limit: its centre may rise to 50 mm and cannot be lower than 100.
   margin(only(ball(100), c, {limits:{maxHeightMm:150}}).standOff, 'height', -50, 0.1);
   // An opening entered from below, 50 mm under the lowest a centre can be.
-  const low = level(50, {circle:{radiusMm:500}});
+  const low = level(50, rectangle(1000, 1000));
   low.passThrough.direction = 'with-normal';
   margin(only(ball(100), low).standOff, 'entry angles and clearance', -50, 1);
   // Control: an unresolved stand-off has none.
@@ -593,7 +600,7 @@ test('a cut field corner bounds where the robot may stand and release', () => {
 test('the curves are thinned for output; their ends, the windows, the stand-offs and the margins are not', () => {
   // Catches: a thinned report that drops where a curve ends, changes a value, or takes a range from the output grid.
   // The speed cap ends each entry angle's curve somewhere else, and the zone's edges are on neither grid.
-  const g = game(ball(100, {dragCd:{min:0.4, max:0.6}, referenceAreaMm2:31416}), wall(1100, {circle:{radiusMm:131}}),
+  const g = game(ball(100, {dragCd:{min:0.4, max:0.6}, referenceAreaMm2:31416}), wall(1100, rectangle(262, 262)),
     {zones:[block(130, 5930)], limits:{maxExtensionMm:0}, target:{maxEntrySpeedMps:{value:7}}});
   const full = model.envelope(g, {output:{entryDeg:1, distanceMm:100}}).results[0];
   const ends = list => [list[0], list.at(-1)], cells = r => r.curves.entries.reduce((n, e) => n + e.distancesMm.length, 0);
@@ -628,7 +635,9 @@ test('no tilt is tilt 0, for every kind of condition', () => {
   // Catches: a default other than 0, or a tilt path that shifts the answers already relied on.
   const ring = piece(torusHull(150, 25), {bore:{diameterMm:250, axisBody:[0, 0, 1]}});
   const bin = boxAt([3600, 2600, 0], [4400, 3400, 700]), post = revolve([[20, 0], [20, 800]]).map(([x, y, z]) => [x + 4000, y + 3000, z]);
-  for (const c of [wall(1100, rectangle(600, 400), {lipMm:30}), level(900, {circle:{radiusMm:400}}), {restIn:{volume:{}, hullMm:bin}},
+  const circle = level(900, {circle:{radiusMm:400}}); // at a tilt: 'the tilt turns with the bearing'
+  assert.deepEqual(only(tilted(ring, 0), circle), only(tilted(ring), circle));
+  for (const c of [wall(1100, rectangle(600, 400), {lipMm:30}), level(900, rectangle(800, 800)), {restIn:{volume:{}, hullMm:bin}},
     {supportedBy:{surface:{}, hullMm:bin}}, {contains:{element:{}, hullMm:post}}]) {
     assert.deepEqual(only(tilted(ring, 0), c), only(tilted(ring), c));
     assert.equal(only(tilted(ring), c).tiltDeg, 0);
@@ -661,11 +670,12 @@ test('the tilt turns with the bearing', () => {
   const [x, y, back] = [entry([c, 0, s], 30), entry([0, c, s], 30), entry([-c, 0, s], 30)];
   assert.deepEqual([x, y, back].map(e => e.straightOn?.bearingDeg), [0, 90, 180]);
   for (const e of [y, back]) for (const key of ['minDeg', 'maxDeg']) close(e.straightOn[key], x.straightOn[key], 0.02, key);
-  // A long piece held off its middle and leaned is off to one side of its aim, on the side it comes from: a round opening
-  // is as near to a robot on one side as on the other.
+  // A long piece held off its middle and leaned hangs to one side of its aim, whichever way it comes from. Dropped straight
+  // down, its shadow is 2·(200·sin45 + 50·cos45) long with its middle 180·sin45 off, so the centre may be as far as
+  // 250 - 176.8 + 127.3 = 200.5 mm to the side of the hole's middle, 799.5 mm from a robot 1000 mm away on that side.
   const off = tilted(piece(cylinderHull(50, 400).map(([x, y, z]) => [x, y, z + 180])), 45);
   const reach = zone => only(off, level(700, {circle:{radiusMm:250}}), {zones:[zone]}).placeable.reachNeededMm;
-  close(reach(block(0, 3000)), reach(block(5000, 8000)), 25, 'reach from either side');
+  close(reach(block(0, 3000)), 799.5, 15, 'reach to the near side');
   // Control: the opposite lean misses in every direction.
   for (const n of [[c, 0, s], [0, c, s], [-c, 0, s]]) assert.equal(entry(n, -30).status, 'none');
 });
@@ -717,7 +727,7 @@ test('what cannot be assessed at a tilt is unresolved, with a reason', () => {
   }
   // A bore that the lean stands upright fits the post, but the piece around it is leaned, so only placing is answered.
   const askew = {...piece(torusHull(150, 25), {bore:{diameterMm:250, axisBody:[0, 0, 1]}}),
-    orientations:[{name:'o', axisBody:[Math.sin(rad(35)), 0, Math.cos(rad(35))], tiltDeg:35}]};
+    orientations:[{name:'o', axisBody:[Math.sin(rad(5)), 0, Math.cos(rad(5))], tiltDeg:5}]};
   const stood = only(askew, rod(0));
   assert.deepEqual([stood.placeable.value, stood.entryAngle.status], [true, 'unresolved']);
   assert.match(stood.entryAngle.reason, /tilt/);
