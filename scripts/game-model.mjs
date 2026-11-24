@@ -88,11 +88,16 @@ function checkPiece(piece, at) {
   part('material', ['text', 'deformable'], o => text(o.text) && typeof o.deformable === 'boolean', 'a text and deformable true or false');
   if (piece.wear !== undefined) part('wear', ['text'], o => text(o.text), 'a text');
   if (typeof piece.rolls !== 'boolean') fail(at + '.rolls must be true or false.');
+  // In flight axisBody is held vertical, then leaned by tiltDeg (0 when absent) in the vertical plane of flight: fixed in
+  // flight, positive nose up.
   const list = piece.allowedOrientations;
-  if (!Array.isArray(list) || !list.length || !list.every(o => isObject(o) && text(o.name) && isDirection(o.axisBody) && Object.keys(o).length === 2) ||
+  if (!Array.isArray(list) || !list.length || !list.every(o => isObject(o) && text(o.name) && isDirection(o.axisBody) && Object.keys(o).every(key => ['name', 'axisBody', 'tiltDeg'].includes(key))) ||
       new Set(list.map(o => o.name)).size !== list.length) {
-    fail(at + '.allowedOrientations needs one or more {name, axisBody: [x, y, z]} with distinct names and nonzero axes.');
+    fail(at + '.allowedOrientations needs one or more {name, axisBody: [x, y, z], tiltDeg?} with distinct names and nonzero axes.');
   }
+  list.forEach(({tiltDeg}, i) => {
+    if (tiltDeg !== undefined && !(Number.isFinite(tiltDeg) && Math.abs(tiltDeg) <= 90)) fail(at + '.allowedOrientations[' + i + '].tiltDeg must be a number of degrees from -90 to 90.');
+  });
   if (piece.dragCd !== undefined) {
     part('dragCd', ['min', 'max'], o => Number.isFinite(o.min) && o.min >= 0 && Number.isFinite(o.max) && o.max >= o.min, '0 <= min <= max');
     if (piece.dragCd.label !== 'assumed') fail(at + '.dragCd is always assumed: give it label "assumed" and a basis. A manual states no drag.');
@@ -323,7 +328,7 @@ export function normalizeGame(profile) {
   const pieces = Object.fromEntries(Object.entries(game.pieces).map(([id, piece]) => {
     const shape = record(id), {min, max} = piece.massKg, {minus, plus} = piece.sizeToleranceMm;
     return [id, {
-      orientations: piece.allowedOrientations.map(({name, axisBody}) => ({name, axisBody: unit(axisBody)})),
+      orientations: piece.allowedOrientations.map(({name, axisBody, tiltDeg}) => ({name, axisBody: unit(axisBody), ...(tiltDeg !== undefined && {tiltDeg})})),
       // About the centre of volume; bodyOffsetMm is the shift that was removed. Axes are directions, so it leaves them as they are.
       hullMm: shape.hullMm.map(p => p.map((v, i) => v - shape.centreMm[i])), bodyOffsetMm: shape.centreMm, ...margin(shape),
       ...(shape.bore && {bore: {diameterMm: shape.bore.diameterMm, axisBody: shape.bore.axis}}),

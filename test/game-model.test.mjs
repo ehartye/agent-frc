@@ -416,6 +416,23 @@ test('a level opening has in-plane axes: u is the target\'s x, turned by its yaw
   near(normalizeGame(stored()).pieces['bója'].orientations[0].axisBody, [0, 0, 1]);
 });
 
+test('a piece orientation may state a tilt, passed on only when given', () => {
+  // Catches: a tilt dropped on the way to the engine, so a piece flown nose-up is checked level; and a malformed one let through.
+  const tilted = tiltDeg => { const game = storedGame(); game.pieces.loop.allowedOrientations[1].tiltDeg = tiltDeg; return game; };
+  for (const tiltDeg of [-90, -12.5, 0, 90]) {
+    assert.doesNotThrow(() => validateGameModel(tilted(tiltDeg)), String(tiltDeg)); // control
+    assert.deepEqual(normalizeGame({...stored(), gameModel: tilted(tiltDeg)}).pieces.loop.orientations,
+      [{name: 'flat', axisBody: [0, 0, 1]}, {name: 'edge', axisBody: [1, 0, 0], tiltDeg}]);
+  }
+  for (const tiltDeg of [90.1, -91, '12', null, Number.NaN, Infinity, [12]]) {
+    assert.throws(() => validateGameModel(tilted(tiltDeg)), error => error.message.startsWith('gameModel.pieces.loop.allowedOrientations[1].tiltDeg must'), String(tiltDeg));
+  }
+  // Still no other key beside it.
+  const other = tilted(5);
+  other.pieces.loop.allowedOrientations[1].tilt = 5;
+  assert.throws(() => validateGameModel(other), error => error.message.startsWith('gameModel.pieces.loop.allowedOrientations needs'));
+});
+
 test('a target pose turns by roll, then pitch, then yaw, about the field axes', () => {
   // Catches: a tilted opening facing the wrong way. Pitch 90 alone takes +x to -z; roll 90 takes +y to +z.
   const facing = pose => {
