@@ -18,8 +18,9 @@ export function createEnvelopeModel() {
   const EPS = 1e-6;
   const STATED_LIMITS = [
     'No spin and no lift.',
-    'A piece keeps one body axis vertical in flight, so one flying tilted is not represented.',
-    'The roll about the vertical is free, and the worst roll decides every opening and clearance. A bore that is not vertical is turned to face its element.',
+    'A piece\'s tilt is fixed in flight and doesn\'t follow its path.',
+    'The roll about the named axis is free, and the worst roll decides every opening and clearance. A bore that is not vertical is turned to face its element.',
+    'A leaned piece tips or rights itself on contact, so its rest on a surface, or its bore over an element it is not lined up with, is not assessed.',
     'No accuracy model: an arc counts when it can be flown, however small its margin.',
     'No collisions with other structures: only the target\'s own opening, rim and lip are checked. Walls below or behind an opening are not.',
     'The stand-off range is drag-free.',
@@ -188,9 +189,10 @@ export function createEnvelopeModel() {
 
   // ---- the piece ----
 
-  // The piece at its worst roll: every hull point swept about the vertical axis through the centre, which is the body
+  // The piece at its worst roll: every hull point swept about the named axis through the centre, which is the body
   // origin. Only the convex outline in (radius, height) matters, so a hull of thousands of points becomes a short profile.
-  function sweep(piece, axisBody) {
+  // The axis is vertical, leaned back by the tilt in the vertical plane of flight; the lean turns with the bearing.
+  function sweep(piece, {axisBody, tiltDeg = 0}) {
     const axis = unit(axisBody);
     const x = unit(cross(axis, Math.abs(axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), y = cross(axis, x);
     const local = piece.hullMm.map(p => [dot(p, x), dot(p, y), dot(p, axis)]);
@@ -204,10 +206,18 @@ export function createEnvelopeModel() {
       for (const [a, b] of local) { const v = a * c + b * s; if (v > reach) reach = v; }
       least = Math.min(least, reach);
     }
+    const lean = [Math.cos(rad(tiltDeg)), Math.abs(Math.sin(rad(tiltDeg)))];
     const grow = (piece.sizeToleranceMm?.plus ?? 0) / 2; // the tolerance is on the overall size: half at each surface
-    return {profile, grow, growthMm:radius - least,
-      below:Math.max(...profile.map(p => -p.h)) + grow, above:Math.max(...profile.map(p => p.h)) + grow,
+    return {profile, grow, tiltDeg, growthMm:radius - least,
+      below:Math.max(...profile.map(p => -p.h * lean[0] + p.r * lean[1])) + grow, above:Math.max(...profile.map(p => p.h * lean[0] + p.r * lean[1])) + grow,
       round:Math.max(...profile.map(p => Math.hypot(p.r, p.h))) + grow};
+  }
+
+  const axisAt = (o, bearing) => [-Math.sin(rad(o.tiltDeg)) * Math.cos(rad(bearing)), -Math.sin(rad(o.tiltDeg)) * Math.sin(rad(bearing)), Math.cos(rad(o.tiltDeg))];
+  // A direction's part along the leaned axis, and the length of the rest.
+  function along(W, axis) {
+    const up = dot(W, axis);
+    return [up, Math.hypot(W[0] - up * axis[0], W[1] - up * axis[1], W[2] - up * axis[2])];
   }
 
   // ---- the opening ----
@@ -220,7 +230,7 @@ export function createEnvelopeModel() {
     return poly.length >= 3 && area2(poly) > 1 ? {z, poly} : null;
   }
   function levelOpening(z, centre, poly, more) {
-    return {n:[0, 0, -1], U:[1, 0, 0], V:[0, 1, 0], origin:[centre[0], centre[1], z], level:true, lip:0,
+    return {n:[0, 0, -1], U:[1, 0, 0], V:[0, 1, 0], origin:[centre[0], centre[1], z], level:true, lip:0, tiltDeg:0,
       edges:fromPolygon(poly), poly, size:sizeOf(poly), centre:middle(poly), ...more};
   }
   // What the piece must pass: an opening, with the swept profile that has to fit it. Otherwise {unassessed: reason},
@@ -234,7 +244,8 @@ export function createEnvelopeModel() {
     const top = topOf(spec.hullMm), noTop = 'The ' + (kind === 'restIn' ? 'volume' : kind === 'supportedBy' ? 'surface' : 'element') + ' has no level top.';
     // The library grows a hull outward to hold the solid, which would flatter a target: take the growth off its outline.
     if (top) top.poly = shrink(top.poly, spec.hullToleranceMm ?? 0);
-    if (kind === 'restIn') return top?.poly ? levelOpening(top.z, [0, 0], top.poly, {profile:swept.profile, grow:swept.grow}) : {unassessed:noTop};
+    if (kind === 'restIn') return top?.poly ? levelOpening(top.z, [0, 0], top.poly, {profile:swept.profile, grow:swept.grow, tiltDeg:swept.tiltDeg}) : {unassessed:noTop};
+    if (kind === 'supportedBy' && swept.tiltDeg) return {unassessed:'A piece at a tilt tips as it lands, so its rest on a surface is not assessed.'};
     if (kind === 'supportedBy') return top?.poly ? levelOpening(top.z + swept.below, [0, 0], top.poly, {profile:[{r:0, h:0}], grow:0}) : {unassessed:noTop};
     return overElement(spec, piece, swept, axisBody);
   }
@@ -251,7 +262,8 @@ export function createEnvelopeModel() {
       if (h.length < 3 || Math.abs(Math.abs(area2(poly)) - area2(h)) > 1e-6 * area2(h)) return {unassessed:'The opening outline is not convex.'};
     }
     return {n:normal.map(x => x * (spec.direction === 'with-normal' ? 1 : -1)), U:unit(plane.uAxis), V:unit(plane.vAxis), origin:plane.originMm, level, lip:lipMm,
-      edges:fromPolygon(shape), poly:shape, size:sizeOf(shape), centre:poly ? middle(poly) : [0, 0], round:level && !poly, profile:swept.profile, grow:swept.grow};
+      edges:fromPolygon(shape), poly:shape, size:sizeOf(shape), centre:poly ? middle(poly) : [0, 0], round:level && !poly && !swept.tiltDeg,
+      profile:swept.profile, grow:swept.grow, tiltDeg:swept.tiltDeg};
   }
   // A bore over an element. A vertical bore also falls over the element's top: the bore axis, over the piece's height,
   // must pass a circle of the bore's spare radius at that top.
@@ -259,20 +271,28 @@ export function createEnvelopeModel() {
     const hull = spec.hullMm, z = Math.max(...hull.map(p => p[2])), all = [0, 1].map(i => hull.reduce((s, p) => s + p[i], 0) / hull.length);
     if (!piece.bore) return {misfit:'The piece has no bore to go over the element.', region:[[...all, z]]};
     const clear = piece.bore.diameterMm - (piece.sizeToleranceMm?.minus ?? 0);
-    const tilt = deg(Math.acos(Math.min(1, Math.abs(dot(unit(piece.bore.axisBody), unit(axisBody))))));
-    // Turn the bore through every bearing about the vertical; along each direction the element shows this outline.
+    const own = deg(Math.acos(Math.min(1, Math.abs(dot(unit(piece.bore.axisBody), unit(axisBody)))))), lean = Math.abs(swept.tiltDeg);
+    // Turn the bore through every bearing and roll: it can lie at any angle from the vertical between the difference and
+    // the sum of its angle to the named axis and the lean. Along each direction the element shows this outline.
+    const angles = [];
+    for (let t = Math.abs(own - lean); t < own + lean; t += STEP.entryDeg) angles.push(t);
+    angles.push(own + lean);
     let best = null;
-    for (let bearing = 0; bearing < (tilt < 0.5 ? 1 : 360); bearing++) {
-      const u = tilt < 0.5 ? [0, 0, 1] : [Math.sin(rad(tilt)) * Math.cos(rad(bearing)), Math.sin(rad(tilt)) * Math.sin(rad(bearing)), Math.cos(rad(tilt))];
-      const x = tilt < 0.5 ? [1, 0, 0] : unit(cross([0, 0, 1], u)), y = cross(u, x);
+    for (const t of angles) for (let bearing = 0; bearing < (t < 0.5 ? 1 : 360); bearing++) {
+      const u = t < 0.5 ? [0, 0, 1] : [Math.sin(rad(t)) * Math.cos(rad(bearing)), Math.sin(rad(t)) * Math.sin(rad(bearing)), Math.cos(rad(t))];
+      const x = t < 0.5 ? [1, 0, 0] : unit(cross([0, 0, 1], u)), y = cross(u, x);
       const circle = enclosingCircle(hull2(hull.map(p => [dot(p, x), dot(p, y)])));
-      if (!best || circle.r < best.r - 1e-9) best = {r:circle.r, at:plus(x.map(v => v * circle.c[0]), y, circle.c[1]), u};
+      if (!best || circle.r < best.r - 1e-9) best = {r:circle.r, at:plus(x.map(v => v * circle.c[0]), y, circle.c[1]), u, t};
     }
     const spare = clear / 2 - best.r;
+    if (spare < 0 && lean) return {unassessed:'At this tilt the bore does not line up with the element, and a piece that rights itself as it goes on is not assessed.'};
     if (spare < 0) return {fit:spare, misfit:'The bore does not fit over the element: ' + clear.toFixed(1) + ' mm at its smallest, over ' + (2 * best.r).toFixed(1) + ' mm.', region:[[...all, z]]};
-    if (tilt >= 0.5) {
-      const along = hull.map(p => dot(p, best.u)), reach = (Math.min(...along) + Math.max(...along)) / 2;
-      return {fit:spare, held:[plus(best.at, best.u, reach)], reason:'The bore is not vertical, so no falling entry is assessed.'};
+    if (lean || best.t >= 0.5) {
+      // A leaned ring goes on over the element's upper end.
+      const reach = hull.map(p => dot(p, best.u)), lo = Math.min(...reach), hi = Math.max(...reach);
+      const at = lean && Math.abs(best.u[2]) > 0.01 ? (best.u[2] > 0 ? hi : lo) : (lo + hi) / 2;
+      return {fit:spare, held:[plus(best.at, best.u, at)], reason:lean ? 'The piece is at a tilt, so no falling entry over the element is assessed.' :
+        'The bore is not vertical, so no falling entry is assessed.'};
     }
     return levelOpening(z, best.at, circlePolygon(Math.max(spare, 1e-3)), {fit:spare, round:true, centre:[0, 0], grow:0,
       profile:[{r:0, h:swept.above}, {r:0, h:-swept.below}]});
@@ -280,13 +300,13 @@ export function createEnvelopeModel() {
 
   // Support of the piece's shadow on the opening plane along travel d, and the lip, as limits on where its centre may
   // cross. smear is how much each limit tightens per mm the path drops below its tangent while the piece is crossing.
-  function limitsAt(o, d, dn) {
+  function limitsAt(o, d, dn, axis) {
     const list = [];
     const add = (m, c, lipped) => {
-      const M = plus(o.U.map(x => x * m[0]), o.V, m[1]), W = plus(M, o.n, -dot(M, d) / dn), flat = Math.hypot(W[0], W[1]);
+      const M = plus(o.U.map(x => x * m[0]), o.V, m[1]), W = plus(M, o.n, -dot(M, d) / dn), [up, flat] = along(W, axis);
       let s = -Infinity;
-      for (const p of o.profile) { const v = p.h * W[2] + p.r * flat; if (v > s) s = v; }
-      const b = c - s - o.grow * Math.hypot(flat, W[2]), smear = Math.max(0, -W[2]);
+      for (const p of o.profile) { const v = p.h * up + p.r * flat; if (v > s) s = v; }
+      const b = c - s - o.grow * Math.hypot(flat, up), smear = Math.max(0, -W[2]);
       list.push({m, b, smear});
       if (lipped && o.lip > 0) list.push({m, b:b + o.lip * W[2], smear});
     };
@@ -306,7 +326,7 @@ export function createEnvelopeModel() {
   }
   function shadow(o, bearing, entry) {
     const d = travel(bearing, entry), dn = dot(d, o.n);
-    return dn < 1e-4 ? null : {constraints:limitsAt(o, d, dn), d, dn};
+    return dn < 1e-4 ? null : {constraints:limitsAt(o, d, dn, axisAt(o, bearing)), d, dn};
   }
   // How far every edge of the opening could move in before the piece no longer passes here; negative when it does not.
   function spareOf(o, constraints, least = -1e6) {
@@ -345,20 +365,21 @@ export function createEnvelopeModel() {
   // The aims worth trying for one crossing: the middle of the opening when it fits, otherwise of what fits; and the
   // highest, which leaves the most room for a path still rising steeply. Each carries the most curvature κ (path drop
   // κ·s² at s from the crossing) that still clears.
-  function depthOf(o) { // the piece's half depth along the opening's normal
+  function depthOf(o, bearing) { // the piece's half depth along the opening's normal
+    const [up, flat] = along(o.n, axisAt(o, bearing));
     let S = -Infinity;
-    for (const p of o.profile) S = Math.max(S, Math.abs(p.h * o.n[2]) + p.r * Math.hypot(o.n[0], o.n[1]));
+    for (const p of o.profile) S = Math.max(S, Math.abs(p.h * up) + p.r * flat);
     return S + o.grow;
   }
   // How far a path of curvature κ drops below its tangent while the piece is crossing; null when it never clears.
-  function dropOf(o, entry, dn, curvature) {
-    const S = depthOf(o), q = dn / Math.cos(rad(entry)), nz = Math.abs(o.n[2]), room = q * q - 4 * nz * curvature * S;
+  function dropOf(o, bearing, entry, dn, curvature) {
+    const S = depthOf(o, bearing), q = dn / Math.cos(rad(entry)), nz = Math.abs(o.n[2]), room = q * q - 4 * nz * curvature * S;
     if (room < 0) return null;
     return curvature * (2 * S / (q + Math.sqrt(room))) ** 2;
   }
   function aimsAt(o, bearing, entry, x, swept) {
     const cos = Math.cos(rad(entry)), q = x.dn / cos, nz = Math.abs(o.n[2]), ahead = [Math.cos(rad(bearing)), Math.sin(rad(bearing))];
-    const S = depthOf(o);
+    const S = depthOf(o, bearing);
     const ceiling = nz > EPS ? S / nz : 1e5;
     const curvature = e => { if (S <= EPS) return 1e6; const u = Math.min(e, ceiling); return u * q * q / (S + nz * u) ** 2; };
     const fits = t => x.constraints.every(({m, b}) => m[0] * t[0] + m[1] * t[1] <= b + 2 * EPS);
@@ -463,7 +484,8 @@ export function createEnvelopeModel() {
     demand(points(p.hullMm, 3, 4), 'Supply piece ' + id + ' hullMm: at least four [x, y, z] points.');
     demand(finite(p.massKg?.min) && finite(p.massKg?.max) && p.massKg.min > 0 && p.massKg.min <= p.massKg.max, 'Supply piece ' + id + ' massKg {min, max}.');
     demand(Array.isArray(p.orientations) && p.orientations.length > 0 && p.orientations.every(o => typeof o?.name === 'string' && direction(o.axisBody)),
-      'Supply piece ' + id + ' orientations [{name, axisBody}].');
+      'Supply piece ' + id + ' orientations [{name, axisBody, tiltDeg?}].');
+    demand(p.orientations.every(({tiltDeg = 0}) => finite(tiltDeg) && Math.abs(tiltDeg) <= 90), 'Supply piece ' + id + ' orientation tiltDeg from -90 to 90, or leave it out for 0.');
     demand(!p.bore || finite(p.bore.diameterMm) && p.bore.diameterMm > 0 && direction(p.bore.axisBody), 'Supply piece ' + id + ' bore {diameterMm, axisBody}.');
     demand(['minus', 'plus'].every(k => p.sizeToleranceMm?.[k] === undefined || finite(p.sizeToleranceMm[k]) && p.sizeToleranceMm[k] >= 0),
       'Supply piece ' + id + ' sizeToleranceMm {minus, plus} as nonnegative numbers.');
@@ -663,11 +685,11 @@ export function createEnvelopeModel() {
   }
 
   function describe(game, area, targetId, pieceId, orientation, output) {
-    const target = game.targets[targetId], piece = game.pieces[pieceId], swept = sweep(piece, orientation.axisBody);
+    const target = game.targets[targetId], piece = game.pieces[pieceId], swept = sweep(piece, orientation);
     const {maxHeightMm, maxExtensionMm} = game.limits, top = maxHeightMm === null ? null : maxHeightMm - swept.below, soft = piece.deformable === true;
     const condition = ['passThrough', 'restIn', 'supportedBy', 'contains'].find(k => target.condition?.[k]);
-    const head = {target:targetId, piece:pieceId, orientation:orientation.name, condition:condition ?? 'unknown', ...(soft ? {assumesRigid:true} : {}),
-      roll:{axis:'the named body axis, vertical', treatment:'worst roll', growthMm:round(swept.growthMm, 2)},
+    const head = {target:targetId, piece:pieceId, orientation:orientation.name, tiltDeg:swept.tiltDeg, condition:condition ?? 'unknown', ...(soft ? {assumesRigid:true} : {}),
+      roll:{axis:'the named body axis', treatment:'worst roll', growthMm:round(swept.growthMm, 2)},
       extentBelowMm:round(swept.below, 2), extentAboveMm:round(swept.above, 2),
       modifiers:Object.fromEntries(['orientation', 'maxEntrySpeedMps', 'noRobotContact', 'slots'].filter(k => target[k] !== undefined).map(k => [k, target[k]])),
       ...(target.condition?.passThrough?.then !== undefined ? {notAssessed:['then']} : {})};
@@ -735,7 +757,8 @@ export function createEnvelopeModel() {
   /**
    * The delivery envelope of every target × accepted piece × allowed orientation. game is the normalized game
    * section: {pieces, targets, releaseZones, field, limits}, in mm in the field frame. An orientation's axisBody is
-   * the body axis held vertical, and hullMm is about the piece's centre. Stand-off is the horizontal distance from the released piece's centre to the middle
+   * the body axis held vertical, leaned by tiltDeg in the vertical plane of flight (positive is nose up: the top of the
+   * axis leans back toward the launcher), and hullMm is about the piece's centre. Stand-off is the horizontal distance from the released piece's centre to the middle
    * of the opening; a bearing is the plan direction of travel. output {entryDeg, distanceMm} sets the steps the curves
    * are written at; it changes nothing else.
    */
@@ -776,14 +799,14 @@ export function createEnvelopeModel() {
     checkPiece(pieceId, piece);
     const orientation = piece.orientations.find(x => x.name === orientationName);
     demand(orientation, 'Unknown orientation "' + orientationName + '" of piece ' + pieceId + '.');
-    const swept = sweep(piece, orientation.axisBody), o = openingFor(target.condition, piece, swept, orientation.axisBody);
+    const swept = sweep(piece, orientation), o = openingFor(target.condition, piece, swept, orientation.axisBody);
     if (!o.edges) return null;
     const bend = mps => G / (2 * (mps * 1000) ** 2);
     return {centreMm:pointAt(o, o.centre), extentBelowMm:swept.below, admits(bearingDeg, entryDeg, horizontalMps) {
       const x = Math.abs(entryDeg) < 90 && crossing(o, bearingDeg, entryDeg);
       return x ? aimsAt(o, bearingDeg, entryDeg, x, swept).filter(aim => bend(horizontalMps) <= aim.most).map(aim => ({pointMm:aim.at})) : [];
     }, margin(bearingDeg, entryDeg, horizontalMps) {
-      const x = Math.abs(entryDeg) < 90 ? shadow(o, bearingDeg, entryDeg) : null, drop = x && dropOf(o, entryDeg, x.dn, bend(horizontalMps));
+      const x = Math.abs(entryDeg) < 90 ? shadow(o, bearingDeg, entryDeg) : null, drop = x && dropOf(o, bearingDeg, entryDeg, x.dn, bend(horizontalMps));
       return drop === null ? null : spareOf(o, x.constraints.map(k => ({...k, b:k.b - drop * k.smear})));
     }};
   }

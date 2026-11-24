@@ -400,7 +400,7 @@ test('the report names its schema, grids, roll treatment and stated limits, and 
   const limits = report.statedLimits.join(' ');
   for (const phrase of [/no spin/i, /no lift/i, /no accuracy/i, /collision/i, /assumed drag/i, /roll/i, /restIn target is judged by its level top.*filled from the side is not represented/i,
     /exit speeds are not capped.*beyond any real launcher/i, /stand-off range is drag-free/i, /concave opening and a condition after passThrough are not assessed/i,
-    /one body axis vertical in flight.*tilted is not represented/i]) assert.match(limits, phrase);
+    /a piece's tilt is fixed in flight and doesn't follow its path/i]) assert.match(limits, phrase);
   assert.deepEqual(Object.keys(report.grid), ['entryStepDeg', 'distanceStepMm', 'bearingStepDeg', 'releaseHeight', 'curveEntryStepDeg', 'curveDistanceStepMm']);
   assert.deepEqual(JSON.parse(JSON.stringify(report)), report); // no NaN, Infinity or undefined
 });
@@ -422,14 +422,16 @@ test('every admitted arrival, flown along its parabola at every roll, stays insi
   const lean = rad(35), n = [Math.cos(lean), 0, Math.sin(lean)], u = [0, 1, 0], v = [-Math.sin(lean), 0, Math.cos(lean)];
   const outline = [[-260, -180], [230, -200], [290, 60], [40, 260], [-250, 130]];
   const open = {passThrough:{opening:{plane:plane([6000, 3000, 1500], n), outline:{polygon:outline}}, direction:'with-normal'}};
-  const e = model.entry(game(piece(hull), open), 't', 'p', 'upright');
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   // How far any hull point crosses outside the outline when the centre crosses at aim (positive is outside).
-  const breach = (aim, bearing, entry, mps) => {
+  const breach = (aim, bearing, entry, mps, tilt = 0) => {
     const c = Math.cos(rad(bearing)), s = Math.sin(rad(bearing)), T = Math.tan(rad(entry)), k = 9806.65 / (2 * (mps * 1000) ** 2);
+    // The body axis leans back by the tilt in the plane of flight; fore is the body's own way forward, across is level.
+    const lc = Math.cos(rad(tilt)), ls = Math.sin(rad(tilt)), fore = [c * lc, s * lc, ls], across = [-s, c, 0], axis = [-c * ls, -s * ls, lc];
     let worst = -Infinity;
     for (let roll = 0; roll < 360; roll += 15) for (const [x, y, z] of hull) {
-      const o = [x * Math.cos(rad(roll)) - y * Math.sin(rad(roll)), x * Math.sin(rad(roll)) + y * Math.cos(rad(roll)), z];
+      const f = x * Math.cos(rad(roll)) - y * Math.sin(rad(roll)), l = x * Math.sin(rad(roll)) + y * Math.cos(rad(roll));
+      const o = [0, 1, 2].map(i => f * fore[i] + l * across[i] + z * axis[i]);
       // Distance from the plane after a horizontal run q past the aim: a + b·q - κ·n_z·q².
       const a = dot(o, n), b = c * n[0] + s * n[1] - T * n[2], d = -k * n[2], root = Math.sqrt(b * b - 4 * a * d);
       const q = -2 * a / (b + Math.sign(b) * root); // the crossing nearest the aim
@@ -443,10 +445,13 @@ test('every admitted arrival, flown along its parabola at every roll, stays insi
     return worst;
   };
   let flown = 0, nearest = -Infinity;
-  for (let bearing = -60; bearing <= 60; bearing += 10) for (let entry = -80; entry <= 50; entry += 5) for (const mps of [0.8, 1.5, 3, 8]) {
-    for (const {pointMm} of e.admits(bearing, entry, mps)) { flown++; nearest = Math.max(nearest, breach(pointMm, bearing, entry, mps)); }
+  for (const tiltDeg of [0, 25, -50]) {
+    const e = model.entry(game({...piece(hull), orientations:[{name:'o', axisBody:[0, 0, 1], tiltDeg}]}, open), 't', 'p', 'o');
+    for (let bearing = -60; bearing <= 60; bearing += 10) for (let entry = -80; entry <= 50; entry += 5) for (const mps of [0.8, 1.5, 3, 8]) {
+      for (const {pointMm} of e.admits(bearing, entry, mps)) { flown++; nearest = Math.max(nearest, breach(pointMm, bearing, entry, mps, tiltDeg)); }
+    }
   }
-  assert.ok(flown > 500, 'arrivals flown: ' + flown);
+  assert.ok(flown > 1500, 'arrivals flown: ' + flown);
   assert.ok(nearest <= 0.01, 'a point crosses outside by ' + nearest);
   assert.ok(nearest > -5, 'the clearance is not merely generous: ' + nearest);
   // Control: the same check sees an arrival that does hit.
@@ -615,4 +620,111 @@ test('the curves are thinned for output; their ends, the windows, the stand-offs
   assert.ok(full.curves.entries.slice(1, -1).some(e => e.entryDeg % 5 !== 0));
   assert.ok(new Set(full.curves.entries.map(e => e.distancesMm.at(-1))).size > 5);
   assert.ok(thin.curves.entries.some(e => e.distancesMm[0] % 250 !== 0 && e.distancesMm.at(-1) % 250 !== 0));
+});
+
+const tilted = (p, tiltDeg) => ({...p, orientations:[{name:'o', axisBody:[0, 0, 1], ...(tiltDeg === undefined ? {} : {tiltDeg})}]});
+
+test('no tilt is tilt 0, for every kind of condition', () => {
+  // Catches: a default other than 0, or a tilt path that shifts the answers already relied on.
+  const ring = piece(torusHull(150, 25), {bore:{diameterMm:250, axisBody:[0, 0, 1]}});
+  const bin = boxAt([3600, 2600, 0], [4400, 3400, 700]), post = revolve([[20, 0], [20, 800]]).map(([x, y, z]) => [x + 4000, y + 3000, z]);
+  for (const c of [wall(1100, rectangle(600, 400), {lipMm:30}), level(900, {circle:{radiusMm:400}}), {restIn:{volume:{}, hullMm:bin}},
+    {supportedBy:{surface:{}, hullMm:bin}}, {contains:{element:{}, hullMm:post}}]) {
+    assert.deepEqual(only(tilted(ring, 0), c), only(tilted(ring), c));
+    assert.equal(only(tilted(ring), c).tiltDeg, 0);
+    assert.notDeepEqual(only(tilted(ring, 10), c), {...only(tilted(ring), c), tiltDeg:10}); // control: a tilt changes them
+  }
+  for (const bad of [91, -91, NaN, '5']) assert.throws(() => only(tilted(ring, bad), wall(1100, rectangle(600, 400))), /tiltDeg/);
+});
+
+test('a flat ring fits a low slot sloped like its plane at the matching tilt, and not at the opposite one', () => {
+  // Catches: a tilt ignored, or leaned the wrong way. The slot is square to a path rising 30° and 54 mm high; the ring is
+  // 50 thick. Level, its shadow on the slot is 50/cos30 = 57.7 high; nose up 30° it is 50; nose down 30° it is 100.
+  const ring = piece(torusHull(180, 25)), n = [Math.cos(rad(30)), 0, Math.sin(rad(30))];
+  const slot = (h, normal = n) => ({passThrough:{direction:'with-normal', opening:{plane:plane([6000, 3000, 1500], normal), outline:rectangle(500, h)}}});
+  const entry = (tiltDeg, h = 54) => only(tilted(ring, tiltDeg), slot(h)).entryAngle;
+  assert.equal(entry(0).status, 'none');
+  margin(entry(0), 'fit', (54 - 50 / Math.cos(rad(30))) / 2, 0.1);
+  assert.equal(entry(30).status, 'admitted');
+  margin(entry(30), 'fit', 2, 0.1);
+  assert.ok(entry(30).straightOn.minDeg < -30 && entry(30).straightOn.maxDeg > -30, 'it rises along its own plane');
+  assert.equal(entry(-30).status, 'none');
+  margin(entry(-30), 'fit', (54 - 100) / 2, 0.2);
+  assert.equal(entry(0, 60).status, 'admitted'); // control: a slot higher than the level ring's shadow takes it level
+});
+
+test('the tilt turns with the bearing', () => {
+  // Catches: a tilt fixed to a field direction. The same slot turned 90° takes the same ring, arriving along +y.
+  const ring = piece(torusHull(180, 25)), c = Math.cos(rad(30)), s = Math.sin(rad(30));
+  const entry = (normal, tiltDeg) => only(tilted(ring, tiltDeg), {passThrough:{direction:'with-normal',
+    opening:{plane:plane([4000, 4500, 1500], normal), outline:rectangle(500, 54)}}}).entryAngle;
+  const [x, y, back] = [entry([c, 0, s], 30), entry([0, c, s], 30), entry([-c, 0, s], 30)];
+  assert.deepEqual([x, y, back].map(e => e.straightOn?.bearingDeg), [0, 90, 180]);
+  for (const e of [y, back]) for (const key of ['minDeg', 'maxDeg']) close(e.straightOn[key], x.straightOn[key], 0.02, key);
+  // A long piece held off its middle and leaned is off to one side of its aim, on the side it comes from: a round opening
+  // is as near to a robot on one side as on the other.
+  const off = tilted(piece(cylinderHull(50, 400).map(([x, y, z]) => [x, y, z + 180])), 45);
+  const reach = zone => only(off, level(700, {circle:{radiusMm:250}}), {zones:[zone]}).placeable.reachNeededMm;
+  close(reach(block(0, 3000)), reach(block(5000, 8000)), 25, 'reach from either side');
+  // Control: the opposite lean misses in every direction.
+  for (const n of [[c, 0, s], [0, c, s], [-c, 0, s]]) assert.equal(entry(n, -30).status, 'none');
+});
+
+test('the extent below and above grows with the tilt, and the height limit follows it', () => {
+  // Catches: a height limit on the level piece. A cylinder of radius 100 whose ends are 10 below and 50 above its centre
+  // leans to 10·cos + 100·sin below and 50·cos + 100·sin above, either way.
+  const p = piece(cylinderHull(100, 60).map(([x, y, z]) => [x, y, z + 20])), c = Math.cos(rad(20)), s = Math.sin(rad(20));
+  for (const tiltDeg of [20, -20]) {
+    const r = only(tilted(p, tiltDeg), wall(700, rectangle(800, 800)));
+    close(r.extentBelowMm, 10 * c + 100 * s, 0.01, 'below'); // 43.60
+    close(r.extentAboveMm, 50 * c + 100 * s, 0.01, 'above'); // 81.19
+    close(r.placeable.centreLimitMm, 1200 - 10 * c - 100 * s, 0.01, 'limit');
+    close(r.releaseHeightMm.launch.minMm, 10 * c + 100 * s, 0.01, 'lowest release');
+  }
+  assert.equal(only(tilted(p, 0), wall(700, rectangle(800, 800))).extentBelowMm, 10); // control
+});
+
+test('a leaned piece is as deep along its path as it is leaned', () => {
+  // Catches: the level piece's depth used for how far a slow path drops while the piece crosses. A disc 360 across and
+  // 50 thick stood on edge, face forward, is 25 half deep; level it is 180. At 0.5 m/s κ is 0.01961 per mm.
+  const disc = piece(cylinderHull(180, 50)), k = 9806.65 / (2 * 500 ** 2);
+  const spare = tiltDeg => model.entry(game(tilted(disc, tiltDeg), wall(1100, rectangle(800, 800))), 't', 'p', 'o').margin(0, 0, 0.5);
+  close(spare(90), 220 - k * 25 ** 2 / 2, 0.5, 'face forward');          // 360 in 800, less half the drop
+  close(spare(0), (800 - 50 - k * 180 ** 2) / 2, 0.5, 'level');          // control
+});
+
+test('a leaned piece drops into a bin it spans level', () => {
+  // Catches: the level shadow used for a drop-in. A disc 360 across and 50 thick leaned 60° is 223 long in plan along its
+  // flight, so it drops into a bin 250 wide from the side that leans that way; level it spans it.
+  const disc = piece(cylinderHull(180, 50)), bin = {restIn:{volume:{}, hullMm:boxAt([3875, 2700, 0], [4125, 3300, 600])}};
+  const leaned = only(tilted(disc, 60), bin);
+  assert.equal(leaned.placeable.value, true);
+  const bearings = leaned.entryAngle.byBearing.map(b => b.bearingDeg);
+  assert.ok(bearings.includes(0) && bearings.includes(180) && !bearings.includes(90), 'along the short side only: ' + bearings);
+  assert.equal(only(tilted(disc, 0), bin).delivery, 'infeasible'); // control
+});
+
+test('what cannot be assessed at a tilt is unresolved, with a reason', () => {
+  // Catches: a guess about a piece that tips or rights itself on contact.
+  const ring = piece(torusHull(150, 25), {bore:{diameterMm:250, axisBody:[0, 0, 1]}});
+  const shelf = {supportedBy:{surface:{}, hullMm:boxAt([3600, 2600, 680], [4400, 3400, 700])}};
+  const rod = lean => ({contains:{element:{}, hullMm:revolve([[20, 0], [20, 800]]).map(([x, y, z]) =>
+    [x * Math.cos(rad(lean)) - z * Math.sin(rad(lean)) + 4000, y + 3000, x * Math.sin(rad(lean)) + z * Math.cos(rad(lean))])}});
+  for (const c of [shelf, rod(0)]) {
+    const r = only(tilted(ring, 35), c);
+    assert.deepEqual([r.delivery, r.placeable.value, r.entryAngle.status, r.standOff.status], Array(4).fill('unresolved'));
+    assert.match(r.placeable.reason, /tilt/);
+  }
+  // A bore that the lean stands upright fits the post, but the piece around it is leaned, so only placing is answered.
+  const askew = {...piece(torusHull(150, 25), {bore:{diameterMm:250, axisBody:[0, 0, 1]}}),
+    orientations:[{name:'o', axisBody:[Math.sin(rad(35)), 0, Math.cos(rad(35))], tiltDeg:35}]};
+  const stood = only(askew, rod(0));
+  assert.deepEqual([stood.placeable.value, stood.entryAngle.status], [true, 'unresolved']);
+  assert.match(stood.entryAngle.reason, /tilt/);
+  // Controls: level, both are answered; and a ring leaned like a leaning peg slides straight onto it, over its upper end.
+  assert.equal(only(tilted(ring, 0), shelf).placeable.value, true);
+  assert.equal(only(tilted(ring, 0), rod(0)).placeable.value, true);
+  assert.equal(only(tilted(ring, 35), rod(35)).placeable.value, true);
+  close(only(tilted(ring, 35), rod(35)).placeable.lowestCentreMm, 800 * Math.cos(rad(35)), 1, 'the upper end');
+  assert.equal(only(tilted(ring, 0), rod(35)).placeable.value, false);
 });
