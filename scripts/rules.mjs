@@ -10,7 +10,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 export { newRegister, reviewRegister } from './rule-register.mjs';
 
 export function compileRules(register, profile) {
-  const model=rulesModel({ ...profile, ruleRegister:register });
+  const input={ ...profile, ruleRegister:register };
+  // Compiling measures the shapes as they are now; geometry from an earlier compile is left out.
+  if (profile.gameModel?.geometry !== undefined) { const { geometry, ...gameModel }=profile.gameModel; input.gameModel=gameModel; }
+  const model=rulesModel(input);
   return { ...model, manualBinding:governingManual(register,profile) };
 }
 
@@ -30,8 +33,8 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   try {
     const [command,...files] = process.argv.slice(2);
     if (command === 'init' && files.length === 1) await writeProjectFile(files[0],newRegister());
-    else if (command === 'review' && files.length === 1) {
-      const register = reviewRegister(await readJson(files[0]));
+    else if (command === 'review' && [1,2].includes(files.length)) {
+      const register = reviewRegister(await readJson(files[0]),files[1] && await readJson(files[1]));
       console.log(JSON.stringify({edition:register.edition,facts:register.facts.length,openQuestions:register.openQuestions}));
     } else if (command === 'compile' && files.length === 3) {
       const raw = await readFile(files[0]);
@@ -41,6 +44,6 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       const model=compileRules(JSON.parse(raw.toString('utf8').replace(/^\uFEFF/,'')),profile);
       model.ruleRegisterSha256 = createHash('sha256').update(raw).digest('hex');
       await writeProjectFile(files[2],model);
-    } else throw Error('Usage: rules init REGISTER | review REGISTER | compile REGISTER PROFILE NEW_MODEL');
+    } else throw Error('Usage: rules init REGISTER | review REGISTER [PROFILE] | compile REGISTER PROFILE NEW_MODEL');
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

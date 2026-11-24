@@ -7,6 +7,7 @@ import { createRehearsalGame,rehearsalFindings } from './rehearsal-game.mjs';
 import { createMatchSeries, createRehearsalSetup } from './rehearsal-series-core.mjs';
 import { createTerminalRehearsal } from './rehearsal-terminal.mjs';
 import {verifyRuleValues} from './rule-register.mjs';
+import {checkedGeometry} from './game-model.mjs';
 import { readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { analyzeWindow } from './kickoff-window.mjs';
@@ -230,6 +231,8 @@ export function validateProfile(p) {
            !Array.isArray(steps) || !steps.every(waypoint)))throw Error('Invalid rehearsal behavior or waypoint.');
     }
   }
+  // Last, because it starts the design library: every cheaper check has passed.
+  if(p.gameModel!==undefined)checkedGeometry(p);
   return p;
 }
 
@@ -250,6 +253,7 @@ export function embedConcepts(profile, documents) {
 export function rulesModel(profile) {
   validateProfile(profile);
   const {routeHypotheses: previous, ...model}=profile;
+  if(model.gameModel!==undefined)model.gameModel={...model.gameModel,geometry:checkedGeometry(model)};
   if(!model.scoring?.fieldMap) return model;
   const hypotheses=[],trial=initialTrial(model),width=Math.max(trial.length,trial.width);
   for(const phase of model.scoring.phases) for(const route of model.scoring.fieldMap.routes) {

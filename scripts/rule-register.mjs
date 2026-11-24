@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
+import { verifyGameFacts } from './game-model.mjs';
 
 const topics = ['field', 'inventory', 'timing', 'scoring', 'restrictions'];
+// Required only of a profile that has a gameModel. A new register asks about them from the start.
+const gameTopics = ['pieces', 'targets'];
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 const unique = list => new Set(list).size === list.length;
 const sha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -26,11 +29,12 @@ export function governingManual(register, profile) {
 export function newRegister() {
   return {
     schema: 'frc-rule-register/v1', edition: '', cutoff: '', sources: [], facts: [],
-    openQuestions: topics.map(topic => ({ topic, question: 'Which provisions govern ' + topic + '?' }))
+    openQuestions: [...topics, ...gameTopics].map(topic => ({ topic, question: 'Which provisions govern ' + topic + '?' }))
   };
 }
 
-export function reviewRegister(register) {
+/** Review a register. With a profile that has a gameModel, it must also answer for the pieces and targets and hold every fact the gameModel names. */
+export function reviewRegister(register, profile) {
   if (register?.schema !== 'frc-rule-register/v1' || !nonempty(register.edition) ||
       !nonempty(register.cutoff) || !Array.isArray(register.sources) || !register.sources.length ||
       !Array.isArray(register.facts) || !register.facts.length || !Array.isArray(register.openQuestions)) {
@@ -64,16 +68,17 @@ export function reviewRegister(register) {
   }
   if (!unique(register.facts.map(f => f.id))) throw Error('Fact IDs must be unique.');
   if (!register.openQuestions.every(q => nonempty(q.topic) && nonempty(q.question))) throw Error('Incomplete question.');
-  for (const topic of topics) {
+  for (const topic of profile?.gameModel === undefined ? topics : [...topics, ...gameTopics]) {
     if (!register.facts.some(f => f.topic === topic) && !register.openQuestions.some(q => q.topic === topic)) {
       throw Error('Record a provision or open question for ' + topic);
     }
   }
+  if (profile !== undefined) verifyGameFacts(register, profile);
   return register;
 }
 
 export function verifyRuleValues(register, profile) {
-  reviewRegister(register);
+  reviewRegister(register, profile);
   if (register.edition !== profile.edition) throw Error('The register and field profile must use the same edition.');
   const manual = governingManual(register,profile);
   if (profile.manualBinding !== undefined && !isDeepStrictEqual(profile.manualBinding,manual)) {
