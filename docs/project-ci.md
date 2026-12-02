@@ -126,7 +126,7 @@ A test that is native to the project is a step in the project's own workflow. It
 
 A WPILib Java project commits the Gradle wrapper, GradleRIO and vendor dependency versions, and selects its JDK with `actions/setup-java`. Confirm that the project contains real tests and that they appear in its test report.
 
-The plugin keeps one local convenience for the agent: a project may list its test commands in `tests/ci.json`, and `project-checks.mjs` runs the ones a change touches. Nothing in the project's CI reads that file.
+The plugin keeps one local convenience for the agent: a project may list its test commands in `tests/ci.json`, and `project-checks.mjs` runs the ones a change touches. Nothing in the project's CI reads that file. For robot code, register the robot-code library's commands, for example `["python", "-m", "frc_dev", "test", "."]`; see [robot code](robot-code.md).
 
 ```json
 {

@@ -26,7 +26,7 @@ For CAD rendering, check OCP, NumPy and VTK together using `--task native-cad` a
 
 For a suite that imports native CAD and simulation packages together, use `setup:check -- --task cad-physics --python PYTHON_EXECUTABLE --cwd TEST_DIRECTORY`. Match the project's actual test import paths and retain the private diagnostic before running its tests.
 
-For Java simulation work, use `setup:check -- --task java --jdk ABSOLUTE_JDK_PATH --expect-java PROJECT_MAJOR` before a build. Select one existing trusted JDK from project guidance; runtime and compiler must both match the requested major. Missing compiler, timeout and unrecognized version output remain failed prerequisites. This check does not run Gradle or prove cache, WPILib, native dependency or build readiness. Keep environment output private and preserve the established project build command as the next separate verification step.
+For robot code, use `setup:check -- --task robot-code --python PYTHON_EXECUTABLE --project PROJECT_FOLDER`. It checks the robot-code library imports, then relays the library's own doctor for the project: the JDK against the version the project's build asks for, and warnings. It does not build; the [robot-code skill](../frc-robot-code/SKILL.md) does that next. [Check robot code](../../docs/setup-health.md#check-the-selected-toolchain)
 
 Run the selected project’s offline checks with its declared prerequisites. Record the command, revision, versions and outcome. Keep an unavailable prerequisite visible.
 

@@ -32,7 +32,7 @@ Keep season-specific language, game rules, dimensions, scoring tables, target na
 
 For a fresh kickoff, read the supplied game's release materials, identify the edition and evidence cutoff, and decompose the rules into a versioned, project-owned artifact outside the plugin. Record field boundaries and obstructions, alliance starts, pieces and supply, actions, scoring, match periods, restrictions, units, authority references, assumptions and unresolved facts. Have the generic plugin, pre-sim and narrative workflow interpret that artifact. Do not infer behavior by season number or fill missing facts from a historical game.
 
-Keep the public repository independent from any optional local vault. Never include private vault data, absolute user paths, credentials, team-private content or third-party assets without item-level permission. No robot operations or deployment tools. Do not install or publish beyond the repository operation expressly requested. Preserve source/version/freshness boundaries.
+Keep the public repository independent from any optional local vault. Never include private vault data, absolute user paths, credentials, team-private content or third-party assets without item-level permission. Robot operations follow the [guardrail](docs/robot-code.md#robot-operations): build, test, simulate, find a robot and read its logs; deploy only on the owner's request, naming the team number and commit; never enable, drive, or change a robot's firmware or image. Anything that runs robot code lives in the robot-code library, never in this plugin. Do not install or publish beyond the repository operation expressly requested. Preserve source/version/freshness boundaries.
 
 ## Test by need and risk
 
