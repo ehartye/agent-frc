@@ -49,8 +49,8 @@
       ],
       "deliverable": "A module and controls contract with CAD revision, offline checks and unresolved measurements"
     },
-    "java": {
-      "title": "Java implementation and test plan",
+    "robot-code": {
+      "title": "Robot code: implement, build, test and simulate",
       "queries": [
         "Java",
         "commands"

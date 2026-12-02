@@ -43,3 +43,38 @@ test('an interpreter older than the suite Python is not ready, and the next step
   for(const version of ['3.13.12','3.9.1','2.7.18','',undefined]){const found=at(version);assert.equal(found.ready,false,String(version));assert.match(found.nextSteps[0].action,/Use Python 3\.14 or newer/);}
   for(const version of ['3.14.0','3.15.1','4.0.0'])assert.equal(at(version).ready,true,version);
 });
+// The robot-code task: the library must import, its extras are optional, and its own doctor checks the project.
+const doctorReport={format:'frc-dev/doctor@1',java:{requiredMajor:17,problems:[]},warnings:['an invented warning']};
+function robotCode({probe={},doctor={status:0,stdout:JSON.stringify(doctorReport)}}={}){const calls=[];return {calls,run:(exe,args,options)=>{calls.push(args);if(args[0]==='-m')return doctor;return fake(probe)(exe,args,options);}};}
+test('robot code needs the robot-code library and says how to install it, without running its doctor',()=>{
+  // Catches a missing library reported ready, or the doctor run with a library that is not there.
+  const {calls,run}=robotCode({probe:{'frc-dev-kernel':{importStatus:'failed',errorType:'ModuleNotFoundError',version:null}}});
+  const r=inspectEnvironment({task:'robot-code',project:'robot',run});
+  assert.equal(r.ready,false);
+  assert.match(r.nextSteps[0].action,/frc-dev-kernel\[robot,nt\] @ git\+https:\/\/github\.com\/ehartye\/frc-dev-kernel/);
+  assert.equal(r.robotCode.status,'skipped');
+  assert.equal(calls.filter(args=>args[0]==='-m').length,0);
+});
+test('robot code relays the library doctor for the project, and its extras stay optional',()=>{
+  // Catches the project check skipped, its warnings dropped, or a missing extra blocking readiness.
+  const {calls,run}=robotCode({probe:{pyntcore:{importStatus:'failed',errorType:'ModuleNotFoundError',version:null}}});
+  const r=inspectEnvironment({task:'robot-code',project:'robot',expectedJava:'17',run});
+  assert.equal(r.ready,true);
+  assert.deepEqual(calls.find(args=>args[0]==='-m'),['-m','frc_dev','doctor','robot','--expect-java','17']);
+  assert.equal(r.robotCode.status,'ran');
+  assert.deepEqual(r.robotCode.warnings,['an invented warning']);
+  assert.match(r.nextSteps[0].action,/^Optional: NetworkTables/);
+});
+test('a failed project doctor is not ready, and project options belong to the robot-code task',()=>{
+  // Control: the doctor can fail the check; and project options on another task are refused.
+  for(const doctor of [{status:1,stderr:'boom'},{status:0,stdout:'not json'},{status:0,stdout:'{"format":"other"}'}]){
+    const {run}=robotCode({doctor});
+    const r=inspectEnvironment({task:'robot-code',project:'robot',run});
+    assert.equal(r.ready,false);
+    assert.equal(r.robotCode.status,'failed');
+  }
+  assert.equal(inspectEnvironment({task:'robot-code',run:robotCode().run}).robotCode.status,'not-requested');
+  assert.throws(()=>inspectEnvironment({task:'physics',project:'robot'}),/robot-code/);
+  assert.throws(()=>selectLibraries('java'),/robot-code/);
+  assert.deepEqual(parseArgs(['--task','robot-code','--project','robot','--expect-java','17']),{task:'robot-code',project:'robot',expectedJava:'17',expected:{}});
+});

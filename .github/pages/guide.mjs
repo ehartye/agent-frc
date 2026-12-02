@@ -129,7 +129,7 @@ export const stages = [
     done: 'Every part is identified, fits through its motion, carries its loads, and can be made and serviced.',
     back: 'A test or review finds a fault the current arrangement can’t fix.',
     tries: [['robot/index.html', 'Explore an example robot page'], ['stroke/index.html', 'Play a mechanism'], ['exercises.html#lab-faults', 'Break a lift and see what holds']],
-    skills: ['frc-detailed-design', 'frc-mechanical-readiness', 'frc-mechanism-hardening', 'frc-robot-highlights', 'frc-java', 'frc-modes', 'frc-vision', 'frc-swerve', 'frc-troubleshoot'],
+    skills: ['frc-detailed-design', 'frc-mechanical-readiness', 'frc-mechanism-hardening', 'frc-robot-highlights', 'frc-robot-code', 'frc-modes', 'frc-vision', 'frc-swerve', 'frc-troubleshoot'],
     docs: [
       ['Check circular pilot play after reassembly', 'docs/seated-pilot.md'],
       ['Check Fusion placement, mass reserve and loaded voltage', 'docs/fusion-design-checkpoints.md'],
@@ -212,7 +212,7 @@ export const purpose = {
   'frc-strategic-narrative': 'Turn match roles into explicit stories and provisional requirements.',
   'frc-detailed-design': 'Carry the effective preliminary design through Fusion in order: work list, Fusion file from the blockout, one subsystem at a time, reservations rechecked, drafts published, readiness review, effective.',
   'frc-modes': 'Define autonomous, teleop, trigger and interruption behavior.',
-  'frc-java': 'Implement and test the robot’s WPILib Java control behavior.',
+  'frc-robot-code': 'Write, build, test and simulate the robot code, choose an autonomous routine, read robot logs, and deploy only when the owner confirms.',
   'frc-vision': 'Check sensor geometry, localization and targeting assumptions.',
   'frc-project-setup': 'Organize student projects and keep current Fusion CAD, experiments and published evidence easy to find.',
   'frc-setup': 'Check the toolchain for the experiment. For a combined CAD and simulation test, verify both libraries in the same Python process.',

@@ -49,14 +49,9 @@ function main() {
       input.endsWith('/')?name.startsWith(input):name===input));
     if(!wanted){skipped.push(check.name);continue;}
     selected.push(check.name);
+    // Robot code is built and tested by the robot-code library: register ["python","-m","frc_dev","test","."].
     const [exe,...args]=check.argv;
-    if(exe==='gradle-wrapper') {
-      const safeTasks=new Set(['build','test','check','--offline','--no-daemon','--stacktrace','--console=plain']);
-      if(!args.some(arg=>['build','test','check'].includes(arg)) || !args.every(arg=>safeTasks.has(arg)))
-        throw Error('Use the Gradle wrapper for build, test or check with supported build options');
-      if(process.platform==='win32')run(process.env.ComSpec || 'cmd.exe',['/d','/c','gradlew.bat',...args]);
-      else run(path.join(cwd,'gradlew'),args);
-    } else run(exe==='node'?process.execPath:exe,args);
+    run(exe==='node'?process.execPath:exe,args);
   }
   console.log(JSON.stringify({mode,base:base??null,selected,skipped}));
 }

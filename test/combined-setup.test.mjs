@@ -29,7 +29,7 @@ test('mixed tasks require both bindings and retain the stronger shared NumPy req
     assert.equal(calls,1);
   }
   assert.throws(()=>inspectEnvironment({task:'core',appendPaths:['unused']}));
-  assert.throws(()=>inspectEnvironment({task:'java',cwd:'unused'}));
+  assert.throws(()=>inspectEnvironment({task:'robot-code',cwd:'unused'}));
 });
 
 test('the actual Python process preserves project and fallback precedence and reports import exceptions',t=>{

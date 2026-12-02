@@ -46,7 +46,6 @@
       "field-route-evidence.test.mjs",
       "frame-profile.test.mjs",
       "fusion-volume.test.mjs",
-      "java-health.test.mjs",
       "kernel-layout-size.test.mjs",
       "kickoff.test.mjs",
       "lift-path-faults.test.mjs",

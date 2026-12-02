@@ -1,10 +1,11 @@
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
-import {inspectJavaEnvironment} from './java-health.mjs';
 // The design library is unpinned: main is the release, so the check reports what is installed and how to update it.
 export const designLibrary={distribution:'frc-design-kernel',module:'frc_design_kernel',install:'pip install --upgrade git+https://github.com/ehartye/frc-design-kernel'};
-const profiles={java:[],core:[],'preliminary-design':[{distribution:'cadquery-ocp',module:'OCP',required:true},{distribution:designLibrary.distribution,module:designLibrary.module,required:true}],physics:[{distribution:'mujoco',module:'mujoco',required:true},{distribution:'numpy',module:'numpy',required:true},{distribution:'matplotlib',module:'matplotlib',required:false}], 'native-cad':[{distribution:'cadquery-ocp',module:'OCP',required:true},{distribution:'numpy',module:'numpy',required:false},{distribution:'vtk',module:'vtk',required:false}]};
+// The robot-code library runs everything for robot code (build, test, simulate, reach a robot); the plugin only calls it.
+export const robotCodeLibrary={distribution:'frc-dev-kernel',module:'frc_dev',install:'pip install --upgrade "frc-dev-kernel[robot,nt] @ git+https://github.com/ehartye/frc-dev-kernel"'};
+const profiles={core:[],'robot-code':[{distribution:robotCodeLibrary.distribution,module:robotCodeLibrary.module,required:true},{distribution:'pyntcore',module:'ntcore',required:false},{distribution:'paramiko',module:'paramiko',required:false}],'preliminary-design':[{distribution:'cadquery-ocp',module:'OCP',required:true},{distribution:designLibrary.distribution,module:designLibrary.module,required:true}],physics:[{distribution:'mujoco',module:'mujoco',required:true},{distribution:'numpy',module:'numpy',required:true},{distribution:'matplotlib',module:'matplotlib',required:false}], 'native-cad':[{distribution:'cadquery-ocp',module:'OCP',required:true},{distribution:'numpy',module:'numpy',required:false},{distribution:'vtk',module:'vtk',required:false}]};
 export function selectLibraries(task){
  if(task==='cad-physics') {
   const combined=new Map();
@@ -14,7 +15,7 @@ export function selectLibraries(task){
   }
   return [...combined.values()];
  }
- if(!Object.hasOwn(profiles,task))throw Error('Unknown task; choose core, java, physics, native-cad, cad-physics or preliminary-design');
+ if(!Object.hasOwn(profiles,task))throw Error('Unknown task; choose core, robot-code, physics, native-cad, cad-physics or preliminary-design');
  return structuredClone(profiles[task]);
 }
 export function assessLibraries(libraries,expected={}){
@@ -23,12 +24,12 @@ export function assessLibraries(libraries,expected={}){
 // The suite's one Python: CI, the design library and every project run it.
 export const suitePython='3.14';
 const pythonOkay=version=>{const at=/^(\d+)\.(\d+)/.exec(version??''),[major,minor]=suitePython.split('.').map(Number);return !!at&&(+at[1]>major||+at[1]===major&&+at[2]>=minor);};
-export function inspectEnvironment({task='core',python,expected={},jdk,expectedJava,cwd,appendPaths=[],run=spawnSync}={}){
+export function inspectEnvironment({task='core',python,expected={},project,expectedJava,cwd,appendPaths=[],run=spawnSync}={}){
  if((cwd!==undefined||appendPaths.length)&&!['cad-physics','native-cad','physics','preliminary-design'].includes(task))throw Error('Python launch context requires a Python task');
  if(cwd!==undefined&&(typeof cwd!=='string'||!cwd.trim()))throw Error('Choose the test working directory');
  if(!Array.isArray(appendPaths)||appendPaths.some(p=>typeof p!=='string'||!p.trim()))throw Error('Each appended import path must be nonempty');
- if(task!=='java'&&(jdk!==undefined||expectedJava!==undefined))throw Error('Java options require --task java');
- if(task==='java'&&python!==undefined)throw Error('Python options do not apply to --task java');
+ if(task!=='robot-code'&&(project!==undefined||expectedJava!==undefined))throw Error('Project and Java options require --task robot-code');
+ if(project!==undefined&&(typeof project!=='string'||!project.trim()))throw Error('Choose the robot project folder');
  const selectable=selectLibraries(task);
  for(const [name,version] of Object.entries(expected)){
   const library=selectable.find(item=>item.distribution===name);
@@ -42,12 +43,6 @@ export function inspectEnvironment({task='core',python,expected={},jdk,expectedJ
  const selected=selectable.filter(library=>library.distribution!=='vtk'||library.required);
  const [major,minor]=process.versions.node.split('.').map(Number);const nodeOkay=major>20||(major===20&&minor>=11);
  const report={schema:'agent-frc/environment-health@1',task,node:{version:process.versions.node,supported:nodeOkay},python:null,libraries:[],ready:nodeOkay,limitations:['Installed/importable is not physics calibration or runtime compatibility proof.','No native renderer, GPU, Fusion session, robot hardware or plugin installation is tested.','No software is installed or updated. Reports may contain private executable/module paths; review before sharing.']};
- if(task==='java'){
-  report.java=inspectJavaEnvironment({jdk,expectedJava,run});
-  report.pythonStatus='not-needed-for-java';report.ready=nodeOkay&&report.java.ready;
-  report.limitations.push('Java readiness checks runtime/compiler major versions only; Gradle wrapper/cache, WPILib, native libraries and compilation remain unverified.');
-  return report;
- }
  if(!selected.length){report.pythonStatus='not-needed-for-core';return report;}
  python??='python';
  if(typeof python!=='string'||!python.trim()||python.startsWith('-'))throw Error('Choose an explicit Python executable or command name, not shell arguments');
@@ -62,7 +57,19 @@ export function inspectEnvironment({task='core',python,expected={},jdk,expectedJ
  if(!data?.interpreter||!Array.isArray(data.libraries)||data.libraries.length!==selected.length||data.libraries.some((r,i)=>r.distribution!==selected[i].distribution||r.module!==selected[i].module||r.required!==selected[i].required||!['ok','failed'].includes(r.importStatus))){report.pythonStatus='invalid-probe-shape';report.ready=false;return report;}
  const supported=pythonOkay(data.interpreter.version);
  report.python={...data.interpreter,supported};report.pythonStatus='probed';report.libraries=assessLibraries(data.libraries,expected);report.ready=nodeOkay&&supported&&report.libraries.every(r=>!r.required||r.status==='available');
- report.nextSteps=[...(supported?[]:[{python:data.interpreter.version,required:true,action:'Use Python '+suitePython+' or newer, the one version this suite uses'}]),...report.libraries.filter(r=>r.status!=='available').map(r=>({distribution:r.distribution,required:r.required,action:r.distribution===designLibrary.distribution&&r.status!=='version-mismatch'?'Install or update the design library in this interpreter, once the owner agrees: '+designLibrary.install+'. It has no pinned version: main is the release':r.status==='version-mismatch'?'Compare with project lockfile; do not silently upgrade':r.status==='metadata-missing'?'Import succeeded but distribution version is unresolved; inspect this interpreter':r.errorType==='ModuleNotFoundError'?'Confirm selected interpreter and project dependency manifest before proposing installation':'Inspect import exception and native dependency compatibility in the selected interpreter'}))];return report;
+ report.nextSteps=[...(supported?[]:[{python:data.interpreter.version,required:true,action:'Use Python '+suitePython+' or newer, the one version this suite uses'}]),...report.libraries.filter(r=>r.status!=='available').map(r=>({distribution:r.distribution,required:r.required,action:r.distribution===designLibrary.distribution&&r.status!=='version-mismatch'?'Install or update the design library in this interpreter, once the owner agrees: '+designLibrary.install+'. It has no pinned version: main is the release':r.distribution===robotCodeLibrary.distribution&&r.status!=='version-mismatch'?'Install or update the robot-code library in this interpreter, once the owner agrees: '+robotCodeLibrary.install+'. It has no pinned version: main is the release':['pyntcore','paramiko'].includes(r.distribution)&&r.status!=='version-mismatch'?'Optional: '+(r.distribution==='pyntcore'?'NetworkTables and choosing a routine in simulation':'reading logs off a robot')+' needs an extra of the robot-code library: '+robotCodeLibrary.install:r.status==='version-mismatch'?'Compare with project lockfile; do not silently upgrade':r.status==='metadata-missing'?'Import succeeded but distribution version is unresolved; inspect this interpreter':r.errorType==='ModuleNotFoundError'?'Confirm selected interpreter and project dependency manifest before proposing installation':'Inspect import exception and native dependency compatibility in the selected interpreter'}))];
+ if(task==='robot-code')report.robotCode=projectDoctor({python,project,expectedJava,run,library:report.libraries[0]});
+ if(report.robotCode?.status==='failed')report.ready=false;
+ return report;
+}
+// The library's own doctor checks the project and machine (JDK against the project, Docker, files, warnings); the plugin only relays it.
+function projectDoctor({python,project,expectedJava,run,library}){
+ if(project===undefined)return {status:'not-requested'};
+ if(library?.status!=='available')return {status:'skipped',reason:'the robot-code library is not available in this interpreter'};
+ const child=run(python,['-m','frc_dev','doctor',project,...(expectedJava===undefined?[]:['--expect-java',String(expectedJava)])],{encoding:'utf8',timeout:60000,maxBuffer:4*1024*1024,windowsHide:true,shell:false});
+ if(child.error||child.status!==0)return {status:'failed',diagnostic:child.error?.code??'nonzero-exit',detail:String(child.stderr??'').slice(0,1000)};
+ try{const doctor=JSON.parse(child.stdout);if(doctor?.format!=='frc-dev/doctor@1')throw Error();return {status:'ran',doctor,warnings:doctor.warnings??[]};}
+ catch{return {status:'failed',diagnostic:'invalid-doctor-output'};}
 }
 export function parseArgs(args){
  const opts={};
@@ -80,7 +87,7 @@ export function parseArgs(args){
   else if(key==='--python')opts.python=value;
   else if(key==='--cwd')opts.cwd=value;
   else if(key==='--append-path')(opts.appendPaths??=[]).push(value);
-  else if(key==='--jdk')opts.jdk=value;
+  else if(key==='--project')opts.project=value;
   else if(key==='--expect-java')opts.expectedJava=value;
   else throw Error('Unknown option '+key);
  }

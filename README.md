@@ -18,7 +18,7 @@ Each phase settles one decision and hands its record to the next.
 
 A later phase can send work back. When a concept can't meet its requirements, or a detailed part can't fit the space reserved for it, the decision that made it reopens. [What ends each phase](docs/design-phase-detail.md)
 
-Other skills help in any phase: [drivetrain](skills/frc-swerve/SKILL.md), [robot code](skills/frc-java/SKILL.md), [driver and autonomous modes](skills/frc-modes/SKILL.md), [vision](skills/frc-vision/SKILL.md), [troubleshooting](skills/frc-troubleshoot/SKILL.md), [showing the robot](skills/frc-robot-highlights/SKILL.md) and [starting over](skills/frc-start-over/SKILL.md).
+Other skills help in any phase: [drivetrain](skills/frc-swerve/SKILL.md), [robot code](skills/frc-robot-code/SKILL.md), [driver and autonomous modes](skills/frc-modes/SKILL.md), [vision](skills/frc-vision/SKILL.md), [troubleshooting](skills/frc-troubleshoot/SKILL.md), [showing the robot](skills/frc-robot-highlights/SKILL.md) and [starting over](skills/frc-start-over/SKILL.md).
 
 ## See it on real games
 
