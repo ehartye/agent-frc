@@ -239,6 +239,25 @@ test('the audit reports a project that lacks a check or differs from the referen
   assert.ok(existsSync(path.join(sample, 'ABOUT.md')));
 });
 
+test('a code-only audit keeps scan and plugin checks without requiring a site', t => {
+  const root = standalone(t);
+  rmSync(path.join(root, 'scripts/ci/site-check.mjs'));
+  write(root, {
+    '.github/workflows/ci.yml': 'jobs:\n  build:\n    steps:\n      - run: node scripts/ci/scan.mjs .\n      # - uses: actions/deploy-pages@v4\n      - run: ./gradlew build\n',
+    'tools/external.mjs': 'const plugin = process.env.AGENT_FRC;\nexecFileSync("node", [plugin + "/scripts/design.mjs"]);\n',
+  });
+  const codeOnly = auditProjectCi(root, {site: false});
+  assert.deepEqual(codeOnly.findings, []);
+  assert.equal(codeOnly.uses[0]?.file, 'tools/external.mjs');
+  assert.ok(auditProjectCi(root).findings.some(line => line.includes('no site check')));
+  const run = spawnSync(process.execPath, [here('scripts/project-ci-audit.mjs'), root, '--no-site'], {encoding: 'utf8'});
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stdout, /no site check/);
+  assert.match(run.stdout, /reference path and secret scan/);
+  write(root, {'.github/workflows/ci.yml': 'jobs:\n  pages:\n    steps:\n      - run: node scripts/ci/scan.mjs .\n      - uses: actions/deploy-pages@v4\n'});
+  assert.ok(auditProjectCi(root, {site: false}).findings.some(line => line.includes('no site check')));
+});
+
 test('the publication check lists published files that no page, index or listed design leads to', t => {
   const root = standalone(t);
   // The sample site as it stands: everything is linked, the design folder through the index that lists it.

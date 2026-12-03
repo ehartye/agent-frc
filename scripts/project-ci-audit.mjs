@@ -3,7 +3,7 @@
  * Audit a robot project for use of the plugin, and audit its own CI. Advice for the coding agent: it reports and
  * never blocks.
  *
- *   node project-ci-audit.mjs PROJECT [--skip FOLDER]... [--mentions]
+ *   node project-ci-audit.mjs PROJECT [--no-site] [--skip FOLDER]... [--mentions]
  *
  * Project code never runs plugin code: nothing in a project changes or breaks when the plugin changes or is gone.
  * The audit reads every text file of the project and reports, by file and line:
@@ -46,6 +46,7 @@ const prose = /\.(md|markdown|txt|rst|json|jsonl|html?|css|csv|tsv|svg|xml|toml|
 const model = /\.(step|stp|stl|obj|gltf|glb|iges|igs|dxf|f3d|f3z|png|jpe?g|gif|webp|ico|pdf|zip|gz|woff2?|ttf|otf|mp4|webm|wasm)$/i;
 const isWorkflow = name => /^\.github\/(?:workflows|actions)\/.*\.ya?ml$/.test(name);
 const isCode = name => isWorkflow(name) || /(?:^|\/)(?:package\.json|Makefile)$/.test(name) || !prose.test(name);
+const publishesPages = /^\s*(?:-\s*)?uses:\s*['"]?actions\/(?:upload-pages-artifact|deploy-pages)@/m;
 
 const pluginWord = '(?:plugin|agent[_-]?frc)';
 /** A name that says plugin, as an identifier or a variable of a shell. */
@@ -209,8 +210,9 @@ const folder = name => name.replace(/\\/g, '/').replace(/^\.?\/+|\/+$/g, '') + '
  *   findings     things to fix in the project's CI, one line each
  *   notes        information, one line each
  *   coverage     what was read and what was not
+ *   checksSite   whether the project is expected to check a site
  */
-export function auditProjectCi(root, {skip = []} = {}) {
+export function auditProjectCi(root, {skip = [], site = true} = {}) {
   const findings = [], notes = [], read = name => readFileSync(path.join(root, name), 'utf8');
   // The project's own list of folders to skip and exceptions.
   let declared = {};
@@ -239,9 +241,15 @@ export function auditProjectCi(root, {skip = []} = {}) {
   for (const entry of excepted) if (!entry.files.length) notes.push('The exception for ' + entry.path + ' in ' + exceptionsFile + ' covers nothing the audit found. Remove it.');
 
   const workflows = filesUnder(root, '.github/workflows').filter(name => /\.ya?ml$/.test(name));
-  if (!workflows.length) findings.push('The project has no workflow. Write .github/workflows/ci.yml from the reference ' + rel('ci.yml') + '.');
   const run = workflows.map(read).join('\n');
-  for (const [name, what] of [['scan.mjs', 'path and secret scan'], ['site-check.mjs', 'site check']]) {
+  // Keep checking the site when an existing workflow actually publishes it.
+  const checksSite = site || publishesPages.test(run);
+  if (!workflows.length) findings.push(checksSite
+    ? 'The project has no workflow. Write .github/workflows/ci.yml from the reference ' + rel('ci.yml') + '.'
+    : 'The project has no workflow. Write a project-owned workflow for its checks and path and secret scan.');
+  const checks = [['scan.mjs', 'path and secret scan']];
+  if (checksSite) checks.push(['site-check.mjs', 'site check']);
+  for (const [name, what] of checks) {
     const copies = files.filter(file => path.posix.basename(file) === name && !file.startsWith('docs/'));
     if (!copies.length) { findings.push('The project has no ' + what + '. Copy the reference ' + rel(name) + ' to scripts/ci/' + name + ' and run it in the workflow.'); continue; }
     if (!copies.some(file => run.includes(file))) findings.push('No workflow runs the ' + what + ' (' + copies.join(', ') + ').');
@@ -254,20 +262,20 @@ export function auditProjectCi(root, {skip = []} = {}) {
   for (const name of workflows) {
     const text = read(name);
     if (/^\s*pull_request(_target)?:/m.test(text) && /self-hosted/.test(text)) findings.push(name + ' runs pull requests on a self-hosted runner: a stranger\'s code would run on the project\'s machine.');
-    if (/upload-pages-artifact|deploy-pages/.test(text) && !/site-check/.test(run)) notes.push(name + ' publishes the site with no site check before it.');
+    if (publishesPages.test(text) && !/site-check/.test(run)) notes.push(name + ' publishes the site with no site check before it.');
   }
   const ci = workflows.find(name => name.endsWith('/ci.yml'));
-  if (ci) {
+  if (ci && checksSite) {
     const differs = difference(read(ci), readFileSync(path.join(reference, 'ci.yml'), 'utf8'));
     notes.push(differs ? ci + ' differs from the reference ' + rel('ci.yml') + ' in ' + plural(differs, 'line') + '. A project adds its own steps there.' : ci + ' is the reference workflow.');
   }
-  return {uses, exceptions: excepted.filter(entry => entry.files.length), unclear, mentions, findings, notes, coverage};
+  return {uses, exceptions: excepted.filter(entry => entry.files.length), unclear, mentions, findings, notes, coverage, checksSite};
   function rel(name) { return 'templates/project-ci/' + name; }
 }
 
 /** The report of an audit, as the lines the command prints. The last line is the verdict. */
 export function reportLines(audit, {mentions = false} = {}) {
-  const out = [], {uses, exceptions, unclear, findings, notes, coverage} = audit;
+  const out = [], {uses, exceptions, unclear, findings, notes, coverage, checksSite} = audit;
   // One line per form in a file, with every line number that shows it.
   const places = (file, list) => {
     const forms = new Map();
@@ -300,23 +308,25 @@ export function reportLines(audit, {mentions = false} = {}) {
   if (coverage.unread.length) out.push('Did not read ' + plural(coverage.unread.length, 'file') + ': ' + coverage.unread.slice(0, 20).join(', ') + (coverage.unread.length > 20 ? ' and ' + (coverage.unread.length - 20) + ' more' : '') + '.');
   // The verdict. It never calls a project clear while a file runs or imports plugin code, declared or not.
   const using = uses.length + exceptedUses, things = findings.length ? ' ' + plural(findings.length, 'thing') + " to fix in the project's CI." : '';
+  const ranChecks = checksSite ? 'its scan and its site check' : 'its scan';
   if (using) out.push('Not clear of the plugin: ' + plural(using, 'file') + ' ' + (using === 1 ? 'runs or imports' : 'run or import') + ' plugin code' + (exceptedUses ? ', ' + exceptedUses + ' under a declared exception' : '') + '.' +
     (unclearPlaces ? ' ' + plural(unclearPlaces, 'place') + ' not classified.' : '') + things + ' This audit is advice: it blocks nothing.');
   else if (unclearPlaces) out.push('No file was found that runs or imports plugin code, and ' + plural(unclearPlaces, 'place') + ' could not be classified. Read them before calling the project clear of the plugin.' + things + ' This audit is advice: it blocks nothing.');
   else out.push('In what the audit read, no project file runs or imports plugin code' + (exceptedFiles.length ? '; ' + plural(exceptedFiles.length, 'declared exception') + ' explain what it could not classify' : '') + '.' +
-    (things ? things + ' This audit is advice: it blocks nothing.' : " The project's CI runs its scan and its site check."));
+    (things ? things + ' This audit is advice: it blocks nothing.' : " The project's CI runs " + ranChecks + '.'));
   return out;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const args = process.argv.slice(2), skip = [];
-  let project, mentions = false, bad = false;
+  let project, mentions = false, site = true, bad = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--skip' && args[i + 1]) skip.push(args[++i]);
     else if (args[i] === '--mentions') mentions = true;
+    else if (args[i] === '--no-site') site = false;
     else if (!args[i].startsWith('--') && !project) project = args[i];
     else bad = true;
   }
-  if (bad || !project || !statSync(project, {throwIfNoEntry: false})?.isDirectory()) { console.error('Usage: project-ci-audit.mjs PROJECT [--skip FOLDER]... [--mentions]'); process.exit(2); }
-  for (const line of reportLines(auditProjectCi(path.resolve(project), {skip}), {mentions})) console.log(line);
+  if (bad || !project || !statSync(project, {throwIfNoEntry: false})?.isDirectory()) { console.error('Usage: project-ci-audit.mjs PROJECT [--no-site] [--skip FOLDER]... [--mentions]'); process.exit(2); }
+  for (const line of reportLines(auditProjectCi(path.resolve(project), {skip, site}), {mentions})) console.log(line);
 }

@@ -20,6 +20,8 @@ A later phase can send work back. When a concept can't meet its requirements, or
 
 ## Develop the robot program
 
+Use [Project Setup](skills/frc-project-setup/SKILL.md) to plan where CAD, code and simulation live, [Test Strategy](skills/frc-test-strategy/SKILL.md) to choose checks and evidence, and [Project CI](skills/frc-project-ci/SKILL.md) to plan or configure the project's own workflow. [See how the three advisors work together](docs/robot-project-advisors.md).
+
 Use [Robot Code](skills/frc-robot-code/SKILL.md) to implement, build, test and simulate the WPILib program. Use [Setup](skills/frc-setup/SKILL.md) to check the JDK and kernel. The Field Lab rehearses match strategy. WPILib desktop simulation runs the robot program.
 
 [Drivetrain](skills/frc-swerve/SKILL.md), [driver and autonomous modes](skills/frc-modes/SKILL.md) and [vision](skills/frc-vision/SKILL.md) establish constraints and expected behavior. [Troubleshooting](skills/frc-troubleshoot/SKILL.md) uses evidence to choose the next diagnostic check. Use [Robot Highlights](skills/frc-robot-highlights/SKILL.md) to show the robot or [Start Over](skills/frc-start-over/SKILL.md) when a design needs a fresh direction.
