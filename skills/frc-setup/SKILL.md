@@ -1,6 +1,6 @@
 ---
 name: frc-setup
-description: "Check task-specific Agent FRC, Python library and Java toolchain health without silently installing dependencies."
+description: "Check Agent FRC readiness for a task, including the installed plugin, Python libraries and the project's JDK or robot-code kernel. Report prerequisites and warnings before a build or experiment."
 ---
 # Setup and installed-library check
 
@@ -26,8 +26,8 @@ For CAD rendering, check OCP, NumPy and VTK together using `--task native-cad` a
 
 For a suite that imports native CAD and simulation packages together, use `setup:check -- --task cad-physics --python PYTHON_EXECUTABLE --cwd TEST_DIRECTORY`. Match the project's actual test import paths and retain the private diagnostic before running its tests.
 
-For robot code, use `setup:check -- --task robot-code --python PYTHON_EXECUTABLE --project PROJECT_FOLDER`. It checks the robot-code library imports, then relays the library's own doctor for the project: the JDK against the version the project's build asks for, and warnings. It does not build; the [robot-code skill](../frc-robot-code/SKILL.md) does that next. [Check robot code](../../docs/setup-health.md#check-the-selected-toolchain)
+For a robot-code readiness check, use `setup:check -- --task robot-code --python PYTHON_EXECUTABLE --project PROJECT_FOLDER`. It checks the robot-code library imports, then relays the library's own doctor for the project: the JDK against the version the project's build asks for, and warnings. Report the readiness verdict here. Hand off a requested build, test or simulation to [Robot Code](../frc-robot-code/SKILL.md). [Check robot code](../../docs/setup-health.md#check-the-selected-toolchain)
 
-Run the selected project’s offline checks with its declared prerequisites. Record the command, revision, versions and outcome. Keep an unavailable prerequisite visible.
+For a readiness check, report the command, revision, versions, outcome and any unavailable prerequisite. Use [Project Setup](../frc-project-setup/SKILL.md) when asked to scaffold a project or set up its CI.
 
 Use npm run validate from the plugin root to check an installed copy or a checkout. From a plugin checkout, use npm run test:changed for the tests that cover the changed files and npm run test:portable for the whole portable suite. npm test is the full station suite: it also needs the CAD kernel, and it is run before a release tag or when asked.

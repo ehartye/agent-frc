@@ -18,7 +18,11 @@ Each phase settles one decision and hands its record to the next.
 
 A later phase can send work back. When a concept can't meet its requirements, or a detailed part can't fit the space reserved for it, the decision that made it reopens. [What ends each phase](docs/design-phase-detail.md)
 
-Other skills help in any phase: [drivetrain](skills/frc-swerve/SKILL.md), [robot code](skills/frc-robot-code/SKILL.md), [driver and autonomous modes](skills/frc-modes/SKILL.md), [vision](skills/frc-vision/SKILL.md), [troubleshooting](skills/frc-troubleshoot/SKILL.md), [showing the robot](skills/frc-robot-highlights/SKILL.md) and [starting over](skills/frc-start-over/SKILL.md).
+## Develop the robot program
+
+Use [Robot Code](skills/frc-robot-code/SKILL.md) to implement, build, test and simulate the WPILib program. Use [Setup](skills/frc-setup/SKILL.md) to check the JDK and kernel. The Field Lab rehearses match strategy. WPILib desktop simulation runs the robot program.
+
+[Drivetrain](skills/frc-swerve/SKILL.md), [driver and autonomous modes](skills/frc-modes/SKILL.md) and [vision](skills/frc-vision/SKILL.md) establish constraints and expected behavior. [Troubleshooting](skills/frc-troubleshoot/SKILL.md) uses evidence to choose the next diagnostic check. Use [Robot Highlights](skills/frc-robot-highlights/SKILL.md) to show the robot or [Start Over](skills/frc-start-over/SKILL.md) when a design needs a fresh direction.
 
 ## See it on real games
 
@@ -40,6 +44,8 @@ codex plugin marketplace add ehartye/agent-frc
 codex plugin add agent-frc@agent-frc-marketplace
 ```
 
-In a Claude Code session, `/plugin install agent-frc --marketplace ehartye/agent-frc` does the same. Then ask the agent to set up a project for this year's game. The plugin works on your project's files and never connects to a robot.
+In a Claude Code session, `/plugin install agent-frc --marketplace ehartye/agent-frc` does the same. Then ask the agent to set up a project for this year's game.
+
+The Robot Code workflow can discover a robot and read its logs through frc-dev-kernel. A deploy requires the owner to request it and name the team and commit. [Robot operations guardrail](docs/robot-code.md#robot-operations)
 
 [Update, run commands from an installation, or develop from a checkout](docs/local-plugin.md) · [How the plugin tests itself](docs/project-ci.md#how-the-plugin-repository-tests-itself)

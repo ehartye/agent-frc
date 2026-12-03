@@ -1,12 +1,14 @@
 ---
 name: frc-robot-code
-description: "Use when writing, building, testing, simulating or deploying WPILib robot code, choosing an autonomous routine in simulation, reading robot logs, or checking a robot project's toolchain."
+description: "Fix or implement robot code, including sensor, localization and control bugs. Build the WPILib program, run its tests or run desktop simulation. Retrieve robot logs or handle owner-authorized deployment. When the requested result is fault isolation, Troubleshoot leads and Robot Code retrieves supporting logs."
 ---
 # Robot code: write, build, test, simulate and reach the robot
 
 Everything that runs is done by the robot-code library, `frc-dev-kernel` (its `frc_dev` command). This skill decides what to run, in what order, and what a result means. The project never depends on this plugin. The commands, receipts, outcomes and traps are in the [robot-code reference](../../docs/robot-code.md).
 
-For swerve kinematics, module conversions or odometry, use the [swerve skill](../frc-swerve/SKILL.md). For driver and autonomous behavior, use the [modes skill](../frc-modes/SKILL.md).
+Use this workflow for a requested code change, build, test or simulation. This includes fixes informed by diagnostic logs. Use [Modes](../frc-modes/SKILL.md) for expected driver and autonomous behavior, [Vision](../frc-vision/SKILL.md) for camera capture times, frame transforms and fusion, and [Swerve](../frc-swerve/SKILL.md) for wheel, module and gyro kinematics, conversions and odometry. Settle any requested design decisions before implementing them.
+
+When the requested result is fault isolation, [Troubleshoot](../frc-troubleshoot/SKILL.md) leads and this workflow retrieves any supporting robot logs. For a readiness-only question, use [Setup](../frc-setup/SKILL.md). A Field Lab rehearsal compares match strategies in the [design workflow](../frc-case-study/SKILL.md). WPILib desktop simulation runs the robot program.
 
 Read the [grounding policy](../../docs/grounding.md). Start with the [learning brief](../../docs/briefs.md): `npm run brief -- --workflow robot-code --season YEAR --as-of YYYY-MM-DD`. It is optional scaffolding, not a substitute for reading the sources.
 
@@ -22,6 +24,8 @@ Read the [grounding policy](../../docs/grounding.md). Start with the [learning b
 2. Write a test that names the failure it catches, and a control that shows it can fail. Run it on the old code (it fails) and on the change (it passes).
 3. Exercise timeout, interruption, disable and invalid-input paths before tuning.
 4. For simulated sensors, read the [rotating observation and fault-transition checks](../../docs/planar-observation.md): body-frame observations need the rotational transport term, and a fault changes actuator policy while the plant keeps integrating forces.
+
+For a mode-transition fix, verify cancellation and cleanup with a project-owned test or harness that exercises both modes in one run. Run the requested simulation at its supported level and report any missing transition evidence. Separate one-mode runs show how each mode behaves on its own.
 
 ## 3. Build, test and simulate, cheapest first
 

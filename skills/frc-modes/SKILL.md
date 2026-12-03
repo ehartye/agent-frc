@@ -1,6 +1,6 @@
 ---
 name: frc-modes
-description: "Use when specifying or reviewing FRC teleop, autonomous, trigger or interruption behavior."
+description: "Specify or review FRC teleop, autonomous, trigger and interruption behavior. Produce a transition table or acceptance criteria. Use Robot Code to implement a requested change and run WPILib tests or simulation."
 ---
 # Teleop and autonomous acceptance plan
 
@@ -28,7 +28,7 @@ Deliver a mode/trigger transition matrix with expected software observations. Fo
 - Driver Station disable is distinguished from scheduler.disable.
 - Trajectory reference limits are separate from corrected actuator commands.
 
-Exercise each transition offline using the project’s commands. Check scheduler ownership, cancellation, stale data, disable and re-enable against expected outputs.
+Specify the expected scheduler ownership, cancellation, stale data handling, outputs on disable and re-enable, and when cleanup completes. Compare the table with any relevant offline observations already available. Give the table to [Robot Code](../frc-robot-code/SKILL.md) when implementation or verification is requested.
 
 Before using a sensor to advance the mechanism, [check the mounted optical path and release evidence](../../docs/sensor-observability.md). Compare the seated and early-exit readings with the actual material and require an independent clearance observation for withdrawal.
 
