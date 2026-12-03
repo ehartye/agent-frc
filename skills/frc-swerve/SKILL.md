@@ -1,6 +1,6 @@
 ---
 name: frc-swerve
-description: "Design and explain FRC swerve drivetrains across module hardware, Fusion geometry, WPILib kinematics, sensor calibration, odometry and offline diagnosis."
+description: "Select or place FRC swerve modules in Fusion. Define or diagnose wheel, module and gyro conventions for kinematics, calibration and odometry. Use Robot Code for a requested WPILib patch or run."
 ---
 
 # Swerve drive
@@ -15,7 +15,7 @@ Begin with the match maneuver and the constraint that could rule it out. Record 
 
 For hardware selection or CAD, open the [mechanical guide and original Fusion assembly](references/hardware.md). Identify the exact module generation, motor, reduction and installed wheel before carrying dimensions or offsets between examples. Preserve azimuth and wheel roll as distinct degrees of freedom. Trace torque, ground loads, swept volume, wiring and service access. Label unmeasured values as assumptions.
 
-For programming or commissioning evidence, open the [controls and localization reference](references/software.md). Maintain one signed frame and module-order table shared by CAD, kinematics, sensors and estimator. Distinguish commanded from observed speed and angle. Test in offline simulation or replay, varying one convention at a time. Keep hardware operation and deployment outside the plugin.
+For programming or commissioning evidence, open the [controls and localization reference](references/software.md). Maintain one signed frame and module-order table shared by CAD, kinematics, sensors and estimator. Distinguish commanded from observed speed and angle. Test in offline simulation or replay, varying one convention at a time. Hand off the frame and conventions to [Robot Code](../frc-robot-code/SKILL.md) for requested WPILib changes and verification. Follow the [robot operations guardrail](../../docs/robot-code.md#robot-operations) when connecting to a robot.
 
 For a coupled simulation, [check signed shaft power and follow the free piece](references/loaded-simulation.md). Challenge an inconsistent torque map, a motor that creates work and a weak grip during the same commanded maneuver.
 

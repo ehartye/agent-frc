@@ -1,6 +1,6 @@
 ---
 name: frc-vision
-description: "Use when planning or debugging FRC vision, localization or targeting."
+description: "Specify geometry, frames, capture times, calibration and rejection policy for FRC camera localization or targeting. Review recorded observations when the requested result is a vision diagnosis."
 ---
 # Vision and localization contract
 
@@ -32,3 +32,5 @@ Deliver a frame/time contract and rejection-policy test table. For each material
 - No vision accuracy claim follows solely from source review.
 
 Replay the team’s observations with the project’s sensor calibration. Record timestamp, frame transform, uncertainty and the reason for each rejected measurement.
+
+When asked for a WPILib fix, give the [Robot Code workflow](../frc-robot-code/SKILL.md) the frame and capture-time contract, evidence from the replay, and the cases the regression test must cover.

@@ -1,6 +1,6 @@
 ---
 name: frc-troubleshoot
-description: "Use when diagnosing FRC power, pneumatics, communications, control or mechanism faults."
+description: "Diagnose FRC power, pneumatics, communications, control or mechanism faults. Give the evidence and next check. Use Robot Code for supporting log retrieval or a requested fix and its verification."
 ---
 # Device and evidence troubleshooting plan
 
@@ -32,7 +32,7 @@ Deliver an expected/observed evidence table with source and next verification st
 - Component ratings do not establish season legality or every terminal specification.
 - Battery variants/revisions and conflicting charge data stay explicit.
 
-No hardware operation or deployment is authorized by this skill. Do not infer physical safety, CAD validity or model effectiveness from static review or passing software fixtures. Source/file/dependency licenses must be checked before copying.
+Keep the diagnosis here when the request includes gathering logs. Use [Robot Code](../frc-robot-code/SKILL.md) for read-only robot log retrieval under the [robot operations guardrail](../../docs/robot-code.md#robot-operations), or to implement and verify a requested code fix. People handle physical procedures. Do not infer physical safety, CAD validity or model effectiveness from static review or passing software fixtures. Source/file/dependency licenses must be checked before copying.
 
 ## Operating-space iteration
 
