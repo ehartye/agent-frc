@@ -1,2 +1,66 @@
 [plugins."agent-frc@agent-frc-marketplace"]
 enabled = true
+
+[plugins._default]
+enabled = true
+
+[plugins."agent-beeps@hartye-plugins"]
+enabled = false
+[plugins."agent-draw@hartye-plugins"]
+enabled = false
+[plugins."agent-engine@hartye-plugins"]
+enabled = false
+[plugins."agent-game-studio@hartye-plugins"]
+enabled = false
+[plugins."agent-marketing@hartye-plugins"]
+enabled = false
+[plugins."agent-meshes@hartye-plugins"]
+enabled = false
+[plugins."agent-phaser@hartye-plugins"]
+enabled = false
+[plugins."agent-prose@hartye-plugins"]
+enabled = false
+[plugins."agent-sprites@hartye-plugins"]
+enabled = false
+[plugins."agent-unreal@hartye-plugins"]
+enabled = false
+[plugins."agent-vids@hartye-plugins"]
+enabled = false
+
+[plugins."hartye-skills@hartye-skills-dev"]
+enabled = false
+
+[plugins."codex-app-tools@openai-bundled"]
+enabled = false
+[plugins."computer-use@openai-bundled"]
+enabled = false
+[plugins."visualize@openai-bundled"]
+enabled = false
+
+[plugins."github@openai-curated-remote"]
+enabled = false
+[plugins."openai-templates@openai-curated-remote"]
+enabled = false
+[plugins."pages@openai-curated-remote"]
+enabled = false
+[plugins."plugin-creator@openai-curated-remote"]
+enabled = false
+[plugins."plugin-management@openai-curated-remote"]
+enabled = false
+[plugins."sites@openai-curated-remote"]
+enabled = false
+[plugins."visualize@openai-curated-remote"]
+enabled = false
+[plugins."work-pets@openai-curated-remote"]
+enabled = false
+
+[plugins."documents@openai-primary-runtime"]
+enabled = false
+[plugins."pdf@openai-primary-runtime"]
+enabled = false
+[plugins."presentations@openai-primary-runtime"]
+enabled = false
+[plugins."spreadsheets@openai-primary-runtime"]
+enabled = false
+[plugins."template-creator@openai-primary-runtime"]
+enabled = false
