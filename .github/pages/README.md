@@ -1,6 +1,8 @@
 # Maintain the robot design field guide
 
-Edit the five phases in `guide.mjs`. Each one states its decision and who makes it, what goes in, the work, what comes out, when it is done, what reopens it, its skills and its further reading. Keep a phase short: a new flag or rule belongs in its skill or doc. `index.html` is the process, `exercises.html` the classroom exercises and `reference.html` the skills and further reading; `frame.html` is the page around each. The build checks linked repository files and requires every installed skill directory to appear in the guide.
+Edit the five phases in `guide.mjs`. Each one states its decision and who makes it, what goes in, the work, what comes out, when it is done, what reopens it, its skills and its further reading. Keep a phase short: a new flag or rule belongs in its skill or doc. `index.html` is the process, `exercises.html` the classroom exercises and `reference.html` the skills and further reading. The build checks linked repository files and requires every installed skill directory to appear in the guide.
+
+`frame.html` and `site.css` provide the header, navigation, footer and theme for every guide page. The Pages build applies the same frame to the field lab, comparison reports and robot showcase examples. The project tools still produce self-contained HTML for downloads and project sites.
 
 Generate a local preview with Node 22 from the repository root. Choose an empty output directory. Open the generated `index.html` in a browser.
 
