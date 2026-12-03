@@ -178,10 +178,47 @@ const geo=fieldGeometry(profile);
 const diagram={field:model.field,boundary:geo.boundary,obstacles:geo.obstacles(),body:model.rehearsal.defaults,
   route:model.routeHypotheses[0].routeIn};
 const read=name=>readFile(path.join(source,name),'utf8');
-const frame=await read('frame.html');
-async function page(name,title,replacements){
-  let html=frame.replaceAll('<!-- title -->',escape(title)).replace('<!-- main -->',await read(name+'.html').then(body=>()=>body)).replace('<!-- script -->',name+'.js');
-  html=html.replace('href="'+name+'.html"','href="'+name+'.html" aria-current="page"');
+const frame = await read('frame.html');
+const navigation = [
+  ['index.html', 'Process'],
+  ['field-lab.html', 'Field lab'],
+  ['exercises.html', 'Exercises'],
+  ['reference.html', 'Skills'],
+];
+function framePage(filename, head, content, classes = '') {
+  const base = (path.posix.relative(path.posix.dirname(filename), '.') || '.') + '/';
+  const links = navigation.map(([target, label]) =>
+    '<a href="' + base + target + '"' + (target === filename ? ' aria-current="page"' : '') + '>' + label + '</a>');
+  links.push('<a href="' + repo + '">GitHub ↗</a>');
+  const slots = {head, root: base, 'body attributes': classes ? ' class="' + classes + '"' : '', navigation: links.join(''), content};
+  return frame.replace(/<!-- ([a-z ]+) -->/g, (_, key) => slots[key]);
+}
+
+// The standalone generators also serve project downloads. Only their Pages copies use this frame.
+async function frameExample(filename, kind) {
+  const destination = path.join(output, filename);
+  const html = await readFile(destination, 'utf8');
+  const doc = html.match(/<head>([\s\S]*?)<\/head>\s*<body(?: class="([^"]+)")?>([\s\S]*)<\/body>\s*<\/html>\s*$/);
+  const sections = doc?.[3].match(/^\s*<header>([\s\S]*?)<\/header>\s*<main>([\s\S]*?)<\/main>([\s\S]*)$/);
+  if (!sections) {
+    throw Error('Expected a standalone page with a header and main in ' + filename);
+  }
+  const [, sourceHead, sourceClass] = doc;
+  const [, heading, content, scripts] = sections;
+  const head = sourceHead
+    .replace(/<meta (?:charset=|name="(?:viewport|theme-color)")[^>]*>/g, '')
+    .replace('</title>', ' · Agent FRC</title>');
+  const intro = kind === 'showcase' ? 'site-section-nav' : 'site-intro';
+  const body = '<main id="main" class="site-main" tabindex="-1"><div class="' + intro + '"><div class="wrap">' +
+    heading + '</div></div><div class="site-content">' + content + '</div></main>' + scripts;
+  const classes = [sourceClass, 'site-embedded', 'site-' + kind].filter(Boolean).join(' ');
+  await writeFile(destination, framePage(filename, head, body, classes));
+}
+
+async function page(name, title, replacements) {
+  const head = '<title>' + escape(title) + '</title><link rel="stylesheet" href="guide.css"><script defer src="' + name + '.js"></script>';
+  const body = '<main id="main" tabindex="-1">' + await read(name + '.html') + '</main>';
+  let html = framePage(name + '.html', head, body);
   for(const [mark,value] of Object.entries(replacements)){
     if(!html.includes(mark)) throw Error(name+'.html has no place for '+mark);
     html=html.replaceAll(mark,()=>value);
@@ -198,7 +235,7 @@ if((await readdir(output)).length) throw Error('Choose an empty output folder fo
 for(const [name,html] of Object.entries(pages)) await writeFile(path.join(output,name+'.html'),html);
 await writeFile(path.join(output,'starter-frame.dxf'),frameDxf(rearPlan));
 await copyFile(path.join(root,'examples/swerve/assembly.png'),path.join(output,'module-preview.png'));
-for(const file of ['guide.css','index.js','exercises.js','reference.js']) await copyFile(path.join(source,file),path.join(output,file));
+for(const file of ['site.css','guide.css','index.js','exercises.js','reference.js']) await copyFile(path.join(source,file),path.join(output,file));
 // The theme fonts and their OFL licenses, so the guide renders the same on every reader's machine.
 await mkdir(path.join(output,'fonts'));
 for(const {name,url} of themeFontFiles()) await copyFile(url,path.join(output,'fonts',name));
@@ -212,4 +249,11 @@ const architectureStudy=JSON.parse(await readFile(path.join(studyFolder,'role-ar
 buildAllianceReport(completion,path.join(output,'alliance-completion.html'));
 buildRoleReport(reviewConcepts(architectureStudy,evidenceReader(root)),path.join(output,'role-design.html'));
 await buildLab(profile,path.join(output,'field-lab.html'),{...compareRoles(profile,roleStudy),files:{profile:selection.profile,study:selection.study}});
+for (const [filename, kind] of [
+  ['field-lab.html', 'lab'],
+  ['alliance-completion.html', 'report'],
+  ['role-design.html', 'report'],
+  ['robot/index.html', 'showcase'],
+  ['stroke/index.html', 'showcase'],
+]) await frameExample(filename, kind);
 console.log('Built '+stages.length+' phases, '+ownedSkills.length+' skills and the current kickoff lab.');

@@ -54,7 +54,21 @@ test('kickoff lab and robot highlights embed the bundled OFL theme fonts', async
   assert.equal(built.status, 0, built.stderr);
   for (const name of woff2) assert.ok(readFileSync(path.join(guide, 'fonts', name)).equals(readFileSync(path.join(fonts, name))));
   for (const name of ['OFL-BarlowCondensed.txt', 'OFL-SourceSans3.txt', 'NOTICE.md', 'fonts.css']) assert.ok(existsSync(path.join(guide, 'fonts', name)), name);
-  assert.match(readFileSync(path.join(guide, 'guide.css'), 'utf8'), /^@import url\("fonts\/fonts.css"\);/);
+  assert.match(readFileSync(path.join(guide, 'site.css'), 'utf8'), /^@import url\("fonts\/fonts.css"\);/);
+  const mainPages = ['index.html', 'field-lab.html', 'exercises.html', 'reference.html'];
+  for (const page of [...mainPages, 'role-design.html', 'alliance-completion.html', 'robot/index.html', 'stroke/index.html']) {
+    const html = readFileSync(path.join(guide, page), 'utf8');
+    const prefix = page.includes('/') ? '../' : './';
+    const nav = html.match(/<nav class="site-nav" aria-label="Main">([\s\S]*?)<\/nav>/)?.[1];
+    assert.ok(nav, page + ' has the shared navigation');
+    assert.ok(html.includes('href="' + prefix + 'site.css"'), page + ' uses the shared stylesheet');
+    assert.ok(html.includes('class="site-footer"'), page + ' has the shared footer');
+    assert.ok(html.includes('href="#main"') && html.includes('id="main"'), page + ' has a skip link target');
+    for (const target of mainPages) {
+      const expected = 'href="' + prefix + target + '"' + (target === page ? ' aria-current="page"' : '') + '>';
+      assert.ok(nav.includes(expected), page + ' navigation to ' + target);
+    }
+  }
 });
 
 test('themed pages render Barlow Condensed and Source Sans 3 from loaded faces', {skip: !browser() && 'No Chrome or Edge found; set CHROME_PATH'}, async t => {
