@@ -4,10 +4,12 @@ A robot project runs CI that belongs to it. The coding agent writes that CI from
 
 | Runs | Where | What |
 | --- | --- | --- |
-| The project's CI | GitHub Actions, on every push | The path and secret scan, the site check and, on the default branch, publishing `docs/` |
+| The project's CI | GitHub Actions, on the project's chosen events | The path and secret scan, project-owned tests and the check and publishing jobs for any site |
 | The agent, with the plugin | The agent's computer, before a push | The layout check, staging, the stage gate, the publication check, the audit below |
 
 ## Write the project's CI
+
+For a project with no site, use [robot code without a published site](#robot-code-without-a-published-site). Use the following references when a project publishes a design site.
 
 Copy three files from [`templates/project-ci/`](../templates/project-ci/ci.yml) into the project, then treat them as the project's own.
 
@@ -18,7 +20,7 @@ Copy three files from [`templates/project-ci/`](../templates/project-ci/ci.yml) 
 | `site-check.mjs` | `scripts/ci/site-check.mjs` | Fails when a design index and its folders disagree, a file an index or record names is missing, or a relative link in a published page leads nowhere. Needs Node. |
 
 1. Check the default branch with `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`.
-2. Find out how the site is published with `gh api repos/OWNER/REPO/pages --jq .build_type`. `workflow` means GitHub Actions publishes it: keep the upload step and the `deploy` job. `legacy` means GitHub serves a branch folder itself: delete that step and that job. An error means Pages is off: enable it with GitHub Actions as the source.
+2. For a site the team intends to publish, find out how it is published with `gh api repos/OWNER/REPO/pages --jq .build_type`. Keep the upload step and deploy job for `workflow` publishing. Omit them for `legacy` branch-served Pages. If the query fails, confirm access and publishing intent before proposing new settings.
 3. Add the project's own tests as steps that run the project's own commands, such as `./gradlew build` or `node tests/smoke.mjs`.
 4. Lint the workflow before the first push. The agent commits it and runs `node PLUGIN/scripts/project-checks.mjs PROJECT workflows FULL_COMMIT ABSOLUTE_PATH_TO_ACTIONLINT`. A YAML error stops GitHub from starting any job, and the run then shows only a failure with no log. [Check the workflows before pushing](#check-the-workflows-before-pushing)
 5. Require the **Scan and site check** job on the default branch.
@@ -26,9 +28,17 @@ Copy three files from [`templates/project-ci/`](../templates/project-ci/ci.yml) 
 
 The [sample project](../examples/sample-project/ABOUT.md) is a complete invented project that uses these three files unchanged. The plugin's tests copy it to a folder that holds no plugin and run its checks there.
 
-The default project CI is publish, scan and site integrity. It runs no layout check and no physics: a design is checked by the agent before it is pushed, and its [stage gate](design-publication.md#the-stage-gate) runs when it is marked effective.
+The site workflow handles publication, the scan and site integrity. A design is checked by the agent before it is pushed. Its [stage gate](design-publication.md#the-stage-gate) runs when it is marked effective.
 
 The site check ends with one line that says what it covered, such as `The published site is whole: checked 1 design index listing 3 designs, 3 design records, 12 pages and 148 relative links.` A count of zero pages or zero indexes means the check was pointed at the wrong folder.
+
+## Robot code without a published site
+
+Review existing branch rules and workflow events. Use the project's chosen trigger for one build and test job. Use a hosted runner that supports the project's toolchain, check out the project with read-only permissions, and set up its declared JDK. Preserve the project's path and secret scan. Add the project's own Gradle command, such as `./gradlew build --no-daemon` on Linux, after verifying that its tests run on that runner. Windows uses the project's `gradlew.bat`.
+
+Retain JUnit reports under `build/test-results/test/` and relevant logs when a test fails. Confirm that the report contains executed tests. Add desktop simulation when the project has a bounded command and a reliable observation to assert on that runner. Keep robot deployment and bench work outside CI.
+
+If the project owns both software and a published site, preserve the site's publishing triggers and check the site separately. Keep required checks able to report even on changes that skip expensive work.
 
 ### Steps on the hosted runner
 
@@ -48,7 +58,7 @@ The site check ends with one line that says what it covered, such as `The publis
 ## Audit the project for use of the plugin
 
 ```sh
-node PLUGIN/scripts/project-ci-audit.mjs . [--skip FOLDER]... [--mentions]
+node PLUGIN/scripts/project-ci-audit.mjs . [--no-site] [--skip FOLDER]... [--mentions]
 ```
 
 The audit is advice for the agent. It always exits 0 and blocks nothing. It reads every text file of the project, in every folder, and reports in four groups:
@@ -76,7 +86,7 @@ The audit takes the plugin's module and script names from its own `scripts/` fol
 
 The last line is the verdict. It never calls a project clear while a file runs or imports plugin code, declared or not. The line before it says what was read, which folders were skipped and which files were not read. Code loaded from a computed location, such as `importlib.import_module(name)` or `import(file)`, is listed as not classified unless the line names one of the project's own files.
 
-Skip a folder of frozen evidence with `--skip FOLDER`, or list it in `.project-ci-audit.json` at the project root. Declare a known exception there with its reason:
+Use `--no-site` for projects that do not publish a site. If a workflow actually publishes to Pages, the audit still checks for a site check. Review reports about third-party source as possible matches. For a narrowed audit, use `--skip FOLDER` for a known external dependency folder or a folder of frozen evidence, and report that it was outside the scan. You can also list it in `.project-ci-audit.json` at the project root. Declare a known exception there with its reason:
 
 ```json
 {

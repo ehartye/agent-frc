@@ -28,6 +28,6 @@ For a suite that imports native CAD and simulation packages together, use `setup
 
 For a robot-code readiness check, use `setup:check -- --task robot-code --python PYTHON_EXECUTABLE --project PROJECT_FOLDER`. It checks the robot-code library imports, then relays the library's own doctor for the project: the JDK against the version the project's build asks for, and warnings. Report the readiness verdict here. Hand off a requested build, test or simulation to [Robot Code](../frc-robot-code/SKILL.md). [Check robot code](../../docs/setup-health.md#check-the-selected-toolchain)
 
-For a readiness check, report the command, revision, versions, outcome and any unavailable prerequisite. Use [Project Setup](../frc-project-setup/SKILL.md) when asked to scaffold a project or set up its CI.
+For a readiness check, report the command, revision, versions, outcome and any unavailable prerequisite. Use [Project Setup](../frc-project-setup/SKILL.md) to scaffold a project and [Project CI](../frc-project-ci/SKILL.md) to advise on or set up its workflows.
 
 Use npm run validate from the plugin root to check an installed copy or a checkout. From a plugin checkout, use npm run test:changed for the tests that cover the changed files and npm run test:portable for the whole portable suite. npm test is the full station suite: it also needs the CAD kernel, and it is run before a release tag or when asked.

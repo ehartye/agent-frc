@@ -34,9 +34,9 @@ The person or agent doing the work chooses what to run. A change to a page, a ti
 | A draft being published | The layout check, then the publication check | The agent, before pushing |
 | A design being marked effective | The stage gate: the full layout check and the readiness report, on the committed design | The agent, once, when the design is marked effective |
 | The physics of an effective design | Do not edit it in place. Open the next minor version as a draft | The agent |
-| Anything pushed, on any branch | The scan for personal paths and secrets, the site check and, on the default branch, publishing | The project's own CI |
+| Anything pushed, on any branch | The scan for personal paths and secrets. A published site also gets its site check and default-branch publishing. | The project's own CI |
 
-A push only publishes. The project's CI runs no design check, no trial and no plugin: it scans, checks that the published site is whole and deploys it.
+A push does not evaluate a design. Project CI can run the project's own portable robot software tests. The [test strategy advisor](../skills/frc-test-strategy/SKILL.md) helps choose those checks. The design gate runs locally when the design is marked effective.
 
 A draft is work in progress. It is published on the designer's own layout check, and it carries the in-progress label. It cannot become effective without passing the stage gate, which the command that marks it effective runs. The gate never takes a saved receipt for its result, and it refuses a design whose inputs are not committed.
 
@@ -141,7 +141,7 @@ Building solids and measuring them belong to a separate library, `frc-design-ker
 - One owner per invariant. Search for an existing test of the same behaviour and extend it.
 - Prove it can fail. Keep a control that the check rejects.
 - Test behaviour at a seam: a command, an input, a written file. Do not assert on a mock alone or against the value just computed.
-- A local result is not repeated in CI, except at a stage gate.
+- Keep design trials and gates local. A project may run its portable software tests again on a clean CI runner for its review check.
 - A design check works out nothing about what changed: [no change detection](#no-change-detection). Choosing which of the plugin's own tests to run, as `npm run test:changed` does, is separate.
 - Keep tests independent of the checkout: no fixed ports, no fixed temporary paths, no absolute paths.
 - Say which lane a new test belongs to, in the file's leading comment: `/** @lane merge */`, or `# @lane merge` in Python. Add `@subject PATH` there for each file the test exercises only through a subprocess. The tier of the subject decides the lane: a test of a critical area is `merge` even when it needs the CAD kernel, and a CAD kernel or browser test of a standard or low area is `scheduled`. A slow test of a low-tier area belongs in the release run.

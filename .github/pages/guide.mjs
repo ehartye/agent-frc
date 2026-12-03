@@ -9,7 +9,7 @@ export const stages = [
     done: 'Someone new can answer a rules question from the project, and can play a match in the lab.',
     back: 'The manual changes in a team update.',
     tries: [['field-lab.html', 'Play the field lab']],
-    skills: ['frc-case-study', 'frc-season', 'frc-project-setup', 'frc-setup'],
+    skills: ['frc-case-study', 'frc-season', 'frc-project-setup', 'frc-test-strategy', 'frc-project-ci', 'frc-setup'],
     docs: [
       ['Prepare a project rules model', 'docs/project-rules-model.md'],
       ['Ask a season’s rules folder, and write one from the documents', 'skills/frc-season/references/season-documents.md'],
@@ -129,8 +129,9 @@ export const stages = [
     done: 'Every part is identified, fits through its motion, carries its loads, and can be made and serviced.',
     back: 'A test or review finds a fault the current arrangement can’t fix.',
     tries: [['robot/index.html', 'Explore an example robot page'], ['stroke/index.html', 'Play a mechanism'], ['exercises.html#lab-faults', 'Break a lift and see what holds']],
-    skills: ['frc-detailed-design', 'frc-mechanical-readiness', 'frc-mechanism-hardening', 'frc-robot-highlights', 'frc-robot-code', 'frc-setup', 'frc-modes', 'frc-vision', 'frc-swerve', 'frc-troubleshoot'],
+    skills: ['frc-detailed-design', 'frc-mechanical-readiness', 'frc-mechanism-hardening', 'frc-robot-highlights', 'frc-robot-code', 'frc-test-strategy', 'frc-project-ci', 'frc-setup', 'frc-modes', 'frc-vision', 'frc-swerve', 'frc-troubleshoot'],
     docs: [
+      ['Organize the project, plan its tests and set up its CI', 'docs/robot-project-advisors.md'],
       ['Read the robot operations guardrail', 'docs/robot-code.md#robot-operations'],
       ['Check circular pilot play after reassembly', 'docs/seated-pilot.md'],
       ['Check Fusion placement, mass reserve and loaded voltage', 'docs/fusion-design-checkpoints.md'],
@@ -215,7 +216,9 @@ export const purpose = {
   'frc-modes': 'Define autonomous, teleop, trigger and interruption behavior and how to verify each transition.',
   'frc-robot-code': 'Implement, build, test and run the WPILib program in desktop simulation. Retrieve robot logs. Deploy only when the owner requests it and names the team and commit.',
   'frc-vision': 'Define or diagnose camera geometry, capture times, frames and measurement rejection for localization and targeting.',
-  'frc-project-setup': 'Organize student projects and keep current Fusion CAD, experiments and published evidence easy to find.',
+  'frc-project-setup': 'Review or adopt the repository layout for CAD, WPILib code, tests, simulation and evidence.',
+  'frc-test-strategy': 'Decide what failures to test for, what evidence counts and when each check runs.',
+  'frc-project-ci': 'Plan or configure the project’s own automated checks and optional site publishing.',
   'frc-setup': 'Check readiness for the requested task, including the project JDK and robot-code kernel or the CAD and simulation libraries.',
   'frc-troubleshoot': 'Isolate faults and give the next check. Use Robot Code to retrieve logs when the diagnosis needs them.'
 };

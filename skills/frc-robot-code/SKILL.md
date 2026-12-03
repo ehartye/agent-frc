@@ -12,6 +12,8 @@ When the requested result is fault isolation, [Troubleshoot](../frc-troubleshoot
 
 Read the [grounding policy](../../docs/grounding.md). Start with the [learning brief](../../docs/briefs.md): `npm run brief -- --workflow robot-code --season YEAR --as-of YYYY-MM-DD`. It is optional scaffolding, not a substitute for reading the sources.
 
+Use [Test Strategy](../frc-test-strategy/SKILL.md) when the request is to decide what to verify, and [Project CI](../frc-project-ci/SKILL.md) when the request is to schedule project-owned checks on a runner.
+
 ## 1. Set up
 
 - Establish the WPILib, GradleRIO and JDK versions, and the vendor libraries, from the project's own files.
@@ -28,6 +30,8 @@ Read the [grounding policy](../../docs/grounding.md). Start with the [learning b
 For a mode-transition fix, verify cancellation and cleanup with a project-owned test or harness that exercises both modes in one run. Run the requested simulation at its supported level and report any missing transition evidence. Separate one-mode runs show how each mode behaves on its own.
 
 ## 3. Build, test and simulate, cheapest first
+
+Run the requested checks. When verifying a build and test request, report those results. Use the simulation steps when the task includes desktop behavior or asks for simulation.
 
 1. `python -m frc_dev build PROJECT`, then `python -m frc_dev test PROJECT`. Use `--rerun` when the receipt says `fromEarlierRun`.
 2. `python -m frc_dev sim PROJECT --mode disabled --restore`: the program starts at all.
