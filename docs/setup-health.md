@@ -30,6 +30,22 @@ node scripts/resolve-plugin-runtime.mjs pinned PATH_TO_REVIEWED_CHECKOUT FULL_CO
 
 Compare the recorded input hashes and toolchain versions separately. For a self-contained historical archive, use the project's archive verification and registered digest. Keep local paths in the private run record.
 
+## Prepare the private game runtime
+
+From the Agent FRC plugin root, use Node 22 or later and Python 3.14. The check reports the prepared kernel revision, native contract versions and available seasons. It runs offline after preparation.
+
+```sh
+node scripts/check-environment.mjs --task game-model
+```
+
+When the runtime is missing or needs to be refreshed, explicitly prepare it from kernel main. Add `--python PYTHON_EXECUTABLE` to choose the Python 3.14 bootstrap. If you use `--game-runtime DIRECTORY`, use the same directory for the prepare and check commands. The default is `~/.agent-frc/game-runtime`.
+
+```sh
+node scripts/check-environment.mjs --task game-model --prepare-game-runtime
+```
+
+Preparation builds the kernel wheel, installs it and its Python dependencies in an isolated environment and prepares the kernel's JavaScript referee with the Pyodide version it declares. A refresh reuses a verified environment for the same main revision and Python bootstrap. Each new build takes additional disk space. Earlier generations stay available to runs that already selected them. Keep this private runtime outside the team project and use its reported Python executable for kernel-backed design checks.
+
 ## Check the design library
 
 The layout check of a preliminary design builds and measures with the design library, `frc-design-kernel`. Check it in the geometry Python environment:

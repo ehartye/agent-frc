@@ -1,0 +1,227 @@
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+
+export const kernelRepository = 'https://github.com/ehartye/frc-design-kernel.git';
+export const runtimeFormat = 'agent-frc/game-runtime@1';
+export const recovery = 'Run node scripts/check-environment.mjs --task game-model --prepare-game-runtime with Node 22+. Use --python PYTHON_EXECUTABLE for the Python 3.14 bootstrap and reuse --game-runtime DIRECTORY if supplied.';
+
+const probe = fileURLToPath(new URL('./python-health.py', import.meta.url));
+const selectionCheck = fileURLToPath(new URL('./game-model-input.py', import.meta.url));
+const wrapper = 'referee.mjs';
+const pyodideDirectory = 'node_modules/pyodide';
+const webFiles = ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'pyodide-lock.json', 'python_stdlib.zip'];
+const versionFile = `${pyodideDirectory}/package.json`;
+// These are the native formats this client understands, independent of the kernel's release and revision.
+const supported = {model: 27, answers: 2};
+
+export function gameRuntimeRoot(root = process.env.FRC_GAME_RUNTIME || path.join(homedir(), '.agent-frc', 'game-runtime')) {
+  if (typeof root !== 'string' || !root.trim()) throw Error('Choose a game runtime directory');
+  return path.resolve(root);
+}
+
+export const validGameNode = (version = process.versions.node) => Number(version.split('.')[0]) >= 22;
+export const validGamePython = version => /^3\.14(?:\.|$)/.test(version);
+export const sha256File = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+export const runtimePython = generation => path.join(generation, 'python', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+
+export class GameRuntimeError extends Error {
+  constructor(code, detail, {setup = false, result} = {}) {
+    super(setup ? `${detail} ${recovery}` : detail);
+    this.name = 'GameRuntimeError';
+    this.code = code;
+    this.detail = detail;
+    if (result !== undefined) this.result = result;
+  }
+}
+
+function setupError(code, detail) {
+  return new GameRuntimeError(code, detail, {setup: true});
+}
+
+function currentGeneration(root) {
+  try {
+    const {generation} = JSON.parse(readFileSync(path.join(root, 'current.json'), 'utf8'));
+    if (/^runtime-[\w-]+$/.test(generation)) return path.join(root, generation);
+  } catch (error) {
+    if (error.code === 'ENOENT') throw setupError('missing-runtime', `No prepared game runtime in ${root}.`);
+  }
+  throw setupError('mixed-runtime', `Invalid game runtime selection in ${root}.`);
+}
+
+function receiptFor(generation) {
+  let receipt;
+  try {
+    receipt = JSON.parse(readFileSync(path.join(generation, 'runtime.json'), 'utf8'));
+  } catch {
+    throw setupError('mixed-runtime', `Cannot read the game runtime receipt in ${generation}.`);
+  }
+  const {revision, wheel, artifacts} = receipt ?? {};
+  const required = [wrapper, wheel, versionFile, ...webFiles.map(file => `${pyodideDirectory}/${file}`)];
+  if (receipt?.format !== runtimeFormat || !/^[a-f0-9]{40}$/.test(revision) ||
+      !/^frc_design_kernel-[\w.]+-py3-none-any\.whl$/.test(wheel) || !artifacts ||
+      required.some(file => !Object.hasOwn(artifacts, file))) {
+    throw setupError('mixed-runtime', 'The game runtime receipt has incomplete kernel provenance.');
+  }
+  for (const [name, sha] of Object.entries(artifacts)) {
+    const known = name === wrapper || name === wheel || /^node_modules\/(?:[\w@.-]+\/)*[\w.-]+$/.test(name);
+    if (!known || name.split('/').some(part => part === '..' || part === '.')) {
+      throw setupError('mixed-runtime', `Invalid artifact path in the game runtime receipt: ${name}.`);
+    }
+    try {
+      if (sha256File(path.join(generation, name)) === sha) continue;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw setupError('mixed-runtime', `Cannot read game runtime artifact ${name}: ${error.code}.`);
+    }
+    throw setupError('mixed-runtime', `Game runtime artifact ${name} differs from the prepared build.`);
+  }
+  return receipt;
+}
+
+function invoke(python, args, run) {
+  return run(python, ['-I', '-B', ...args], {encoding: 'utf8', timeout: 20000,
+    maxBuffer: 32 * 1024 * 1024, windowsHide: true, shell: false});
+}
+
+function failure(child) {
+  return String(child.stderr || child.error?.message || `exit ${child.status}`).trim().slice(0, 2000);
+}
+
+function json(child, command) {
+  try {
+    return JSON.parse(child.stdout);
+  } catch {
+    throw setupError('incompatible-kernel', `The kernel returned invalid JSON for ${command}.`);
+  }
+}
+
+export function resolveGameRuntime({root, python, expectedRevision, run = spawnSync} = {}) {
+  if (!validGameNode()) throw setupError('wrong-node', `The game tools require Node 22+, found ${process.versions.node}.`);
+  return inspectGameGeneration(currentGeneration(gameRuntimeRoot(root)), {python, expectedRevision, run});
+}
+
+export function inspectGameGeneration(generation, {python: expectedPython, expectedRevision, run = spawnSync} = {}) {
+  const python = runtimePython(generation);
+  const receipt = receiptFor(generation);
+  if (expectedRevision !== undefined && receipt.revision !== expectedRevision) {
+    throw setupError('wrong-revision', `This replay requires kernel revision ${expectedRevision}, but the prepared build is ${receipt.revision}.`);
+  }
+  if (expectedPython !== undefined) {
+    // Compare the venv entry point, since POSIX venv binaries can share the same symlink target.
+    const chosen = path.resolve(expectedPython);
+    if (chosen !== python) throw setupError('mixed-runtime', `The prepared game runtime uses ${python}.`);
+  }
+  const wheel = path.join(generation, receipt.wheel);
+  const wheelSha256 = receipt.artifacts[receipt.wheel];
+  const child = invoke(python, [probe, '--game-runtime', wheel, wheelSha256], run);
+  if (child.status !== 0 || child.error) {
+    throw setupError('mixed-runtime', `Cannot inspect the game runtime Python installation: ${failure(child)}.`);
+  }
+  const {interpreter, kernel} = json(child, 'the game runtime probe');
+  if (!validGamePython(interpreter?.version)) {
+    throw setupError('wrong-python', `The game tools require Python 3.14, found ${interpreter?.version ?? 'an unknown version'}.`);
+  }
+  if (!interpreter.virtualEnvironment || kernel?.error) {
+    throw setupError('mixed-runtime', kernel?.error || 'The game runtime Python is outside the prepared environment.');
+  }
+  if (kernel?.modelVersion !== supported.model || kernel.answersVersion !== supported.answers) {
+    throw setupError('incompatible-kernel', `This plugin requires native game model ${supported.model} and answers ${supported.answers}; the prepared build reports ${kernel?.modelVersion ?? 'unknown'} and ${kernel?.answersVersion ?? 'unknown'}.`);
+  }
+  const pyodideVersion = JSON.parse(readFileSync(path.join(generation, versionFile), 'utf8')).version;
+  const seasonsResult = invoke(python, ['-m', 'game_model', 'seasons'], run);
+  const seasons = String(seasonsResult.stdout ?? '').trim().split(/\r?\n/).filter(Boolean);
+  if (seasonsResult.status !== 0 || !seasons.length) {
+    throw setupError('incompatible-kernel', `The prepared kernel has no selectable seasons: ${failure(seasonsResult)}.`);
+  }
+  const provenance = Object.freeze({repository: kernelRepository, revision: receipt.revision, wheelSha256,
+    distributionVersion: kernel.distributionVersion, modelVersion: kernel.modelVersion, answersVersion: kernel.answersVersion,
+    pyodideVersion});
+  return new GameRuntime({generation, wheel, python, interpreter, provenance, seasons, run});
+}
+
+class GameRuntime {
+  #generation;
+  #wheel;
+  #run;
+
+  constructor({generation, wheel, python, interpreter, provenance, seasons, run}) {
+    this.#generation = generation;
+    this.#wheel = wheel;
+    this.#run = run;
+    this.python = python;
+    this.interpreter = Object.freeze(interpreter);
+    this.provenance = provenance;
+    this.seasons = Object.freeze(seasons);
+    Object.freeze(this);
+  }
+
+  #requireSeason(season) {
+    if (!this.seasons.includes(season)) {
+      throw new GameRuntimeError('missing-season', `Choose an installed kernel season; ${JSON.stringify(season) ?? 'no season'} is unavailable. Available: ${this.seasons.join(', ')}.`);
+    }
+  }
+
+  #query(command, season, args = []) {
+    this.#requireSeason(season);
+    const child = invoke(this.python, ['-m', 'game_model', command, '--season', season, ...args, '--json'], this.#run);
+    if (command === 'geometry' && child.status === 2 && !child.stdout?.trim()) {
+      throw new GameRuntimeError('missing-geometry', `Kernel season ${season}: ${failure(child)}. Field geometry is required for this workflow.`);
+    }
+    if (command === 'geometry' && child.status === 3) {
+      throw new GameRuntimeError('invalid-geometry', `Kernel season ${season} failed its field geometry checks: ${failure(child)}.`, {result: json(child, command)});
+    }
+    if (child.status !== 0 || child.error) {
+      throw new GameRuntimeError('kernel-query-failed', `Kernel ${command} for ${season}: ${failure(child)}.`);
+    }
+    const document = json(child, command);
+    if (document?.format !== `game_model ${command}` || document.model_version !== supported.model ||
+        (command === 'answers' && (document.answers_version !== supported.answers || document.identity?.season !== season)) ||
+        (command === 'geometry' && (!document.passed || !document.geometry))) {
+      throw setupError('incompatible-kernel', `The kernel returned an incompatible ${command} document for ${season}.`);
+    }
+    return document;
+  }
+
+  answers(season) { return this.#query('answers', season); }
+
+  geometry(season) { return this.#query('geometry', season); }
+
+  // Native Claim inputs remain project-owned. The result is the kernel's native report, including open findings.
+  robot({season, events}, claimsFile) {
+    const selection = this.select({season, events});
+    return this.#query('robot', season, [path.resolve(claimsFile), '--event', ...selection.events]);
+  }
+
+  // Accept the kernel wrapper's selector and match context alongside the caller's existing project inputs.
+  select({season, events = [], level = 'QUALIFICATION'} = {}) {
+    this.#requireSeason(season);
+    const child = invoke(this.python, [selectionCheck, JSON.stringify({season, events, level})], this.#run);
+    if (child.status !== 0 || child.error) throw new GameRuntimeError('invalid-selection', failure(child));
+    return {season, events, level};
+  }
+
+  async loadReferee() {
+    const module = file => pathToFileURL(path.join(this.#generation, file)).href;
+    const {loadGameModel} = await import(module(wrapper));
+    if (typeof loadGameModel !== 'function') {
+      throw setupError('incompatible-kernel', 'The prepared kernel referee has no loadGameModel export.');
+    }
+    const gameModel = await loadGameModel({wheel: this.#wheel, pyodide: module(`${pyodideDirectory}/pyodide.mjs`)});
+    const seasons = gameModel?.seasons?.();
+    if (!validGamePython(gameModel?.python) || gameModel.pyodide !== this.provenance.pyodideVersion || typeof gameModel.referee !== 'function' ||
+        !Array.isArray(seasons) || seasons.length !== this.seasons.length || seasons.some((season, index) => season !== this.seasons[index])) {
+      gameModel?.close?.();
+      throw setupError('incompatible-kernel', 'Pyodide did not load the prepared game runtime versions and seasons.');
+    }
+    return gameModel;
+  }
+
+  // For the private same-origin service only. The installed kernel wheel contains official season data.
+  browserAssets() {
+    return new Map([[wrapper, path.join(this.#generation, wrapper)], [path.basename(this.#wheel), this.#wheel],
+      ...webFiles.map(file => [`pyodide/${file}`, path.join(this.#generation, pyodideDirectory, file)])]);
+  }
+}
