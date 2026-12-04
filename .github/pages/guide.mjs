@@ -25,14 +25,14 @@ export const stages = [
     id: 'strategy', name: 'Strategy', question: 'Which match role will we play?',
     decides: 'The students. They write down why, and what would change their mind.',
     inputs: ['The rules and field model', 'What students saw in the field lab'],
-    work: 'Tell at least two match stories and play each against the same partners and opponents. Count the pieces one robot can reach, the time it takes and what is left for its partners.',
-    outputs: ['The chosen match role', 'Its match story, step by step, with a fallback', 'Measurable requirements for the robot'],
-    done: 'The team can tell one whole scoring cycle and name the number that matters most in it.',
+    work: 'Look for jobs in documented matches or in a field replay. Tell at least two match stories and play each against the same partners and opponents. Count the pieces one robot can reach, the time it takes and what is left for its partners.',
+    outputs: ['The chosen match role', 'Its match story, step by step, with a fallback', 'Measurable requirements for the robot and open questions'],
+    done: 'The team can tell one whole scoring cycle, name the number that matters most in it and say what observation would change its choice.',
     back: 'A concept or a design can’t reach the rate or the reach the story needs.',
     tries: [['field-lab.html#roleLab', 'Compare roles and replay the match']],
     skills: ['frc-strategic-narrative', 'frc-season-meta', 'frc-modes'],
     docs: [
-      ['Run the matched alliance role study', 'docs/season-meta-lab.md'],
+      ['Find roles and run a matched alliance study', 'docs/season-meta-lab.md'],
       ['Strategy decision workflow', 'docs/game-to-robot-strategy.md'],
       ['Capability contract', 'templates/capability-contract.md'],
       ['Follow stored pieces through a loaded gate', 'docs/storage-to-service.md'],
@@ -202,7 +202,7 @@ export const stages = [
 ];
 export const purpose = {
   'frc-mechanical-readiness': 'Review the reopened Fusion file in five steps: part identity, interference and attachment, shop and service, loads and the verdict that lets a design become effective.',
-  'frc-season-meta': 'Find when a different role improves the alliance result under shared supply, traffic and terminal capacity.',
+  'frc-season-meta': 'Find possible match roles and compare what each adds to the alliance.',
   'frc-start-over': 'Archive the evidence, open a fresh design and justify individual imports.',
   'frc-preliminary-design': 'Block out the whole robot, check it through the match cycle, run the deciding trials and publish one versioned design.',
   'frc-mechanism-hardening': 'Find where a mechanism stops working in three stages: alone, installed in the robot, and after a fault and repair.',
