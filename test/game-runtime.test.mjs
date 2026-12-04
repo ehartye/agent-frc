@@ -116,7 +116,7 @@ test('game lookups preserve native answers, name an absent selection or field, a
   assert.throws(() => runtime.answers('elsewhere'), {code: 'missing-season', message: /elsewhere.*practice/});
   assert.throws(() => runtime.geometry('practice'), {code: 'missing-geometry', message: /practice.*no field geometry/});
   assert.throws(() => resolveGameRuntime({root, run: installed(python), expectedRevision: 'b'.repeat(40)}),
-    {code: 'wrong-revision'});
+    {code: 'wrong-revision', message: /If the prepared build is current.*new rehearsal or study.*acceptance.*If the build needs updating.*Run node .*--prepare-game-runtime/});
   const web = runtime.browserAssets();
   assert.ok(web.has(wrapper));
   assert.ok(web.has(wheel));

@@ -107,7 +107,10 @@ export function inspectGameGeneration(generation, {python: expectedPython, expec
   const python = runtimePython(generation);
   const receipt = receiptFor(generation);
   if (expectedRevision !== undefined && receipt.revision !== expectedRevision) {
-    throw setupError('wrong-revision', `This replay requires kernel revision ${expectedRevision}, but the prepared build is ${receipt.revision}.`);
+    throw new GameRuntimeError('wrong-revision',
+      `This replay requires kernel revision ${expectedRevision}, but the prepared build is ${receipt.revision}. ` +
+      'If the prepared build is current, retain the saved run as evidence and create a new rehearsal or study for the current revision. ' +
+      'Record the team’s acceptance of that rules basis. If the build needs updating, use the prescribed setup. ' + recovery);
   }
   if (expectedPython !== undefined) {
     // Compare the venv entry point, since POSIX venv binaries can share the same symlink target.
