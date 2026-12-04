@@ -123,7 +123,35 @@ A robot named with `concept: "<id>"` on `rehearsal.defaults` or a roster row tak
 
 The narrative download records each concept's ID and digest, the port used for each event and the success fraction. It also records each notice: an ignored step rate, "no entry region", a release height that misses the entry, no feasible stand-off, no arc from a settled pose, a missing port and an unknown piece radius.
 
-## Check a concept
+## Screen a concept against native robot limits
+
+Run from the project root with the prepared game runtime. Use the same installed season, kernel revision, event IDs and reading as the team's accepted rules basis. For an invented exercise, use `--snapshot path/to/native-snapshot.json` in place of `--season`. Repeat `--event ID` for each event kind in scope and give `--reading ID` when the rules basis selects a modeled reading. The report carries the revision, game edition, event context and available readings.
+
+```sh
+node "<plugin>/scripts/concept-check.mjs" concept.json --season SEASON_ID \
+  --kernel-revision KERNEL_SHA --claims project-claims.json --coverage claim-coverage.json
+```
+
+`project-claims.json` contains the kernel's native Claim array. Use `python -m game_model explain Claim` with the prepared interpreter to see each field and accepted values. Supply the basis, kind of measurement, units, reference, counting scope, exclusions and times that the team can support. For measurements attributed to particular instances, use native `copy` names. Omit `--claims` to see what remains open before the team has observations. Concept dimensions and budget ranges are design estimates. Use sourced measurements separately for inspection.
+
+Use `claim-coverage.json` to name the exact native rule, reading and zero-based claim indices covered by a source. This invented example cites a single inspection observation:
+
+```json
+[
+  {
+    "rule": "limit.mass",
+    "reading": null,
+    "claims": [0],
+    "basis": "Scale record M-04 covers the assembled robot at inspection with the battery removed."
+  }
+]
+```
+
+Use `reading: null` for the base reading. Add `events` for the exact event kinds observed, `conditions` for the zero-based indices of native conditions the source establishes, and `copies` to list each applicable named copy. Cite the observation or calculation that establishes the scope in `basis`. Claims need explicit times for time-scoped coverage. Compare claim windows and coverage with the actual rule. For example, an opening-only height observation can return a native numeric `PASS` while the later phase or zone coverage remains `open`.
+
+Read `limits.reply` for each native finding, margin and detail, and `limits.coverage` for the evidence that supports it or what the team still needs. Inspectors and referees retain judgment where the finding calls for it. A supported inspection accounting limit can supply an `assumed` 75–95% project mass budget with its native scope cited. A proposed budget goes in the design premise, with measured inspection evidence recorded as a Claim separately.
+
+## Check a concept in the offline practice lab
 
 From the plugin checkout, or from the team project with the installed plugin's script:
 

@@ -200,7 +200,7 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
     if(documents.size!==expansion.baseRoles.length)throw Error('Pin a concept bot for each native candidate.');
     const played=await compareNativeConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,log});
     if(played.status!=='ok')return played;
-    const {comparison,axes,variants,openAxes,rules,role}=played;
+    const {comparison,axes,variants,openAxes,rules,role,officialLimits}=played;
     const contexts=comparison.contexts.map(({id,basis})=>({id,basis}));
     const signals=Object.fromEntries([...documents].map(([id,document])=>[id,costSignals(document)]));
     const analysis=comparison.status==='complete'?analyzeTournament({
@@ -209,8 +209,8 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
     }):{leader:null,leaderDecidedBy:null,ranking:[],fragility:{fragile:false,flips:[]},competitiveRanges:[],invalidVariants:[]};
     const results={schema:RESULTS_SCHEMA,status:comparison.status,reason:comparison.reason,
       study:{file:refer(studyPath),sha256:hash(studyBytes)},concepts,side:study.side,contexts,
-      native:{rules,role,evidence:study.roleDemand,openAxes},plannedMatches:comparison.plannedMatches,
-      ...analysis,ranking:analysis.ranking.map(r=>({...r,massLb:documents.get(r.id).massLb??null,limits:null})),
+      native:{rules,role,evidence:study.roleDemand,openAxes},officialLimits,plannedMatches:comparison.plannedMatches,
+      ...analysis,ranking:analysis.ranking.map(r=>({...r,massLb:officialLimits[r.id].massBudget,limits:null})),
       competitiveRanges:analysis.competitiveRanges.map(r=>({...r,betterDirection:betterDirection(r.pointer)})),
       axes:axes.map(a=>({...a,betterDirection:betterDirection(a.pointer)})),
       variants:variants.map(({document,...v})=>({...v,concept:document?.id??null})),

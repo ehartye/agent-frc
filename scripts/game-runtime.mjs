@@ -11,6 +11,7 @@ export const recovery = 'Run node scripts/check-environment.mjs --task game-mode
 
 const probe = fileURLToPath(new URL('./python-health.py', import.meta.url));
 const selectionCheck = fileURLToPath(new URL('./game-model-input.py', import.meta.url));
+const robotScopeCheck = fileURLToPath(new URL('./robot-limit-scope.py', import.meta.url));
 const wrapper = 'referee.mjs';
 const pyodideDirectory = 'node_modules/pyodide';
 const webFiles = ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'pyodide-lock.json', 'python_stdlib.zip'];
@@ -145,6 +146,13 @@ export function inspectGameGeneration(generation, {python: expectedPython, expec
   return new GameRuntime({generation, wheel, python, interpreter, provenance, seasons, run});
 }
 
+function nativeSnapshot(file) {
+  if (typeof file !== 'string' || path.extname(file) !== '.json') {
+    throw new GameRuntimeError('invalid-selection', 'Supply a native kernel snapshot ending in .json.');
+  }
+  return path.resolve(file);
+}
+
 class GameRuntime {
   #generation;
   #wheel;
@@ -167,9 +175,11 @@ class GameRuntime {
     }
   }
 
-  #query(command, season, args = []) {
-    this.#requireSeason(season);
-    const child = invoke(this.python, ['-m', 'game_model', command, '--season', season, ...args, '--json'], this.#run);
+  #query(command, season, args = [], snapshot) {
+    if (snapshot === undefined) this.#requireSeason(season);
+    const game = snapshot === undefined ? ['--season', season] : [nativeSnapshot(snapshot)];
+    const name=snapshot===undefined?`season ${season}`:'the native snapshot';
+    const child = invoke(this.python, ['-m', 'game_model', command, ...game, ...args, '--json'], this.#run);
     if (command === 'geometry' && child.status === 2 && !child.stdout?.trim()) {
       throw new GameRuntimeError('missing-geometry', `Kernel season ${season}: ${failure(child)}. Field geometry is required for this workflow.`);
     }
@@ -177,13 +187,13 @@ class GameRuntime {
       throw new GameRuntimeError('invalid-geometry', `Kernel season ${season} failed its field geometry checks: ${failure(child)}.`, {result: json(child, command)});
     }
     if (child.status !== 0 || child.error) {
-      throw new GameRuntimeError('kernel-query-failed', `Kernel ${command} for ${season}: ${failure(child)}.`);
+      throw new GameRuntimeError('kernel-query-failed', `Kernel ${command} for ${name}: ${failure(child)}.`);
     }
     const document = json(child, command);
     if (document?.format !== `game_model ${command}` || document.model_version !== supported.model ||
-        (command === 'answers' && (document.answers_version !== supported.answers || document.identity?.season !== season)) ||
+        (command === 'answers' && (document.answers_version !== supported.answers || document.identity?.season !== (snapshot === undefined ? season : null))) ||
         (command === 'geometry' && (!document.passed || !document.geometry))) {
-      throw setupError('incompatible-kernel', `The kernel returned an incompatible ${command} document for ${season}.`);
+      throw setupError('incompatible-kernel', `The kernel returned an incompatible ${command} document for ${name}.`);
     }
     return document;
   }
@@ -192,18 +202,31 @@ class GameRuntime {
 
   geometry(season) { return this.#query('geometry', season); }
 
+  gameAnswers({season, snapshot}) { return this.#query('answers', season, [], snapshot); }
+
   // Native Claim inputs remain project-owned. The result is the kernel's native report, including open findings.
-  robot({season, events}, claimsFile) {
-    const selection = this.select({season, events});
-    return this.#query('robot', season, [path.resolve(claimsFile), '--event', ...selection.events]);
+  robot({season, snapshot, events = [], level}, claimsFile) {
+    const selection = this.select({season, snapshot, events, level});
+    const eventArgs = selection.events.length ? ['--event', ...selection.events] : [];
+    return this.#query('robot', season, [path.resolve(claimsFile), ...eventArgs], snapshot);
+  }
+
+  robotScope({season, snapshot, events = []}, claimsFile, evidenceFile) {
+    const game = snapshot === undefined ? {season} : {snapshot:nativeSnapshot(snapshot)};
+    const child = invoke(this.python, [robotScopeCheck, JSON.stringify({...game, events}), claimsFile, evidenceFile], this.#run);
+    if (child.status !== 0 || child.error) throw new GameRuntimeError('kernel-query-failed', failure(child));
+    return json(child, 'robot rule scope');
   }
 
   // Accept the kernel wrapper's selector and match context alongside the caller's existing project inputs.
-  select({season, events = [], level = 'QUALIFICATION'} = {}) {
-    this.#requireSeason(season);
-    const child = invoke(this.python, [selectionCheck, JSON.stringify({season, events, level})], this.#run);
+  select({season, snapshot, events = [], level = 'QUALIFICATION'} = {}) {
+    if (snapshot === undefined) this.#requireSeason(season);
+    else if (season !== undefined) throw new GameRuntimeError('invalid-selection', 'Choose one installed season or one native snapshot.');
+    const game = snapshot === undefined ? {season} : {snapshot:nativeSnapshot(snapshot)};
+    const selection = {...game, events, level};
+    const child = invoke(this.python, [selectionCheck, JSON.stringify(selection)], this.#run);
     if (child.status !== 0 || child.error) throw new GameRuntimeError('invalid-selection', failure(child));
-    return {season, events, level};
+    return selection;
   }
 
   async loadReferee() {

@@ -37,6 +37,7 @@ export const stages = [
     docs: [
       ['Conceptual design and field rehearsal', 'docs/design-phase-detail.md'],
       ['Describe and rehearse a concept bot', 'docs/concept-bots.md'],
+      ['Screen a concept against official robot limits', 'docs/concept-bots.md#screen-a-concept-against-native-robot-limits'],
       ['Rank concept bots in a concept study', 'docs/concept-study.md'],
       ['Invented concept study', 'examples/concept-study/study.json'],
       ['Trace partner custody through the final reset', 'docs/alliance-completion.md']
@@ -177,7 +178,7 @@ export const purpose = {
   'frc-swerve': 'Choose and place modules. Define the wheel, module and gyro conventions for Robot Code to use.',
   'frc-season': 'Pin the season, applicable manual edition and source boundaries. Ask a project’s rules folder by code, word or name before opening a manual, and read every change notice when writing one.',
   'frc-case-study': 'Trace game objectives through strategy, subsystems and engineering evidence.',
-  'frc-conceptual-design': 'Describe candidate robots as concept bots, check them against the rules model, compare them in the rehearsal, rank them in a concept study and record the student’s selection for preliminary design.',
+  'frc-conceptual-design': 'Describe candidate robots as concept bots, review official robot limits and evidence, compare their match performance and record the team’s selection for preliminary design.',
   'frc-strategic-narrative': 'Turn match roles into explicit stories and provisional requirements.',
   'frc-detailed-design': 'Carry the effective preliminary design through Fusion in order: work list, Fusion file from the blockout, one subsystem at a time, reservations rechecked, drafts published, readiness review, effective.',
   'frc-modes': 'Define autonomous, teleop, trigger and interruption behavior and how to verify each transition.',

@@ -28,12 +28,46 @@ svg{display:block;width:100%;height:auto}svg text{fill:var(--muted);font:11px va
 .range{fill:var(--band)}.even{stroke:var(--bad);stroke-width:1.5;stroke-dasharray:2 2}.base{stroke:var(--ink);stroke-width:1}
 .dot-in{fill:var(--good)}.dot-out{fill:var(--bad)}code{font-size:.9em}
 .badge{display:inline-block;border-radius:4px;padding:0 6px;font-size:.85rem;white-space:nowrap}.badge.warn{background:var(--warn-bg);border:1px solid var(--warn-edge)}
+#official-limits details{padding:.6rem 0;border-bottom:1px solid var(--line)}#official-limits summary{cursor:pointer;overflow-wrap:anywhere}
+#official-limits th,#official-limits td{min-width:6.5rem}#official-limits td:nth-child(5){min-width:15rem}
 #limits{border-left:5px solid var(--warn-edge);padding:6px 14px;margin:1rem 0}`;
 
 // The robot-limit screen of one candidate (concept:check): a warning badge per exceedance, or "within".
 const limitCell=limits=>!limits?'—':limits.exceeds.length?limits.exceeds.map(x=>
   `<span class="badge warn">exceeds ${esc(x.check)}: ${num(x.value)} ${esc(x.unit)} over ${num(x.limit)} ${esc(x.unit)}</span>`).join(' '):
   Object.values(limits.checks).includes('unresolved')?'within known limits':'within';
+
+const screenId=id=>'robot-limits-'+encodeURIComponent(id);
+const readingRows=(screen,rows)=>rows.filter(group=>screen.basis.reading===undefined || group.reading===screen.basis.reading);
+function officialLabel(screen) {
+  const failed=readingRows(screen,screen.reply.readings).flatMap(group=>group.findings).filter(row=>row.status==='FAIL').length;
+  const open=readingRows(screen,screen.coverage).flatMap(group=>group.findings).filter(row=>row.status==='open').length;
+  return [failed?`${failed} FAIL`:null,open?`${open} open`:null].filter(Boolean).join(' · ') || 'Screening details';
+}
+
+function nativeLimitDetails(screens) {
+  const candidates=Object.entries(screens).map(([id,screen])=>{
+    const readings=screen.reply.readings.map(group=>{
+      const coverage=new Map(screen.coverage.find(row=>row.reading===group.reading)?.findings.map(row=>[row.rule,row]));
+      const rows=group.findings.map(finding=>{
+        const evidence=coverage.get(finding.rule), margin=finding.margin;
+        return `<tr><th scope="row"><code>${esc(finding.rule)}</code><br>${esc(finding.label)}</th><td>${esc(finding.status)}</td>
+<td>${margin?`${num(margin.si)} ${esc(margin.base??'')}`:'—'}</td><td>${esc(evidence?.status??'open')}</td>
+<td>${esc(finding.detail??'')}${evidence?.reasons?.map(reason=>`<p>${esc(reason)}</p>`).join('')??''}
+${evidence?.basis?`<p>${esc(evidence.basis)} · <code>${esc(evidence.source.file)}${esc(evidence.source.pointer)}</code></p>`:''}</td></tr>`;
+      }).join('\n');
+      return `<h3>${esc(group.reading??'Base reading')}${screen.basis.reading===group.reading?' · selected':''}</h3>
+<div class="scroll"><table><thead><tr><th>Rule</th><th>Kernel finding</th><th>Native margin</th><th>Evidence coverage</th><th>Basis and details</th></tr></thead>
+<tbody>${rows}</tbody></table></div>`;
+    }).join('\n');
+    const budget=screen.massBudget;
+    return `<details id="${esc(screenId(id))}"><summary><strong>${esc(id)}</strong> · ${esc(officialLabel(screen))}</summary>
+${budget?`<p>Project mass budget ${num(budget.min)} to ${num(budget.max)} lb · ${esc(budget.label)}. ${esc(budget.basis)}</p>`:''}
+${readings}</details>`;
+  }).join('\n');
+  return `<section id="official-limits"><h2>Official robot-limit screening</h2>
+<p>Each candidate carries native findings and evidence coverage. The team reviews both when it records a choice.</p>${candidates}</section>`;
+}
 
 // One margin curve: mean margin against the swept value, the runner-up's mean, the competitive range and break-evens.
 function curve(row) {
@@ -76,11 +110,13 @@ export function resultsPage(results) {
   const leader=ranking[0], second=ranking[1];
   const decided={meanMargin:'by mean margin',worstMargin:`on worst margin: ${esc(second?.id)} has the same mean`,id:`only by ID order: ${esc(second?.id)} has the same mean and worst margin`}[results.leaderDecidedBy]??'';
   const s=r=>r.costSignals??{};
+  const screens=results.officialLimits;
   const rows=ranking.map(r=>`<tr><td class="n">${r.rank}</td><th scope="row">${esc(r.id)}</th><td>${esc(r.concept??'—')}</td>
 <td class="n">${num(r.meanMargin)}</td><td class="n">${num(r.worstMargin)}</td><td class="n">${num(r.maximumRegret)}</td>
 <td class="n">${num(s(r).massLbMax)}</td><td class="n">${num(s(r).inputPorts)}</td><td class="n">${num(s(r).outputPorts)}</td>
 <td>${yes(s(r).ranged)}</td><td>${yes(s(r).turret)}</td><td>${yes(s(r).adjustableElevation)}</td><td>${yes(s(r).firesWhileMoving)}</td>
-<td class="n">${pct(s(r).assumedShare)}</td><td class="n">${num(r.featureCount)}</td><td>${yes(r.pareto)}</td><td>${limitCell(r.limits)}</td></tr>`).join('\n');
+<td class="n">${pct(s(r).assumedShare)}</td><td class="n">${num(r.featureCount)}</td><td>${yes(r.pareto)}</td><td>${screens?.[r.id]?
+  `<a href="#${esc(screenId(r.id))}">${esc(officialLabel(screens[r.id]))}</a>`:limitCell(r.limits)}</td></tr>`).join('\n');
   const over=ranking.filter(r=>r.limits?.exceeds?.length);
   const limitNote=over.length?`<p id="limits"><strong>Over a robot limit:</strong> ${over.map(r=>esc(r.id)).join(', ')}. The ranking and Pareto flags do not account for it; fix the concept or the limit before selecting it.</p>`:'';
   const banner=results.fragility?.fragile?`<section id="fragility" role="alert"><strong>Fragile: ${esc(leader?.id)} leads, but depends on these assumptions.</strong>
@@ -110,6 +146,7 @@ ${limitNote}
 <th>Mass max (lb)</th><th>Input ports</th><th>Output ports</th><th>Ranged</th><th>Turret</th><th>Adjustable elevation</th><th>Fires moving</th><th>Assumed</th><th>Features</th><th>Pareto</th><th>Limits</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
 <p class="muted">Margins are alliance points minus opponent points in ${points}, averaged over the contexts. Regret is against the best base candidate in each context. Pareto: no other candidate has an equal or higher mean margin with an equal or lower maximum mass and feature count and is better in one of them.</p>
+${screens?nativeLimitDetails(screens):''}
 <h2>Margin by context</h2>
 <div class="scroll"><table id="contexts"><thead><tr><th>Context</th>${ranking.map(r=>`<th>${esc(r.id)}</th>`).join('')}<th>Basis</th></tr></thead>
 <tbody>${contextRows}</tbody></table></div>
