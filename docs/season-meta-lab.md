@@ -26,6 +26,35 @@ Each trial preserves physical actions, native credits and paid match points. Rea
 
 Each role, context and sample consumes one match. The command checks `--max-matches` before loading the scenarios and projects time from the first three matches. Narrow a long run or use `--allow-long` after considering its projected time.
 
+### Carry native Strategy evidence into conceptual design
+
+Make the team's role decision in the [strategy brief](game-to-robot-strategy.md), with who chose it, when, why and what would reopen it. Keep the comparison it used. Choose one role, context and sample as a replay witness. The handoff reads that saved result, including the native rules revision, event context and modeled reading. Use the ordinary comparison output for the handoff. Keep a separate full trace when a claim requires snapshots and per-step referee replies.
+
+Write a role selection in the project. This invented example names a field copy and a window measured in seconds from the native phase's start.
+
+```json
+{
+  "schema": "agent-frc/role-selection@2",
+  "comparison": {"path": "kickoff/comparison.json", "sha256": "<SHA-256 of the saved comparison>"},
+  "role": "deliver",
+  "context": "near",
+  "sample": "low",
+  "phase": "period.play",
+  "station": "thing.opening blue 1",
+  "windowS": [0, 2]
+}
+```
+
+Use the exact keys in the chosen comparison context's `field.stations` and `field.phases`. Omit `windowS` for the whole phase. The start is included and the end excluded. Use the original project-relative path and SHA-256. For a team returning to a role under another kernel revision, event context or reading, run a new comparison and accept its evidence explicitly in the decision record.
+
+```sh
+node "<plugin-root>/scripts/role-handoff.mjs" kickoff/role-selection.json . > kickoff/role-demand.json
+```
+
+Carry the resulting role evidence and the accepted strategy brief into Conceptual Design. Read `witnesses`, `observedPieces`, `observedPerSecond` and `distinctPieces` as evidence from the selected match sample. A pickup is a custody observation from the motion record. A credited passage uses the selected referee reading's event, field copy, actor, piece and native achievement IDs. One passage can satisfy more than one achievement. The alliance's paid match points cover that full sampled match, and focal paid attribution stays open. Read `status` and `reason` before using any number. Set a capability target separately, with its own basis in the [Capability and Verification Contract](../templates/capability-contract.md).
+
+For a terminal or partner-credit role without a compatible station, set `station` to `null`. In the strategy brief and capability record, link the comparison and `comparisonTrace` named by the handoff. Read that trial's modeled referee result and physical motion. Record which actor performed the action, whose outcome was credited, and which claim remains open. Use the chosen role and its next experiment to compare candidate robots. The role report leaves the focal station count and rate unset.
+
 ### Explore the invented guide exercise
 
 Run the supplied field engine on a profile and role matrix. The [invented study](../examples/design-methods/alliance.json) uses the [training field](../examples/kickoff/training-field.json).

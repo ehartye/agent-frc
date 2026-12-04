@@ -15,7 +15,9 @@ Give students a card for each plausible role. Record what it does for each partn
 
 Hand the student-selected role, scope, demand window, unresolved rule questions and fallback to the strategic narrative. A modeled score establishes a field opportunity. A competitive mechanism rate needs accepted events from the installed design.
 
-When the team selects a role, save its period and station from the Field Lab. Replay the [role handoff](../../docs/season-meta-lab.md#hand-the-selected-opportunity-to-the-robot-designers) to identify exactly which pieces and actors established the observed demand.
+When the team chooses a role from a native Strategy comparison, record the decision and [carry the selected trial into conceptual design](../../docs/season-meta-lab.md#carry-native-strategy-evidence-into-conceptual-design). Keep the actors, piece IDs, conditions and open evidence. An observed rate describes the selected sample. Name the team's capability target and its basis separately. A terminal or partner-dependent role without a compatible station uses the trial trace in the strategy narrative and capability record.
+
+For the invented profile-based teaching exercise, [replay its selected period and station](../../docs/season-meta-lab.md#hand-the-selected-opportunity-to-the-robot-designers).
 
 When a role relies on a partner, [compare the complete alliance service chain](../../docs/alliance-completion.md) before selecting the robot architecture. Track the same game piece from finite supply through delivery, partner acquisition, credited outcome and reset on the match clock. Change partner availability and inspect which design completes more cycles.
 

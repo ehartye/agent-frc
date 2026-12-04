@@ -6,4 +6,4 @@ Compare two feasible roles under the same clock and inventory. State how many pi
 
 For each promising role, record the envelope, maneuver, acquisition or delivery rate, contact exposure, control states and operator cues it requires. For a contested lane, name the function that must survive contact and the loads still to be measured. Link an experiment, a success criterion and the responsible discipline to each uncertain capability.
 
-Save the selected role, alternatives, owner decision, source revision and next experiment in the project. Carry requirements into the [subsystem contract](subsystem-contracts.md).
+Save the selected role, alternatives, owner decision, decision date, source revision and next experiment in the project. Link the [native Strategy evidence](season-meta-lab.md#carry-native-strategy-evidence-into-conceptual-design) where it informed the decision. For a terminal or partner-credit role without a focal station, name the observed actor and recipient and link the selected comparison trial. Leave any unsupported focal demand open. Carry explicit requirements and their basis into the [subsystem contract](subsystem-contracts.md).

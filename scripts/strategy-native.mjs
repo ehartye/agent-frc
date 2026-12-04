@@ -95,11 +95,19 @@ function studyBasis(input) {
 
 /** Compare complete native match results. The baseline and each alternative face the same context and draw. */
 export function playNativeComparison(study,prepared,gameModel,{full=false,allowLong=false,log=()=>{}}={}) {
-  const {roles,contexts,side,samples}=study;
+  const {roles,side,samples}=study;
   const [{input:first}]=prepared;
   const basis=studyBasis(first);
   if(basis.provenance.revision!==study.kernelRevision || prepared.some(item=>!isDeepStrictEqual(studyBasis(item.input),basis)))
     throw Error('Match the kernel revision, game, event context and reading across all study contexts.');
+  const contexts=prepared.map(({context,input})=>({...context,field:{
+    phases:input.bindings.phases,
+    stations:[
+      ...input.bindings.supplies.filter(row=>row.alliance===null || row.alliance===side.toUpperCase())
+        .map(({key})=>({key,outcome:'acquired'})),
+      ...input.scenario.targets.map(key=>({key,outcome:'credited'}))
+    ]
+  }}));
   const opponent=side==='blue'?'red':'blue';
   const cells=[];
   const planned=prepared.length*roles.length*samples.length;
