@@ -1,10 +1,16 @@
 # Season meta lab
 
-At kickoff, put the source-edition rules model in the robot project. Draw starts, supplies, legal paths, scoring zones, restricted areas and terminal slots. Count how many pieces can reach each zone by each period. Estimate the upper bound on points and the minimum useful accepted pieces per second. Give the team a choice of roles before showing mechanism sketches.
+At kickoff, put the source-edition rules model in the robot project. Draw starts, supplies, legal paths, scoring zones, restricted areas and terminal slots. Count how many pieces can reach each zone by each period. Estimate the upper bound on points and the minimum useful accepted pieces per second. Give the team a choice of roles before showing mechanism sketches. Identify which windows, score caps and shared resources create opportunities for a partner to help.
+
+## Find roles worth comparing
+
+Start with a simple independent scoring cycle. Look for other contributions in documented match play or by rehearsing generic robots with different legal routes, priorities or timing. Watch where pieces stop moving, which robots wait and who earns credit. Record the source and season for a historical observation. For a rehearsal, record which actions the model supports and the timing or success you assumed. Keep a documented role open for a separate test if the model cannot express it.
 
 ## Match the comparisons
 
 For each proposed role, write its opening, main and closing actions, partner it enables, opposition it depends on, resource it consumes, build burden, fallback and disconfirming observation. Include a simple independent role. Pick a second context where access, partner choice, piece supply or terminal occupancy changes. For competition incentives, show qualification objectives and elimination margin separately using the project’s actual rules. The CLI computes match points and margin. Ranking incentives require a separate project evaluator.
+
+Start with one changed action on the same field state. Count the extra alliance credit after points the action displaces, shared caps and objectives already earned. Trace a handoff through the partner's credited outcome. Estimate a useful rate when the role needs one, and record the assumptions and evidence for it.
 
 Run the supplied field engine on a profile and role matrix. The [invented study](../examples/design-methods/alliance.json) uses the [training field](../examples/kickoff/training-field.json).
 
@@ -19,6 +25,8 @@ In strategy-lab.html select a focal role and a partner setup. Compare the ordina
 Inspect ordinary and terminal credit separately. Compare each robot’s acquired pieces, accepted outcomes, travel distance, waiting, possession and terminal result. A blocked teammate can lose an opportunity while the focal robot’s independent score improves. The baseline-relative alliance change counts that interaction once. The worst margin tests the weakest supplied context. Maximum regret measures the largest gap to another available role in the same context. A tipping point is the mixture of two supplied contexts where their expected margins cross. In the teaching field the delivery role ties the opponent in an open lane and loses by six points in shared traffic. The pad role loses by four and five points respectively. Its expected margin is better when shared traffic occurs more than four matches in five. Estimate context frequency from project evidence before adopting that role.
 
 Freeze a held-out setup before selecting or editing the role. Replay it from the same rules edition. Save both input hashes, profiles, peers and scored witnesses, then write the fallback, confidence limits and next test into the [strategic narrative](game-to-robot-strategy.md). A tied score with different blocked time can still change which robot should yield a corridor. The field model’s credited action supplies a conditional opportunity estimate until the installed mechanism demonstrates that criterion and rate.
+
+Stop exploring when another comparison would leave the same shortlist and next measurement. Carry the team's selected role, the demand window and open quantities into conceptual design.
 
 ## Play a concept bot in a role
 
