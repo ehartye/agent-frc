@@ -71,6 +71,8 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
   if(!label(basis))throw Error('Give the student’s reason for the selection with --basis.');
   const entry=results.ranking.find(r=>r.id===candidate);
   if(!entry)throw Error('Unknown candidate '+candidate+': choose one of '+results.ranking.map(r=>r.id).join(', ')+'.');
+  const officialLimits=results.officialLimits?.[candidate];
+  if(results.native && !officialLimits)throw Error('Rerun the native concept study to record official robot-limit screening for '+candidate+'.');
   const scenarioId=label(study?.id)?study.id:path.basename(studyFile,path.extname(studyFile));
   const scenario=candidate+(candidate===document.id?'':' (concept '+document.id+')')+' as the focal '+results.side+' robot in concept study '+scenarioId+
     ', contexts '+results.contexts.map(c=>c.id).join(', ')+'.';
@@ -104,9 +106,9 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
   if(!mass || !Number.isFinite(mass.max))throw Error('Candidate '+candidate+' has no mass range: give the concept massLb'+
     (results.native?'.':', or the profile a weightLimits entry named "inspection".'));
   const rates=premises.length;
+  const massSource=mass.authority?'the kernel-sourced project budget':mass.default?'the profile default':'the concept document';
   premises.push({id:premiseId(scenarioId+'.'+document.id,'massLb'),...shared,
-    basis:'Mass range '+mass.min+'–'+mass.max+' lb, labelled '+mass.label+', '+(mass.default?'the profile default':
-      'from the concept document, not the profile default')+': '+mass.basis+'. The drive and rate assumptions of '+document.id+
+    basis:'Mass range '+mass.min+'–'+mass.max+' lb, labelled '+mass.label+', from '+massSource+': '+mass.basis.replace(/\.$/,'')+'. The drive and rate assumptions of '+document.id+
       ' were made for a robot at most '+mass.max+' lb.',
     unit:'lb',interfaces:['robot'],criterion:{range:[0,mass.max]},observes:'mass.rangeKg',betterDirection:'lower',base:mass.max});
   const used=new Set(premises.flatMap(p=>p.interfaces));
@@ -121,6 +123,15 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
     ' has no worse-side break-even within its sweeps')+', so no rate premise is written; only the mass premise bounds preliminary design.'+
     (behind.some(r=>r.overtakes?.low!=null || r.overtakes?.high!=null)?' It would match or overtake at: '+behind.filter(r=>r.overtakes?.low!=null || r.overtakes?.high!=null)
       .map(r=>r.pointer+' '+[r.overtakes.low,r.overtakes.high].filter(v=>v!=null).join(' or ')).join('; ')+'.':''));
+  if(officialLimits){
+    const reading=officialLimits.basis.reading;
+    const findings=officialLimits.reply.readings.filter(group=>reading===undefined || group.reading===reading);
+    const coverage=officialLimits.coverage.filter(group=>reading===undefined || group.reading===reading);
+    const failed=findings.some(group=>group.findings.some(row=>row.status==='FAIL'));
+    const open=coverage.some(group=>group.findings.some(row=>row.status==='open'));
+    if(failed || open)warnings.push('Official robot-limit screen for '+candidate+' has '+
+      [failed?'native FAIL findings':null,open?'open evidence coverage':null].filter(Boolean).join(' and ')+'. Review the findings in the selection record.');
+  }
   const selection={schema:SELECTION_SCHEMA,selected:candidate,basis:basis.trim(),
     results:resultsRef,concept:conceptRef,scenarioId,
     wasFirst:results.leader===candidate,leader:results.leader,leaderDecidedBy:results.leaderDecidedBy,
@@ -128,6 +139,7 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
     ratePremises,notBounded,...(behind.length?{overtakes:behind.map(r=>({pointer:r.pointer,low:r.overtakes?.low??null,high:r.overtakes?.high??null}))}:{}),
     ranking:results.ranking,premises:premises.map(p=>({id:p.id,file:folder+'/premises/'+p.id+'.json'})),
     ...(results.native?{native:results.native}:{}),
+    ...(officialLimits?{officialLimits}:{}),
     scope:results.scope,
     note:'The ranking is a recommendation from the modelled field; the student made this selection for the basis given.'};
   return {selection,premises,warnings};

@@ -1,18 +1,21 @@
-// concept:check — validate one concept-bot document and compare it with a rules model's robot limits and targets.
-// Usage: node <plugin-root>/scripts/concept-check.mjs concept.json [--profile rules-model.json]
-//   (npm run concept:check -- … in a plugin checkout)
+// concept:check validates a concept-bot document and reports official native robot-limit findings.
 // Prints a JSON report. Exits 0 when the concept is valid (even when a limit is exceeded) and 2 on invalid input.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { LABELS, applyProfileDefaults, compileConceptBot, validateConceptBot } from './concept-bot.mjs';
 import { pieceRadiusFor, standOffBand } from './concept-arc.mjs';
+import { screenConceptLimits } from './concept-limit-screen.mjs';
 import { framePlan } from './frame-profile.mjs';
+import { resolveGameRuntime } from './game-runtime.mjs';
 import { validateProfile } from './kickoff.mjs';
 import { loadScoreObservations } from './score-observations.mjs';
 import { inspectionLimitLb } from './weight-limits.mjs';
 
-const usage = 'Usage: node "' + fileURLToPath(import.meta.url) + '" concept.json [--profile rules-model.json]';
+const usage = 'Usage: node "' + fileURLToPath(import.meta.url) + '" concept.json '+
+  '[--profile rules-model.json | (--season ID | --snapshot FILE.json) --kernel-revision SHA '+
+  '[--game-runtime DIR] [--event ID] [--reading ID] [--claims FILE.json] [--coverage FILE.json]]';
 
 function countLabels(value, counts) {
   if (Array.isArray(value)) value.forEach(v => countLabels(v, counts));
@@ -67,11 +70,31 @@ export function conceptCheck(document, profile) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const args = process.argv.slice(2);
-    if (!(args.length === 1 || args.length === 3 && args[1] === '--profile') || args[0].startsWith('--')) throw Error(usage);
+    const {values, positionals}=parseArgs({allowPositionals:true,options:{profile:{type:'string'},
+      season:{type:'string'},snapshot:{type:'string'},'kernel-revision':{type:'string'},
+      'game-runtime':{type:'string'},event:{type:'string',multiple:true},reading:{type:'string'},
+      claims:{type:'string'},coverage:{type:'string'}}});
+    if(positionals.length!==1) throw Error(usage);
     const json = async file => JSON.parse((await readFile(file, 'utf8')).replace(/^﻿/, ''));
-    const profile = args[2] === undefined ? undefined : await loadScoreObservations(await json(args[2]), args[2]);
-    console.log(JSON.stringify(conceptCheck(await json(args[0]), profile), null, 2));
+    const document=await json(positionals[0]);
+    const native=Object.keys(values).some(key=>key!=='profile');
+    let report;
+    if(native) {
+      const revision=values['kernel-revision'];
+      if(values.profile!==undefined || (values.season===undefined)===(values.snapshot===undefined) || !/^[a-f0-9]{40}$/.test(revision))
+        throw Error(usage);
+      const {valid,concept,digest,labels}=conceptCheck(document);
+      const runtime=resolveGameRuntime({root:values['game-runtime'],expectedRevision:revision});
+      const selection=runtime.select({...values.snapshot?{snapshot:values.snapshot}:{season:values.season},events:values.event??[]});
+      const edition=runtime.gameAnswers(selection).season.documents;
+      const limits=screenConceptLimits(document,{runtime,selection,edition,reading:values.reading,
+        root:process.cwd(),claimInput:values.claims,limitEvidence:values.coverage});
+      report={valid,concept,digest,labels,limits};
+    } else {
+      const profile=values.profile===undefined?undefined:await loadScoreObservations(await json(values.profile),values.profile);
+      report=conceptCheck(document,profile);
+    }
+    console.log(JSON.stringify(report,null,2));
   } catch (error) {
     console.log(JSON.stringify({valid:false, error:error.message}, null, 2));
     console.error(error.message);

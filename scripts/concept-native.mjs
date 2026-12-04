@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {compileFieldLabConcept} from './concept-bot.mjs';
+import {screenConceptLimits} from './concept-limit-screen.mjs';
 import {readFieldLabScenario} from './launch-field-lab.mjs';
 import {deriveNativeRoleDemand} from './role-handoff.mjs';
 import {studyRows} from './strategy-comparison.mjs';
@@ -10,7 +11,8 @@ import {evidenceReader, label} from './study-evidence.mjs';
 const supportedSweeps = /^\/(drive\/(topSpeedInS|accelInS2|rotationDegS)|inputs\/\d+\/secondsPerPiece|storage\/(capacity\/[^/]+|transferS)|outputs\/\d+\/(secondsPerPiece|successFraction|ranged\/firesWhileMoving\/successFraction))\/value$/;
 export const NATIVE_CONCEPT_SCOPE =
   'The planar comparison models serialized candidate port actions and retains native referee results. '+
-  'Project release, transfer and return observations retain their basis. Simultaneous actions and native robot limit screening remain open.';
+  'Project release, transfer and return observations retain their basis. Simultaneous actions remain open. '+
+  'Official robot-limit findings accompany each candidate and the team records its selection.';
 
 export function candidateProgram(program,until) {
   return program.map(step=>({...step,activeUntil:until,conceptAction:true}));
@@ -51,10 +53,13 @@ export async function compareNativeConcepts(study,expansion,documents,{dir,proje
   if(study.profile!==undefined || !label(study.id) || !['blue','red'].includes(study.side) ||
     !/^[a-f0-9]{40}$/.test(study.kernelRevision) || !Array.isArray(study.program) || !study.program.length)
     throw Error('Give the native concept study an ID, accepted role, focal side, shared program and exact kernel revision.');
-  for(const role of studyRows(study.roles,'candidate',2,8))
-    if(!label(role.basis) || Object.keys(role).some(key=>!['id','basis','concept','program'].includes(key)) ||
+  for(const role of studyRows(study.roles,'candidate',2,8)){
+    if(!label(role.basis) || Object.keys(role).some(key=>!['id','basis','concept','program','claims','limitEvidence'].includes(key)) ||
       (role.program!==undefined && !Array.isArray(role.program)))
       throw Error('Give candidate '+role.id+' a basis and concept pin. Candidate programs must preserve the common task.');
+    if([role.claims,role.limitEvidence].some(ref=>ref!==undefined && (!label(ref?.path) || !/^[a-f0-9]{64}$/.test(ref?.sha256))))
+      throw Error('Pin candidate '+role.id+' robot-limit Claims and coverage as {path, sha256} from the project root.');
+  }
   const read=evidenceReader(projectRoot), demand=read(study.roleDemand);
   const {identity,rules}=demand;
   const usable=demand?.status==='observed-opportunity' || (identity?.station===null && demand?.comparisonTrace);
@@ -100,10 +105,18 @@ export async function compareNativeConcepts(study,expansion,documents,{dir,proje
     const alternatives=prepareConceptAlternatives(input,context,nativeStudy,expandedDocs,demand,bodies);
     prepared.push({context,input,alternatives});
   }
+  const first=prepared[0], {events,level}=first.input.selection;
+  const gameSelector=rules.season?{season:rules.season}:
+    {snapshot:path.resolve(path.dirname(path.resolve(dir,first.context.scenario)),first.input.scenario.snapshot)};
+  const selection={...gameSelector,events,level};
+  const officialLimits=Object.fromEntries(study.roles.map(role=>[role.id,screenConceptLimits(documents.get(role.id),{
+    runtime,selection,edition:rules.documents,reading:rules.reading,root:projectRoot,
+    claimInput:role.claims,limitEvidence:role.limitEvidence,
+  })]));
   const game=await runtime.loadReferee();
   try {
     const comparison=playNativeComparison(nativeStudy,prepared,game,{full,allowLong,log,expectedReading:rules.reading});
-    return {status:'ok',comparison,axes,variants,openAxes,rules,role:demand.identity};
+    return {status:'ok',comparison,axes,variants,openAxes,rules,role:demand.identity,officialLimits};
   } finally {
     game.close();
   }

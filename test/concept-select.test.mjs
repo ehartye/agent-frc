@@ -64,6 +64,29 @@ async function cli(root,args){
 }
 const readJson=(root,name)=>JSON.parse(readFileSync(path.join(root,name),'utf8'));
 
+test('native official findings stay with the team’s choice and remain visible while scoring is open',t=>{
+  const findings=[{rule:'limit.mass',label:'Robot mass',status:'FAIL',margin:{si:-1,base:'kg'},detail:'At inspection.'},
+    {rule:'limit.height',label:'Robot height',status:'PASS',margin:{si:.25,base:'m'},detail:'Opening observation.'}];
+  const screen={basis:{reading:null},reply:{readings:[{reading:null,findings}]},coverage:[{reading:null,findings:[
+    {rule:'limit.mass',status:'source-bound',reasons:[]},{rule:'limit.height',status:'open',reasons:['Supply the main phase.']},
+  ]}]};
+  const root=project(t,{native:{},status:'complete',officialLimits:{placer:screen}});
+  const results=readJson(root,'runs/results.json'),input={results,document:readJson(root,'concepts/placer.json'),
+    studyFile:'study.json',candidate:'placer',basis:'The team chooses the simpler design and will address the findings.',
+    selectionFile:'sel/concept-selection.json'};
+  const {selection,warnings}=select.conceptSelection(input);
+  assert.equal(selection.selected,'placer');
+  assert.equal(selection.wasFirst,false);
+  assert.deepEqual(selection.ranking.map(row=>row.id),['turret','placer']);
+  assert.deepEqual(selection.officialLimits,screen);
+  assert.match(warnings.join(' '),/FAIL findings and open evidence coverage/);
+  const html=page.resultsPage({...results,status:'open',ranking:[]});
+  assert.match(html,/Official robot-limit screening/);
+  assert.match(html,/limit\.mass[\s\S]*FAIL/);
+  assert.match(html,/limit\.height[\s\S]*PASS[\s\S]*Supply the main phase/);
+  assert.throws(()=>select.conceptSelection({...input,results:{...results,officialLimits:undefined}}),/Rerun the native concept study/);
+});
+
 test('a selection writes its record and one-sided premises only for pointers with a break-even, plus the mass premise',async t=>{
   const root=project(t);
   const run=await cli(root,['--candidate','turret','--basis','Shoots from range; the student accepts the turret effort.','--out','sel']);
