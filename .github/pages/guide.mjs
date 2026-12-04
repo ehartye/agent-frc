@@ -29,8 +29,8 @@ export const stages = [
     outputs: ['The chosen match role', 'Its match story, step by step, with a fallback', 'Measurable requirements for the robot and open questions'],
     done: 'The team can tell one whole scoring cycle, name the number that matters most in it and say what observation would change its choice.',
     back: 'A concept or a design can’t reach the rate or the reach the story needs.',
-    tries: [['field-lab.html#roleLab', 'Compare roles and replay the match']],
-    skills: ['frc-strategic-narrative', 'frc-season-meta', 'frc-modes'],
+    tries: [['training.html', 'Run your first robot design study'], ['field-lab.html#roleLab', 'Compare roles and replay the match']],
+    skills: ['frc-training', 'frc-strategic-narrative', 'frc-season-meta', 'frc-modes'],
     docs: [
       ['Find roles and run a matched alliance study', 'docs/season-meta-lab.md'],
       ['Strategy decision workflow', 'docs/game-to-robot-strategy.md'],
@@ -201,6 +201,7 @@ export const stages = [
   }
 ];
 export const purpose = {
+  'frc-training': 'Open the student workshop to compare two Field Lab runs and hand off a requirement and experiment.',
   'frc-mechanical-readiness': 'Review the reopened Fusion file in five steps: part identity, interference and attachment, shop and service, loads and the verdict that lets a design become effective.',
   'frc-season-meta': 'Find possible match roles and compare what each adds to the alliance.',
   'frc-start-over': 'Archive the evidence, open a fresh design and justify individual imports.',

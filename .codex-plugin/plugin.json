@@ -1,6 +1,6 @@
 {
   "name": "agent-frc",
-  "version": "0.158.0",
+  "version": "0.159.0",
   "description": "FRC robot design and WPILib development for student teams, with explicit evidence and optional local vault grounding.",
   "author": {
     "name": "ehartye"
