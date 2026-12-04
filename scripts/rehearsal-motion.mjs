@@ -242,7 +242,7 @@ export function createRehearsalMotion({geom,model,game,terminal=null,supported=t
       if(!r.waypoints.length){recordWait(sim,r,'No footprint-clear path · '+leg.action);return r.p;}
       return r.target>=r.waypoints.length?r.p:drive(r);
     }
-    const pursuit=game.seek(sim,r,leg);
+    const pursuit=game.seek(sim,r,leg,sim.ticks*dt);
     if(pursuit?.done)return finishLeg();
     if(pursuit?.waiting){recordWait(sim,r,'Waiting for reachable stock');return r.p;}
     if(pursuit?.piece){

@@ -226,3 +226,25 @@ export function compileConceptBot(doc) {
       body:{maxHeightIn:body.maxHeightIn,maxReachIn:body.maxReachIn},massLb:c.massLb,inputs:c.inputs,storage:c.storage,
       outputs:c.outputs,concurrency:c.concurrency}};
 }
+
+export function compileFieldLabConcept(document) {
+  const inch=.0254, inMetres=range=>({min:range.min*inch,max:range.max*inch});
+  const {length,width,height,bumper,speed,frameProfile,concept}=compileConceptBot(document);
+  return {
+    length:length*inch,width:width*inch,height:height*inch,bumper:bumper*inch,speed:speed*inch,
+    ...(frameProfile?{frameProfile}:{}),
+    concept:{
+      id:concept.id, digest:concept.digest,
+      drive:{...concept.drive,topSpeedInS:concept.drive.topSpeedInS*inch,accelInS2:concept.drive.accelInS2*inch},
+      inputs:concept.inputs.map(({widthIn,extensionIn,acquireHeightIn,...port})=>({...port,
+        widthM:widthIn*inch,extensionM:extensionIn*inch,heightM:inMetres(acquireHeightIn)})),
+      outputs:concept.outputs.map(({place,ranged,...port})=>place?{...port,
+        standOffM:inMetres(place.standOffIn),heightM:inMetres(place.releaseHeightIn),aimToleranceDeg:place.headingToleranceDeg}
+        :{...port,aimToleranceDeg:ranged.aimToleranceDeg,elevationDeg:ranged.elevationDeg,turret:ranged.turret,
+          heightM:ranged.releaseHeightIn*inch,speedMPerS:inMetres(ranged.launchSpeedInS),
+          moving:ranged.firesWhileMoving?{speedMPerS:ranged.firesWhileMoving.maxRobotSpeedInS*inch,
+            successFraction:ranged.firesWhileMoving.successFraction}:null}),
+      capacity:concept.storage.capacity,transferS:concept.storage.transferS,concurrency:concept.concurrency
+    }
+  };
+}

@@ -26,7 +26,10 @@ canvas{width:100%;max-height:66vh;display:block;background:var(--field);height:a
 button{background:var(--panel);padding:.55rem .8rem;border:1px solid var(--data);color:var(--ink);font:700 .9rem Georgia,serif;cursor:pointer}
 button.primary{background:var(--ink);color:white}
 button:disabled{opacity:.5;cursor:default}
-button:focus-visible,summary:focus-visible{outline:3px solid #1767a0;outline-offset:3px}
+button:focus-visible,summary:focus-visible,select:focus-visible{outline:3px solid #1767a0;outline-offset:3px}
+#robot-cards{padding:.6rem 0;margin:0;border:0;border-bottom:1px solid var(--line)}
+#robot-cards legend{font-weight:bold}#robot-cards label{display:inline-flex;align-items:center;gap:.35rem;margin:.2rem .65rem .2rem 0}
+#robot-cards select{min-width:5rem;max-width:13rem;padding:.2rem .35rem;background:var(--panel);font:inherit}
 .side{border-top:2px solid var(--ink);min-width:0}
 .side>section,details{border-bottom:1px solid var(--line);padding:.7rem 0}
 #events,#credits,#open{margin:.5rem 0 0;padding:0;list-style:none;max-height:18rem;overflow:auto}
@@ -47,6 +50,7 @@ textarea{width:100%;min-height:5rem;font:inherit;display:block;margin:.45rem 0;b
 <p id="status" role="status">Loading the prepared referee…</p>
 <div class="layout" id="workbench" hidden>
 <section class="board" aria-label="Match playback">
+<fieldset id="robot-cards" hidden><legend>Assign concepts to robot slots</legend><div id="concept-choices"></div></fieldset>
 <div class="readout"><time id="clock">0.00 s</time><span id="phase"></span></div>
 <canvas id="field" width="1120" height="548" aria-label="Overhead field with robot footprints, pieces and target openings"></canvas>
 <div class="actions">
