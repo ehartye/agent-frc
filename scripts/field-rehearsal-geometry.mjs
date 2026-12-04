@@ -1,20 +1,31 @@
 import {framePlan} from './frame-profile.mjs';
 
 // Embedded in the offline lab as well as used directly by the Node tests.
-export function fieldGeometry(profile) {
+export function fieldGeometry(profile, nativeField) {
   const EPS = 1e-8;
-  const L = profile.field.length, W = profile.field.width;
-  const config = profile.rehearsal;
+  const L = profile?.field.length, W = profile?.field.width;
+  const config = nativeField ?? profile.rehearsal;
+  const mmPerUnit = nativeField ? 1000 : 25.4;
+  const cornerOffset = .15 * 25.4 / mmPerUnit;
   const dot = (p,q) => p[0]*q[0] + p[1]*q[1];
   const rect = (x,y,l,w) => [[x-l/2,y-w/2],[x+l/2,y-w/2],[x+l/2,y+w/2],[x-l/2,y+w/2]];
   const add = (p,q) => [p[0]+q[0],p[1]+q[1]];
   const minus = (p,q) => [p[0]-q[0],p[1]-q[1]];
   const validPoint = p => Array.isArray(p) && p.length===2 && p.every(Number.isFinite);
-  const profileOf=b=>b.frameProfile??profile.frameProfile;
-  const validShape=b=>{try{framePlan(b.length,b.width,profileOf(b),b.bumper,25.4);return true;}catch{return false;}};
+  const profileOf=b=>b.frameProfile??profile?.frameProfile;
+  const validShape=b=>{try{framePlan(b.length,b.width,profileOf(b),b.bumper,mmPerUnit);return true;}catch{return false;}};
   const validBody = b => b && [b.length,b.width,b.height].every(n=>Number.isFinite(n) && n>0) &&
     Number.isFinite(b.heading) && Number.isFinite(b.bumper) && b.bumper>=0 && validShape(b);
-  const planes = [
+  const polygonPlanes = poly => {
+    const winding = Math.sign(poly.reduce((area,[x,y],i)=>{
+      const [u,v]=poly[(i+1)%poly.length];return area+x*v-y*u;
+    },0));
+    return poly.map((origin,i)=>{
+      const [dx,dy]=minus(poly[(i+1)%poly.length],origin),length=Math.hypot(dx,dy);
+      return {origin,normal:[-dy*winding/length,dx*winding/length],name:'Field boundary '+(i+1)};
+    });
+  };
+  const planes = nativeField ? polygonPlanes(nativeField.boundary) : [
     {name:'Blue end wall',normal:[1,0],origin:[0,0]}, {name:'Red end wall',normal:[-1,0],origin:[L,0]},
     {name:'South guardrail',normal:[0,1],origin:[0,0]}, {name:'North guardrail',normal:[0,-1],origin:[0,W]}
   ];
@@ -32,7 +43,7 @@ export function fieldGeometry(profile) {
     }
     return result;
   }
-  const boundary=planes.reduce(clip,rect(L/2,W/2,L,W));
+  const boundary=nativeField?.boundary ?? planes.reduce(clip,rect(L/2,W/2,L,W));
   // A body with circleIn occupies a polygon circumscribing that circle (a rotating robot), at any heading.
   function offsets(body) {
     if(body.circleIn>0){
@@ -40,11 +51,11 @@ export function fieldGeometry(profile) {
       return Array.from({length:n},(_,i)=>[r*Math.cos(2*Math.PI*i/n),r*Math.sin(2*Math.PI*i/n)]);
     }
     const a=body.heading*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
-    return framePlan(body.length,body.width,profileOf(body),body.bumper,25.4).outer
+    return framePlan(body.length,body.width,profileOf(body),body.bumper,mmPerUnit).outer
       .map(([x,y])=>[x*c-y*s,x*s+y*c]);
   }
   // Radius of the circle that circumscribes the frame outline plus bumper, about the robot centre.
-  const circumradius=body=>Math.max(...framePlan(body.length,body.width,profileOf(body),body.bumper,25.4).outer.map(q=>Math.hypot(...q)));
+  const circumradius=body=>Math.max(...framePlan(body.length,body.width,profileOf(body),body.bumper,mmPerUnit).outer.map(q=>Math.hypot(...q)));
   const footprint=(p,body)=>offsets(body).map(q=>add(p,q));
   // Counterclockwise convex hull for Minkowski expansion by a reflected footprint.
   function hull(points) {
@@ -66,6 +77,7 @@ export function fieldGeometry(profile) {
   const expand=(poly,shape)=>hull(poly.flatMap(p=>shape.map(q=>minus(p,q))));
   function solid(name,poly,low,kind) {return {name,poly,low,kind};}
   function obstacles(setup=config?.setups[0]) {
+    if(nativeField)return nativeField.obstacles;
     const solids=profile.landmarks.map(m=>{
       const r=m.acrossFlats/(2*Math.cos(Math.PI/m.sides));
       return solid(m.name,Array.from({length:m.sides},(_,i)=>{
@@ -112,7 +124,7 @@ export function fieldGeometry(profile) {
       const c=o.inflated.reduce((v,p)=>add(v,p),[0,0]).map(v=>v/o.inflated.length);
       return o.inflated.map(p=>{
         const d=minus(p,c),size=Math.hypot(...d);
-        return [p[0]+d[0]/size*.15,p[1]+d[1]/size*.15];
+        return [p[0]+d[0]/size*cornerOffset,p[1]+d[1]/size*cornerOffset];
       });
     }).filter(q=>walls.every(w=>dot(q,w.normal)>=w.offset) && solids.every(o=>enter(q,q,o.faces)===null));
     const prepared={walls,solids,nodes};
@@ -167,7 +179,7 @@ export function fieldGeometry(profile) {
     const {walls}=space(body,setup);
     const corners=extra.flatMap(o=>{
       const c=o.inflated.reduce((v,p)=>add(v,p),[0,0]).map(v=>v/o.inflated.length);
-      return o.inflated.map(p=>{const d=minus(p,c),size=Math.hypot(...d);return [p[0]+d[0]/size*.15,p[1]+d[1]/size*.15];});
+      return o.inflated.map(p=>{const d=minus(p,c),size=Math.hypot(...d);return [p[0]+d[0]/size*cornerOffset,p[1]+d[1]/size*cornerOffset];});
     });
     const nodes=[...space(body,setup).nodes,...corners].filter(q=>walls.every(w=>dot(q,w.normal)>=w.offset) && !blocked(q,q));
     return search([a,b,...nodes],blocked);

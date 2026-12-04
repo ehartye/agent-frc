@@ -164,6 +164,10 @@ export function compareRoles(profile, study, options) {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
+    if (process.argv[2]==='--replay') {
+      const {launchFieldLab}=await import('./launch-field-lab.mjs');
+      await launchFieldLab(process.argv.slice(2));
+    } else {
     const [profile,study,...extra]=process.argv.slice(2);
     if (!study || (extra.length && !(extra.length===4 && extra[0]==='--replay') && !(extra.length===2 && extra[0]==='--html'))) throw Error('Usage: strategy-lab.mjs PROFILE.json STUDY.json [--html NEW_LAB.html | --replay ROLE CONTEXT NEW_PROFILE.json]');
     const [p,s]=[profile,study].map(f=>readFileSync(f));
@@ -197,5 +201,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
       writeFileSync(destination,JSON.stringify(scoreProfileForOutput(profileData,profile,destination),null,2)+'\n',{flag:'wx'});
     }
     console.log(JSON.stringify({...comparison,profileSha256:hash(p),studySha256:hash(s)},null,2));
+    }
   } catch(error) {console.error(error.message);process.exitCode=1;}
 }

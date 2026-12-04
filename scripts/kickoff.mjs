@@ -14,6 +14,7 @@ import { analyzeWindow } from './kickoff-window.mjs';
 import { routeStudy } from './kickoff-routes.mjs';
 import {framePlan,starterFrameProfile} from './frame-profile.mjs';
 import { fieldGeometry } from './field-rehearsal-geometry.mjs';
+import {createRehearsalMotion} from './rehearsal-motion.mjs';
 import { createFieldRehearsal } from './field-rehearsal.mjs';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -275,7 +276,7 @@ export async function buildLab(input, destination, comparison) {
         ({role,context,match,roster,focalId:(focal.side==='blue'?'B':'R')+focal.slot,ordinary,terminal,margin,regret,byRobot}))
     } : null).replaceAll('<','\\u003c'),
     PROFILE:json, SCENE:renderer, LAB:controls, 'ROUTE MODEL':routeStudy.toString(), 'WINDOW MODEL':analyzeWindow.toString(),
-    'REHEARSAL MODEL':[framePlan.toString(),starterFrameProfile.toString(),initialTrial.toString(),fieldGeometry.toString(),createFieldPieceMotion.toString(),allocateOpeningTasks.toString(),createScoreAssessment.toString(),createArcModel.toString(),createRehearsalGame.toString(),rehearsalFindings.toString(),createTerminalRehearsal.toString(),createFieldRehearsal.toString(),createMatchSeries.toString(),createRehearsalSetup.toString(),
+    'REHEARSAL MODEL':[framePlan.toString(),starterFrameProfile.toString(),initialTrial.toString(),fieldGeometry.toString(),createFieldPieceMotion.toString(),allocateOpeningTasks.toString(),createScoreAssessment.toString(),createArcModel.toString(),createRehearsalGame.toString(),rehearsalFindings.toString(),createTerminalRehearsal.toString(),createRehearsalMotion.toString(),createFieldRehearsal.toString(),createMatchSeries.toString(),createRehearsalSetup.toString(),
       'const rehearsal=createFieldRehearsal(profile); const rehearsalNotes=[];'].join('\n'),
     OPPORTUNITIES:opportunities, 'REHEARSAL UI':rehearsalUI, 'THEME FONTS':inlineThemeFonts()
   };
@@ -287,6 +288,12 @@ export async function buildLab(input, destination, comparison) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args=process.argv.slice(2),conceptFiles=[];
+    if (args.includes('--help') || args.includes('--scenario') || args.includes('--replay')) {
+      const {fieldLabUsage,launchFieldLab}=await import('./launch-field-lab.mjs');
+      if (args.includes('--help')) console.log(fieldLabUsage+'\n       node scripts/kickoff.mjs --replay REPLAY.json [--game-runtime DIRECTORY] [--no-open | --trace MATCH.json]');
+      else await launchFieldLab(args);
+    } else {
+
     const usage='Usage: node scripts/kickoff.mjs --profile project.json [--concept concept.json ...] (--model-output rules.json | --output field.html)';
     if(args[0]==='--season')throw Error('Supply a project-owned profile with --profile. A season number cannot identify the rules edition and geometry.');
     let input,out,destination;
@@ -318,6 +325,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       await buildLab(profile,destination);
     }
     console.log(path.resolve(destination));
+    }
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
