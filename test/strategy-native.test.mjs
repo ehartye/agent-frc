@@ -1,7 +1,7 @@
 /** @lane merge */
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -214,4 +214,83 @@ test('native role handoff keeps focal occurrences, complete-trial alliance point
   } finally {
     rmSync(dir,{recursive:true,force:true});
   }
+});
+test('native concept ports change physical events while the focal program and peers stay matched', async () => {
+  const {prepareConceptAlternatives}=await import('../scripts/concept-native.mjs');
+  const {playNativeComparison}=await import('../scripts/strategy-native.mjs');
+  const document=JSON.parse(readFileSync(new URL('../examples/concept-bots/fixed-shooter.json',import.meta.url),'utf8'));
+  document.body.frameLengthIn.value=12;
+  document.body.bumperIn.value=1;
+  const port=document.inputs[0];
+  port.extensionIn.value=10;
+  port.pieces=['piece.orb'];
+  port.secondsPerPiece.value=.05;
+  port.acquireHeightIn.max=5;
+  document.storage.capacity={'piece.orb':{...document.storage.capacity.tile,value:1}};
+  document.storage.transferS.value=.05;
+  const output=document.outputs[0];
+  output.pieces=port.pieces;
+  output.requiresStop=true;
+  output.successFraction.value=1;
+  output.secondsPerPiece.value=.1;
+  output.ranged.releaseHeightIn.value=24;
+  output.ranged.launchSpeedInS.min=60;
+  output.ranged.launchSpeedInS.max=90;
+  output.ranged.elevationDeg.min=0;
+  output.ranged.elevationDeg.max=0;
+  output.ranged.firesWhileMoving=false;
+  document.concurrency.intakeWhileScoring=false;
+  const delayed=structuredClone(document);
+  delayed.id='slow-output';
+  delayed.outputs[0].secondsPerPiece.value=2;
+  const documents=new Map([['prompt',document],['delayed',delayed]]);
+  const candidates=[...documents.keys()].map(id=>({id,basis:'Compare candidate port timing'}));
+  const program=[acquire,{...flight,launch:{heightM:.6,velocityMPerS:[2,0,0]}}];
+  const demand={identity:{phase:'period.play',station:target,outcome:'credited',matchWindowS:[0,2]}};
+  const compared={...study,roles:candidates,program,samples:[samples[0]]};
+  const prepared=contexts.map(context=>{
+    const launch=input(context);
+    return {...launch,alternatives:prepareConceptAlternatives(launch.input,context,compared,documents,demand)};
+  });
+  const cells=playNativeComparison(compared,prepared,cappedReferee()).cells;
+  for(const context of contexts){
+    const [prompt,slow]=cells.filter(cell=>cell.context===context.id).map(cell=>cell.trials[0].match);
+    assert.equal(prompt.motion.events.filter(row=>row.operation==='acquire').length,1);
+    assert.equal(slow.motion.events.filter(row=>row.operation==='acquire').length,1);
+    assert.equal(prompt.referee.readings[0].events.length,1);
+    assert.equal(slow.referee.readings[0].events.length,0);
+    assert.ok(prompt.motion.events.some(row=>row.operation==='attempt' && row.start[0]>0));
+    assert.deepEqual(prepared.find(row=>row.context===context).alternatives.map(row=>row.robots[1]),
+      [input(context).input.scenario.robots[1],input(context).input.scenario.robots[1]]);
+  }
+  const rear=structuredClone(document);
+  rear.outputs[0].face='back';
+  const aimedDocs=new Map([['prompt',document],['delayed',rear]]);
+  const aimed=contexts.map(context=>{
+    const launch=input(context);
+    return {...launch,alternatives:prepareConceptAlternatives(launch.input,context,compared,aimedDocs,demand)};
+  });
+  const aimedCells=playNativeComparison(compared,aimed,cappedReferee()).cells;
+  const attempts=aimedCells.filter(cell=>cell.context==='near').map(cell=>
+    cell.trials[0].match.motion.events.find(row=>row.operation==='attempt'));
+  assert.ok(attempts[1].t>attempts[0].t, 'the rear face turns into the same commanded shot');
+  assert.ok(attempts[1].start[0]>0, 'the launch begins on the actual rear output face');
+  const turret=structuredClone(document);
+  turret.outputs[0].ranged.elevationDeg.min=-10;
+  turret.outputs[0].ranged.elevationDeg.slewDegS={value:10,label:'assumed',basis:'Fixture'};
+  turret.outputs[0].ranged.turret={min:-60,max:60,slewDegS:{value:90,label:'assumed',basis:'Fixture'},label:'assumed',basis:'Fixture'};
+  const slewStudy={...compared,program:[acquire,{...program[1],requiredHeading:30}]};
+  const slewContext=input(contexts[0]);
+  const slewCases=prepareConceptAlternatives(slewContext.input,contexts[0],slewStudy,
+    new Map([['prompt',document],['delayed',turret]]),demand);
+  const slewCells=playNativeComparison(slewStudy,[{...slewContext,alternatives:slewCases}],cappedReferee()).cells;
+  assert.equal(slewCells[0].trials[0].match.referee.readings[0].events.length,0,'a fixed port cannot aim off its required heading');
+  const slewed=slewCells[1].trials[0].match.motion.events.find(row=>row.operation==='attempt');
+  assert.ok(slewed.t>1.25,'the turret and hood take time to reach the commanded shot');
+  assert.equal(slewCells[1].trials[0].match.referee.readings[0].events.length,1);
+  const unsupported=structuredClone(document);
+  unsupported.outputs[0].requiresStop=false;
+  unsupported.outputs[0].ranged.firesWhileMoving={maxRobotSpeedInS:{value:60,label:'assumed',basis:'Fixture'},successFraction:{value:1,label:'assumed',basis:'Fixture'}};
+  assert.throws(()=>prepareConceptAlternatives(prepared[0].input, contexts[0], compared,
+    new Map([['prompt',unsupported],['delayed',delayed]]), demand),/stationary/);
 });

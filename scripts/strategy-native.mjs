@@ -94,7 +94,7 @@ function studyBasis(input) {
 }
 
 /** Compare complete native match results. The baseline and each alternative face the same context and draw. */
-export function playNativeComparison(study,prepared,gameModel,{full=false,allowLong=false,log=()=>{}}={}) {
+export function playNativeComparison(study,prepared,gameModel,{full=false,allowLong=false,log=()=>{},expectedReading}={}) {
   const {roles,side,samples}=study;
   const [{input:first}]=prepared;
   const basis=studyBasis(first);
@@ -120,6 +120,8 @@ export function playNativeComparison(study,prepared,gameModel,{full=false,allowL
       const trials=samples.map(sample=>{
         const scenario=sampledScenario(alternatives[index],sample);
         const trial=scoreTrial(input,scenario,sample,referee,full);
+        if(expectedReading!==undefined && trial.match.modeledReading!==expectedReading)
+          throw Error('The modeled referee reading differs from the selected role evidence.');
         if(modeledReading===undefined)modeledReading=trial.match.modeledReading;
         else if(trial.match.modeledReading!==modeledReading)throw Error('Choose the same modeled reading for every trial.');
         const elapsed=(performance.now()-started)/1000;
