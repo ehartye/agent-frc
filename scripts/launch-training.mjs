@@ -4,19 +4,21 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs, promisify} from 'node:util';
-import {buildLab, validateProfile} from './kickoff.mjs';
-import {copyWorkflowTheme, framePage} from './workflow-frame.mjs';
+import {copyWorkflowTheme, framePage, repository} from './workflow-frame.mjs';
 
 const template = filename => new URL('../templates/training/' + filename, import.meta.url);
-const trainingProfile = new URL('../examples/kickoff/training-field.json', import.meta.url);
-const usage = 'Usage: node scripts/launch-training.mjs [--profile REVIEWED_PROFILE.json] [--no-open]';
+const usage = 'Usage: node scripts/launch-training.mjs [--no-open]';
 
-export async function writeTraining(output, {practice = true, local = false} = {}) {
-  const body = await readFile(template('content.html'), 'utf8');
-  const content = body.replace('<!-- practice visibility -->', practice ? '' : ' hidden')
-    .replace('<!-- team visibility -->', practice ? ' hidden' : '')
-    .replace('<!-- session type -->', practice ? 'Practice field' : 'Team field')
-    .replace('<!-- session mode -->', practice ? 'practice' : 'team');
+export async function writeTraining(output, {local = false} = {}) {
+  const [body, source, test] = await Promise.all(['content.html', 'java/OutputLimit.java', 'java/OutputLimitTest.java']
+    .map(file => readFile(template(file), 'utf8')));
+  // File-origin browsers can download data URLs without fetching an adjacent file.
+  const download = text => 'data:text/plain;charset=utf-8;base64,' + Buffer.from(text).toString('base64');
+  const content = body.replace('<!-- starter code -->', () => source.trim().replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;').replaceAll('>', '&gt;'))
+    .replace('<!-- implementation download -->', download(source))
+    .replace('<!-- test download -->', download(test))
+    .replace('<!-- robot-code reference -->', repository + '/blob/main/docs/robot-code.md');
   const head = '<title>Student training · Agent FRC</title><link rel="stylesheet" href="training.css">' +
     '<script defer src="training.js"></script>';
   const page = framePage('training.html', head, content, {local});
@@ -40,7 +42,6 @@ async function openBrowser(entry, url) {
 
 async function launch() {
   const {values} = parseArgs({options: {
-    profile: {type: 'string'},
     'no-open': {type: 'boolean'},
     help: {type: 'boolean'},
   }});
@@ -48,19 +49,14 @@ async function launch() {
     console.log(usage);
     return;
   }
-  const practice = values.profile === undefined;
-  const profile = JSON.parse(await readFile(values.profile ?? trainingProfile, 'utf8'));
-  // Validate the supplied profile before creating any launch files.
-  validateProfile(profile);
   const output = await mkdtemp(path.join(tmpdir(), 'agent-frc-training-'));
   await Promise.all([
-    buildLab(profile, path.join(output, 'field-lab.html')),
     copyWorkflowTheme(output),
-    writeTraining(output, {practice, local: true}),
+    writeTraining(output, {local: true}),
   ]);
   const entry = path.join(output, 'training.html');
   const url = pathToFileURL(entry).href;
-  const result = {mode: practice ? 'practice' : 'team', entry, url, opened: false};
+  const result = {lesson: 'robot-code', entry, url, opened: false};
   if (!values['no-open']) {
     try {
       await openBrowser(entry, url);

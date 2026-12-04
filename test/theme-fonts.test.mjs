@@ -79,16 +79,20 @@ test('kickoff lab and robot highlights embed the bundled OFL theme fonts', async
     encoding: 'utf8', env: {...process.env, TMPDIR: out, TEMP: out, TMP: out},
   });
   assert.equal(launched.status, 0, launched.stderr);
-  const {mode, entry, opened} = JSON.parse(launched.stdout);
-  assert.equal(mode, 'practice');
+  const {lesson, entry, opened} = JSON.parse(launched.stdout);
+  assert.equal(lesson, 'robot-code');
   assert.equal(opened, false);
-  assert.ok(existsSync(path.join(path.dirname(entry), 'field-lab.html')));
   const workshop = filename => readFileSync(filename, 'utf8').match(/<main id="main" class="training"[\s\S]*<\/main>/)?.[0];
   const local = workshop(entry);
   assert.ok(local, 'local launch has the workshop');
   assert.equal(local, workshop(path.join(guide, 'training.html')), 'Pages and local launch use the same workshop');
   for (const file of ['training.js', 'training.css']) {
     assert.equal(readFileSync(path.join(path.dirname(entry), file), 'utf8'), readFileSync(path.join(guide, file), 'utf8'));
+  }
+  const downloads = [...local.matchAll(/href="data:text\/plain;charset=utf-8;base64,([^"]+)" download="([^"]+)"/g)];
+  assert.deepEqual(downloads.map(([, , name]) => name), ['OutputLimit.java', 'OutputLimitTest.java']);
+  for (const [, payload, name] of downloads) {
+    assert.ok(Buffer.from(payload, 'base64').equals(readFileSync(path.join(root, 'templates/training/java', name))));
   }
 });
 

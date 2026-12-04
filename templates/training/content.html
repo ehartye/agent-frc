@@ -2,83 +2,71 @@
   <section class="site-intro">
     <div class="wrap training-intro">
       <div>
-        <p class="training-context"><!-- session type --></p>
-        <h1>Run your first<br>robot design study.</h1>
-        <p>Compare two runs. Turn what you see into one requirement another student can test.</p>
+        <p class="training-context">Student training · Robot code</p>
+        <h1>Make your first<br>robot code change.</h1>
+        <p>Find a failing test, change one line of Java, and check that your fix works in both directions.</p>
       </div>
-      <a class="training-action" href="field-lab.html#opportunity" target="_blank" rel="noopener">Open the Field Lab <span aria-hidden="true">↗</span></a>
+      <a class="training-action" href="#practice">Try the code <span aria-hidden="true">↓</span></a>
     </div>
   </section>
 
-  <div class="wrap training-grid">
-    <section class="training-section" aria-labelledby="compare-heading">
-      <h2 id="compare-heading"><span>1</span> Compare two runs</h2>
-      <p>Work in pairs. Choose one match phase, a scoring target, and a goal for one robot. Track the route, the pieces it can reach, and the time it has.</p>
-      <ol>
-        <li>Enter your values under <strong>What can we score in this window?</strong></li>
-        <li>Record your supply and timing assumptions. Select <strong>Save opportunity for the narrative</strong> and note the run ID.</li>
-        <li>Change one assumption and run it again. Record what changed in the result.</li>
-      </ol>
-      <div class="training-fixture"<!-- practice visibility -->>
-        <details open>
-          <summary>Use these practice settings</summary>
-          <dl>
-            <dt>Scoring target and match phase</dt><dd>Shelf · Main play</dd>
-            <dt>Piece delivery</dt><dd>Shuttle</dd>
-            <dt>Window length</dt><dd>13 s</dd>
-            <dt>Accessible at start / arriving</dt><dd>3 / 0 pieces</dd>
-            <dt>Pieces this robot aims to score</dt><dd>3</dd>
-            <dt>Non-scoring time beyond transit</dt><dd>1 s</dd>
-            <dt>Assumed average transit speed</dt><dd>78 in/s</dd>
-            <dt>Non-travel service per piece</dt><dd>Run 1: 1 s · Run 2: 4 s</dd>
-          </dl>
-          <p>Keep the modeled route and the other defaults.</p>
-        </details>
-        <details>
-          <summary>Check your practice results</summary>
-          <p>The model estimates at most three pieces in the first run and two in the second. The same pedestal blocks both routes. Check a different approach before treating the estimate as feasible.</p>
-        </details>
+  <div class="wrap">
+    <section class="training-grid" id="practice" aria-labelledby="practice-heading">
+      <div>
+        <h2 id="practice-heading">Read the starter code</h2>
+        <p>This practice helper takes a signed motor request. It should cap requests at <strong>+0.4</strong> for forward and <strong>−0.4</strong> for reverse, and keep requests inside that range unchanged.</p>
+        <pre class="training-code"><code><!-- starter code --></code></pre>
+        <p>Predict what the starter returns for a reverse request of −0.9. Use the three cases to check your answer.</p>
       </div>
-      <p class="training-note"<!-- team visibility -->>Use the team's reviewed rule or field reference to establish the scoring conditions. Write down its edition and location.</p>
-      <p class="training-note">If the result shows a blocked or unknown route, make your requirement conditional. If the lab won't save, fill in the assumptions beside the scoring controls.</p>
+      <form class="training-card" id="code-practice">
+        <fieldset>
+          <legend>Check the behavior</legend>
+          <label class="training-choice">
+            <input type="radio" name="implementation" value="starter" checked>
+            <span>Starter <code>Math.min(0.4, requested)</code></span>
+          </label>
+          <label class="training-choice">
+            <input type="radio" name="implementation" value="reverse">
+            <span>Cap reverse <code>Math.max(-0.4, requested)</code></span>
+          </label>
+          <label class="training-choice">
+            <input type="radio" name="implementation" value="both">
+            <span>Cap both <code>Math.max(-0.4, Math.min(0.4, requested))</code></span>
+          </label>
+        </fieldset>
+        <button type="submit" class="training-action">Check the three cases</button>
+        <table class="training-results" hidden>
+          <caption>Browser practice results</caption>
+          <thead><tr><th scope="col">Request</th><th scope="col">Expected</th><th scope="col">Actual</th><th scope="col">Result</th></tr></thead>
+          <tbody id="training-cases"></tbody>
+        </table>
+        <p class="training-status" role="status"></p>
+        <p class="training-hint">The browser illustrates the same cases as the Java test. Run JUnit in your project to verify the actual code.</p>
+      </form>
     </section>
 
-    <form id="training-study" class="training-form" data-mode="<!-- session mode -->">
-      <section class="training-section" aria-labelledby="record-heading">
-        <h2 id="record-heading"><span>2</span> Record the evidence</h2>
-        <label for="source">Rule or field reference</label>
-        <input id="source" name="source" required>
-        <div class="training-pair">
-          <div>
-            <label for="first">First run</label>
-            <textarea id="first" name="first" rows="3" required aria-describedby="run-hint"></textarea>
-          </div>
-          <div>
-            <label for="second">Second run</label>
-            <textarea id="second" name="second" rows="3" required aria-describedby="run-hint"></textarea>
-          </div>
-        </div>
-        <p id="run-hint" class="training-hint">Include the saved run ID, the value you tried, the result and the route status.</p>
-        <p class="training-hint">Keep the Field Lab narrative download with your study when you need to preserve the exact inputs.</p>
-      </section>
-
-      <section class="training-section" aria-labelledby="handoff-heading">
-        <h2 id="handoff-heading"><span>3</span> Write the handoff</h2>
-        <label for="cycle">Match cycle and fallback</label>
-        <textarea id="cycle" name="cycle" rows="3" required aria-describedby="cycle-hint"></textarea>
-        <p id="cycle-hint" class="training-hint">Describe the job from the piece source to the target. Say when you'd switch approaches.</p>
-        <label for="capability">Provisional requirement</label>
-        <textarea id="capability" name="capability" rows="2" required aria-describedby="capability-hint"></textarea>
-        <p id="capability-hint" class="training-hint">Give one number and the conditions it depends on.</p>
-        <label for="experiment">First experiment</label>
-        <textarea id="experiment" name="experiment" rows="3" required aria-describedby="experiment-hint"></textarea>
-        <p id="experiment-hint" class="training-hint">Name what to change, what to observe, and what passes.</p>
-        <div class="training-download">
-          <button type="submit" class="training-action">Download study <span aria-hidden="true">↓</span></button>
-          <p id="training-status" role="status"></p>
-        </div>
-        <p class="training-hint">Save the Markdown draft in the team's strategy folder. Ask another pair to explain the requirement and the next experiment.</p>
-      </section>
-    </form>
+    <section class="training-project" id="project" aria-labelledby="project-heading">
+      <h2 id="project-heading">Reproduce it in WPILib</h2>
+      <p>Open a practice checkout of your team's Java WPILib project. Use its JDK, Gradle wrapper, and existing JUnit setup. These exercise files belong to the project once copied. The helper runs only in the tests.</p>
+      <ol>
+        <li>Ask Agent FRC to check the robot-code setup and build and test the unchanged project. Review the receipts before editing.</li>
+        <li>Download the two Java files below and save them at the paths shown.</li>
+        <li>Run the tests again. Find <code>capsReverseRequest</code>. It should report expected −0.4 and actual −0.9.</li>
+        <li>Change the return expression in <code>OutputLimit.java</code>. Run the tests again and check that all three exercise cases pass.</li>
+        <li>Show another student the one-line diff and the failing and passing JUnit results.</li>
+      </ol>
+      <div class="training-assets">
+        <div><a href="<!-- implementation download -->" download="OutputLimit.java">Download OutputLimit.java</a><code>src/main/java/frc/training/OutputLimit.java</code></div>
+        <div><a href="<!-- test download -->" download="OutputLimitTest.java">Download OutputLimitTest.java</a><code>src/test/java/frc/training/OutputLimitTest.java</code></div>
+      </div>
+      <div class="training-commands">
+        <div><h3>Start from the project root</h3><pre class="training-code"><code>python -m frc_dev doctor .
+python -m frc_dev build .
+python -m frc_dev test .</code></pre></div>
+        <div><h3>Run after adding or editing the exercise</h3><pre class="training-code"><code>python -m frc_dev test . --rerun</code></pre></div>
+      </div>
+      <p class="training-hint">If the baseline fails, resolve the setup or build issue before adding the files. If JUnit finds no exercise tests, check the file paths and the project's JUnit configuration.</p>
+      <p class="training-hint">When a later change affects robot behavior, exercise that behavior in WPILib desktop simulation and read the receipt. <a href="<!-- robot-code reference -->">Robot-code commands and verification levels</a></p>
+    </section>
   </div>
 </main>
