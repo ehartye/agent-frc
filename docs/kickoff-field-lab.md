@@ -2,6 +2,23 @@
 
 Start with the team’s release packet. Create an external, project-owned model before students enter the field lab. An existing project can resume from its saved investigation. [Project rules model](project-rules-model.md) · [Continuation procedure](strategy-first-continuation.md)
 
+## Rehearse a team scenario with the prepared kernel
+
+Prepare the game runtime from the installed plugin, then start the Field Lab from your team project.
+
+```sh
+node "<plugin>/scripts/check-environment.mjs" --task game-model --prepare-game-runtime
+node "<plugin>/scripts/kickoff.mjs" --scenario team-scenario.json
+```
+
+Use `--no-open` to print the loopback URL. Keep the process running while using the lab. The prepared browser runtime works offline. For a Node capture, use `--trace match.json`. Add `--repeat COUNT` to capture repeated runs in the same prepared runtime.
+
+The team scenario selects the installed `season`, native `events` and `level`. Give the exercise an `id`, a `ground` field-copy key and a `body` with length, width, height, bumper depth, bumper band, intake width and extension, physical capacity and speed in metres and seconds. Name each robot's alliance, slot, start, heading and program. Program steps describe movements, pickups and release conditions. Refer to each supply by native Supply ID, Piece ID and field-copy key, and each opening and planar obstacle by its exact field-copy key. Use the kernel field frame and metres throughout. Record project witness updates under `observations`, including the basis for an asserted field-system decision. Select the `reading` explicitly if referee readings would change the next action.
+
+The match shows physical attempts and referee changes during motion. Official points and credits appear when the referee completes its observation horizon. The evidence download includes the native observations and the referee response, including assumed or missing facts and conditional alternative readings. Use Strategy notes to record the role, fallback and next experiment.
+
+To share a private replay, send the scenario and permitted project evidence along with the exact `kernelRevision` from the capture. Create a replay JSON with the relative `scenario` path, `kernelRevision` and any `roleSelection` the team needs to carry forward. The recipient prepares the required build and opens it with `node "<plugin>/scripts/strategy-lab.mjs" --replay replay.json --no-open`.
+
 ## Read the rules into a model
 
 Record the source edition, game-piece inventory and distribution, scoring values, control restrictions, active periods, field frame, starting positions, supply locations and scoring targets. Use a manual URL or a project-relative source file such as `sources/release.pdf`. Local source locators appear as text. Label source dimensions, derived coordinates, trial assumptions and unknowns. Keep later competition evidence outside a release-day exercise. Save the profile and generated model in the team project.

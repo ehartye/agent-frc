@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Field Lab</title>
+<style>
+:root{color-scheme:light;--paper:#edf0e9;--panel:#fafbf6;--ink:#142b28;--data:#40615a;--line:#b5c5bb;--field:#172f2a;--blue:#73c4ff;--red:#ff9382}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.5 Georgia,serif}
+header,main{width:min(1250px,calc(100% - 36px));margin:0 auto}
+header{padding:1.4rem 0;display:flex;align-items:end;justify-content:space-between;gap:1rem;border-bottom:2px solid var(--ink)}
+h1,h2{margin:0;font:700 2.1rem/1.05 'Arial Narrow','Franklin Gothic Medium',sans-serif;letter-spacing:-.035em}
+h2{font-size:1.28rem;line-height:1.25}
+p{margin:.5rem 0}small{color:var(--data)}
+#game{margin:.35rem 0 0;color:var(--data)}
+main{padding:1.2rem 0 2rem}
+.layout{display:grid;grid-template-columns:minmax(0,2.25fr) minmax(235px,1fr);gap:1rem}
+.board{display:flex;flex-direction:column;min-width:0}
+.readout{display:flex;align-items:baseline;gap:1rem;padding:.65rem .9rem;background:var(--ink);color:white}
+#clock,#final,.timestamp{font:700 1rem/1.4 Consolas,'Courier New',monospace;font-variant-numeric:tabular-nums}
+#clock{font-size:1.3rem}
+#phase{color:#d0f0dc}
+canvas{width:100%;max-height:66vh;display:block;background:var(--field);height:auto;aspect-ratio:2.05}
+.actions{display:flex;flex-wrap:wrap;gap:.48rem;padding:.75rem;border:1px solid var(--line);background:var(--panel)}
+button{background:var(--panel);padding:.55rem .8rem;border:1px solid var(--data);color:var(--ink);font:700 .9rem Georgia,serif;cursor:pointer}
+button.primary{background:var(--ink);color:white}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,summary:focus-visible{outline:3px solid #1767a0;outline-offset:3px}
+.side{border-top:2px solid var(--ink);min-width:0}
+.side>section,details{border-bottom:1px solid var(--line);padding:.7rem 0}
+#events,#credits,#open{margin:.5rem 0 0;padding:0;list-style:none;max-height:18rem;overflow:auto}
+#events li,#credits li,#open li{padding:.35rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;border-bottom-style:dotted}
+#events li:last-child,#credits li:last-child,#open li:last-child{border-bottom:0}
+.timestamp{margin-right:.55rem;font-size:.84rem;color:var(--data)}
+details summary{cursor:pointer;font-weight:bold}
+.provenance{margin-top:1rem;overflow-wrap:anywhere}
+textarea{width:100%;min-height:5rem;font:inherit;display:block;margin:.45rem 0;background:var(--panel)}
+[hidden]{display:none!important}
+@media(max-width:750px){.layout{grid-template-columns:1fr}.side{display:grid;grid-template-columns:1fr 1fr;column-gap:1rem}.side section:first-child{grid-column:1/-1}}
+@media(max-width:440px){.side{display:block}header{display:block}.actions{gap:.35rem}button{padding:.45rem .5rem}}
+</style>
+</head>
+<body>
+<header><div><h1>Field Lab</h1><p id="game"></p></div><small id="context"></small></header>
+<main>
+<p id="status" role="status">Loading the prepared referee…</p>
+<div class="layout" id="workbench" hidden>
+<section class="board" aria-label="Match playback">
+<div class="readout"><time id="clock">0.00 s</time><span id="phase"></span></div>
+<canvas id="field" width="1120" height="548" aria-label="Overhead field with robot footprints, pieces and target openings"></canvas>
+<div class="actions">
+<button id="play" type="button" class="primary">Play</button>
+<button id="step" type="button">Step 1 s</button>
+<button id="finish" type="button">Run to end</button>
+<button id="reset" type="button">Reset</button>
+<button id="download" type="button" disabled>Download match evidence</button>
+</div>
+<p><small id="basis"></small></p>
+</section>
+<aside class="side" aria-label="Referee evidence">
+<section><h2>Referee result</h2><p id="final">Pending through the observation horizon.</p></section>
+<section><h2>Match events</h2><ol id="events"></ol></section>
+<details id="assessment"><summary>Credits and assessments</summary><ol id="credits"></ol></details>
+<details id="open-findings"><summary>Undecided observations</summary><ol id="open"></ol></details>
+</aside>
+</div>
+<details class="provenance" id="sources" hidden><summary>Game source and replay basis</summary><ul id="source-list"></ul></details>
+<details id="notes" hidden><summary>Strategy notes</summary>
+<label for="narrative">Observed cycle, fallback and next experiment</label>
+<textarea id="narrative"></textarea>
+<button type="button" id="save-notes">Download narrative and observations</button>
+</details>
+</main>
+<script type="module" src="/private.js"></script>
+</body>
+</html>

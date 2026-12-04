@@ -41,6 +41,7 @@
       "effective-readiness.test.mjs",
       "fabrication-capabilities.test.mjs",
       "field-match.test.mjs",
+      "field-lab-native.test.mjs",
       "field-piece-motion.test.mjs",
       "field-rehearsal.test.mjs",
       "field-route-evidence.test.mjs",
