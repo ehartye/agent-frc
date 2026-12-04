@@ -4,7 +4,7 @@
 
 Agent FRC is a plugin for coding agents. It takes a student team from a new game manual to a robot design they can build, one decision at a time. The students make the decisions. The agent reads, models, measures and keeps the record. [Open the interactive guide](https://ehartye.github.io/agent-frc/) or [try the field lab](https://ehartye.github.io/agent-frc/field-lab.html).
 
-If your rules are ready, ask Agent FRC to **launch student training**. Compare two Field Lab runs and bring a requirement and first experiment to your team. [Training skill](skills/frc-training/SKILL.md) · [Try the training demo](https://ehartye.github.io/agent-frc/training.html)
+Ask Agent FRC to **launch student training**. Start with a one-line Java fix and check it in your WPILib project's JUnit tests. [Training skill](skills/frc-training/SKILL.md) · [Try the training demo](https://ehartye.github.io/agent-frc/training.html)
 
 ## Five phases
 

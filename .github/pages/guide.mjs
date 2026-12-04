@@ -29,8 +29,8 @@ export const stages = [
     outputs: ['The chosen match role', 'Its match story, step by step, with a fallback', 'Measurable requirements for the robot and open questions'],
     done: 'The team can tell one whole scoring cycle, name the number that matters most in it and say what observation would change its choice.',
     back: 'A concept or a design can’t reach the rate or the reach the story needs.',
-    tries: [['training.html', 'Run your first robot design study'], ['field-lab.html#roleLab', 'Compare roles and replay the match']],
-    skills: ['frc-training', 'frc-strategic-narrative', 'frc-season-meta', 'frc-modes'],
+    tries: [['field-lab.html#roleLab', 'Compare roles and replay the match']],
+    skills: ['frc-strategic-narrative', 'frc-season-meta', 'frc-modes'],
     docs: [
       ['Find roles and run a matched alliance study', 'docs/season-meta-lab.md'],
       ['Strategy decision workflow', 'docs/game-to-robot-strategy.md'],
@@ -129,7 +129,7 @@ export const stages = [
     done: 'Every part is identified, fits through its motion, carries its loads, and can be made and serviced.',
     back: 'A test or review finds a fault the current arrangement can’t fix.',
     tries: [['robot/index.html', 'Explore an example robot page'], ['stroke/index.html', 'Play a mechanism'], ['exercises.html#lab-faults', 'Break a lift and see what holds']],
-    skills: ['frc-detailed-design', 'frc-mechanical-readiness', 'frc-mechanism-hardening', 'frc-robot-highlights', 'frc-robot-code', 'frc-test-strategy', 'frc-project-ci', 'frc-setup', 'frc-modes', 'frc-vision', 'frc-swerve', 'frc-troubleshoot'],
+    skills: ['frc-detailed-design', 'frc-mechanical-readiness', 'frc-mechanism-hardening', 'frc-robot-highlights', 'frc-robot-code', 'frc-training', 'frc-test-strategy', 'frc-project-ci', 'frc-setup', 'frc-modes', 'frc-vision', 'frc-swerve', 'frc-troubleshoot'],
     docs: [
       ['Organize the project, plan its tests and set up its CI', 'docs/robot-project-advisors.md'],
       ['Read the robot operations guardrail', 'docs/robot-code.md#robot-operations'],
@@ -201,7 +201,7 @@ export const stages = [
   }
 ];
 export const purpose = {
-  'frc-training': 'Open the student workshop to compare two Field Lab runs and hand off a requirement and experiment.',
+  'frc-training': 'Open the coding workshop to diagnose one failing Java case and verify the fix with JUnit.',
   'frc-mechanical-readiness': 'Review the reopened Fusion file in five steps: part identity, interference and attachment, shop and service, loads and the verdict that lets a design become effective.',
   'frc-season-meta': 'Find possible match roles and compare what each adds to the alliance.',
   'frc-start-over': 'Archive the evidence, open a fresh design and justify individual imports.',

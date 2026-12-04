@@ -1,32 +1,34 @@
-const form = document.querySelector('#training-study');
-const status = document.querySelector('#training-status');
-
-const sections = [
-  ['source', 'Rule or field reference'],
-  ['first', 'First run'],
-  ['second', 'Second run'],
-  ['cycle', 'Match cycle and fallback'],
-  ['capability', 'Provisional requirement'],
-  ['experiment', 'First experiment'],
+const form = document.querySelector('#code-practice');
+const table = form.querySelector('.training-results');
+const rows = document.querySelector('#training-cases');
+const status = form.querySelector('.training-status');
+const implementations = {
+  starter: request => Math.min(0.4, request),
+  reverse: request => Math.max(-0.4, request),
+  both: request => Math.max(-0.4, Math.min(0.4, request)),
+};
+const cases = [
+  {request: 0.9, expected: 0.4},
+  {request: -0.9, expected: -0.4},
+  {request: 0.2, expected: 0.2},
 ];
 
 form.addEventListener('submit', event => {
   event.preventDefault();
-  const fields = new FormData(form);
-  const missing = sections.find(([name]) => !fields.get(name).trim());
-  if (missing) {
-    status.textContent = 'Complete ' + missing[1].toLowerCase() + ' before downloading.';
-    form.elements.namedItem(missing[0]).focus();
-    return;
-  }
-  const mode = form.dataset.mode === 'practice' ? 'Invented practice field' : 'Team field';
-  const body = sections.map(([name, title]) => '## ' + title + '\n\n' + fields.get(name).trim());
-  const text = ['# Robot design study', 'Student draft · ' + mode, ...body].join('\n\n') + '\n';
-  const url = URL.createObjectURL(new Blob([text], {type: 'text/markdown;charset=utf-8'}));
-  const download = document.createElement('a');
-  download.href = url;
-  download.download = 'robot-design-study.md';
-  download.click();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
-  status.textContent = 'Study requested. Check your browser downloads.';
+  const limit = implementations[new FormData(form).get('implementation')];
+  let passed = 0;
+  rows.replaceChildren(...cases.map(({request, expected}) => {
+    const actual = limit(request);
+    const match = actual === expected;
+    if (match) passed += 1;
+    const row = document.createElement('tr');
+    for (const value of [request, expected, actual, match ? 'Pass' : 'Fail']) {
+      const cell = row.insertCell();
+      cell.textContent = value;
+    }
+    row.dataset.result = match ? 'pass' : 'fail';
+    return row;
+  }));
+  table.hidden = false;
+  status.textContent = passed + ' of ' + cases.length + ' cases pass.';
 });

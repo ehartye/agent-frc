@@ -4,7 +4,7 @@ Edit the five phases in `guide.mjs`. Each one states its decision and who makes 
 
 `templates/workflow-guide/` provides the header, navigation, footer and theme for every guide page. The Pages build applies the same frame to the field lab, comparison reports and robot showcase examples. The project tools still produce self-contained HTML for downloads and project sites.
 
-The Pages build and `frc-training` launcher both use the workshop in `templates/training/`. The Pages demo and the default local launch use the invented practice field. The local launcher can also take a reviewed team profile.
+The Pages build and `frc-training` launcher both use the workshop in `templates/training/`. The browser practice cases come with the invented Java helper and JUnit fixture so students can reproduce the failure and fix in their own project.
 
 Generate a local preview with Node 22 from the repository root. Choose an empty output directory. Open the generated `index.html` in a browser.
 
