@@ -10,6 +10,7 @@ export const stages = [
       ['Write the CI a project owns, and audit the project for use of the plugin', 'docs/project-ci.md#audit-the-project-for-use-of-the-plugin'],
       ['Invented training profile', 'examples/kickoff/training-field.json'],
       ['Kickoff field lab', 'docs/kickoff-field-lab.md'],
+      ['Resume a game with a saved kernel revision', 'docs/setup-health.md#resume-a-game-with-a-saved-kernel-revision'],
       ['Match rehearsal', 'docs/field-rehearsal.md'],
       ['Challenge the field reference', 'docs/field-references.md']
     ]

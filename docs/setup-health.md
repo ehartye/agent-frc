@@ -46,6 +46,9 @@ node scripts/check-environment.mjs --task game-model --prepare-game-runtime
 
 Preparation builds the kernel wheel, installs it and its Python dependencies in an isolated environment and prepares the kernel's JavaScript referee with the Pyodide version it declares. A refresh reuses a verified environment for the same main revision and Python bootstrap. Each new build takes additional disk space. Earlier generations stay available to runs that already selected them. Keep this private runtime outside the team project and use its reported Python executable for kernel-backed design checks.
 
+### Resume a game with a saved kernel revision
+
+A saved rehearsal or study names its exact kernel revision. If the prepared runtime needs updating, prepare it from current kernel main. When the saved revision still differs from the current runtime, retain the old run as evidence and make a new rehearsal or comparison using the project's inputs and the current rules. Record the team's acceptance of the new rules basis before using the new result in a design handoff.
 ## Check the design library
 
 The layout check of a preliminary design builds and measures with the design library, `frc-design-kernel`. Check it in the geometry Python environment:
