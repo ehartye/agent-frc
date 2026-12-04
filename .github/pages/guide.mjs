@@ -1,14 +1,7 @@
-// The five phases, in order. Keep each to what a newcomer needs: the steps live in the skills and docs.
+// Skill directory and guide groupings. The Process page owns the milestone progression.
 export const stages = [
   {
-    id: 'case-study', name: 'Case study', question: 'What does the game allow and reward?',
-    decides: 'The team, on what the manual says. Where it is unclear, the question stays open.',
-    inputs: ['The game manual and its updates', 'Field and game-piece drawings', 'The date the team is deciding on'],
-    work: 'Read the manual and write down each rule that shapes a robot, with where it came from. Build the field, the pieces and the scoring into a field lab, then drive a robot-sized box around it to see what a match is like.',
-    outputs: ['The game’s rules, each with its source', 'A field model', 'A field lab students can play', 'A list of what is still unknown'],
-    done: 'Someone new can answer a rules question from the project, and can play a match in the lab.',
-    back: 'The manual changes in a team update.',
-    tries: [['field-lab.html', 'Play the field lab']],
+    id: 'case-study', name: 'Case study',
     skills: ['frc-case-study', 'frc-season', 'frc-project-setup', 'frc-test-strategy', 'frc-project-ci', 'frc-setup'],
     docs: [
       ['Prepare a project rules model', 'docs/project-rules-model.md'],
@@ -22,14 +15,7 @@ export const stages = [
     ]
   },
   {
-    id: 'strategy', name: 'Strategy', question: 'Which match role will we play?',
-    decides: 'The students. They write down why, and what would change their mind.',
-    inputs: ['The rules and field model', 'What students saw in the field lab'],
-    work: 'Look for jobs in documented matches or in a field replay. Tell at least two match stories and play each against the same partners and opponents. Count the pieces one robot can reach, the time it takes and what is left for its partners.',
-    outputs: ['The chosen match role', 'Its match story, step by step, with a fallback', 'Measurable requirements for the robot and open questions'],
-    done: 'The team can tell one whole scoring cycle, name the number that matters most in it and say what observation would change its choice.',
-    back: 'A concept or a design can’t reach the rate or the reach the story needs.',
-    tries: [['field-lab.html#roleLab', 'Compare roles and replay the match']],
+    id: 'strategy', name: 'Strategy',
     skills: ['frc-strategic-narrative', 'frc-season-meta', 'frc-modes'],
     docs: [
       ['Find roles and run a matched alliance study', 'docs/season-meta-lab.md'],
@@ -45,14 +31,7 @@ export const stages = [
     ]
   },
   {
-    id: 'concept', name: 'Conceptual design', question: 'Which kind of robot plays the role best?',
-    decides: 'The students. The ranking is a recommendation.',
-    inputs: ['The match role and its requirements', 'The rules: size, weight, targets'],
-    work: 'Describe each idea in big shapes: its body, its drive, where pieces go in and come out, and a range for every number. Play the ideas on the same field and compare them. Nothing is drawn in CAD yet.',
-    outputs: ['The concept the students chose, and why', 'How much slower, larger or less accurate it could be before another one wins', 'The other ideas, kept for later'],
-    done: 'The team can replay its cycle with the chosen concept and say what would change the choice.',
-    back: 'Preliminary design finds the concept outside the range that made it win.',
-    tries: [['role-design.html', 'Compare robot ideas against one role'], ['alliance-completion.html', 'See which wins when a partner is busy']],
+    id: 'concept', name: 'Conceptual design',
     skills: ['frc-conceptual-design'],
     docs: [
       ['Conceptual design and field rehearsal', 'docs/design-phase-detail.md'],
@@ -63,14 +42,7 @@ export const stages = [
     ]
   },
   {
-    id: 'preliminary', name: 'Preliminary design', question: 'Which arrangement of the whole robot works?',
-    decides: 'The team marks the design effective. A check refuses one that isn’t ready.',
-    inputs: ['The match story', 'The chosen concept and its limits', 'Official field and game-piece models'],
-    work: 'Block out the whole robot: about 30 to 80 simple solids, nothing floating. Move it through every part of the match and check that it fits, weighs what it may and has the power it needs. Run a few physics trials, only where the result could change the design.',
-    outputs: ['A blockout that moves through the whole match', 'Weight, voltage and clearance results', 'Trials of the interactions that matter', 'One review page', 'A handoff note and a bench-test list'],
-    done: 'The whole cycle is checked, each deciding interaction has passed a trial, and each open risk has a fix or a bench test.',
-    back: 'Detailed design can’t keep a space, weight or power limit. The fix is the design’s next version.',
-    tries: [['exercises.html#power', 'Try a shared-power check'], ['exercises.html#lab-frame', 'Explore the frame corners']],
+    id: 'preliminary', name: 'Preliminary design',
     skills: ['frc-preliminary-design', 'frc-swerve', 'frc-start-over'],
     docs: [
       ['Three design phases and their exit criteria', 'docs/design-phase-detail.md'],
@@ -121,14 +93,7 @@ export const stages = [
     ]
   },
   {
-    id: 'detailed', name: 'Detailed design', question: 'Can we build it, and will it hold up?',
-    decides: 'The team accepts it in a reviewed pull request that carries a passing readiness review.',
-    inputs: ['The effective preliminary design', 'Its handoff note and bench-test list', 'Supplier models of the parts we buy'],
-    work: 'Model real parts in Fusion, one subsystem at a time: joints, fasteners, shafts, wiring room. After each one, recheck the motion, weight and power against what preliminary design set aside. Define what the controls and sensors must do. Use Robot Code to implement and run the WPILib program. The Field Lab rehearses match strategy.',
-    outputs: ['A Fusion assembly', 'Drawings, parts list and assembly steps', 'A mechanical-readiness verdict', 'Bench-test results and plans', 'A page that shows the robot'],
-    done: 'Every part is identified, fits through its motion, carries its loads, and can be made and serviced.',
-    back: 'A test or review finds a fault the current arrangement can’t fix.',
-    tries: [['robot/index.html', 'Explore an example robot page'], ['stroke/index.html', 'Play a mechanism'], ['exercises.html#lab-faults', 'Break a lift and see what holds']],
+    id: 'detailed', name: 'Detailed design',
     skills: ['frc-detailed-design', 'frc-mechanical-readiness', 'frc-mechanism-hardening', 'frc-robot-highlights', 'frc-robot-code', 'frc-training', 'frc-test-strategy', 'frc-project-ci', 'frc-setup', 'frc-modes', 'frc-vision', 'frc-swerve', 'frc-troubleshoot'],
     docs: [
       ['Organize the project, plan its tests and set up its CI', 'docs/robot-project-advisors.md'],
