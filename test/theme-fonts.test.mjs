@@ -1,4 +1,10 @@
-/** @lane scheduled */
+/**
+ * @lane scheduled
+ * @subject scripts/launch-training.mjs
+ * @subject scripts/workflow-frame.mjs
+ * @subject templates/training/
+ * @subject templates/workflow-guide/
+ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -55,7 +61,7 @@ test('kickoff lab and robot highlights embed the bundled OFL theme fonts', async
   for (const name of woff2) assert.ok(readFileSync(path.join(guide, 'fonts', name)).equals(readFileSync(path.join(fonts, name))));
   for (const name of ['OFL-BarlowCondensed.txt', 'OFL-SourceSans3.txt', 'NOTICE.md', 'fonts.css']) assert.ok(existsSync(path.join(guide, 'fonts', name)), name);
   assert.match(readFileSync(path.join(guide, 'site.css'), 'utf8'), /^@import url\("fonts\/fonts.css"\);/);
-  const mainPages = ['index.html', 'field-lab.html', 'exercises.html', 'reference.html'];
+  const mainPages = ['index.html', 'training.html', 'field-lab.html', 'exercises.html', 'reference.html'];
   for (const page of [...mainPages, 'role-design.html', 'alliance-completion.html', 'robot/index.html', 'stroke/index.html']) {
     const html = readFileSync(path.join(guide, page), 'utf8');
     const prefix = page.includes('/') ? '../' : './';
@@ -68,6 +74,21 @@ test('kickoff lab and robot highlights embed the bundled OFL theme fonts', async
       const expected = 'href="' + prefix + target + '"' + (target === page ? ' aria-current="page"' : '') + '>';
       assert.ok(nav.includes(expected), page + ' navigation to ' + target);
     }
+  }
+  const launched = spawnSync(process.execPath, [path.join(root, 'scripts/launch-training.mjs'), '--no-open'], {
+    encoding: 'utf8', env: {...process.env, TMPDIR: out, TEMP: out, TMP: out},
+  });
+  assert.equal(launched.status, 0, launched.stderr);
+  const {mode, entry, opened} = JSON.parse(launched.stdout);
+  assert.equal(mode, 'practice');
+  assert.equal(opened, false);
+  assert.ok(existsSync(path.join(path.dirname(entry), 'field-lab.html')));
+  const workshop = filename => readFileSync(filename, 'utf8').match(/<main id="main" class="training"[\s\S]*<\/main>/)?.[0];
+  const local = workshop(entry);
+  assert.ok(local, 'local launch has the workshop');
+  assert.equal(local, workshop(path.join(guide, 'training.html')), 'Pages and local launch use the same workshop');
+  for (const file of ['training.js', 'training.css']) {
+    assert.equal(readFileSync(path.join(path.dirname(entry), file), 'utf8'), readFileSync(path.join(guide, file), 'utf8'));
   }
 });
 

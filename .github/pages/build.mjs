@@ -24,7 +24,8 @@ import { fileURLToPath } from 'node:url';
 import { buildLab, rulesModel } from '../../scripts/kickoff.mjs';
 import { fieldGeometry } from '../../scripts/field-rehearsal-geometry.mjs';
 import { stages, purpose } from './guide.mjs';
-import { themeFontFiles } from '../../scripts/theme-fonts.mjs';
+import { copyWorkflowTheme, framePage } from '../../scripts/workflow-frame.mjs';
+import { writeTraining } from '../../scripts/launch-training.mjs';
 import { reviewPower } from '../../scripts/power-review.mjs';
 import { review as reviewCamera } from '../../examples/sensor-study/camera-reference.mjs';
 
@@ -178,21 +179,6 @@ const geo=fieldGeometry(profile);
 const diagram={field:model.field,boundary:geo.boundary,obstacles:geo.obstacles(),body:model.rehearsal.defaults,
   route:model.routeHypotheses[0].routeIn};
 const read=name=>readFile(path.join(source,name),'utf8');
-const frame = await read('frame.html');
-const navigation = [
-  ['index.html', 'Process'],
-  ['field-lab.html', 'Field lab'],
-  ['exercises.html', 'Exercises'],
-  ['reference.html', 'Skills'],
-];
-function framePage(filename, head, content, classes = '') {
-  const base = (path.posix.relative(path.posix.dirname(filename), '.') || '.') + '/';
-  const links = navigation.map(([target, label]) =>
-    '<a href="' + base + target + '"' + (target === filename ? ' aria-current="page"' : '') + '>' + label + '</a>');
-  links.push('<a href="' + repo + '">GitHub ↗</a>');
-  const slots = {head, root: base, 'body attributes': classes ? ' class="' + classes + '"' : '', navigation: links.join(''), content};
-  return frame.replace(/<!-- ([a-z ]+) -->/g, (_, key) => slots[key]);
-}
 
 // The standalone generators also serve project downloads. Only their Pages copies use this frame.
 async function frameExample(filename, kind) {
@@ -212,7 +198,7 @@ async function frameExample(filename, kind) {
   const body = '<main id="main" class="site-main" tabindex="-1"><div class="' + intro + '"><div class="wrap">' +
     heading + '</div></div><div class="site-content">' + content + '</div></main>' + scripts;
   const classes = [sourceClass, 'site-embedded', 'site-' + kind].filter(Boolean).join(' ');
-  await writeFile(destination, framePage(filename, head, body, classes));
+  await writeFile(destination, framePage(filename, head, body, {classes}));
 }
 
 async function page(name, title, replacements) {
@@ -235,10 +221,10 @@ if((await readdir(output)).length) throw Error('Choose an empty output folder fo
 for(const [name,html] of Object.entries(pages)) await writeFile(path.join(output,name+'.html'),html);
 await writeFile(path.join(output,'starter-frame.dxf'),frameDxf(rearPlan));
 await copyFile(path.join(root,'examples/swerve/assembly.png'),path.join(output,'module-preview.png'));
-for(const file of ['site.css','guide.css','index.js','exercises.js','reference.js']) await copyFile(path.join(source,file),path.join(output,file));
+for(const file of ['guide.css','index.js','exercises.js','reference.js']) await copyFile(path.join(source,file),path.join(output,file));
 // The theme fonts and their OFL licenses, so the guide renders the same on every reader's machine.
-await mkdir(path.join(output,'fonts'));
-for(const {name,url} of themeFontFiles()) await copyFile(url,path.join(output,'fonts',name));
+await copyWorkflowTheme(output);
+await writeTraining(output);
 await writeFile(path.join(output,'rules.json'),JSON.stringify(model,null,2)+'\n');
 // The teaching fixture has no staged design, so its page shows the still and says that no review is published.
 await buildHighlights(path.join(root,'examples/highlights/project.json'),path.join(output,'robot'),{note(){}});

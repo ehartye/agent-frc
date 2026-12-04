@@ -1,0 +1,84 @@
+<main id="main" class="training" tabindex="-1">
+  <section class="site-intro">
+    <div class="wrap training-intro">
+      <div>
+        <p class="training-context"><!-- session type --></p>
+        <h1>Run your first<br>robot design study.</h1>
+        <p>Compare two runs. Turn what you see into one requirement another student can test.</p>
+      </div>
+      <a class="training-action" href="field-lab.html#opportunity" target="_blank" rel="noopener">Open the Field Lab <span aria-hidden="true">↗</span></a>
+    </div>
+  </section>
+
+  <div class="wrap training-grid">
+    <section class="training-section" aria-labelledby="compare-heading">
+      <h2 id="compare-heading"><span>1</span> Compare two runs</h2>
+      <p>Work in pairs. Choose one match phase, a scoring target, and a goal for one robot. Track the route, the pieces it can reach, and the time it has.</p>
+      <ol>
+        <li>Enter your values under <strong>What can we score in this window?</strong></li>
+        <li>Record your supply and timing assumptions. Select <strong>Save opportunity for the narrative</strong> and note the run ID.</li>
+        <li>Change one assumption and run it again. Record what changed in the result.</li>
+      </ol>
+      <div class="training-fixture"<!-- practice visibility -->>
+        <details open>
+          <summary>Use these practice settings</summary>
+          <dl>
+            <dt>Scoring target and match phase</dt><dd>Shelf · Main play</dd>
+            <dt>Piece delivery</dt><dd>Shuttle</dd>
+            <dt>Window length</dt><dd>13 s</dd>
+            <dt>Accessible at start / arriving</dt><dd>3 / 0 pieces</dd>
+            <dt>Pieces this robot aims to score</dt><dd>3</dd>
+            <dt>Non-scoring time beyond transit</dt><dd>1 s</dd>
+            <dt>Assumed average transit speed</dt><dd>78 in/s</dd>
+            <dt>Non-travel service per piece</dt><dd>Run 1: 1 s · Run 2: 4 s</dd>
+          </dl>
+          <p>Keep the modeled route and the other defaults.</p>
+        </details>
+        <details>
+          <summary>Check your practice results</summary>
+          <p>The model estimates at most three pieces in the first run and two in the second. The same pedestal blocks both routes. Check a different approach before treating the estimate as feasible.</p>
+        </details>
+      </div>
+      <p class="training-note"<!-- team visibility -->>Use the team's reviewed rule or field reference to establish the scoring conditions. Write down its edition and location.</p>
+      <p class="training-note">If the result shows a blocked or unknown route, make your requirement conditional. If the lab won't save, fill in the assumptions beside the scoring controls.</p>
+    </section>
+
+    <form id="training-study" class="training-form" data-mode="<!-- session mode -->">
+      <section class="training-section" aria-labelledby="record-heading">
+        <h2 id="record-heading"><span>2</span> Record the evidence</h2>
+        <label for="source">Rule or field reference</label>
+        <input id="source" name="source" required>
+        <div class="training-pair">
+          <div>
+            <label for="first">First run</label>
+            <textarea id="first" name="first" rows="3" required aria-describedby="run-hint"></textarea>
+          </div>
+          <div>
+            <label for="second">Second run</label>
+            <textarea id="second" name="second" rows="3" required aria-describedby="run-hint"></textarea>
+          </div>
+        </div>
+        <p id="run-hint" class="training-hint">Include the saved run ID, the value you tried, the result and the route status.</p>
+        <p class="training-hint">Keep the Field Lab narrative download with your study when you need to preserve the exact inputs.</p>
+      </section>
+
+      <section class="training-section" aria-labelledby="handoff-heading">
+        <h2 id="handoff-heading"><span>3</span> Write the handoff</h2>
+        <label for="cycle">Match cycle and fallback</label>
+        <textarea id="cycle" name="cycle" rows="3" required aria-describedby="cycle-hint"></textarea>
+        <p id="cycle-hint" class="training-hint">Describe the job from the piece source to the target. Say when you'd switch approaches.</p>
+        <label for="capability">Provisional requirement</label>
+        <textarea id="capability" name="capability" rows="2" required aria-describedby="capability-hint"></textarea>
+        <p id="capability-hint" class="training-hint">Give one number and the conditions it depends on.</p>
+        <label for="experiment">First experiment</label>
+        <textarea id="experiment" name="experiment" rows="3" required aria-describedby="experiment-hint"></textarea>
+        <p id="experiment-hint" class="training-hint">Name what to change, what to observe, and what passes.</p>
+        <div class="training-download">
+          <button type="submit" class="training-action">Download study <span aria-hidden="true">↓</span></button>
+          <p id="training-status" role="status"></p>
+        </div>
+        <p class="training-hint">Save the Markdown draft in the team's strategy folder. Ask another pair to explain the requirement and the next experiment.</p>
+      </section>
+    </form>
+  </div>
+</main>
