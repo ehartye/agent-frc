@@ -6,8 +6,10 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {digest} from '../scripts/study-evidence.mjs';
 
 const strategy = fileURLToPath(new URL('../scripts/strategy-lab.mjs', import.meta.url));
+const handoff = fileURLToPath(new URL('../scripts/role-handoff.mjs', import.meta.url));
 const revision = 'a'.repeat(40);
 const selection = {level:'QUALIFICATION',events:[]};
 const target = 'thing.opening blue 1';
@@ -68,6 +70,7 @@ function cappedReferee(undecidedTest) {
         },
         end(){
           return {readings:[{reading:null,credits:crossings.map(event=>({event})),
+            events:crossings.map(event=>({...event,credited:['ach.delivery','ach.also-placed']})),
             undecided:undecidedTest?[{test:undecidedTest,holder:'BLUE'}]:[],
             score:{complete:true,alliances:{BLUE:{match_points:{si:0}},RED:{match_points:{si:0}}}}}]};
         }
@@ -135,4 +138,80 @@ test('an undecided match-point test keeps the decision open while other undecide
   const other=playNativeComparison(study,contexts.map(input),cappedReferee('limit.service'));
   assert.equal(other.status,'complete');
   assert.deepEqual(other.cells[0].trials[0].match.referee.readings[0].undecided,[{test:'limit.service',holder:'BLUE'}]);
+});
+
+test('native role handoff keeps focal occurrences, complete-trial alliance points and open decisions distinct', async () => {
+  const {playNativeComparison}=await import('../scripts/strategy-native.mjs');
+  const comparison=playNativeComparison(study,contexts.map(input),cappedReferee());
+  const dir=mkdtempSync(path.join(tmpdir(),'frc-role-handoff-'));
+  const base={schema:'agent-frc/role-selection@2',role:'deliver',context:'near',sample:'low',
+    phase:'period.play',station:target};
+  const run=(result, choice={}, expected=0)=>{
+    const evidence=JSON.stringify(result);
+    writeFileSync(path.join(dir,'comparison.json'),evidence);
+    writeFileSync(path.join(dir,'selection.json'),JSON.stringify({
+      ...base,...choice,comparison:{path:'comparison.json',sha256:digest(evidence)}
+    }));
+    const proc=spawnSync(process.execPath,[handoff,'selection.json','.'],{cwd:dir,encoding:'utf8'});
+    assert.equal(proc.status,expected,proc.stderr);
+    return expected?proc.stderr:JSON.parse(proc.stdout);
+  };
+  try {
+    const report=run(comparison);
+    const candidate=comparison.cells.find(cell=>cell.role==='deliver'&&cell.context==='near');
+    const native=candidate.trials[0].match.referee.readings[0].events[0];
+    assert.equal(report.schema,'agent-frc/role-demand@2');
+    assert.equal(report.status,'observed-opportunity');
+    assert.deepEqual(report.identity,{role:'deliver',context:'near',sample:'low',focalRobot:'B1',
+      phase:'period.play',windowS:[0,2],matchWindowS:[0,2],station:target,outcome:'credited'});
+    assert.equal(report.rules.kernelRevision,revision);
+    assert.equal(report.rules.reading,null);
+    assert.deepEqual(report.rules.eventContext,selection);
+    assert.deepEqual(report.witnesses,[native]);
+    assert.equal(report.observedPieces,1,'one passage even if multiple achievements were credited');
+    assert.equal(report.observedPerSecond,.5);
+    assert.equal(report.distinctPieces,1);
+    assert.equal(report.requiredPieces,undefined,'a single replay never chooses a hardware requirement');
+    assert.deepEqual(report.alliancePoints.score,{blue:0,red:0});
+    assert.equal(report.focalPaidCredit.status,'open');
+
+    const atStart=run(comparison,{windowS:[native.at,2]});
+    const atCutoff=run(comparison,{windowS:[0,native.at]});
+    assert.equal(atStart.observedPieces,1);
+    assert.equal(atCutoff.observedPieces,0);
+    assert.equal(atCutoff.status,'open');
+    const pickup=run(comparison,{station:stock,sample:'high'});
+    assert.equal(pickup.identity.outcome,'acquired');
+    assert.equal(pickup.observedPieces,2);
+    assert.equal(pickup.distinctPieces,1);
+
+    const rejected=structuredClone(comparison);
+    rejected.cells.find(cell=>cell.role==='deliver'&&cell.context==='near')
+      .trials[0].match.referee.readings[0].events[0].credited=[];
+    assert.equal(run(rejected).observedPieces,0,'the same physical passage has no attributed occurrence');
+    const partner=structuredClone(comparison);
+    partner.cells.find(cell=>cell.role==='deliver'&&cell.context==='near')
+      .trials[0].match.referee.readings[0].events[0].robot='R1';
+    assert.equal(run(partner).observedPieces,0,'another robot does not establish the focal opportunity');
+
+    const unresolved=playNativeComparison(study,contexts.map(input),cappedReferee('ach.delivery'));
+    const open=run(unresolved);
+    assert.equal(open.status,'open');
+    assert.equal(open.observedPieces,1);
+    assert.equal(open.alliancePoints.status,'open');
+    assert.deepEqual(open.scoringOpen,[{test:'ach.delivery',holder:'BLUE'}]);
+    const stationless=run(comparison,{station:null});
+    assert.equal(stationless.status,'open');
+    assert.equal(stationless.observedPieces,null);
+    assert.match(stationless.next,/strategy narrative.*capability record/i);
+    assert.match(stationless.comparisonTrace,/^\/cells\/\d+\/trials\/\d+$/);
+    assert.match(run(comparison,{station:'thing.missing none 1'},1),/field copy/);
+    assert.match(run(comparison,{windowS:[0,3]},1),/phase/);
+    const wrongRevision=structuredClone(comparison);
+    const wrongMatch=wrongRevision.cells.find(cell=>cell.role==='deliver'&&cell.context==='near').trials[0].match;
+    wrongMatch.provenance={...wrongMatch.provenance,revision:'b'.repeat(40)};
+    assert.match(run(wrongRevision,{},1),/revision/);
+  } finally {
+    rmSync(dir,{recursive:true,force:true});
+  }
 });

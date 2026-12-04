@@ -77,6 +77,69 @@ export function deriveRoleDemand(selection,read,compiled) {
     scope:'Reproduce the selected focal role’s observed opportunity in this field setup and half-open period window. A zero count provides no positive hardware target.'};
 }
 
+/** Carry a project-selected native trial into conceptual design without replaying or rescoring it. */
+export function deriveNativeRoleDemand(selection,read) {
+  assert(selection?.schema==='agent-frc/role-selection@2','Expected role-selection@2.');
+  const comparison=read(selection.comparison);
+  const revision=comparison?.provenance?.revision;
+  assert(comparison?.schema==='agent-frc/alliance-comparison@1'&&/^[a-f0-9]{40}$/.test(revision),
+    'Select the saved output of a native Strategy comparison.');
+  const context=comparison.contexts.find(row=>row.id===selection.context);
+  const cellIndex=comparison.cells.findIndex(row=>row.context===selection.context&&row.role===selection.role);
+  const cell=comparison.cells[cellIndex];
+  const trialIndex=cell?.trials.findIndex(row=>row.sample===selection.sample);
+  const trial=cell?.trials[trialIndex];
+  assert(context?.field&&trial,'Choose a role, context and explicit sample from the native Strategy comparison.');
+  const match=trial.match;
+  assert(match.provenance?.revision===revision,'The selected trial has a different kernel revision from the comparison.');
+  assert(match.modeledReading===comparison.modeledReading&&match.selection?.level===comparison.selection?.level&&
+    same(sorted(match.selection?.events??[]),sorted(comparison.selection?.events??[])),
+    'The selected trial has a different modeled reading or event context from the comparison.');
+  const reading=match.referee.readings.find(row=>row.reading===match.modeledReading);
+  assert(reading,'The selected trial has no result for its modeled reading.');
+
+  const phase=context.field.phases.find(row=>row.name===selection.phase);
+  assert(phase,'Choose a named native control phase in the selected context.');
+  const windowS=selection.windowS??[0,phase.end-phase.start];
+  assert(Array.isArray(windowS)&&windowS.length===2&&windowS.every(Number.isFinite)&&
+    windowS[0]>=0&&windowS[0]<windowS[1]&&windowS[1]<=phase.end-phase.start,
+    'Choose a positive window in seconds within the selected phase.');
+  const matchWindowS=windowS.map(t=>phase.start+t);
+  const inWindow=t=>Number.isFinite(t)&&t>=matchWindowS[0]&&t<matchWindowS[1];
+  const station=context.field.stations.find(row=>row.key===selection.station);
+  assert(selection.station===null||station,'Choose an exact task field copy or set the station to null for a narrative handoff.');
+  const focalRobot=cell.focal.side[0].toUpperCase()+cell.focal.slot;
+  const outcome=station?.outcome??null;
+  const passage=outcome==='credited';
+  const events=outcome===null?[]:passage?reading.events:match.motion.events;
+  const witnessed=events.filter(row=>row.robot===focalRobot&&row.key===station?.key&&
+    inWindow(passage?row.at:row.t)&&(passage?row.credited?.length:row.operation==='acquire'));
+  const witnesses=witnessed.filter(row=>label(row.piece));
+  const observedPieces=station?witnesses.length:null;
+  const relevantUndecided=outcome==='credited'?reading.undecided.filter(row=>
+    [station.key,focalRobot,cell.focal.side.toUpperCase()].includes(row.holder)&&
+    row.first<matchWindowS[1]&&row.last>=matchWindowS[0]):[];
+  const reason=!station?'This role has no compatible station for a focal rate.':
+    trial.status!=='complete'?'The selected trial has incomplete or undecided match-point evidence.':
+    relevantUndecided.length?'The modeled reading has undecided evidence at this station or for the focal robot or alliance during the window.':
+    witnessed.length!==witnesses.length?'A native occurrence in the selected window lacks a piece identifier.':
+    !observedPieces?'No positive focal opportunity was witnessed in this window.':null;
+  return {
+    schema:'agent-frc/role-demand@2',
+    identity:{role:cell.role,context:cell.context,sample:trial.sample,focalRobot,phase:phase.name,
+      windowS,matchWindowS,station:station?.key??null,outcome},
+    rules:{kernelRevision:revision,...match.source,eventContext:match.selection,reading:match.modeledReading},
+    source:selection,comparisonTrace:'/cells/'+cellIndex+'/trials/'+trialIndex,
+    status:reason?'open':'observed-opportunity',...(reason?{reason}:{}),
+    observedPieces,observedPerSecond:station?observedPieces/(windowS[1]-windowS[0]):null,
+    distinctPieces:station?new Set(witnesses.map(row=>row.piece)).size:null,witnesses,
+    scoringOpen:trial.scoringOpen,relevantUndecided,
+    alliancePoints:{status:trial.status,score:trial.score,scope:'Whole sampled match under the modeled reading.'},
+    focalPaidCredit:open('The referee reports paid match points by alliance.'),
+    ...(station?{}:{next:'Link this comparison trace in the strategy narrative and capability record. State whose outcome was observed and leave the unsupported focal demand open.'}),
+    scope:'Opportunity observed in one selected match sample and half-open window. State and support any project capability target separately.'
+  };
+}
 export function checkRoleInventory(episode,demand,clockOffsetS=0){
   const d=demand.identity;
   if(!episode.fieldConditions||!same(canonical(episode.fieldConditions),canonical(demand.fieldConditions)))
@@ -187,6 +250,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   try{
     const [file,root,...extra]=process.argv.slice(2);
     assert(file&&!extra.length,'Usage: role-handoff.mjs SELECTION.json [PROJECT_ROOT]');
-    console.log(JSON.stringify(deriveRoleDemand(readStudy(file).value,evidenceReader(root??path.dirname(file))),null,2));
+    const selection=readStudy(file).value, read=evidenceReader(root??path.dirname(file));
+    const demand=selection?.schema==='agent-frc/role-selection@2'?deriveNativeRoleDemand(selection,read):deriveRoleDemand(selection,read);
+    console.log(JSON.stringify(demand,null,2));
   }catch(e){console.error(e.message);process.exitCode=1;}
 }
