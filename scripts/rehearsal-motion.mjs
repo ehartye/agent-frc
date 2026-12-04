@@ -76,7 +76,8 @@ export function createRehearsalMotion({geom,model,game,terminal=null,supported=t
         for(const key of ['topSpeedInS','accelInS2','rotationDegS'])
           if(!Number.isFinite(drive[key]) || drive[key]<=0)throw Error(b.id+' concept.drive.'+key+' must be a finite positive number.');
       }
-      if(b.intake && (!(b.intake.widthIn>0) || b.intake.widthIn>b.width+2*b.bumper || !Number.isFinite(b.intake.extensionIn) || b.intake.extensionIn<0))throw Error('Supply a positive intake width within the footprint and a nonnegative extension.');
+      const intakeSpan=['left','right'].includes(b.concept?.input?.face)?b.length:b.width;
+      if(b.intake && (!(b.intake.widthIn>0) || b.intake.widthIn>intakeSpan+2*b.bumper || !Number.isFinite(b.intake.extensionIn) || b.intake.extensionIn<0))throw Error('Supply a positive intake width within the footprint and a nonnegative extension.');
       const p=b.start ? [...b.start] : sidePoint(model.starts[b.slot-1],b.side);
       const collision=geom.hit(p,p,b,setup);
       if(collision)throw Error(b.id+' start overlaps '+collision.name+'.');

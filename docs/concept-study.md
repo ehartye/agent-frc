@@ -13,6 +13,25 @@ Study → rank → select → hand off:
 
 The plugin ships an invented [example study](../examples/concept-study/study.json) on its own invented [field](../examples/concept-study/field.json), and three example concepts: a [front-intake placer](../examples/concept-bots/front-intake-placer.json), a [turret shooter](../examples/concept-bots/turret-shooter.json) and a [fixed shooter](../examples/concept-bots/fixed-shooter.json). Every number in them is a placeholder.
 
+## Study candidates for a native role
+
+Start with the team's Strategy decision and its pinned [native role evidence](season-meta-lab.md#carry-native-strategy-evidence-into-conceptual-design). Keep the decision and any capability target in the narrative. The tool verifies the role observation and uses its game, event context, reading, exact station and phase window for the comparison.
+
+In an `agent-frc/alliance-study@1` study, give the study `id`, `side`, and `kernelRevision`. Pin `roleDemand` with `{path, sha256}` relative to the project root. The role-demand record must still match its pinned Strategy comparison. Give each candidate in `roles` an `id`, `basis` and `concept` pin as `{file, sha256}`. Give the study a shared focal `program` with at least one action at the selected field copy for the role's observed acquisition or release. Use native Field Lab steps and explicit match-clock `notBefore` values inside the role window. A step can state the robot's body heading in degrees as `requiredHeading`. `contexts` name native team scenarios as `{id, scenario, slot, basis}`. Concept and scenario paths resolve from the study file. Keep the same focal program and starts, stock and peer behavior within each context. Refer to the kernel game directly through the scenarios.
+
+Candidate dimensions, drive, ports, custody, transfer, aim and feed time affect the actual pickups and release events in the rehearsal. This path supports one floor intake and one stationary ranged output for one native piece type. Use the project's approach and shot coordinates. The candidate turns to aim, slews its turret and hood when present, and releases from its actual output face. The intake must reach the floor piece from the commanded approach. Report placement, multiple ports, simultaneous or moving actions, compatible stationless routines and official limit screening as open work when a design depends on them. A native score alone does not clear the robot's physical limits. Record a concept's authored mass range before selecting it.
+
+Give `samples` with unique `id` values and common named `draws` in `[0, 1)`. A non-certain output needs the commanded launch's `uncertainty.draw` and physical `missVelocityMPerS`. The candidate's success fraction decides which physical velocity it produces for the draw. The referee adjudicates every event and pays the full-match alliance score, including later assessment of releases commanded inside the role window. The study holds the ranking open when a trial has unresolved match-point evidence. Unsupported sweep axes stay visible as open. Use `conceptSweeps: {defaults: false, axes: {...}}` to run a few deciding variations.
+
+Run both commands from the project root. An explicit prepared runtime outside the default directory uses `--game-runtime DIRECTORY` on both commands.
+
+```sh
+node "<plugin-root>/scripts/concept-tournament.mjs" kickoff/concept-study.json --out kickoff/concept-results.json
+node "<plugin-root>/scripts/concept-select.mjs" kickoff/concept-results.json --candidate ID --basis "The team's reason" --out kickoff/selection
+```
+
+Take the selection and its observed scope into preliminary design. Rerun the comparison and make a fresh selection when the authoritative rules basis changes. A measured input outside its accepted premise reopens the concept. Rate observations from this rehearsal remain provisional until the receiving trials check them.
+
 ## Write the study
 
 A concept study is an `agent-frc/alliance-study@1` file, the format of the [matched alliance study](season-meta-lab.md), with three additions:

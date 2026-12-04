@@ -25,11 +25,14 @@ import path from 'node:path';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,rmSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
+import {isDeepStrictEqual} from 'node:util';
 import {sweepableQuantities} from './concept-study.mjs';
 import {betterDirection} from './concept-tournament.mjs';
+import {resolveGameRuntime} from './game-runtime.mjs';
+import {evidenceReader} from './study-evidence.mjs';
 
 export const SELECTION_SCHEMA='agent-frc/concept-selection@1';
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" RESULTS.json --candidate ID --basis "WHY" --out DIR [--interface PART=GROUP]...';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" RESULTS.json --candidate ID --basis "WHY" --out DIR [--game-runtime DIRECTORY] [--interface PART=GROUP]...';
 
 const label=value=>typeof value==='string' && value.trim().length>0;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -64,6 +67,7 @@ const premiseId=(concept,tag)=>(concept+'.'+tag).replace(/[^A-Za-z0-9._-]/g,'_')
 // The selection record and premise records for one candidate. renames maps a default interface name to a group.
 export function conceptSelection({results,resultsRef,conceptRef,document,study,studyFile,candidate,basis,selectionFile,renames=new Map()}) {
   if(results?.schema!=='agent-frc/concept-results@1')throw Error('Supply an agent-frc/concept-results@1 file.');
+  if(results.native && results.status!=='complete')throw Error('Resolve the open native study before selecting a candidate.');
   if(!label(basis))throw Error('Give the student’s reason for the selection with --basis.');
   const entry=results.ranking.find(r=>r.id===candidate);
   if(!entry)throw Error('Unknown candidate '+candidate+': choose one of '+results.ranking.map(r=>r.id).join(', ')+'.');
@@ -89,7 +93,7 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
     const at=v=>Number(v.toFixed(3))+(unit==='1'?'':' '+unit);
     premises.push({id:premiseId(scenarioId+'.'+document.id,segments(row.pointer).join('.')),...shared,
       basis:'Concept study '+scenarioId+': '+candidate+' stays competitive with runner-up '+row.runnerUp+' (mean margin at least '+
-        Number(row.runnerUpMeanMargin.toFixed(3))+' expected points) for '+row.pointer+(higher?' down to ':' up to ')+at(last)+
+        Number(row.runnerUpMeanMargin.toFixed(3))+(results.native?' paid match points) for ':' expected points) for ')+row.pointer+(higher?' down to ':' up to ')+at(last)+
         ', base '+at(row.base)+'; it stops being competitive at '+at(worse)+'; '+(higher?'higher':'lower')+' is better for this quantity, so '+
         'the premise bounds only the '+(higher?'lower':'upper')+' side; the '+(higher?'upper':'lower')+' bound is the validity limit '+
         at(higher?limitHigh:limitLow)+'. Other quantities held at base.',
@@ -97,7 +101,8 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
       pointer:row.pointer,betterDirection:direction,base:row.base});
   }
   const mass=entry.massLb;
-  if(!mass || !Number.isFinite(mass.max))throw Error('Candidate '+candidate+' has no mass range: give the concept massLb, or the profile a weightLimits entry named "inspection".');
+  if(!mass || !Number.isFinite(mass.max))throw Error('Candidate '+candidate+' has no mass range: give the concept massLb'+
+    (results.native?'.':', or the profile a weightLimits entry named "inspection".'));
   const rates=premises.length;
   premises.push({id:premiseId(scenarioId+'.'+document.id,'massLb'),...shared,
     basis:'Mass range '+mass.min+'–'+mass.max+' lb, labelled '+mass.label+', '+(mass.default?'the profile default':
@@ -122,6 +127,7 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
     pareto:entry.pareto,fragile:results.fragility.fragile,flips:results.fragility.flips,
     ratePremises,notBounded,...(behind.length?{overtakes:behind.map(r=>({pointer:r.pointer,low:r.overtakes?.low??null,high:r.overtakes?.high??null}))}:{}),
     ranking:results.ranking,premises:premises.map(p=>({id:p.id,file:folder+'/premises/'+p.id+'.json'})),
+    ...(results.native?{native:results.native}:{}),
     scope:results.scope,
     note:'The ranking is a recommendation from the modelled field; the student made this selection for the basis given.'};
   return {selection,premises,warnings};
@@ -140,13 +146,14 @@ export function stalePremises(folder,written,selectionFile) {
 
 // The command line. Returns the exit code; io injects the project root and output for tests.
 export async function main(args,{cwd=process.cwd(),log=console.log,error=console.error}={}) {
-  let resultsArg,candidate,basis,out;const renames=new Map();
+  let resultsArg,candidate,basis,out,gameRuntime;const renames=new Map();
   try{
     for(let i=0;i<args.length;i++){
       const arg=args[i],value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
       if(arg==='--candidate' && candidate===undefined)candidate=value();
       else if(arg==='--basis' && basis===undefined)basis=value();
       else if(arg==='--out' && out===undefined)out=value();
+      else if(arg==='--game-runtime' && gameRuntime===undefined)gameRuntime=value();
       else if(arg==='--interface'){
         const [part,group,...rest]=value().split('=');
         if(!label(part) || !label(group) || rest.length || renames.has(part))throw Error('Give each --interface once as PART=GROUP.');
@@ -170,12 +177,22 @@ export async function main(args,{cwd=process.cwd(),log=console.log,error=console
       return {file,bytes};
     };
     if(results?.schema!=='agent-frc/concept-results@1')throw Error('Supply an agent-frc/concept-results@1 file.');
+    if(results.native && results.status!=='complete')throw Error('Resolve the open native study before selecting a candidate.');
+    if(!results.native && gameRuntime!==undefined)throw Error('--game-runtime is for a native concept selection.');
     if(!results.ranking?.some(r=>r.id===candidate))throw Error('Unknown candidate '+candidate+': choose one of '+(results.ranking??[]).map(r=>r.id).join(', ')+'.');
     const pin=results.concepts?.find(c=>c.role===candidate);
     if(!pin)throw Error('Candidate '+candidate+' pins no concept bot.');
     const concept=readPin(pin,'the '+candidate+' concept'), study=readPin(results.study,'the study');
+    const conceptStudy=decode(study.bytes);
+    if(results.native){
+      const {native}=results, evidence=evidenceReader(root)(native.evidence);
+      if(!isDeepStrictEqual(conceptStudy.roleDemand,native.evidence) || !isDeepStrictEqual(evidence.rules,native.rules) ||
+         !isDeepStrictEqual(evidence.identity,native.role) || conceptStudy.kernelRevision!==native.rules.kernelRevision)
+        throw Error('Rerun the native concept study with the accepted role and matching kernel basis.');
+      resolveGameRuntime({root:gameRuntime,expectedRevision:native.rules.kernelRevision});
+    }
     const selectionFile=project(path.join(outDir,'concept-selection.json'));
-    const {selection,premises,warnings}=conceptSelection({results,document:decode(concept.bytes),study:decode(study.bytes),studyFile:study.file,
+    const {selection,premises,warnings}=conceptSelection({results,document:decode(concept.bytes),study:conceptStudy,studyFile:study.file,
       candidate,basis,selectionFile,renames,
       resultsRef:{file:project(resultsFile),sha256:hash(resultsBytes)},
       conceptRef:{id:pin.id,file:project(concept.file),sha256:pin.sha256}});

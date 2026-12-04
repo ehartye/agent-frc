@@ -43,7 +43,8 @@ function teamScenario(value, study=false) {
   require(robots.size===value.robots.length,'Robot slots must be unique in the project scenario.');
   for (const robot of value.robots) {
     for (const step of robot.program) {
-      require(string(step.label) && point(step.at,2) && (step.notBefore===undefined || number(step.notBefore) && step.notBefore>=0),
+      require(string(step.label) && point(step.at,2) && (step.notBefore===undefined || number(step.notBefore) && step.notBefore>=0) &&
+        (step.requiredHeading===undefined || number(step.requiredHeading)),
         'Give each action a label, a field position in metres and any team timing assumption.');
       if (step.whenState) {
         require(string(step.whenState.state) && string(step.whenState.holder),'Bind the behavior to a native state and its holder.');

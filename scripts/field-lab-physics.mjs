@@ -63,17 +63,53 @@ function passage(flight, opening, radius) {
   return null;
 }
 
+const faceTurn={front:0,back:180,left:90,right:-90};
+const angleBetween=(target,from)=>((target-from)%360+540)%360-180;
 function intake(robot) {
-  const angle = robot.heading*Math.PI/180, forward = [Math.cos(angle),Math.sin(angle)];
+  const face=robot.concept?.input.face??'front';
+  const angle = (robot.heading+faceTurn[face])*Math.PI/180, forward = [Math.cos(angle),Math.sin(angle)];
   const lateral = [-forward[1],forward[0]];
-  const reach = robot.length/2+robot.bumper+robot.intake.extensionIn;
+  const reach = faceDepth(robot,face)+robot.intake.extensionIn;
   return {forward,lateral,reach,centre:robot.p.map((v,i) => v+reach*forward[i])};
+}
+
+function faceDepth(robot,face) {
+  return (face==='front' || face==='back'?robot.length:robot.width)/2+robot.bumper;
 }
 
 function reaches(robot, piece) {
   const {forward,lateral,centre} = intake(robot), delta = subtract(piece.p,centre);
   const front = dot(delta,forward), side = Math.max(0,Math.abs(dot(delta,lateral))-robot.intake.widthIn/2);
   return front>=-epsilon && Math.hypot(front,side)<=piece.radiusIn+epsilon;
+}
+
+function launchHeading(launch) {
+  const [x,y]=launch.commandedVelocityMPerS;
+  return Math.atan2(y,x)*180/Math.PI;
+}
+
+function shotElevation(launch) {
+  const [x,y,z]=launch.commandedVelocityMPerS;
+  return Math.atan2(z,Math.hypot(x,y))*180/Math.PI;
+}
+
+function executableShot(robot, launch, elevation) {
+  const [x,y,z]=launch.commandedVelocityMPerS, {output}=robot.concept;
+  const speed=Math.hypot(x,y,z), range=output.elevationDeg;
+  return speed>=output.speedMPerS.min-epsilon && speed<=output.speedMPerS.max+epsilon &&
+    elevation>=range.min-epsilon && elevation<=range.max+epsilon;
+}
+
+function shotHeading(robot, leg, output) {
+  if(leg.requiredHeading!==undefined)return leg.requiredHeading;
+  const normal=robot.heading+faceTurn[output.face], toward=launchHeading(leg.launch);
+  if(!output.turret)return toward-faceTurn[output.face];
+  const offset=angleBetween(toward,normal);
+  return robot.heading+offset-Math.max(output.turret.minDeg,Math.min(output.turret.maxDeg,offset));
+}
+
+function slew(current,target,speed,dt) {
+  return current+Math.sign(target-current)*Math.min(Math.abs(target-current),speed*dt);
 }
 
 /** Physical stock, custody, dispatch and ballistic passage. The state behind this model has no points or awards. */
@@ -127,7 +163,10 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
       record(sim,{t:time,robot:robot.id,operation:'empty',key:leg.station});
       return;
     }
-    const start=[...robot.p,leg.launch.heightM];
+    const face=robot.concept?.output.face??'front';
+    const angle=(robot.heading+faceTurn[face])*Math.PI/180;
+    const offset=robot.concept?faceDepth(robot,face):0;
+    const start=[robot.p[0]+offset*Math.cos(angle),robot.p[1]+offset*Math.sin(angle),leg.launch.heightM];
     if (start[2]<=piece.radiusIn) throw Error('A release height must be above the piece’s resting centre.');
     const flight={piece,robot:robot.id,key:leg.station,time,start,velocity:leg.launch.velocityMPerS};
     const vz=flight.velocity[2], falling=(vz+Math.sqrt(vz*vz+2*gravity*(start[2]-piece.radiusIn)))/gravity;
@@ -206,8 +245,57 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
     return {done:true};
   }
 
+  function conceptStep(sim,robot,leg,phaseTime,dt) {
+    const {input,output,transferS,piece:kind}=robot.concept;
+    const time=toClock(sim,phaseTime+dt);
+    if(time>=leg.activeUntil)return {done:true};
+    const carrying=sim.game.cargo[robot.id].length;
+    const heading=leg.operation==='attempt'?shotHeading(robot,leg,output):leg.requiredHeading;
+    if(distance(robot.p,leg.point)>epsilon || robot.currentSpeedInS>epsilon)return {goal:leg.point,heading};
+    const waitingForTurn=heading!==undefined && Math.abs(angleBetween(heading,robot.heading))>epsilon;
+    if(waitingForTurn)return {goal:leg.point,heading};
+    if(leg.operation==='acquire'){
+      const pickup=robot.pickup??={count:0};
+      if(carrying>=robot.capacity || pickup.count>=(leg.quantity??1))return {done:true};
+      const free=sim.game.motion.pieces.find(piece=>piece.station===leg.station && piece.type===kind &&
+        (!leg.piece || piece.id===leg.piece) && (piece.alliance===null || piece.alliance===robot.side.toUpperCase()) &&
+        piece.radiusIn>=input.heightM.min-epsilon && piece.radiusIn<=input.heightM.max+epsilon && reaches(robot,piece));
+      if(!free){robot.dwell=0;return {waiting:'Waiting for reachable stock at '+input.id,heading};}
+      if(++robot.dwell*dt+epsilon>=input.secondsPerPiece){
+        pickup.count+=acquire(sim,robot,{...leg,quantity:1,piece:free.id},time);
+        robot.dwell=0;
+        if(pickup.count>=(leg.quantity??1))return {done:true};
+      }
+      return {heading};
+    }
+    if(!carrying)return {done:true};
+    const elevation=shotElevation(leg.launch), yaw=angleBetween(launchHeading(leg.launch),robot.heading+faceTurn[output.face]);
+    const turret=output.turret;
+    const yawGoal=turret?Math.max(turret.minDeg,Math.min(turret.maxDeg,yaw)):0;
+    if(!executableShot(robot,leg.launch,elevation) || Math.abs(yaw-yawGoal)>output.aimToleranceDeg+epsilon){
+      record(sim,{t:time,robot:robot.id,operation:'port-blocked',key:leg.station,port:output.id,
+        reason:'Commanded shot outside the stationary port envelope.'});
+      return {done:true};
+    }
+    // Model the travel to the commanded shot from the last physical aim in this match.
+    const aim=robot.conceptAim??={yaw:0,elevation:output.elevationDeg.min};
+    const ready=Math.abs(aim.yaw-yawGoal)<=epsilon && Math.abs(aim.elevation-elevation)<=epsilon;
+    if(!ready){
+      if(turret)aim.yaw=slew(aim.yaw,yawGoal,turret.slewDegS,dt);
+      if(output.elevationDeg.slewDegS)aim.elevation=slew(aim.elevation,elevation,output.elevationDeg.slewDegS,dt);
+      return {heading};
+    }
+    if(++robot.dwell*dt+epsilon>=transferS+output.secondsPerPiece){
+      launch(sim,robot,leg,time);
+      return {done:true};
+    }
+    return {heading};
+  }
+
   return {
-    start, seek, observe, nextEvent, replenish() {},
+    start, seek, observe, nextEvent, conceptStep, replenish() {},
+    unstick(_sim,robot) { robot.dwell=0; },
+    restartLeg(_sim,robot) { robot.dwell=0; },
     move(sim,dt,begins) {
       motion.advance(sim.game.motion,dt,sim.robots.map((r,i) => ({...r,previousP:begins[i]})),sim.setup);
     },
