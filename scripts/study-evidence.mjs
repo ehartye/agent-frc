@@ -4,8 +4,9 @@ import path from 'node:path';
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export const label = value => typeof value === 'string' && Boolean(value.trim());
+export const maxStudyBytes = 32_000_000;
 export function readStudy(file) {
-  if (!file || !statSync(file).isFile() || statSync(file).size>32_000_000) throw Error('Expected a JSON study file up to 32 MB.');
+  if (!file || !statSync(file).isFile() || statSync(file).size>maxStudyBytes) throw Error('Expected a JSON study file up to 32 MB.');
   const bytes=readFileSync(file);
   return {value:JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,'')),sha256:digest(bytes)};
 }

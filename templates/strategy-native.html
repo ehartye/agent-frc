@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Strategy comparison · Agent FRC</title>
+  <style>
+    <!-- fonts -->
+    :root{--blue:#142f63;--ink:#182e49;--line:#b7c9d0;--paper:#f7faf8;--orange:#ffb282}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 "Source Sans 3","Segoe UI",sans-serif}
+    header{background:var(--blue);color:white;border-bottom:4px solid var(--orange)}
+    .layout{max-width:69rem;margin:auto;padding:clamp(1rem,3vw,2.5rem)}
+    h1,h2,h3{line-height:1.12;font-family:"Barlow Condensed","Arial Narrow",sans-serif}
+    h1{font-size:clamp(2.2rem,6vw,4rem);margin:.2em 0}
+    h2{font-size:1.8rem;margin:.3em 0}
+    h3{font-size:1.28rem;margin:.3em 0}
+    p{margin:.4rem 0 .75rem}
+    code,td,th,dd{overflow-wrap:anywhere}
+    code{font-size:.9em}
+    .ranking{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin:.75rem 0}
+    dt,th,label{font-weight:600}
+    dd{margin:0;font-size:1.2rem}
+    .notice{border-left:4px solid #b85a26;background:#fff2e6;padding:.7rem .9rem}
+    table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+    th,td{border-bottom:1px solid var(--line);padding:.45rem;text-align:left}
+    .handoff{margin-top:2rem;border-top:1px solid var(--line);padding-top:1rem}
+    .handoff-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:clamp(1rem,3vw,2rem)}
+    fieldset{border:0;padding:0;margin:0;min-width:0}
+    .controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}
+    label{display:block;margin-bottom:.25rem}
+    .wide{grid-column:1/-1}
+    select,input,button{font:inherit;color:inherit;padding:.52rem;background:white;border:1px solid #71858e;border-radius:.25rem}
+    select,input{width:100%;min-width:0}
+    select:disabled,input:disabled,button:disabled{opacity:.6}
+    :focus-visible{outline:3px solid #1b65bc;outline-offset:3px}
+    button{margin-top:.5rem;background:var(--orange);border-color:var(--ink);font-weight:700;cursor:pointer}
+    button:disabled{cursor:default}
+    .trial{border-top:4px solid var(--blue);background:#e9f0f2;padding:.8rem 1rem;align-self:start;overflow-wrap:anywhere}
+    .trial ul{padding-left:1.1rem}
+    @media(max-width:620px){
+      .handoff-grid,.ranking{grid-template-columns:1fr}
+      table{table-layout:fixed}
+      thead th:nth-child(1){width:24%}
+      thead th:nth-child(2),thead th:nth-child(3){width:27%}
+      th,td{padding:.35rem}
+    }
+    @media(max-width:370px){.controls{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <header><div class="layout">
+    <h1>Strategy comparison</h1>
+    <p><!-- basis --></p>
+  </div></header>
+  <main class="layout">
+    <section aria-labelledby="compare-heading">
+      <h2 id="compare-heading">Compare roles</h2>
+      <!-- ranking -->
+      <table aria-label="Match points averaged over samples">
+        <thead><tr><th scope="col">Role</th><th scope="col">Context</th><th scope="col">Blue–Red points</th><th scope="col">Focal margin</th></tr></thead>
+        <tbody><!-- rows --></tbody>
+      </table>
+    </section>
+    <section class="handoff" aria-labelledby="handoff-heading">
+      <h2 id="handoff-heading">Choose a trial for design</h2>
+      <p>Save the replay evidence here. Record the team's role decision and its reasons in the strategy narrative.</p>
+      <p id="script-help">Enable JavaScript to save a role selection from this report.</p>
+      <div class="handoff-grid">
+        <form id="selection">
+          <fieldset id="choices" disabled>
+            <div class="controls">
+              <div><label for="role">Role</label><select id="role" required></select></div>
+              <div><label for="context">Context</label><select id="context" required></select></div>
+              <div><label for="sample">Sample</label><select id="sample" required></select></div>
+              <div><label for="phase">Native phase</label><select id="phase" required></select></div>
+              <div><label for="start">Window start (s)</label><input id="start" type="number" min="0" step="any" aria-describedby="clock-help" required></div>
+              <div><label for="end">Window end (s)</label><input id="end" type="number" min="0" step="any" aria-describedby="clock-help" required></div>
+              <div class="wide"><label for="station">Field copy</label><select id="station" required></select></div>
+            </div>
+            <p id="clock-help">Use seconds from phase start. The window includes the start and excludes the end.</p>
+            <button id="save" type="submit" disabled>Save role selection</button>
+            <p id="saved" role="status"></p>
+          </fieldset>
+        </form>
+        <aside class="trial" aria-labelledby="evidence-heading">
+          <h3 id="evidence-heading">Selected trial evidence</h3>
+          <p id="trial" role="status">Choose a role, context and sample.</p>
+          <ul id="open-checks" aria-label="Open match-point checks" hidden></ul>
+          <p id="station-note" hidden>Follow the trial trace in the strategy narrative and capability record when this role has no compatible station.</p>
+        </aside>
+      </div>
+    </section>
+  </main>
+  <script id="strategy-data" type="application/json"><!-- report --></script>
+  <script>
+    const data=JSON.parse(document.getElementById('strategy-data').textContent);
+    const byId=id=>document.getElementById(id);
+    const form=byId('selection');
+    const {role,context,sample,phase,start,end,station,save}=Object.fromEntries(
+      ['role','context','sample','phase','start','end','station','save'].map(id=>[id,byId(id)]));
+    let stations=[];
+
+    function options(select,items) {
+      const placeholder=new Option('Choose…','');
+      placeholder.disabled=true;
+      select.replaceChildren(placeholder,...items.map(([value,label])=>new Option(label,value)));
+      select.value='';
+      select.disabled=!items.length;
+    }
+    const named=id=>[id,id];
+    const field=()=>data.contexts.find(row=>row.id===context.value);
+    const activePhase=()=>field()?.phases.find(row=>row.name===phase.value);
+    const cell=()=>data.cells.find(row=>row.role===role.value&&row.context===context.value);
+    const trial=()=>cell()?.trials.find(row=>row.sample===sample.value);
+
+    function refresh() {
+      byId('saved').textContent='';
+      const active=trial();
+      const score=active?.score;
+      byId('trial').textContent=active?
+        cell().robot+' · '+(active.status==='open'?'Open trial':'Complete trial')+' · '+
+          (score?(active.status==='open'?'Provisional points ':'Paid points ')+score.blue+'–'+score.red:'Points unavailable'):
+        'Choose a role, context and sample.';
+      const checks=byId('open-checks');
+      const items=(active?.scoringOpen??[]).map(({test,holder})=>{
+        const line=document.createElement('li');
+        line.textContent=test+(holder?' · '+holder:'');
+        return line;
+      });
+      checks.replaceChildren(...items);
+      checks.hidden=!items.length;
+      byId('station-note').hidden=!station.value||stations[Number(station.value)]!==null;
+      const limit=activePhase();
+      const invalid=limit&&start.value!==''&&end.value!==''&&end.valueAsNumber<=start.valueAsNumber;
+      end.setCustomValidity(invalid?'Choose an end after the start.':'');
+      save.disabled=!active||!limit||!station.value||!form.checkValidity();
+    }
+
+    function changePhase() {
+      const selected=activePhase();
+      start.disabled=end.disabled=!selected;
+      start.value=selected?0:'';
+      end.value=selected?selected.end-selected.start:'';
+      start.max=end.max=end.value;
+      refresh();
+    }
+
+    function changeContext() {
+      const geometry=field();
+      stations=geometry?[null,...geometry.stations]:[];
+      options(phase,(geometry?.phases??[]).map(row=>named(row.name)));
+      options(station,stations.map((key,i)=>[i,key===null?'No compatible station':key]));
+      options(sample,(cell()?.trials??[]).map(row=>named(row.sample)));
+      changePhase();
+    }
+
+    options(role,data.roles.map(named));
+    options(context,data.contexts.map(row=>named(row.id)));
+    byId('choices').disabled=false;
+    changeContext();
+    byId('script-help').hidden=true;
+    role.addEventListener('change',()=>{
+      options(sample,(cell()?.trials??[]).map(row=>named(row.sample)));
+      refresh();
+    });
+    context.addEventListener('change',changeContext);
+    phase.addEventListener('change',changePhase);
+    form.addEventListener('input',refresh);
+    form.addEventListener('submit',event=>{
+      event.preventDefault();
+      if(save.disabled)return;
+      const selection={schema:'agent-frc/role-selection@2',comparison:data.comparison,
+        role:role.value,context:context.value,sample:sample.value,phase:phase.value,
+        windowS:[start.valueAsNumber,end.valueAsNumber],station:stations[Number(station.value)]};
+      const url=URL.createObjectURL(new Blob([JSON.stringify(selection,null,2)+'\n'],{type:'application/json'}));
+      const link=document.createElement('a');
+      link.href=url;
+      link.download='role-selection.json';
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),0);
+      byId('saved').textContent='Save role-selection.json in your project.';
+    });
+  </script>
+</body>
+</html>
