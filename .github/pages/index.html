@@ -1,4 +1,88 @@
-<section class="hero"><div class="wrap hero-grid"><div class="hero-copy"><h1>From game rules<br>to <em>robot design.</em></h1><p class="lead">Five phases. Each one settles a decision and hands its record to the next. The students decide; the agent reads, models, measures and keeps the record.</p>
-<div class="hero-actions"><a class="button" href="#case-study">Walk through it <span aria-hidden="true">↓</span></a><a class="secondary" href="field-lab.html">Open the field lab</a><a class="secondary" href="https://github.com/ehartye/agent-frc#see-it-on-real-games">See it on real games ↗</a></div></div>
-<ol class="steps" aria-label="The five phases"><!-- steps --></ol></div></section>
-<section id="process" class="wrap section"><h2>The process</h2><ol class="track" aria-label="Phases"><!-- steps --></ol><div class="phases"><!-- phases --></div></section>
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <h1>From game rules<br>to <em>robot design.</em></h1>
+      <p class="lead">Start from the decision your team is ready to make. Agent FRC helps you gather evidence and carry each decision into the next design. Have a role? <a href="#concept">Choose a concept</a>.</p>
+      <div class="hero-actions">
+        <a class="button" href="field-lab.html">Try the practice Field Lab <span aria-hidden="true">↗</span></a>
+      </div>
+    </div>
+    <nav class="milestone-nav" aria-label="Design milestones">
+      <ol>
+        <li><a href="#kickoff"><strong>Kickoff to Conceptual</strong><span>Start from game rules</span></a></li>
+        <li><a href="#preliminary"><strong>Conceptual to Preliminary</strong><span>Start from a selected concept</span></a></li>
+        <li><a href="#detailed"><strong>Preliminary to Detailed</strong><span>Start from an effective preliminary release</span></a></li>
+      </ol>
+    </nav>
+  </div>
+</section>
+
+<div id="process" class="wrap process">
+  <article id="kickoff" class="milestone" aria-labelledby="kickoff-heading">
+    <div class="milestone-work">
+      <h2 id="kickoff-heading">Kickoff to Conceptual</h2>
+
+      <section id="case-study" aria-labelledby="game-heading">
+        <h3 id="game-heading">Load the game</h3>
+        <p class="process-prompt">“Load our game’s rules and show us which edition applies.”</p>
+        <p>Bring your game and event. Use <a href="https://github.com/ehartye/agent-frc/blob/main/skills/frc-project-setup/SKILL.md">Project Setup</a> and <a href="https://github.com/ehartye/agent-frc/blob/main/skills/frc-season/SKILL.md">Season</a> to establish the selected game and applicable rules edition. Use the project’s Field Lab to rehearse a match under those rules. The public practice lab uses an invented game.</p>
+      </section>
+
+      <section id="strategy" aria-labelledby="strategy-heading">
+        <h3 id="strategy-heading">Choose a match role</h3>
+        <p class="process-prompt">“Compare match roles with the same alliance and starting conditions.”</p>
+        <p>Try jobs in <a href="https://github.com/ehartye/agent-frc/blob/main/docs/season-meta-lab.md">Strategy and Field Lab</a>. Documented matches can suggest jobs to test. Compare what each job contributes with the same partners, opponents, and supply. Treat simulated rates as estimates for the conditions you tested. Give your capability targets their own basis.</p>
+        <p>Your team chooses the role. Save the match story, the evidence, the provisional targets, and what you’ll do if the role stalls. For a role without a station you can select, link the comparison trace in the <a href="https://github.com/ehartye/agent-frc/blob/main/docs/game-to-robot-strategy.md">strategy narrative</a> and <a href="https://github.com/ehartye/agent-frc/blob/main/templates/capability-contract.md">capability record</a>.</p>
+      </section>
+
+      <section id="concept" aria-labelledby="concept-heading">
+        <h3 id="concept-heading">Choose a robot concept</h3>
+        <p class="process-prompt">“Compare robot concepts for the role we chose.”</p>
+        <p>Bring your chosen role to <a href="https://github.com/ehartye/agent-frc/blob/main/skills/frc-conceptual-design/SKILL.md">Conceptual Design</a>. Outline how the robot will do the job. Check and rehearse different concept bots for that same role, then vary the assumptions that could change your choice.</p>
+        <p><a href="role-design.html">Compare candidate concepts in a practice study</a> or <a href="alliance-completion.html">see how a busy partner changes the result</a>.</p>
+        <p>Your team selects the concept and records why. Keep refining if a candidate fails. Revisit <a href="#strategy">Strategy</a> if the role or its contingency is unworkable.</p>
+      </section>
+    </div>
+    <aside class="milestone-handoff" aria-labelledby="concept-handoff">
+      <p class="handoff-label">Handoff to Preliminary</p>
+      <h3 id="concept-handoff">Selected robot concept</h3>
+      <p>Carry forward the role evidence, <code>concept-selection.json</code>, its <code>premises/</code> records, and open checks.</p>
+      <a class="milestone-next" href="#preliminary">Use the selection in Preliminary <span aria-hidden="true">↓</span></a>
+    </aside>
+  </article>
+
+  <article id="preliminary" class="milestone" aria-labelledby="preliminary-heading">
+    <div class="milestone-work">
+      <h2 id="preliminary-heading">Conceptual to Preliminary</h2>
+      <p>Start with your selected concept and its premises.</p>
+      <p class="process-prompt">“Block out the whole robot from our selected concept and check it through the mission.”</p>
+      <p>Use <a href="https://github.com/ehartye/agent-frc/blob/main/skills/frc-preliminary-design/SKILL.md">Preliminary Design</a> to check clearance, mass, and loaded voltage across the mission. Run the trials whose results could change the layout. <a href="exercises.html#power">Try a shared-power check</a> or <a href="exercises.html#lab-frame">explore the frame corners</a> in practice.</p>
+      <p>Your team marks the release effective after the layout and readiness checks. Return to <a href="#concept">Conceptual Design</a> if a measurement breaks a premise the team accepted when it selected the concept.</p>
+    </div>
+    <aside class="milestone-handoff" aria-labelledby="preliminary-handoff">
+      <p class="handoff-label">Handoff to Detailed</p>
+      <h3 id="preliminary-handoff">Effective preliminary release</h3>
+      <p>Follow the effective entry in <code>docs/preliminary-design/releases.json</code>. Read the versioned <code>HANDOFF.md</code> for datums, envelopes, motions, budgets, and bench tests.</p>
+      <a class="milestone-next" href="#detailed">Use the release in Detailed <span aria-hidden="true">↓</span></a>
+    </aside>
+  </article>
+
+  <article id="detailed" class="milestone" aria-labelledby="detailed-heading">
+    <div class="milestone-work">
+      <h2 id="detailed-heading">Preliminary to Detailed</h2>
+      <p>Start with the effective preliminary design and its handoff.</p>
+      <p class="process-prompt">“Start the Fusion design from our effective preliminary release.”</p>
+      <p>Use <a href="https://github.com/ehartye/agent-frc/blob/main/skills/frc-detailed-design/SKILL.md">Detailed Design</a> to model parts, joints, attachments, and wiring. Check motion and loads on the installed assembly and confirm that it can be serviced. Send a broken reservation back to <a href="#preliminary">Preliminary Design</a>.</p>
+      <p>Run <a href="https://github.com/ehartye/agent-frc/blob/main/skills/frc-mechanical-readiness/SKILL.md">Mechanical Readiness</a>. Record passing before-build tests and the owner and plan for each on-robot test. Your team accepts the detailed revision in a reviewed pull request.</p>
+      <p><a href="robot/index.html">Explore a sample robot showcase</a> or <a href="stroke/index.html">play a mechanism example</a>.</p>
+    </div>
+    <aside class="milestone-handoff" aria-labelledby="detailed-handoff">
+      <p class="handoff-label">Handoff to fabrication and controls</p>
+      <h3 id="detailed-handoff">Effective detailed revision</h3>
+      <p>Use the effective entry in <code>docs/detailed-design/designs.json</code> to find the assembly, fabrication information, readiness result, and bench-test record. Name this revision when recording programming and simulation evidence.</p>
+      <a class="milestone-next" href="https://github.com/ehartye/agent-frc/blob/main/skills/frc-robot-code/SKILL.md">Open the Robot Code guide <span aria-hidden="true">↗</span></a>
+    </aside>
+  </article>
+
+  <p class="process-guides"><a href="https://github.com/ehartye/agent-frc/blob/main/docs/design-phase-detail.md#when-to-return-to-an-earlier-phase">When to return to an earlier phase</a><a href="reference.html">Browse all skills and guides</a></p>
+</div>

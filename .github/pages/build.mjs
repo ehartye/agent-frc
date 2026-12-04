@@ -154,17 +154,6 @@ for(const stage of stages){
   for(const skill of stage.skills) if(!purpose[skill]) throw Error('Unknown workflow skill '+skill);
   for(const [,p] of stage.docs) await access(path.join(root,p.split('#')[0]));
 }
-const items=list=>'<ul>'+list.map(v=>'<li>'+escape(v)+'</li>').join('')+'</ul>';
-const steps=stages.map((s,i)=>`<li><a href="#${s.id}" data-phase="${s.id}"><span class="ordinal">${i+1}</span><span><b>${escape(s.name)}</b><span class="asks">${escape(s.question)}</span></span></a></li>`).join('');
-const phases=stages.map((s,i)=>`<article id="${s.id}" class="phase" aria-labelledby="${s.id}-name">
-<h3 id="${s.id}-name"><span class="ordinal">${i+1}</span>${escape(s.name)}</h3><p class="work">${escape(s.work)}</p>
-<div class="flow"><div><h4>What goes in</h4>${items(s.inputs)}</div>
-<div class="decision"><h4>The decision</h4><p class="question">${escape(s.question)}</p><p><b>Who decides.</b> ${escape(s.decides)}</p></div>
-<div><h4>What comes out</h4>${items(s.outputs)}</div></div>
-<dl><div><dt>It’s done when</dt><dd>${escape(s.done)}</dd></div><div><dt>What reopens it</dt><dd>${escape(s.back)}</dd></div></dl>
-<p class="tries">${s.tries.map(([to,label])=>'<a class="try" href="'+to+'">'+escape(label)+'</a>').join('')}<a href="reference.html#${s.id}">All guides for this phase (${s.docs.length})</a></p>
-<div class="chips" aria-label="Skills for this phase">${s.skills.map(k=>link(k,'skills/'+k+'/SKILL.md')).join('')}</div>
-<nav class="turn" aria-label="Previous and next phase">${i?'<a href="#'+stages[i-1].id+'" data-phase="'+stages[i-1].id+'">← '+escape(stages[i-1].name)+'</a>':'<span></span>'}${i<stages.length-1?'<a href="#'+stages[i+1].id+'" data-phase="'+stages[i+1].id+'">'+escape(stages[i+1].name)+' →</a>':''}</nav></article>`).join('\n');
 const directory=Object.keys(purpose).map(k=>{
   const uses=stages.filter(s=>s.skills.includes(k));
   if(!uses.length) throw Error('Skill lacks a phase: '+k);
@@ -201,8 +190,9 @@ async function frameExample(filename, kind) {
   await writeFile(destination, framePage(filename, head, body, {classes}));
 }
 
-async function page(name, title, replacements) {
-  const head = '<title>' + escape(title) + '</title><link rel="stylesheet" href="guide.css"><script defer src="' + name + '.js"></script>';
+async function page(name, title, replacements = {}) {
+  let head = '<title>' + escape(title) + '</title><link rel="stylesheet" href="guide.css">';
+  if (name !== 'index') head += '<script defer src="' + name + '.js"></script>';
   const body = '<main id="main" tabindex="-1">' + await read(name + '.html') + '</main>';
   let html = framePage(name + '.html', head, body);
   for(const [mark,value] of Object.entries(replacements)){
@@ -212,7 +202,7 @@ async function page(name, title, replacements) {
   return html;
 }
 const pages={
-  index:await page('index','Agent FRC · From game rules to robot design',{'<!-- steps -->':steps,'<!-- phases -->':phases}),
+  index:await page('index','Agent FRC · From game rules to robot design'),
   exercises:await page('exercises','Exercises · Agent FRC',{'<!-- power options -->':powerOptions,'<!-- power results -->':powerResults,'<!-- regulator results -->':regulatorResults,'<!-- labs -->':labs,'/* field model */':JSON.stringify(diagram).replaceAll('<','\u003c')}),
   reference:await page('reference','Skills and guides · Agent FRC',{'<!-- skills -->':directory,'<!-- guides -->':guides,'<!-- stage options -->':stages.map(s=>'<option value="'+s.id+'">'+escape(s.name)+'</option>').join('')})
 };
@@ -221,7 +211,7 @@ if((await readdir(output)).length) throw Error('Choose an empty output folder fo
 for(const [name,html] of Object.entries(pages)) await writeFile(path.join(output,name+'.html'),html);
 await writeFile(path.join(output,'starter-frame.dxf'),frameDxf(rearPlan));
 await copyFile(path.join(root,'examples/swerve/assembly.png'),path.join(output,'module-preview.png'));
-for(const file of ['guide.css','index.js','exercises.js','reference.js']) await copyFile(path.join(source,file),path.join(output,file));
+for(const file of ['guide.css','exercises.js','reference.js']) await copyFile(path.join(source,file),path.join(output,file));
 // The theme fonts and their OFL licenses, so the guide renders the same on every reader's machine.
 await copyWorkflowTheme(output);
 await writeTraining(output);
@@ -242,4 +232,4 @@ for (const [filename, kind] of [
   ['robot/index.html', 'showcase'],
   ['stroke/index.html', 'showcase'],
 ]) await frameExample(filename, kind);
-console.log('Built '+stages.length+' phases, '+ownedSkills.length+' skills and the current kickoff lab.');
+console.log('Built the Process page, '+ownedSkills.length+' skills and the current kickoff lab.');
