@@ -1,9 +1,11 @@
-import {readFile,writeFile} from 'node:fs/promises';
+import {lstat,readFile,realpath,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {isDeepStrictEqual,parseArgs} from 'node:util';
 import {createFieldLab} from './field-lab.mjs';
 import {readFieldLabScenario} from './launch-field-lab.mjs';
 import {studyRows,summarizeComparison} from './strategy-comparison.mjs';
+import {digest,maxStudyBytes} from './study-evidence.mjs';
+import {nativeStrategyPage} from './strategy-native-report.mjs';
 
 const label=value=>typeof value==='string' && value.trim().length>0;
 const chance=value=>Number.isFinite(value) && value>=0 && value<=1;
@@ -151,15 +153,33 @@ export function playNativeComparison(study,prepared,gameModel,{full=false,allowL
     scope:'Paired native match points under the supplied contexts and physical draws. Each supplied draw has equal weight.'};
 }
 
+async function reportDestinations({out,html,'project-root':projectRoot='.'}) {
+  const root=await realpath(projectRoot);
+  const located=async file=>path.join(await realpath(path.dirname(path.resolve(file))),path.basename(file));
+  const [comparison,report]=await Promise.all([located(out),located(html)]);
+  const relative=path.relative(root,comparison);
+  if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))
+    throw Error('Save the comparison inside the project root so the role handoff can read it.');
+  if(!path.relative(comparison,report))
+    throw Error('Choose distinct paths for the comparison JSON and the HTML report.');
+  for(const file of [comparison,report]){
+    try { await lstat(file); }
+    catch(error) { if(error.code==='ENOENT')continue; throw error; }
+    throw Error('Choose a new filename for '+file+'.');
+  }
+  return {comparison,report,relative:relative.split(path.sep).join('/')};
+}
+
 export async function launchNativeStrategy(args) {
   const {values}=parseArgs({args,options:{
-    study:{type:'string'},out:{type:'string'},'game-runtime':{type:'string'},
+    study:{type:'string'},out:{type:'string'},html:{type:'string'},'project-root':{type:'string'},'game-runtime':{type:'string'},
     'max-matches':{type:'string'},'allow-long':{type:'boolean'},full:{type:'boolean'}
   }});
   if(!values.study || !values.out)
-    throw Error('Use strategy-lab.mjs --study STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--max-matches COUNT] [--allow-long] [--full].');
+    throw Error('Use strategy-lab.mjs --study STUDY.json --out RESULTS.json [--html REPORT.html] [--project-root DIRECTORY] [--game-runtime DIRECTORY] [--max-matches COUNT] [--allow-long] [--full].');
   const study=JSON.parse(await readFile(values.study,'utf8'));
   const planned=checkStudy(study,Number(values['max-matches']??maxDefault));
+  const view=values.html?await reportDestinations(values):null;
   const log=message=>console.error(message);
   log('Planned '+planned+' matches across '+study.roles.length+' roles, '+study.contexts.length+' contexts and '+study.samples.length+' samples.');
   const directory=path.dirname(path.resolve(values.study));
@@ -175,7 +195,21 @@ export async function launchNativeStrategy(args) {
   try {
     const comparison=playNativeComparison(study,prepared,gameModel,
       {full:values.full,allowLong:values['allow-long'],log});
-    await writeFile(values.out,JSON.stringify(comparison,null,2)+'\n',{flag:'wx'});
+    const bytes=Buffer.from(JSON.stringify(comparison,null,2)+'\n');
+    if(!view){
+      await writeFile(values.out,bytes,{flag:'wx'});
+      return;
+    }
+    if(bytes.length>maxStudyBytes)
+      throw Error('Role selection needs a comparison JSON up to 32 MB. Omit --full or narrow the study.');
+    const page=nativeStrategyPage(comparison,{path:view.relative,sha256:digest(bytes)});
+    await writeFile(view.comparison,bytes,{flag:'wx'});
+    try {
+      await writeFile(view.report,page,{flag:'wx'});
+    } catch(error) {
+      throw Error('Saved the comparison JSON at '+view.comparison+'. The HTML report could not be written. Keep the comparison and retry with two new output names. '+error.message,
+        {cause:error});
+    }
   } finally {
     gameModel.close();
   }

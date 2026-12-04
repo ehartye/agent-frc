@@ -79,18 +79,38 @@ function cappedReferee(undecidedTest) {
   }};
 }
 
-test('the normal Strategy command counts every native sample before loading a scenario', () => {
+test('the normal Strategy command budgets every sample before opening a comparison view', () => {
   const dir=mkdtempSync(path.join(tmpdir(),'frc-strategy-budget-'));
   try {
     const file=path.join(dir,'study.json');
     writeFileSync(file,JSON.stringify(study));
-    const result=spawnSync(process.execPath,[strategy,'--study',file,'--out',path.join(dir,'result.json'),'--max-matches','7'],
-      {encoding:'utf8'});
+    const result=spawnSync(process.execPath,[strategy,'--study',file,'--out','result.json','--html','report.html','--max-matches','7'],
+      {encoding:'utf8',cwd:dir});
     assert.notEqual(result.status,0);
     assert.match(result.stderr,/8 matches.*7/);
     assert.doesNotMatch(result.stderr,/ENOENT/);
   } finally {
     rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+test('the Strategy view requires a distinct report and project-owned comparison', () => {
+  const folder=mkdtempSync(path.join(tmpdir(),'frc-strategy-project-'));
+  try {
+    const file=path.join(folder,'study.json');
+    const project=mkdtempSync(path.join(folder,'project-'));
+    writeFileSync(file,JSON.stringify(study));
+    for(const [out,report,problem] of [
+      ['../comparison.json','guide.html',/comparison.*inside the project root/i],
+      ['result.json','result.json',/distinct.*comparison.*report/i]
+    ]) {
+      const result=spawnSync(process.execPath,[strategy,'--study',file,'--out',out,'--html',report],
+        {encoding:'utf8',cwd:project});
+      assert.equal(result.status,1);
+      assert.match(result.stderr,problem);
+    }
+  } finally {
+    rmSync(folder,{recursive:true,force:true});
   }
 });
 
