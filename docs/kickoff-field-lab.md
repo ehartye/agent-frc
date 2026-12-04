@@ -17,6 +17,12 @@ The team scenario selects the installed `season`, native `events` and `level`. G
 
 The match shows physical attempts and referee changes during motion. Official points and credits appear when the referee completes its observation horizon. The evidence download includes the native observations and the referee response, including assumed or missing facts and conditional alternative readings. Use Strategy notes to record the role, fallback and next experiment.
 
+For a private concept rehearsal, repeat `--concept PATH.json` to load candidates from the project. Pick a concept on a robot's card and run that assignment against the same scenario. Use `--select ROBOT=CONCEPT` to set an assignment when the lab opens or when emitting `--trace MATCH.json`. The capture records each assigned concept, its physical actions and their witnesses. Use [concept study](concept-study.md#study-candidates-for-a-native-role) for matched samples and explicit selection.
+
+Keep concept steps physical. An acquisition names its supply copy. A delivery through an opening names the opening and supplies its release velocity. A placement gives `placement.at`, the piece centre on release in metres, and uses the exact target or `placement.support` copy as its support. The model needs a supporting solid with a finite top or a sourced `placement.supportWitness` with a contact point `at` and `basis`. The latter remains an asserted observation in the trace. Uncertain playback needs a named `sample` with draws and a named physical miss for each uncertain action.
+
+Bind `preloads` using an allocated native per-robot Supply, piece, holder and count. Bind a staffed or fixed handoff under its supply's `transfer` with a native Route, physical handoff position and basis. Use `durationS` for a stated handoff duration. A modeled return names a native Route, its exact opening and supply copies, transit delay, witnessed floor position and basis. Set `actorAlliance` for a Route whose location or recipient is relative to the actor. An evidenced return carries the released piece's ID back to the named source.
+
 To share a private replay, send the scenario and permitted project evidence along with the exact `kernelRevision` from the capture. Create a replay JSON with the relative `scenario` path, `kernelRevision` and any `roleSelection` the team needs to carry forward. The recipient prepares the required build and opens it with `node "<plugin>/scripts/strategy-lab.mjs" --replay replay.json --no-open`.
 
 ## Read the rules into a model

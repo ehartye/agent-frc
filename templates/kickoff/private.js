@@ -33,6 +33,7 @@ try {
     throw Error('The browser did not load the prepared kernel runtime. Run game-model setup with --prepare-game-runtime.');
   }
   let lab, playing=false, requested=0, previous=0;
+  const assignment={...input.conceptSelection};
   const launched=performance.now(), status=byId('status');
   const referee=game.referee(input.game);
   const title=typeof input.gameName==='string'?input.gameName:'Kernel game';
@@ -58,8 +59,12 @@ try {
     context.clearRect(0,0,canvas.width,canvas.height);
     polygon(lab.geom.boundary,'#23443b','#a1b9a9');
     for (const solid of lab.geom.obstacles()) polygon(solid.poly,'#3e6054','#8aa99a');
-    for (const key of input.scenario.targets) polygon(input.bindings.items[key].outline,'#52796b','#d7edce');
-    for (const p of lab.sim.game.motion.pieces) {
+    for (const key of input.scenario.targets) {
+      const target=input.bindings.items[key];
+      for(const outline of target.outline?[target.outline]:(target.pieces??[]).map(piece=>piece.plan))
+        polygon(outline,'#52796b','#d7edce');
+    }
+    for (const p of [...lab.sim.game.motion.pieces,...lab.sim.game.placed.map(({piece,at})=>({...piece,p:at}))]) {
       context.beginPath();
       context.arc(...map(p.p),Math.max(2,p.radiusIn*scale),0,2*Math.PI);
       context.fillStyle='#f3d895';
@@ -72,6 +77,16 @@ try {
       context.textAlign='center';
       context.textBaseline='middle';
       context.fillText(r.id,...map(r.p));
+      const port=r.concept?.outputs.find(port=>port.id===r.portWork?.port);
+      if(port){
+        const turn={front:0,back:180,left:90,right:-90};
+        const azimuth=(r.heading+turn[port.face]+(r.conceptAim?.[port.id]?.yaw??0))*Math.PI/180;
+        context.beginPath();
+        context.moveTo(...map(r.p));
+        context.lineTo(...map([r.p[0]+Math.cos(azimuth)*.6,r.p[1]+Math.sin(azimuth)*.6]));
+        context.strokeStyle='#142b28';
+        context.stroke();
+      }
     }
   }
   function present() {
@@ -80,7 +95,8 @@ try {
     const events=byId('events');
     events.replaceChildren();
     const activity=[
-      ...lab.sim.game.events.map(e => [e.t,e.robot+' '+e.operation+(e.piece?' '+e.piece:'')]),
+      ...lab.sim.game.events.map(e => [e.t,e.robot+' '+e.operation+(e.piece?' '+e.piece:'')+
+        (e.port?' via '+e.port:'')+(e.reason?' · '+e.reason:'')]),
       ...lab.timeline.map(e => [e.at,e.holder+' '+e.change.toLowerCase()+' '+e.state]),
       ...lab.violations.map(e => [e.begin,e.robot+' violates '+e.rule])
     ].sort((a,b) => a[0]-b[0]).slice(-18);
@@ -88,7 +104,7 @@ try {
     if (!activity.length) row(events,'Waiting for a physical attempt or referee change.');
     draw();
     if (!lab.result) return;
-    const {modeledReading,conditionalReadings,referee}=lab.result;
+    const {modeledReading,conditionalReadings,referee,motion}=lab.result;
     const reading=referee.readings.find(result => result.reading===modeledReading);
     const score=reading.score.alliances;
     byId('final').textContent=score?'Blue '+score.BLUE.match_points.si+' / Red '+score.RED.match_points.si:reading.score.error;
@@ -99,8 +115,10 @@ try {
         (c.officials_call?' · officials’ call':c.asserted?' · asserted evidence':' · computed evidence'));
     }
     for (const u of reading.undecided) row(byId('open'),u.holder+' · '+u.test+' · '+u.missing);
+    for (const u of motion.physicalOpen) row(byId('open'),u.robot+' · '+u.key+' · '+u.reason,u.t);
     byId('assessment').querySelector('summary').textContent='Credits and assessments ('+reading.credits.length+')';
-    byId('open-findings').querySelector('summary').textContent='Undecided observations ('+reading.undecided.length+')';
+    byId('open-findings').querySelector('summary').textContent='Undecided observations ('+
+      (reading.undecided.length+motion.physicalOpen.length)+')';
     byId('download').disabled=false;
     for (const id of ['step','finish','play']) byId(id).disabled=true;
     status.textContent='Match assessed through '+fmt(lab.horizon)+'.';
@@ -126,14 +144,25 @@ try {
     playing=false;
     cancelAnimationFrame(requested);
     lab?.close();
-    lab=createFieldLab(input,referee);
+    lab=undefined;
     previous=0;
-    for (const id of ['play','step','finish']) byId(id).disabled=false;
     byId('play').textContent='Play at 5×';
     byId('final').textContent='Pending through the observation horizon.';
     byId('credits').replaceChildren();
     byId('open').replaceChildren();
     byId('download').disabled=true;
+    try{
+      lab=createFieldLab({...input,conceptSelection:assignment},referee);
+    }catch(problem){
+      context.clearRect(0,0,canvas.width,canvas.height);
+      byId('events').replaceChildren();
+      byId('clock').textContent=fmt(0);
+      byId('phase').textContent='Awaiting an executable assignment';
+      for(const id of ['play','step','finish'])byId(id).disabled=true;
+      status.textContent=problem.message;
+      return;
+    }
+    for (const id of ['play','step','finish']) byId(id).disabled=false;
     status.textContent='Ready.';
     present();
   }
@@ -150,9 +179,26 @@ try {
   byId('save-notes').onclick=() => save([
     '# '+input.scenario.id,byId('narrative').value,'Kernel '+input.provenance.revision,
     input.selection.level+' '+input.selection.events.join(', '),
-    lab.result?'Referee result: '+byId('final').textContent:'Referee result pending.',
-    ...lab.sim.game.events.map(e => '- '+fmt(e.t)+' '+e.robot+' '+e.operation+' '+(e.piece??''))
+    lab?.result?'Referee result: '+byId('final').textContent:'Referee result pending.',
+    ...(lab?.sim.game.events??[]).map(e => '- '+fmt(e.t)+' '+e.robot+' '+e.operation+' '+(e.piece??''))
   ].join('\n\n'),input.scenario.id+'-narrative.md','text/markdown');
+  if(input.concepts?.length){
+    for(const robot of input.scenario.robots){
+      const id=robot.alliance[0]+robot.slot, label=document.createElement('label'), select=document.createElement('select');
+      label.append(id+' concept ');
+      select.append(new Option('Scenario body',''));
+      for(const {concept} of input.concepts)select.append(new Option(concept.id,concept.id));
+      select.value=assignment[id]??'';
+      select.onchange=()=>{
+        if(select.value)assignment[id]=select.value;
+        else delete assignment[id];
+        reset();
+      };
+      label.append(select);
+      byId('concept-choices').append(label);
+    }
+    byId('robot-cards').hidden=false;
+  }
   reset();
   for (const id of ['workbench','sources','notes']) byId(id).hidden=false;
   status.dataset.readyMs=String(performance.now()-launched+game.timings.ready_ms);

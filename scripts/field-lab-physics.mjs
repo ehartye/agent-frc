@@ -65,11 +65,11 @@ function passage(flight, opening, radius) {
 
 const faceTurn={front:0,back:180,left:90,right:-90};
 const angleBetween=(target,from)=>((target-from)%360+540)%360-180;
-function intake(robot) {
-  const face=robot.concept?.input.face??'front';
+function intake(robot, port) {
+  const face=port?.face??'front';
   const angle = (robot.heading+faceTurn[face])*Math.PI/180, forward = [Math.cos(angle),Math.sin(angle)];
   const lateral = [-forward[1],forward[0]];
-  const reach = faceDepth(robot,face)+robot.intake.extensionIn;
+  const reach = faceDepth(robot,face)+(port?.extensionM??robot.intake.extensionIn);
   return {forward,lateral,reach,centre:robot.p.map((v,i) => v+reach*forward[i])};
 }
 
@@ -77,24 +77,27 @@ function faceDepth(robot,face) {
   return (face==='front' || face==='back'?robot.length:robot.width)/2+robot.bumper;
 }
 
-function reaches(robot, piece) {
-  const {forward,lateral,centre} = intake(robot), delta = subtract(piece.p,centre);
-  const front = dot(delta,forward), side = Math.max(0,Math.abs(dot(delta,lateral))-robot.intake.widthIn/2);
-  return front>=-epsilon && Math.hypot(front,side)<=piece.radiusIn+epsilon;
+function reaches(robot, piece, port) {
+  const {forward,lateral,centre} = intake(robot, port), delta = subtract(piece.p,centre);
+  const front = dot(delta,forward), side = Math.max(0,Math.abs(dot(delta,lateral))-(port?.widthM??robot.intake.widthIn)/2);
+  if(!port)return front>=-epsilon && Math.hypot(front,side)<=piece.radiusIn+epsilon;
+  const angle=Math.atan2(piece.p[1]-robot.p[1],piece.p[0]-robot.p[0])*180/Math.PI;
+  return Math.abs(angleBetween(angle,robot.heading+faceTurn[port.face]))<=port.headingToleranceDeg+epsilon &&
+    front>=-port.extensionM-epsilon && Math.hypot(Math.max(front,0),side)<=piece.radiusIn+epsilon;
 }
 
 function launchHeading(launch) {
-  const [x,y]=launch.commandedVelocityMPerS;
+  const [x,y]=launch.velocityMPerS;
   return Math.atan2(y,x)*180/Math.PI;
 }
 
 function shotElevation(launch) {
-  const [x,y,z]=launch.commandedVelocityMPerS;
+  const [x,y,z]=launch.velocityMPerS;
   return Math.atan2(z,Math.hypot(x,y))*180/Math.PI;
 }
 
-function executableShot(robot, launch, elevation) {
-  const [x,y,z]=launch.commandedVelocityMPerS, {output}=robot.concept;
+function executableShot(output, launch, elevation) {
+  const [x,y,z]=launch.velocityMPerS;
   const speed=Math.hypot(x,y,z), range=output.elevationDeg;
   return speed>=output.speedMPerS.min-epsilon && speed<=output.speedMPerS.max+epsilon &&
     elevation>=range.min-epsilon && elevation<=range.max+epsilon;
@@ -120,69 +123,201 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
   const sources = new Map(bindings.supplies.map(row => [row.key,{...row,item:item(row.key)}]));
   const targets = new Map(scenario.targets.map(key => {
     const target = item(key);
-    if (target?.kind!=='OPENING') throw Error(key+' needs native OPENING geometry for physical passage.');
+    if (!target) throw Error(key+' needs native field geometry.');
     return [key,target];
   }));
   const toClock = (sim,t) => Number((bindings.phases[sim.phaseIndex].start+t).toFixed(9));
+  const toMoment = t => Number(t.toFixed(9));
 
   function start(robots) {
-    const floor = [];
+    const floor=[], staffed=[];
     for (const [key,row] of sources) {
       const piece = bindings.pieces[row.piece];
       if (!piece?.radius || !piece.mass) throw Error('Native size or mass is missing for '+row.piece+'.');
       const project = sourceBindings.get(key);
+      if(row.transfer){
+        const {at}=row.transfer;
+        const position=row.item.kind==='POINT' || row.item.kind==='POSE'?row.item.at.every((v,i)=>Math.abs(v-at[i])<=epsilon):
+          row.item.pieces?.some(shape=>inConvex(shape.plan,at) && shape.band[0]<=at[2] &&
+            (shape.band[1]===null || shape.band[1]>=at[2]));
+        if(!position)throw Error('Provide an evidenced staffed transfer position inside the exact native source '+key+'.');
+        for(let i=1;i<=row.count;i++)staffed.push({id:key.replaceAll(' ','/')+'/'+i,type:row.piece,alliance:row.alliance,
+          station:key,p:at.slice(0,2),height:at[2],transfer:row.transfer,radiusIn:piece.radius,massKg:piece.mass});
+        continue;
+      }
       const positions = floorPositions(row.item,piece.radius,row.count,project.positions);
       positions.forEach((p,i) => floor.push({id:key.replaceAll(' ','/')+'/'+(i+1),type:row.piece,alliance:row.alliance,
         station:key,p,radiusIn:piece.radius,massKg:project.massKg??piece.mass,dragInS2:project.dragMPerS2??.4572}));
     }
-    return {motion:motion.start(floor),opening:{},cargo:Object.fromEntries(robots.map(r => [r.id,[]])),
-      flights:[],passed:[],departed:[],events:[]};
+    const cargo=Object.fromEntries(robots.map(r => [r.id,[]]));
+    const events=[];
+    for(const row of bindings.preloads??[]){
+      const {radius,mass}=bindings.pieces[row.piece]??{}, robot=robots.find(r=>r.id===row.robot);
+      if(!robot || !radius || !mass)throw Error('Supply the native preload piece dimensions and a roster holder.');
+      const bay=cargo[robot.id];
+      const used=robot.concept?itemCount(bay,row.piece):bay.length;
+      const capacity=robot.concept?robot.concept.capacity[row.piece]??0:robot.capacity;
+      if(used+row.count>capacity)throw Error(robot.id+' cannot carry the selected native preload within its capacity.');
+      for(let i=1;i<=row.count;i++){
+        const id=row.supply+'/'+robot.id+'/'+i;
+        bay.push({id,type:row.piece,alliance:row.alliance,p:[...robot.p],radiusIn:radius,massKg:mass,readyAt:0});
+        events.push({t:0,robot:robot.id,operation:'preload',supply:row.supply,piece:id,at:[...robot.p,radius]});
+      }
+    }
+    return {motion:motion.start(floor),opening:{},cargo,staffed,incoming:[],
+      flights:[],placed:[],returns:[],passed:[],departed:[],events,physicalOpen:[]};
   }
 
   function record(sim, row) {
     sim.game.events.push(row);
   }
 
-  function acquire(sim, robot, leg, time) {
+  function acquire(sim, robot, leg, time, port, delay=0) {
     const bay=sim.game.cargo[robot.id], quantity=leg.quantity??1;
-    const eligible=sim.game.motion.pieces.filter(p => p.station===leg.station && (!leg.piece || p.id===leg.piece) &&
-      (p.alliance===null || p.alliance===robot.side.toUpperCase()) && reaches(robot,p));
-    const selected=eligible.slice(0,Math.min(quantity,robot.capacity-bay.length));
+    const eligible=availableStock(sim,time,robot).filter(p => p.station===leg.station && (!leg.piece || p.id===leg.piece) &&
+      (p.alliance===null || p.alliance===robot.side.toUpperCase()) && reaches(robot,p,port));
+    const selected=port?eligible.slice(0,1):eligible.slice(0,Math.min(quantity,robot.capacity-bay.length));
+    let count=0;
     for (const piece of selected) {
-      motion.take(sim.game.motion,piece.id);
-      bay.push(piece);
-      record(sim,{t:time,robot:robot.id,operation:'acquire',key:leg.station,piece:piece.id,at:[...piece.p,piece.radiusIn]});
+      const duration=Math.max(delay,piece.transfer?.durationS??0), completed=toMoment(time+duration);
+      if(piece.transfer && !piece.transfer.windows.some(([start,end])=>start<=time && completed<end))continue;
+      if(piece.transfer)sim.game.staffed=sim.game.staffed.filter(row=>row!==piece);
+      else motion.take(sim.game.motion,piece.id);
+      const event={t:completed,robot:robot.id,operation:'acquire',key:leg.station,piece:piece.id,at:[...piece.p,piece.height??piece.radiusIn],
+        ...(port?{port:port.id,concept:robot.concept.id,heading:robot.heading,moving:robot.currentSpeedInS>epsilon}:{}),
+        ...(piece.transfer?{route:piece.transfer.route,actor:piece.transfer.actor,basis:piece.transfer.basis}:{})};
+      const entry=port?{...piece,readyAt:completed+robot.concept.transferS}:piece;
+      if(completed>time){
+        sim.game.incoming.push({event:{...event,startedS:time},piece:entry});
+        record(sim,{...event,t:time,operation:'capture'});
+      }else{
+        bay.push(entry);
+        record(sim,event);
+      }
+      count++;
     }
-    return selected.length;
+    return count;
   }
 
-  function launch(sim, robot, leg, time) {
+  function launch(sim, robot, leg, time, output, cargo, velocity, moving=false) {
     const bay=sim.game.cargo[robot.id], opening=targets.get(leg.station);
-    const piece=bay.shift();
+    if(opening?.kind!=='OPENING' || !opening.outline?.length || !opening.through){
+      missing(sim,robot,leg,time,'Supply the exact native finite opening outline and direction.');
+      return false;
+    }
+    const piece=output?cargo:bay[0];
     if (!piece) {
       record(sim,{t:time,robot:robot.id,operation:'empty',key:leg.station});
-      return;
+      return false;
     }
-    const face=robot.concept?.output.face??'front';
-    const angle=(robot.heading+faceTurn[face])*Math.PI/180;
-    const offset=robot.concept?faceDepth(robot,face):0;
-    const start=[robot.p[0]+offset*Math.cos(angle),robot.p[1]+offset*Math.sin(angle),leg.launch.heightM];
+    const start=releasePoint(robot,output,leg.launch.heightM);
     if (start[2]<=piece.radiusIn) throw Error('A release height must be above the piece’s resting centre.');
-    const flight={piece,robot:robot.id,key:leg.station,time,start,velocity:leg.launch.velocityMPerS};
-    const vz=flight.velocity[2], falling=(vz+Math.sqrt(vz*vz+2*gravity*(start[2]-piece.radiusIn)))/gravity;
+    bay.splice(bay.indexOf(piece),1);
+    const flight={piece,robot:robot.id,key:leg.station,time,start,velocity:velocity??leg.launch.velocityMPerS,
+      ...(output?{port:output.id,concept:robot.concept.id,moving}:{})};
+    const falling=floorArrival(flight,piece.radiusIn);
     const crossing=passage(flight,opening,piece.radiusIn);
     if (crossing!==null && crossing<falling) flight.crossAt=toMoment(time+crossing);
     flight.landAt=toMoment(time+falling);
     sim.game.flights.push(flight);
-    record(sim,{t:time,robot:robot.id,operation:'attempt',key:leg.station,piece:piece.id,start,velocity:flight.velocity});
+    record(sim,{t:time,robot:robot.id,operation:'attempt',key:leg.station,piece:piece.id,start,velocity:flight.velocity,
+      ...(output?{port:output.id,concept:robot.concept.id,moving,heading:robot.heading,
+        chassisVelocityMPerS:chassisVelocity(robot,[0,0,0],moving)}:{})});
+    return true;
   }
 
-  const toMoment = t => Number(t.toFixed(9));
+  function releasePoint(robot,output,height) {
+    if(!output)return [...robot.p,height];
+    const theta=(robot.heading+faceTurn[output.face])*Math.PI/180, reach=faceDepth(robot,output.face);
+    return [robot.p[0]+reach*Math.cos(theta),robot.p[1]+reach*Math.sin(theta),output.heightM];
+  }
+
+  function floorArrival({start,velocity},radius) {
+    const vz=velocity[2];
+    return (vz+Math.sqrt(vz*vz+2*gravity*(start[2]-radius)))/gravity;
+  }
+
+  function chassisVelocity(robot,relative,moving) {
+    const speed=moving?robot.currentSpeedInS:0, [dx,dy]=robot.motionDir??[0,0];
+    return [relative[0]+speed*dx,relative[1]+speed*dy,relative[2]];
+  }
+
+  function missing(sim,robot,leg,time,reason) {
+    if(sim.game.physicalOpen.some(row=>row.robot===robot.id&&row.key===leg.station&&row.reason===reason))return;
+    const row={t:time,robot:robot.id,operation:'open',key:leg.station,reason};
+    sim.game.physicalOpen.push(row);
+    record(sim,row);
+  }
+
+  function place(sim,robot,leg,time,output,piece,at=leg.placement.at) {
+    const support=leg.placement.support??leg.station, solid=item(support), target=targets.get(leg.station);
+    const witness=leg.placement.supportWitness;
+    const modeled=solid?.supportingSolid && solid.kind==='SHAPE' &&
+      solid.pieces?.some(row=>Number.isFinite(row.band[1])&&!row.rough);
+    if(!modeled && !witness){
+      missing(sim,robot,leg,time,'Provide a native supporting solid with a finite top or a separately sourced support observation.');
+      return false;
+    }
+    const witnessed=witness && distance(witness.at,at)<=epsilon &&
+      Math.abs(witness.at[2]+piece.radiusIn-at[2])<=epsilon;
+    const fits=witnessed || modeled && solid.pieces.some(row=>!row.rough && Number.isFinite(row.band[1]) &&
+      inConvex(row.plan,at,piece.radiusIn) && Math.abs(row.band[1]+piece.radiusIn-at[2])<=epsilon);
+    const matchesTarget=support===leg.station || target?.pieces?.some(row=>inConvex(row.plan,at) &&
+      row.band[0]<=at[2] && (row.band[1]===null || row.band[1]>=at[2]));
+    if(sim.game.placed.some(row=>Math.hypot(...at.map((value,i)=>value-row.at[i]))<row.piece.radiusIn+piece.radiusIn-epsilon)){
+      record(sim,{t:time,robot:robot.id,operation:'port-blocked',key:leg.station,port:output?.id,piece:piece.id,
+        reason:'An existing piece occupies the requested placement.'});
+      return false;
+    }
+    if(!matchesTarget || !fits){
+      if(at[2]<=piece.radiusIn){
+        record(sim,{t:time,robot:robot.id,operation:'port-blocked',key:leg.station,port:output?.id,piece:piece.id,
+          reason:'The requested placement puts the piece below its floor clearance.'});
+        return false;
+      }
+      const bay=sim.game.cargo[robot.id];
+      bay.splice(bay.indexOf(piece),1);
+      const landAt=toMoment(time+Math.sqrt(2*(at[2]-piece.radiusIn)/gravity));
+      sim.game.flights.push({piece,robot:robot.id,key:leg.station,time,start:at,velocity:[0,0,0],landAt});
+      record(sim,{t:time,robot:robot.id,operation:'placement-miss',key:leg.station,port:output?.id,piece:piece.id,at,
+        reason:'The piece misses the selected native supporting surface.'});
+      return true;
+    }
+    const bay=sim.game.cargo[robot.id];
+    bay.splice(bay.indexOf(piece),1);
+    sim.game.placed.push({piece,at,support});
+    record(sim,{t:time,robot:robot.id,operation:'place',key:leg.station,piece:piece.id,at,support,
+      port:output?.id,concept:robot.concept?.id,heading:robot.heading,
+      ...(witnessed?{asserted:true,basis:witness.basis}:{})});
+    return true;
+  }
 
   function observe(sim,t) {
     const game=sim.game, events=[];
     game.passed=[];
-    const carried=Object.entries(game.cargo).flatMap(([holder,bay]) => bay.map(piece => {
+    const arrived=game.incoming.filter(row=>row.event.t===t);
+    game.incoming=game.incoming.filter(row=>row.event.t>t);
+    for(const {event,piece} of arrived){
+      game.cargo[event.robot].push(piece);
+      record(sim,event);
+    }
+    const due=game.returns.filter(row=>row.at===t);
+    game.returns=game.returns.filter(row=>row.at>t);
+    for(const {route,piece,robot} of due){
+      const p=route.at, source=sources.get(route.to);
+      const clear=source?.item.pieces?.some(shape=>inConvex(shape.plan,p,piece.radiusIn)) &&
+        game.motion.pieces.every(other=>distance(other.p,p)>=other.radiusIn+piece.radiusIn-epsilon) &&
+        sim.robots.every(body=>!inConvex(geom.footprint(body.p,body),p,-piece.radiusIn));
+      if(!clear){
+        missing(sim,{id:robot},{station:route.to},t,'Supply an unoccupied witnessed position for the native return.');
+        continue;
+      }
+      game.departed=game.departed.filter(row=>row!==piece);
+      motion.put(game.motion,{...piece,p,station:route.to,v:[0,0]});
+      record(sim,{t,robot,operation:'return',key:route.to,route:route.route,piece:piece.id,at:[...p,piece.radiusIn],basis:route.basis});
+    }
+    const carried=Object.entries(game.cargo).flatMap(([holder,bay]) => [...bay,
+      ...game.incoming.filter(row=>row.event.robot===holder).map(row=>row.piece)].map(piece => {
       const [x,y]=sim.robots.find(r => r.id===holder).p;
       return [piece.id,{kind:piece.type,alliance:piece.alliance,at:[x,y,piece.radiusIn],holder,borne_by:holder,
         touches:[{other:holder,kind:'SUPPORT'}]}];
@@ -194,11 +329,15 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
         events.push({key:f.key,piece:piece.id,robot:f.robot,at:t});
         game.passed.push(piece.id);
         game.departed.push(piece);
-        record(sim,{t,robot:f.robot,operation:'passage',key:f.key,piece:piece.id,at:point});
+        const route=(bindings.returns??[]).find(row=>row.from===f.key && row.pieces.includes(piece.type) &&
+          row.windows.some(([start,end])=>start<=t && t+row.afterS<end));
+        if(route)game.returns.push({route,piece,robot:f.robot,at:toMoment(t+route.afterS)});
+        record(sim,{t,robot:f.robot,operation:'passage',key:f.key,piece:piece.id,at:point,
+          ...(f.port?{port:f.port,concept:f.concept,moving:f.moving}:{})});
       } else if (f.landAt===t) {
         const p=point.slice(0,2);
         if (inConvex(geometry.boundary,p,piece.radiusIn)) {
-          const station=[...sources].find(([,row]) => row.item.pieces.some(shape => inConvex(shape.plan,p)))?.[0];
+          const station=[...sources].find(([,row]) => row.item.pieces?.some(shape => inConvex(shape.plan,p)))?.[0];
           motion.put(game.motion,{...piece,p,station,v:f.velocity.slice(0,2)});
         } else game.departed.push(piece);
         record(sim,{t,robot:f.robot,operation:'landed',key:f.key,piece:piece.id,at:point});
@@ -209,18 +348,30 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
     game.flights=pending;
     const floor=game.motion.pieces.map(piece => [piece.id,{kind:piece.type,alliance:piece.alliance,
       at:[...piece.p,piece.radiusIn],borne_by:scenario.ground,touches:[{other:scenario.ground,kind:'SUPPORT'}]}]);
-    return {pieces:Object.fromEntries([...floor,...carried,...airborne]),events};
+    const placed=game.placed.map(({piece,at,support})=>[piece.id,{
+      kind:piece.type,alliance:piece.alliance,at,borne_by:support,
+      touches:[{other:support,kind:'SUPPORT',at:[at[0],at[1],at[2]-piece.radiusIn]}]
+    }]);
+    return {pieces:Object.fromEntries([...floor,...carried,...airborne,...placed]),events};
   }
 
   function nextEvent(sim) {
-    return Math.min(Infinity,...sim.game.flights.map(f => f.crossAt??f.landAt));
+    return Math.min(Infinity,...sim.game.flights.map(f => f.crossAt??f.landAt),...sim.game.returns.map(row=>row.at),
+      ...sim.game.incoming.map(row=>row.event.t));
   }
 
-  function seek(sim,r,leg) {
+  function availableStock(sim, time, robot) {
+    return [...sim.game.motion.pieces,...sim.game.staffed.filter(piece=>
+      (!piece.transfer.recipient || piece.transfer.recipient===robot.side.toUpperCase()) &&
+      piece.transfer.windows.some(([start,end])=>start<=time && time<end))];
+  }
+
+  function seek(sim,r,leg,phaseTime) {
     if (leg.operation!=='acquire') return null;
     const g=sim.game, pickup=r.pickup??={count:0};
     if (g.cargo[r.id].length>=r.capacity || pickup.count>=(leg.quantity??1)) return {done:true};
-    const free=g.motion.pieces.filter(p => p.station===leg.station && (p.alliance===null || p.alliance===r.side.toUpperCase()));
+    const free=availableStock(sim,toClock(sim,phaseTime),r).filter(p =>
+      p.station===leg.station && (p.alliance===null || p.alliance===r.side.toUpperCase()));
     const current=free.find(p => p.id===pickup.id);
     if (current && reaches(r,current)) return {piece:current};
     if (current && r.waypoints?.length && r.target<r.waypoints.length && distance(current.p,pickup.position)<.00635) {
@@ -245,51 +396,146 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
     return {done:true};
   }
 
+  const inRange=(value,range)=>value>=range.min-epsilon && value<=range.max+epsilon;
+  const itemCount=(bay,kind)=>bay.filter(piece=>piece.type===kind).length;
+
+  function conceptPickup(sim,robot,leg,time,dt,work) {
+    const bay=sim.game.cargo[robot.id], moving=robot.currentSpeedInS>epsilon;
+    const inTransit=sim.game.incoming.filter(row=>row.event.robot===robot.id).map(row=>row.piece);
+    const available=availableStock(sim,time,robot).filter(piece=>piece.station===leg.station && (!leg.piece || piece.id===leg.piece) &&
+      (piece.alliance===null || piece.alliance===robot.side.toUpperCase()) &&
+      itemCount([...bay,...inTransit],piece.type)<robot.concept.capacity[piece.type]);
+    const ports=robot.concept.inputs.filter(port=>!leg.port || port.id===leg.port);
+    const choices=available.flatMap(piece=>ports.filter(port=>port.pieces.includes(piece.type) && inRange(piece.height??piece.radiusIn,port.heightM))
+      .map(port=>({piece,port})));
+    if(!choices.length){
+      if(work.count===0)record(sim,{t:time,robot:robot.id,operation:'pickup-blocked',key:leg.station,
+        reason:available.length?'No intake matches the available piece type or pickup height.':
+          'No available stock fits the remaining capacity for its type.'});
+      return {done:true};
+    }
+    const heading=leg.requiredHeading;
+    const turning=heading!==undefined && Math.abs(angleBetween(heading,robot.heading))>epsilon;
+    const busy=port=>sim.game.incoming.some(row=>row.event.robot===robot.id && row.event.port===port.id);
+    const reachable=turning?null:choices.find(({piece,port})=>!busy(port) &&
+      reaches(robot,piece,port) && (!moving || !port.requiresStop));
+    if(!reachable){
+      work.touch=null;
+      robot.dwell=0;
+      if(distance(robot.p,leg.point)>epsilon || turning || moving)return {goal:leg.point,heading};
+      const proposals=choices.map(({piece,port})=>{
+        const facing=heading??Math.atan2(piece.p[1]-robot.p[1],piece.p[0]-robot.p[0])*180/Math.PI-faceTurn[port.face];
+        const angle=(facing+faceTurn[port.face])*Math.PI/180, reach=faceDepth(robot,port.face)+port.extensionM+.85*piece.radiusIn;
+        return {goal:[piece.p[0]-reach*Math.cos(angle),piece.p[1]-reach*Math.sin(angle)],heading:facing};
+      });
+      const next=proposals.find(row=>geom.plan(robot.p,row.goal,{...robot,heading:row.heading},sim.setup).length);
+      if(next)return next;
+      record(sim,{t:time,robot:robot.id,operation:'pickup-blocked',key:leg.station,
+        reason:'The selected intake face has no reachable approach to this stock.'});
+      return {done:true};
+    }
+    const {piece,port}=reachable, id=piece.id+'\u0000'+port.id;
+    if(!port.requiresStop){
+      work.count+=acquire(sim,robot,{...leg,quantity:1,piece:piece.id},time,port,port.secondsPerPiece);
+      return {goal:leg.point,heading};
+    }
+    if(work.touch!==id){work.touch=id;robot.dwell=0;}
+    if(++robot.dwell*dt+epsilon>=port.secondsPerPiece){
+      work.count+=acquire(sim,robot,{...leg,quantity:1,piece:piece.id},time,port);
+      robot.dwell=0;
+    }
+    return {goal:leg.point,heading};
+  }
+
+  function choosePhysicalRelease(sim,robot,leg,time,output,piece,moving) {
+    const ranged=output.kind==='ranged', shot=ranged?leg.launch:leg.placement;
+    const fraction=moving?output.moving.successFraction:output.successFraction;
+    const miss=ranged?shot.uncertainty?.missVelocityMPerS:shot.uncertainty?.missAt;
+    if(fraction!==1 && (leg.draw===undefined || !miss)){
+      missing(sim,robot,leg,time,'Supply a common draw and physical miss for the selected output port.');
+      return false;
+    }
+    const success=fraction===1 || leg.draw<fraction;
+    if(!ranged)return place(sim,robot,leg,time,output,piece,success?shot.at:miss);
+    const relative=success?shot.velocityMPerS:miss;
+    return launch(sim,robot,leg,time,output,piece,chassisVelocity(robot,relative,moving),moving);
+  }
+
+  function conceptRelease(sim,robot,leg,time,dt,work) {
+    const bay=sim.game.cargo[robot.id], ranged=leg.operation==='attempt', moving=robot.currentSpeedInS>epsilon;
+    const ports=robot.concept.outputs.filter(port=>port.kind===(ranged?'ranged':'place') && (!leg.port || port.id===leg.port));
+    const choices=ports
+      .flatMap(output=>bay.filter(piece=>output.pieces.includes(piece.type)).map(piece=>({output,piece})));
+    if(!choices.length){
+      const inbound=sim.game.incoming.some(row=>row.event.robot===robot.id && ports.some(port=>port.pieces.includes(row.piece.type)));
+      return inbound?{goal:leg.point,heading:leg.requiredHeading}:{done:true};
+    }
+    const elevation=ranged?shotElevation(leg.launch):null;
+    const toward=(ranged?launchHeading(leg.launch):
+      Math.atan2(leg.placement.at[1]-leg.point[1],leg.placement.at[0]-leg.point[0])*180/Math.PI);
+    const buildable=choices.flatMap(({output,piece})=>{
+      const heading=ranged?shotHeading(robot,leg,output):leg.requiredHeading??toward-faceTurn[output.face];
+      const normal=heading+faceTurn[output.face], yaw=angleBetween(toward,normal), turret=output.turret;
+      const yawGoal=turret?Math.max(turret.minDeg,Math.min(turret.maxDeg,yaw)):0;
+      if(Math.abs(yaw-yawGoal)>output.aimToleranceDeg+epsilon)return [];
+      if(ranged && (output.heightM<=piece.radiusIn || !executableShot(output,leg.launch,elevation)))return [];
+      if(!ranged){
+        const normalRad=normal*Math.PI/180, depth=faceDepth(robot,output.face);
+        const face=[leg.point[0]+depth*Math.cos(normalRad),leg.point[1]+depth*Math.sin(normalRad)];
+        if(!inRange(leg.placement.at[2],output.heightM) || !inRange(distance(face,leg.placement.at),output.standOffM))return [];
+      }
+      return [{output,piece,heading,yawGoal}];
+    });
+    if(!buildable.length){
+      record(sim,{t:time,robot:robot.id,operation:'port-blocked',key:leg.station,port:choices[0].output.id,
+        reason:'The requested heading, reach, height or launch is outside the compatible output port envelope.'});
+      return {done:true};
+    }
+    const cooldowns=robot.outputReady??={};
+    const {output,piece,heading,yawGoal}=buildable.find(row=>row.piece.readyAt<=time &&
+      (cooldowns[row.output.id]??0)<=time+epsilon)??buildable[0];
+    const arrived=distance(robot.p,leg.point)<=epsilon;
+    const canMove=ranged && !output.requiresStop && output.moving && moving && robot.currentSpeedInS<=output.moving.speedMPerS+epsilon;
+    const goal={goal:leg.point,heading};
+    if((!arrived || moving) && !canMove)return goal;
+    if(Math.abs(angleBetween(heading,robot.heading))>epsilon)return goal;
+    if(ranged){
+      const aim=(robot.conceptAim??={})[output.id]??={yaw:0,elevation:output.elevationDeg.min};
+      if(Math.abs(aim.yaw-yawGoal)>epsilon || Math.abs(aim.elevation-elevation)>epsilon){
+        if(output.turret)aim.yaw=slew(aim.yaw,yawGoal,output.turret.slewDegS,dt);
+        if(output.elevationDeg.slewDegS)aim.elevation=slew(aim.elevation,elevation,output.elevationDeg.slewDegS,dt);
+        return goal;
+      }
+    }
+    if(piece.readyAt>time)return goal;
+    if(moving){
+      const opening=targets.get(leg.station);
+      if(opening?.kind!=='OPENING' || !opening.outline?.every(row=>row.every(Number.isFinite)) || !opening.through){
+        missing(sim,robot,leg,time,'Supply the exact native finite opening outline and direction.');
+        return {done:true};
+      }
+      const flight={start:releasePoint(robot,output),velocity:chassisVelocity(robot,leg.launch.velocityMPerS,true)};
+      const crossing=passage(flight,opening,piece.radiusIn);
+      if(crossing===null || crossing>=floorArrival(flight,piece.radiusIn)){robot.dwell=0;return goal;}
+    }
+    if(work.port!==output.id){work.port=output.id;robot.dwell=0;}
+    if(++robot.dwell*dt+epsilon<output.secondsPerPiece || (cooldowns[output.id]??0)>time+epsilon)return goal;
+    const happened=choosePhysicalRelease(sim,robot,leg,time,output,piece,moving);
+    if(!happened)return {done:true};
+    work.count++;
+    cooldowns[output.id]=time+output.secondsPerPiece;
+    robot.dwell=0;
+    return work.count>=(leg.maxPieces??Infinity) || !bay.length?{done:true}:goal;
+  }
+
   function conceptStep(sim,robot,leg,phaseTime,dt) {
-    const {input,output,transferS,piece:kind}=robot.concept;
     const time=toClock(sim,phaseTime+dt);
     if(time>=leg.activeUntil)return {done:true};
-    const carrying=sim.game.cargo[robot.id].length;
-    const heading=leg.operation==='attempt'?shotHeading(robot,leg,output):leg.requiredHeading;
-    if(distance(robot.p,leg.point)>epsilon || robot.currentSpeedInS>epsilon)return {goal:leg.point,heading};
-    const waitingForTurn=heading!==undefined && Math.abs(angleBetween(heading,robot.heading))>epsilon;
-    if(waitingForTurn)return {goal:leg.point,heading};
-    if(leg.operation==='acquire'){
-      const pickup=robot.pickup??={count:0};
-      if(carrying>=robot.capacity || pickup.count>=(leg.quantity??1))return {done:true};
-      const free=sim.game.motion.pieces.find(piece=>piece.station===leg.station && piece.type===kind &&
-        (!leg.piece || piece.id===leg.piece) && (piece.alliance===null || piece.alliance===robot.side.toUpperCase()) &&
-        piece.radiusIn>=input.heightM.min-epsilon && piece.radiusIn<=input.heightM.max+epsilon && reaches(robot,piece));
-      if(!free){robot.dwell=0;return {waiting:'Waiting for reachable stock at '+input.id,heading};}
-      if(++robot.dwell*dt+epsilon>=input.secondsPerPiece){
-        pickup.count+=acquire(sim,robot,{...leg,quantity:1,piece:free.id},time);
-        robot.dwell=0;
-        if(pickup.count>=(leg.quantity??1))return {done:true};
-      }
-      return {heading};
-    }
-    if(!carrying)return {done:true};
-    const elevation=shotElevation(leg.launch), yaw=angleBetween(launchHeading(leg.launch),robot.heading+faceTurn[output.face]);
-    const turret=output.turret;
-    const yawGoal=turret?Math.max(turret.minDeg,Math.min(turret.maxDeg,yaw)):0;
-    if(!executableShot(robot,leg.launch,elevation) || Math.abs(yaw-yawGoal)>output.aimToleranceDeg+epsilon){
-      record(sim,{t:time,robot:robot.id,operation:'port-blocked',key:leg.station,port:output.id,
-        reason:'Commanded shot outside the stationary port envelope.'});
-      return {done:true};
-    }
-    // Model the travel to the commanded shot from the last physical aim in this match.
-    const aim=robot.conceptAim??={yaw:0,elevation:output.elevationDeg.min};
-    const ready=Math.abs(aim.yaw-yawGoal)<=epsilon && Math.abs(aim.elevation-elevation)<=epsilon;
-    if(!ready){
-      if(turret)aim.yaw=slew(aim.yaw,yawGoal,turret.slewDegS,dt);
-      if(output.elevationDeg.slewDegS)aim.elevation=slew(aim.elevation,elevation,output.elevationDeg.slewDegS,dt);
-      return {heading};
-    }
-    if(++robot.dwell*dt+epsilon>=transferS+output.secondsPerPiece){
-      launch(sim,robot,leg,time);
-      return {done:true};
-    }
-    return {heading};
+    if(robot.portWork?.phase!==sim.phase || robot.portWork?.leg!==robot.leg)
+      robot.portWork={phase:sim.phase,leg:robot.leg,count:0};
+    const work=robot.portWork;
+    if(work.count>=(leg.maxPieces??Infinity))return {done:true};
+    return leg.operation==='acquire'?conceptPickup(sim,robot,leg,time,dt,work):conceptRelease(sim,robot,leg,time,dt,work);
   }
 
   return {
@@ -302,6 +548,10 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
     apply(sim,r,leg,t) {
       if (leg.operation==='attempt') launch(sim,r,leg,toClock(sim,t));
       if (leg.operation==='acquire') return acquire(sim,r,leg,toClock(sim,t));
+      if (leg.operation==='place') {
+        const piece=sim.game.cargo[r.id][0];
+        if(piece)place(sim,r,leg,toClock(sim,t),undefined,piece);
+      }
     },
     mayAct(sim,r,leg,t) {
       return (leg.notBefore===undefined || toClock(sim,t)>=leg.notBefore) &&

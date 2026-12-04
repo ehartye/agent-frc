@@ -7,14 +7,16 @@ import {fileURLToPath} from 'node:url';
 import {parseArgs,promisify} from 'node:util';
 import {createFieldLab} from './field-lab.mjs';
 import {resolveGameRuntime} from './game-runtime.mjs';
+import {digest} from './study-evidence.mjs';
 
-export const fieldLabUsage='Usage: node scripts/kickoff.mjs --scenario SCENARIO.json [--game-runtime DIRECTORY] [--no-open | --trace MATCH.json [--repeat COUNT]]';
+export const fieldLabUsage='Usage: node scripts/kickoff.mjs --scenario SCENARIO.json [--concept CONCEPT.json] [--select ROBOT=CONCEPT] [--game-runtime DIRECTORY] [--no-open | --trace MATCH.json [--repeat COUNT]]';
 
 const number=Number.isFinite;
 const positive=value => number(value) && value>0;
 const point=(value,n) => Array.isArray(value) && value.length===n && value.every(number);
 const string=value => typeof value==='string' && value.trim()!=='';
 const copyKey=value => string(value) && /^\S+ (blue|red|none) [1-9]\d*$/.test(value);
+const alliance=value => ['BLUE','RED'].includes(value);
 const require=(test,message) => { if (!test) throw Error(message); };
 const script = name => fileURLToPath(new URL(name,import.meta.url));
 
@@ -32,15 +34,32 @@ function teamScenario(value, study=false) {
   const supplies=value.supplies??[], targets=value.targets??[], obstacles=value.obstacles??[], observations=value.observations??[];
   require(Array.isArray(targets) && targets.every(copyKey) && Array.isArray(obstacles) && obstacles.every(copyKey) &&
     Array.isArray(supplies) && supplies.every(s => copyKey(s?.key) && string(s?.piece) && string(s?.supply) &&
-      (s.positions===undefined || Array.isArray(s.positions) && s.positions.every(p => point(p,2)))),
+      (s.positions===undefined || Array.isArray(s.positions) && s.positions.every(p => point(p,2))) &&
+      (s.transfer===undefined || string(s.transfer?.route) && point(s.transfer.at,3) && s.transfer.at[2]>0 &&
+        string(s.transfer.basis) && s.positions===undefined &&
+        (s.transfer.actorAlliance===undefined || alliance(s.transfer.actorAlliance)) &&
+        (s.transfer.durationS===undefined || number(s.transfer.durationS) && s.transfer.durationS>=0))),
     'Bind each supply, opening and obstruction to its exact native field copy.');
   require(new Set(supplies.map(s => s.key)).size===supplies.length,'Bind a given floor copy only once per scenario.');
   const states=new Set(), keys=new Set([value.ground,...targets,...obstacles]);
+  require(value.sample===undefined || (!study && string(value.sample?.id) && value.sample.draws &&
+    typeof value.sample.draws==='object' && !Array.isArray(value.sample.draws) &&
+    Object.values(value.sample.draws).every(draw=>number(draw) && draw>=0 && draw<1)),
+    'Supply named common draws in the study or one named scenario sample for browser playback.');
   require(Array.isArray(value.robots) && value.robots.length && value.robots.every(r =>
     ['BLUE','RED'].includes(r.alliance) && Number.isSafeInteger(r.slot) && point(r.start,2) && number(r.heading) && Array.isArray(r.program)),
     'Specify team robot slots, actual start poses in the kernel field frame and action programs.');
   const robots=new Set(value.robots.map(r => r.alliance[0]+r.slot));
   require(robots.size===value.robots.length,'Robot slots must be unique in the project scenario.');
+  const preloads=value.preloads??[], returns=value.returns??[];
+  require(Array.isArray(preloads) && preloads.every(row=>robots.has(row?.robot) && string(row.supply) && string(row.piece) &&
+    (row.count===undefined || Number.isSafeInteger(row.count) && row.count>0)),
+    'Each preload needs a native supply, piece, roster holder and positive allocation.');
+  require(Array.isArray(returns) && returns.every(row=>string(row?.route) && targets.includes(row.from) &&
+    supplies.some(source=>source.key===row.to && !source.transfer) &&
+    number(row.afterS) && row.afterS>=1e-9 && point(row.at,2) && string(row.basis) &&
+    (row.actorAlliance===undefined || alliance(row.actorAlliance))),
+    'Each return needs a native route, bound copies, delay, floor position and basis.');
   for (const robot of value.robots) {
     for (const step of robot.program) {
       require(string(step.label) && point(step.at,2) && (step.notBefore===undefined || number(step.notBefore) && step.notBefore>=0) &&
@@ -53,11 +72,25 @@ function teamScenario(value, study=false) {
       if (step.operation==='acquire') require(supplies.some(s => s.key===step.station),'An acquisition needs a bound supply copy.');
       else if (step.operation==='attempt') require(targets.includes(step.station) && point(step.launch?.velocityMPerS,3) &&
         positive(step.launch.heightM),'A delivery needs an exact opening and a physical release height and velocity.');
+      else if (step.operation==='place') {
+        const {placement}=step, witness=placement?.supportWitness;
+        require(targets.includes(step.station) && point(placement?.at,3) && placement.at[2]>0 &&
+          (placement.support===undefined || copyKey(placement.support)) &&
+          (witness===undefined || point(witness?.at,3) && string(witness?.basis)),
+          'Placement needs a bound native target and physical release point in metres.');
+        if(placement.support)keys.add(placement.support);
+      }
       else require(step.operation===undefined,'Choose a physical acquisition, delivery attempt or movement step.');
-      require(study || step.launch?.uncertainty===undefined,
+      require(study || value.sample || (step.launch??step.placement)?.uncertainty===undefined,
         'An uncertain launch needs explicit common samples in a Strategy study.');
+      const uncertainty=(step.launch??step.placement)?.uncertainty;
+      if(uncertainty!==undefined)require(string(uncertainty.draw) &&
+        (step.operation==='attempt'?point(uncertainty.missVelocityMPerS,3):point(uncertainty.missAt,3) && uncertainty.missAt[2]>0),
+        'Supply a named draw and a physical miss velocity or position.');
       require(step.quantity===undefined || Number.isSafeInteger(step.quantity) && step.quantity>0,
         'An action quantity must be a positive whole number.');
+      require(step.maxPieces===undefined || Number.isSafeInteger(step.maxPieces) && step.maxPieces>0,
+        'A concept workload cap must be a positive whole number.');
       require(!Object.hasOwn(step,'outcome') && !Object.hasOwn(step,'points'),'Supply physical release evidence for an attempt. The kernel adjudicates its outcome.');
     }
   }
@@ -73,7 +106,7 @@ function teamScenario(value, study=false) {
       }
     }
   }
-  return {scenario:{...value,supplies,targets,obstacles,observations},keys:[...keys],states:[...states]};
+  return {scenario:{...value,supplies,targets,obstacles,observations,preloads,returns},keys:[...keys],states:[...states]};
 }
 
 function python(runtime,args,input) {
@@ -96,6 +129,7 @@ export async function readFieldLabScenario(source, root, replay, trial) {
       const variant=teamScenario({...scenario,robots},true);
       alternatives.push(variant.scenario);
       states.push(...variant.states);
+      keys.push(...variant.keys);
     }
   }
   const revision=replay?.kernelRevision;
@@ -104,12 +138,13 @@ export async function readFieldLabScenario(source, root, replay, trial) {
   }
   const runtime=trial?.runtime??resolveGameRuntime({root,expectedRevision:revision??scenario.kernelRevision});
   const selection={events:scenario.events??[],level:scenario.level??'QUALIFICATION'};
-  let answers, geometryDocument, game, paths={};
+  let answers, geometryDocument, game, gameInput, paths={};
   if (scenario.season) {
     runtime.select({season:scenario.season,...selection});
     answers=runtime.answers(scenario.season);
     geometryDocument=runtime.geometry(scenario.season);
     game={season:scenario.season};
+    gameInput={season:scenario.season};
   } else {
     const directory=path.dirname(path.resolve(source));
     paths={snapshot:path.resolve(directory,scenario.snapshot),field:path.resolve(directory,scenario.field)};
@@ -119,12 +154,14 @@ export async function readFieldLabScenario(source, root, replay, trial) {
       extracted:await readFile(path.join(paths.field,'extracted.json'),'utf8'),
       authored:await readFile(path.join(paths.field,'authored.json'),'utf8')
     }};
+    gameInput={snapshotSha256:digest(game.snapshot),
+      extractedSha256:digest(game.field.extracted),authoredSha256:digest(game.field.authored)};
   }
-  const req={season:scenario.season,...selection,...paths,supplies:scenario.supplies,fieldKeys:keys,states:[...new Set(states)],
+  const req={season:scenario.season,...selection,...paths,supplies:scenario.supplies,preloads:scenario.preloads,returns:scenario.returns,fieldKeys:keys,states:[...new Set(states)],
     matchPointTests:Boolean(trial)};
   const bindings=python(runtime,[script('./field-lab-bindings.py')],JSON.stringify(req));
   require(scenario.robots.length===bindings.alliances*bindings.slots,'Supply every starting robot in the native match roster.');
-  const input={scenario,bindings,roleSelection:replay?.roleSelection,geometry:{boundary:geometryDocument.geometry.boundary},
+  const input={scenario,bindings,gameInput,roleSelection:replay?.roleSelection,geometry:{boundary:geometryDocument.geometry.boundary},
     selection,game,gameName:answers.season.game_name,edition:answers.season.documents,provenance:runtime.provenance};
   return {input,runtime,alternatives};
 }
@@ -179,7 +216,8 @@ async function openBrowser(url) {
 
 export async function launchFieldLab(args) {
   const {values}=parseArgs({args,options:{scenario:{type:'string'},replay:{type:'string'},
-    'game-runtime':{type:'string'},'no-open':{type:'boolean'},trace:{type:'string'},repeat:{type:'string'}}});
+    'game-runtime':{type:'string'},'no-open':{type:'boolean'},trace:{type:'string'},repeat:{type:'string'},
+    concept:{type:'string',multiple:true},select:{type:'string',multiple:true}}});
   require(Boolean(values.scenario)!==Boolean(values.replay) && !(values.trace && values['no-open']),fieldLabUsage);
   const repeat=Number(values.repeat??1);
   require(Number.isSafeInteger(repeat) && repeat>=1 && (!values.repeat || values.trace),fieldLabUsage);
@@ -190,6 +228,21 @@ export async function launchFieldLab(args) {
     source=path.resolve(path.dirname(values.replay),replay.scenario);
   }
   const launch=await readFieldLabScenario(source,values['game-runtime'],replay);
+  if(values.concept?.length || values.select?.length){
+    const {compileFieldLabConcept}=await import('./concept-bot.mjs');
+    const concepts=await Promise.all((values.concept??[]).map(async file=>
+      compileFieldLabConcept(JSON.parse(await readFile(file,'utf8')))));
+    require(new Set(concepts.map(row=>row.concept.id)).size===concepts.length,'Use unique concept card IDs.');
+    const cards=new Map();
+    for(const choice of values.select??[]){
+      const [robot,id,...extra]=choice.split('=');
+      require(!extra.length && !cards.has(robot) && launch.input.scenario.robots.some(row=>row.alliance[0]+row.slot===robot)
+        && concepts.some(row=>row.concept.id===id),'Choose a loaded concept and existing slot as ROBOT=CONCEPT.');
+      cards.set(robot,id);
+    }
+    launch.input.concepts=concepts;
+    launch.input.conceptSelection=Object.fromEntries(cards);
+  }
   if (values.trace) {
     const gameModel=await launch.runtime.loadReferee();
     try {

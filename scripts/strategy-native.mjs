@@ -1,7 +1,7 @@
 import {lstat,readFile,realpath,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {isDeepStrictEqual,parseArgs} from 'node:util';
-import {createFieldLab} from './field-lab.mjs';
+import {createFieldLab,sampledScenario} from './field-lab.mjs';
 import {readFieldLabScenario} from './launch-field-lab.mjs';
 import {studyRows,summarizeComparison} from './strategy-comparison.mjs';
 import {digest,maxStudyBytes} from './study-evidence.mjs';
@@ -9,7 +9,7 @@ import {nativeStrategyPage} from './strategy-native-report.mjs';
 
 const label=value=>typeof value==='string' && value.trim().length>0;
 const chance=value=>Number.isFinite(value) && value>=0 && value<=1;
-const velocity=value=>Array.isArray(value) && value.length===3 && value.every(Number.isFinite);
+export {sampledScenario};
 const maxDefault=2000;
 const secondsGuideline=300;
 
@@ -44,26 +44,6 @@ function checkStudy(study,maxMatches) {
   return planned;
 }
 
-function sampledAction(step,sample) {
-  if(step.launch?.uncertainty===undefined)return step;
-  const {uncertainty,...launch}=step.launch;
-  if(step.operation!=='attempt' || !label(uncertainty?.draw) || !chance(uncertainty.successFraction) ||
-      !velocity(uncertainty.missVelocityMPerS))
-    throw Error('An uncertain launch needs a named draw, a success fraction and a physical miss velocity.');
-  const draw=sample.draws[uncertainty.draw];
-  if(!Object.hasOwn(sample.draws,uncertainty.draw) || !chance(draw) || draw===1)
-    throw Error('Sample '+sample.id+' needs draw '+uncertainty.draw+' in [0, 1).');
-  return {...step,launch:{...launch,velocityMPerS:draw<uncertainty.successFraction?
-    launch.velocityMPerS:uncertainty.missVelocityMPerS}};
-}
-
-/** Resolve project-declared uncertainty before the planar motion and referee see the release. */
-export function sampledScenario(scenario,sample) {
-  return {...scenario,robots:scenario.robots.map(robot=>({
-    ...robot,program:robot.program.map(step=>sampledAction(step,sample))
-  }))};
-}
-
 function scoreTrial(input,scenario,sample,referee,full) {
   const lab=createFieldLab({...input,scenario},referee);
   try {
@@ -76,8 +56,9 @@ function scoreTrial(input,scenario,sample,referee,full) {
     const blue=native.alliances?.BLUE?.match_points?.si;
     const red=native.alliances?.RED?.match_points?.si;
     const score=Number.isFinite(blue) && Number.isFinite(red)?{blue,red}:null;
-    const status=score && native.complete && !scoringOpen.length?'complete':'open';
-    return {sample:sample.id,score,status,scoringOpen,match:full?{...result,frames,replies}:result};
+    const physicalOpen=result.motion.physicalOpen;
+    const status=score && native.complete && !scoringOpen.length && !physicalOpen.length?'complete':'open';
+    return {sample:sample.id,score,status,scoringOpen,physicalOpen,match:full?{...result,frames,replies}:result};
   } finally {
     lab.close();
   }
@@ -107,7 +88,8 @@ export function playNativeComparison(study,prepared,gameModel,{full=false,allowL
     stations:[
       ...input.bindings.supplies.filter(row=>row.alliance===null || row.alliance===side.toUpperCase())
         .map(({key})=>({key,outcome:'acquired'})),
-      ...input.scenario.targets.map(key=>({key,outcome:'credited'}))
+      ...input.scenario.targets.filter(key=>input.bindings.items[key]?.kind==='OPENING')
+        .map(key=>({key,outcome:'credited'}))
     ]
   }}));
   const opponent=side==='blue'?'red':'blue';
@@ -148,7 +130,7 @@ export function playNativeComparison(study,prepared,gameModel,{full=false,allowL
   const comparison=complete?summarizeComparison({profile,side,roles,contexts},cells):
     {schema:'agent-frc/alliance-comparison@1',cells,contexts,side};
   return {...comparison,study:study.id,status:complete?'complete':'open',
-    ...(complete?{}:{reason:'At least one native trial has an incomplete score or undecided match-point test.'}),
+    ...(complete?{}:{reason:'At least one native trial has an incomplete score, undecided match-point test or open physical observation.'}),
     provenance:basis.provenance,selection:basis.selection,modeledReading,samples,plannedMatches:planned,
     scope:'Paired native match points under the supplied contexts and physical draws. Each supplied draw has equal weight.'};
 }
