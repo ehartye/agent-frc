@@ -34,6 +34,7 @@ try {
   }
   let lab, playing=false, requested=0, previous=0;
   const launched=performance.now(), status=byId('status');
+  const referee=game.referee(input.game);
   const title=typeof input.gameName==='string'?input.gameName:'Kernel game';
   byId('game').textContent=title+' · '+input.scenario.id;
   byId('context').textContent=input.selection.level+' · kernel '+input.provenance.revision.slice(0,8);
@@ -125,7 +126,7 @@ try {
     playing=false;
     cancelAnimationFrame(requested);
     lab?.close();
-    lab=createFieldLab(input,game);
+    lab=createFieldLab(input,referee);
     previous=0;
     for (const id of ['play','step','finish']) byId(id).disabled=false;
     byId('play').textContent='Play at 5×';

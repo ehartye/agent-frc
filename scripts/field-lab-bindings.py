@@ -4,9 +4,10 @@ import json
 import sys
 from pathlib import Path
 
-from game_model import Achievement, EventKind, Game, MatchLevel, Period, Piece, Supply
+from game_model import Achievement, Award, EventKind, Game, MatchLevel, Period, Piece, Points, Supply
 from game_model.answer_geometry import item_entry, stated
 from game_model.answer_values import naming
+from game_model.batch import variants
 from game_model.geometry import read_geometry, season_geometry
 from game_model.installed import load_installed
 from game_model.needed import piece_sizes, reading
@@ -111,10 +112,19 @@ def bind(request):
             raise ValueError(f"{id_!r} is not a native state")
 
     phases = sorted((p for p in season.of_type(Period) if p.kind.name == "PHASE"), key=lambda p: p.start)
-    return {"alliances": int(game.alliances.si), "slots": int(game.robots_per_alliance.si),
-            "supplies": supplies, "pieces": pieces, "items": bound_items, "phases": [
-                {"name": p.id, "start": float(p.start.si), "end": float(p.end.si), "control": p.control.name}
-                for p in phases]}
+    bound = {"alliances": int(game.alliances.si), "slots": int(game.robots_per_alliance.si),
+             "supplies": supplies, "pieces": pieces, "items": bound_items, "phases": [
+                 {"name": p.id, "start": float(p.start.si), "end": float(p.end.si), "control": p.control.name}
+                 for p in phases]}
+    if request.get("matchPointTests"):
+        level = MatchLevel[request["level"]]
+        bound["matchPointTests"] = [
+            {"reading": name, "tests": sorted({award.achievement.id for award in variant.of_type(Award)
+                                               if level in award.levels and isinstance(award.value, Points)
+                                               and award.value.si != 0})}
+            for name, variant in variants(season)
+        ]
+    return bound
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ const copyKey=value => string(value) && /^\S+ (blue|red|none) [1-9]\d*$/.test(va
 const require=(test,message) => { if (!test) throw Error(message); };
 const script = name => fileURLToPath(new URL(name,import.meta.url));
 
-function teamScenario(value) {
+function teamScenario(value, study=false) {
   require(value && typeof value==='object' &&
     (string(value.season)!==string(value.snapshot)) && (!value.snapshot || string(value.field)),
     'Choose an installed kernel season or supply a native invented snapshot and field directory.');
@@ -53,6 +53,8 @@ function teamScenario(value) {
       else if (step.operation==='attempt') require(targets.includes(step.station) && point(step.launch?.velocityMPerS,3) &&
         positive(step.launch.heightM),'A delivery needs an exact opening and a physical release height and velocity.');
       else require(step.operation===undefined,'Choose a physical acquisition, delivery attempt or movement step.');
+      require(study || step.launch?.uncertainty===undefined,
+        'An uncertain launch needs explicit common samples in a Strategy study.');
       require(step.quantity===undefined || Number.isSafeInteger(step.quantity) && step.quantity>0,
         'An action quantity must be a positive whole number.');
       require(!Object.hasOwn(step,'outcome') && !Object.hasOwn(step,'points'),'Supply physical release evidence for an attempt. The kernel adjudicates its outcome.');
@@ -80,13 +82,26 @@ function python(runtime,args,input) {
   return JSON.parse(result.stdout);
 }
 
-async function readScenario(source, root, replay) {
-  const {scenario,keys,states}=teamScenario(JSON.parse(await readFile(source,'utf8')));
+export async function readFieldLabScenario(source, root, replay, trial) {
+  const {scenario,keys,states}=teamScenario(JSON.parse(await readFile(source,'utf8')),Boolean(trial));
+  const alternatives=[];
+  if (trial) {
+    const {side,slot,roles}=trial;
+    const index=scenario.robots.findIndex(robot=>robot.alliance===side.toUpperCase() && robot.slot===slot);
+    require(index>=0,'Choose an existing focal robot in '+scenario.id+'.');
+    for (const {program} of roles) {
+      const robots=[...scenario.robots];
+      robots[index]={...robots[index],program};
+      const variant=teamScenario({...scenario,robots},true);
+      alternatives.push(variant.scenario);
+      states.push(...variant.states);
+    }
+  }
   const revision=replay?.kernelRevision;
   if (revision!==undefined && scenario.kernelRevision!==undefined && revision!==scenario.kernelRevision) {
     throw Error('The replay and the scenario name different kernel revisions.');
   }
-  const runtime=resolveGameRuntime({root,expectedRevision:revision??scenario.kernelRevision});
+  const runtime=trial?.runtime??resolveGameRuntime({root,expectedRevision:revision??scenario.kernelRevision});
   const selection={events:scenario.events??[],level:scenario.level??'QUALIFICATION'};
   let answers, geometryDocument, game, paths={};
   if (scenario.season) {
@@ -104,12 +119,13 @@ async function readScenario(source, root, replay) {
       authored:await readFile(path.join(paths.field,'authored.json'),'utf8')
     }};
   }
-  const req={season:scenario.season,...selection,...paths,supplies:scenario.supplies,fieldKeys:keys,states};
+  const req={season:scenario.season,...selection,...paths,supplies:scenario.supplies,fieldKeys:keys,states:[...new Set(states)],
+    matchPointTests:Boolean(trial)};
   const bindings=python(runtime,[script('./field-lab-bindings.py')],JSON.stringify(req));
   require(scenario.robots.length===bindings.alliances*bindings.slots,'Supply every starting robot in the native match roster.');
   const input={scenario,bindings,roleSelection:replay?.roleSelection,geometry:{boundary:geometryDocument.geometry.boundary},
     selection,game,gameName:answers.season.game_name,edition:answers.season.documents,provenance:runtime.provenance};
-  return {input,runtime};
+  return {input,runtime,alternatives};
 }
 
 const screenAssets=new Map([
@@ -172,13 +188,14 @@ export async function launchFieldLab(args) {
     require(string(replay.scenario) && /^[a-f0-9]{40}$/.test(replay.kernelRevision),'A replay needs its scenario and exact kernel revision.');
     source=path.resolve(path.dirname(values.replay),replay.scenario);
   }
-  const launch=await readScenario(source,values['game-runtime'],replay);
+  const launch=await readFieldLabScenario(source,values['game-runtime'],replay);
   if (values.trace) {
     const gameModel=await launch.runtime.loadReferee();
     try {
+      const referee=gameModel.referee(launch.input.game);
       const matches=[];
       for (let i=0;i<repeat;i++) {
-        const lab=createFieldLab(launch.input,gameModel);
+        const lab=createFieldLab(launch.input,referee);
         try {
           lab.advance(lab.horizon);
           matches.push(lab.result);
