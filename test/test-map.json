@@ -93,6 +93,7 @@
       "simulation-input-roles.test.mjs",
       "spatial-elevation.test.mjs",
       "strategy-lab-concepts.test.mjs",
+      "strategy-native.test.mjs",
       "subsystem-contracts.test.mjs",
       "swerve-loaded.test.mjs",
       "swerve-raw.test.mjs",

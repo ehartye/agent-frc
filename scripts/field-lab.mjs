@@ -56,9 +56,9 @@ function robotFacts(r, geom, project, ground, cargo) {
 }
 
 /** Build a private rehearsal from the selected native game, exact field copies and the team's physical policies. */
-export function createFieldLab(input, gameModel) {
-  const {scenario,selection,game}=input;
-  const referee=createRefereeSession(gameModel.referee(game),selection,scenario.reading);
+export function createFieldLab(input, nativeReferee) {
+  const {scenario,selection}=input;
+  const referee=createRefereeSession(nativeReferee,selection,scenario.reading);
   try {
     return startFieldLab(input,referee);
   } catch (error) {

@@ -12,6 +12,22 @@ For each proposed role, write its opening, main and closing actions, partner it 
 
 Start with one changed action on the same field state. Count the extra alliance credit after points the action displaces, shared caps and objectives already earned. Trace a handoff through the partner's credited outcome. Estimate a useful rate when the role needs one, and record the assumptions and evidence for it.
 
+### Compare team scenarios with the kernel referee
+
+Use the prepared game runtime from [Field Lab](kickoff-field-lab.md). Create an `agent-frc/alliance-study@1` file with an `id`, the focal `side`, and the exact `kernelRevision` from setup. In `contexts`, give each case an `id`, `basis`, relative Field Lab `scenario` path and one-based focal `slot`. Use the same native game, event selection and modeled reading across contexts. Each entry in `roles` gives a candidate `id`, `basis` and focal `program` in the Field Lab's physical action format. The first role is the baseline. Within a context, every role shares the field, opening stock, starting poses, bodies, peer programs and witnessed facts.
+
+Set `samples` before running. Each sample has an `id` and a `draws` object. For a modeled uncertain release, add `uncertainty` to its `launch`. Name a `draw`, give the assumed `successFraction` between zero and one, and supply a `missVelocityMPerS` in the field frame. Each sample supplies the named draw between zero inclusive and one exclusive. A draw below the fraction uses the stated release velocity. All other draws use the stated miss velocity. The motion model follows the piece from either release. For prescribed behavior, supply one sample with an empty `draws` object.
+
+```sh
+npm run strategy:compare -- --study team-study.json --out comparison.json
+```
+
+Each trial preserves physical actions, native credits and paid match points. Read the score under its modeled reading. An undecided match-point test keeps the comparison open, and its numeric receipt remains available for inspection. Check recovery and later access with the physical evidence. Use measured or assumed rate evidence separately when carrying a team-selected role into a hardware demand. Add `--full` to retain the snapshots and referee replies for an audit.
+
+Each role, context and sample consumes one match. The command checks `--max-matches` before loading the scenarios and projects time from the first three matches. Narrow a long run or use `--allow-long` after considering its projected time.
+
+### Explore the invented guide exercise
+
 Run the supplied field engine on a profile and role matrix. The [invented study](../examples/design-methods/alliance.json) uses the [training field](../examples/kickoff/training-field.json).
 
 ```sh
