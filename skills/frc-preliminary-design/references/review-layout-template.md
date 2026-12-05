@@ -70,7 +70,7 @@ The repository is the project the check runs in. Each design's folder holds its 
 
 The starter's `.gitignore` leaves the input-side scene uncommitted, so the published folder under `docs/` holds the only committed copy.
 
-With `--write-view` the check writes a missing page or scene and replaces a stale or unreadable scene whole. It never overwrites an existing page, which a project may have changed. After a plugin update, delete the page and rebuild it with `--view-only` to take the new stock page.
+Run `design preliminary-page` to generate the page and scene for an issued layout verdict. The command preserves an existing page file and writes the assembled scene as one file. Review any project-specific page content before selecting an updated stock template.
 
 A different Python or zlib build can compress the same content to different bytes. That does not matter to publishing: the publication check compares the scene's content with the receipt, not its compressed bytes.
 

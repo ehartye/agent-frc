@@ -78,13 +78,14 @@ function copy(t, change) {
 const edit = (root, file, change) => writeFileSync(path.join(root, file), change(readFileSync(path.join(root, file), 'utf8')));
 const forms = result => result.findings.map(finding => finding.form + ' ' + finding.file + ': ' + finding.detail);
 
-test('outputs the library made from the current source regenerate; a hand edit, an earlier source and a changed custom file are each reported',
+test('audits generated manifests and solids while treating native measurements as authored run evidence',
   {skip: !found.python && process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && 'The design library is not importable here (' + found.reason + '). The hosted layout check job installs it and runs this test'}, t => {
     assert.ok(found.python, 'the design library must be importable where FRC_TEST_REQUIRE_LIBRARY is set: ' + found.reason);
     t.after(() => built && rmSync(built, {recursive: true, force: true}));
     const clean = auditDesign(copy(t), {python: found.python});
-    assert.deepEqual(forms(clean), [], 'a fresh build and measurement are current');
-    assert.match(clean.coverage.library, /built design\/design\.json .*asked status of design\/generated/);
+    assert.deepEqual(forms(clean), [], 'the issued build and independent measurement evidence are valid audit inputs');
+    assert.match(clean.coverage.library, /built design\/design\.json/);
+    assert.doesNotMatch(clean.coverage.library, /asked status/);
 
     const handManifest = auditDesign(copy(t, root => edit(root, 'design/generated/manifest.json', text => text.replace(/"volumeMm3": \d+/, '"volumeMm3": 1'))), {python: found.python});
     assert.ok(forms(handManifest).some(line => /^hand-edited-output design\/generated\/manifest\.json: disagrees with what its own source gives now in solids/.test(line)), forms(handManifest).join('\n'));
@@ -95,12 +96,12 @@ test('outputs the library made from the current source regenerate; a hand edit, 
     const earlier = auditDesign(copy(t, root => edit(root, 'design/design.json', text => text.replace('"post_top": 200', '"post_top": 220'))), {python: found.python});
     const said = forms(earlier).join('\n');
     assert.match(said, /stale-output design\/generated\/manifest\.json: was made from an earlier design\/design\.json/);
-    assert.match(said, /stale-output design\/generated\/measurements\/clearance\.motion\.wave\.json: clearance\.motion\.wave is stale: /);
+    assert.doesNotMatch(said, /design\/generated\/measurements\//);
 
     const custom = auditDesign(copy(t, root => edit(root, 'design/custom/notch.py', text => text.replace('height - height / 4', 'height - height / 3'))), {python: found.python});
     assert.match(forms(custom).join('\n'), /stale-output design\/generated\/manifest\.json: was made with an earlier custom\/notch\.py/);
 
     const notRun = auditDesign(copy(t), {run: false});
     assert.deepEqual(forms(notRun), []);
-    assert.match(notRun.coverage.notRun.join(' '), /Did not run the design library to rebuild \d+ generated records .*--no-run was given/);
+    assert.match(notRun.coverage.notRun.join(' '), /Did not run the design library to rebuild \d+ generated manifests?: --no-run was given/);
   });

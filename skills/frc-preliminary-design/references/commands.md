@@ -40,14 +40,14 @@ A design's folder, `cad/preliminary-design/releases/1.0/`, holds everything the 
 | --- | --- | --- |
 | `design.json` | The design source: parameters, solids, groups, fixtures, mounts, contacts, poses and motions | The design library |
 | `judgement.json` | The judgement file: a stage for each motion, the cycle, the displaced control, attachment labels, premises, the narrative list and `presentation` text | The plugin |
-| `budgets.json`, `limits.json` | Mass and current estimates by subsystem, and what they are compared with | The plugin |
+| Team criteria | Kickoff game reference, group accounting and the team's minimum loaded bus voltage | The plugin |
 | `missions.json` | Mission cases, the cycle map and the risk list | The plugin |
 | `narrative.md` | The strategic narrative the design answers | The plugin |
 | `generated/` | `design.step`, `fixtures.step` and `manifest.json`, written by the library. Never edited | Both |
 
 Keep the split: geometry and motion go in the design source, and every reason, allowance and label goes in the judgement file. The check refuses a judgement file that carries groups, mounts, poses or motions. [What goes where](../../../docs/preliminary-design.md#the-design-source-and-the-judgement-file)
 
-Name every file by its path from the repository root, as `{"file": "..."}`, and type no hash. The check reads each file and records its digest in the receipt.
+Name the inputs by project-relative path. Record the selected kernel revision in the kickoff game.
 
 ## Generate the solids
 
@@ -56,36 +56,20 @@ python -m frc_design_kernel validate cad/preliminary-design/releases/1.0/design.
 python -m frc_design_kernel build cad/preliminary-design/releases/1.0/design.json --out cad/preliminary-design/releases/1.0/generated
 ```
 
-`validate` checks the source without building it and names the entry that is wrong. `build` writes the STEP files and the manifest. Run `build` again after every edit to the design source: the layout check stops when the manifest is of an earlier source. Commit the generated folder with the source.
+`validate` checks the source without building it and names the entry that is wrong. `build` writes the STEP files and the manifest. Run `build` after editing the design source and before sharing its generated solids. Commit the generated folder with the source.
 
 ## Run the check
 
 ```sh
-node PLUGIN/scripts/design.mjs preliminary-check . cad/preliminary-design/releases/1.0/judgement.json --write-view --output cad/preliminary-design/releases/1.0/receipt.json
+node PLUGIN/scripts/design.mjs preliminary-check . cad/preliminary-design/releases/1.0/judgement.json --require-checked
+node PLUGIN/scripts/design.mjs preliminary-page . cad/preliminary-design/releases/1.0/judgement.json
 ```
 
-| While you are | Add | Effect |
-| --- | --- | --- |
-| Changing one or two motions | `--cases A,B` | Measures only those stages. The receipt is partial |
-| Changing geometry or motion only | `--physics-only` | Checks every case and the budgets. Writes no review page |
-| Changing names, colours, explanations or grouping | `--view-only` in place of `--write-view` | Rebuilds the review page from the saved receipt in seconds. Measures no case again |
-| Sharing the machine | `--workers N` | Sets the worker count. Use half the cores |
-| Publishing a draft after a change | `--write-view --carry --output ...` | Measures only the cases whose inputs changed since the saved receipt and carries the rest; the displaced control is always measured. A draft is published on this receipt |
-| Publishing the first draft | `--write-view --output ...` | The full check of every case |
+Use the prepared game's Python for an installed game. The team criteria point to the kickoff selection and hold the part accounting and local voltage threshold. Use `--workers N` when sharing the computer. A full check measures each job and issues `records/layout-verdict.json`. The [layout reference](../../../docs/preliminary-design.md#mass-and-voltage-budgets) describes the native weight findings and the evidence they require.
 
-Read these lines on stderr:
+When changing presentation, run `preliminary-page` alone. It reads the issued evidence. `preliminary-check --issued --json` prints that evidence for review. Run a fresh layout check when the design or its judgement changes.
 
-- `[inputs]` comes first: the judgement file and its digest.
-- `[scope]` gives the solid count and the finest path tolerance beside the guidelines.
-- `[motion]` gives each case's status, how many pairs were measured and the closest pair.
-- `[carry]` says how many cases were measured again, how many were carried and from which receipt, and names the ones measured.
-- `[control]` says whether the displaced control was rejected, as it must be.
-- `[attachment]` lists each robot solid with no path to the frame and each field fixture off the floor. Clear every row: move the solid onto its support, draw the support, add its mount in the design source, or label it under `attachment.unmounted` in the judgement file with its reason. [Nothing floats](../../../docs/preliminary-design.md#nothing-floats)
-- `[budgets]` gives mass and voltage.
-- `[result]` gives the status and the first unmet requirement.
-- `[time]` says what ran, what did not run and how long it took against the guidelines: about 1 minute while editing, 5 before merging, 15 at a stage gate.
-
-The receipt's `status` is `layout-checked`, `provisional`, `blocked` or `reopen`. `missingInputs` and `decision.firstUnmet` say why. Its `library` field records the design library's version and commit, as information. [Flags and output in full](../../../docs/preliminary-design.md#run-the-check)
+Read `[records]`, `[motion]`, `[attachment]`, `[weight]`, `[scope]` and `[time]`, then the verdict and first unmet requirement. Give missing observations a source and use the current layout when correcting a failure.
 
 ## Look at it locally
 
@@ -132,10 +116,10 @@ For each interaction that decides the design:
    ```powershell
    python -m frc_design_kernel measure cad/preliminary-design/releases/1.0/design.json --out cad/preliminary-design/releases/1.0/records --extremes --min-gap 1
    ```
-4. Name both records in the judgement file as `trials` and `measurements`, and run the layout check again. Each `[trial]` line gives the result word and says when a record is stale.
-5. Convert a recorded run to a replay set and name it under `presentation.replays`. Rebuild the review page with `--view-only`. If it refuses, it names the input that changed: run the full check.
+4. Store the issued trial and adjustment results in the judgement's records folder, then run the layout check again. Each `[trial]` line gives the result word.
+5. Run `design preliminary-page` to show the recorded replay.
 
-After any change, ask the library what it made stale and rerun only that: `python -m frc_design_kernel status cad/preliminary-design/releases/1.0/design.json cad/preliminary-design/releases/1.0/records`.
+When the design or trial inputs change, name the deciding check or trial and run it on the revised design.
 
 [Trials and replays](trials.md)
 
@@ -172,7 +156,7 @@ Take each figure from the design source, the judgement file, the receipt, `missi
 python PLUGIN/scripts/stage_preliminary_review.py --set-status 1.0 effective
 ```
 
-Do this only after the user agrees, and after the design's inputs are committed. The command runs the stage gate itself: the full layout check on the committed design, once. It prints the time against the 15-minute guideline and the readiness report, writes `gate.json` beside the published design and sets the status only when the gate passes. Then run the publication check and open the pull request with the status change and the gate record. An effective design does not change. Only its view can be republished, with `python PLUGIN/scripts/stage_preliminary_review.py --refresh-view 1.0` after a `--view-only` rebuild. [The stage gate](../../../docs/design-publication.md#the-stage-gate)
+Mark a design effective only after the user agrees and its inputs are committed. The stage gate requires a full layout check on the committed design and a complete readiness report. For a later presentation edit, use `design preliminary-page` to rebuild the scene from the issued evidence. [The stage gate](../../../docs/design-publication.md#the-stage-gate)
 
 ## Start the next version
 
@@ -193,5 +177,5 @@ python PLUGIN/scripts/stage_preliminary_review.py --copy-inputs 1.0 1.1
 - Write no drive letter or home folder into a script, a design file or a record.
 - The project's CI runs on Linux and runs only the project's own scan and site check. Run `node PLUGIN/scripts/design-publication.mjs check .` before every push.
 - A project may depend on the design library. Whether its own CI regenerates the solids is the project's choice; the reference CI does not.
-- After a plugin update, the check keeps a review page that already exists. Delete `package-motion.html` in the design's folder and run the check with `--view-only` to take the new stock page.
+- After a plugin update, `preliminary-page` keeps a review page that already exists. If the project elects to replace that template, preserve its custom text first.
 - Write browser-check captures to a scratch folder outside the checkout.

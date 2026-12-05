@@ -436,8 +436,12 @@
         "limits"
       ],
       "additionalProperties": false,
-      "description": "The weight from the design source's masses, as the mass record states it, against each of the season's weight limits.",
+      "description": "Issued measured group ranges and native official inspection findings.",
       "properties": {
+        "authority": {
+          "type": "object",
+          "description": "The selected native game's edition, revision and event context for this screen."
+        },
         "totalKg": {
           "type": "number"
         },
@@ -523,8 +527,8 @@
                 "type": "string"
               },
               "limitKg": {
-                "type": "number",
-                "exclusiveMinimum": 0
+                "type": ["number", "null"],
+                "minimum": 0
               },
               "excludesGroups": {
                 "$ref": "#/$defs/ids"
@@ -533,16 +537,51 @@
                 "type": "string"
               },
               "rangeKg": {
-                "$ref": "#/$defs/interval"
+                "type": ["array", "null"],
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {"type": "number"}
               },
               "marginKg": {
-                "type": "number"
+                "type": ["number", "null"]
               },
               "status": {
                 "enum": [
                   "pass",
-                  "fail"
+                  "fail",
+                  "open",
+                  "not applicable"
                 ]
+              },
+              "rule": {
+                "type": ["string", "null"]
+              },
+              "reading": {
+                "type": ["string", "null"]
+              },
+              "nativeStatus": {
+                "type": ["string", "null"]
+              },
+              "detail": {
+                "type": "string"
+              },
+              "coverage": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "margin": {
+                "type": ["object", "null"]
+              },
+              "source": {
+                "type": "object"
+              },
+              "countedGroups": {
+                "$ref": "#/$defs/ids"
+              },
+              "accounting": {
+                "type": "object"
               }
             },
             "additionalProperties": false

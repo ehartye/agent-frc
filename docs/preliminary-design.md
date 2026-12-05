@@ -67,37 +67,26 @@ The format is the library's and is described in its [design document](https://gi
 - **Contacts.** Two solids that are meant to touch are a [declared contact](#declare-an-intended-contact), with a note and the motions it holds in.
 - **Poses and motions.** One motion for each checked stroke, starting from a named pose. A curved move is one motion: a `path` operation, or a motion `through` poses. Each motion of the cycle starts where the one before it ended.
 
-Generate the solids with `python -m frc_design_kernel build SOURCE --out FOLDER` and name the manifest in the judgement file under `generated`. A generated file is never edited. The check stops when the manifest is of an earlier source.
+Generate the solids with `python -m frc_design_kernel build SOURCE --out FOLDER`. Use the generated manifest and STEP files to inspect the build.
 
 ### The judgement file
 
+Use the complete invented starter judgement as a reference. This excerpt shows how the inputs connect.
+
 ```json
 {
-  "schema": "agent-frc/layout-judgement@1",
+  "schema": "agent-frc/layout-judgement@2",
   "issue": "invented-design-1.0",
   "source": {"file": "cad/preliminary-design/releases/1.0/design.json"},
-  "generated": {"file": "cad/preliminary-design/releases/1.0/generated/manifest.json"},
-  "view": "cad/preliminary-design/releases/1.0/package-motion.html",
-  "budgets": {"file": "cad/preliminary-design/releases/1.0/budgets.json"},
-  "stages": {"loaded-turn": {"purpose": "operating", "phase": "deliver", "basis": "Sweep the head and sample while the gate slides",
-                             "minGapMm": 1, "allowanceBasis": "1 mm packaging reserve", "pathToleranceMm": 40,
-                             "carriedWith": {"carried article": "carrier"}}},
-  "cycle": ["acquire", "loaded-turn", "release", "park-loaded"],
-  "control": {"case": "loaded-turn", "displaced": "rail", "moving": "head", "offsetMm": [0, -50, 0], "basis": "Move the fixed rail into the arc"}
+  "records": {"folder": "cad/preliminary-design/releases/1.0/records"},
+  "requirements": {"file": "cad/preliminary-design/requirements.json"},
+  "page": {"file": "cad/preliminary-design/releases/1.0/page.json"},
+  "control": {"motion": "loaded-turn", "displaced": "rail", "moving": "head",
+              "offsetMm": [0, -50, 0], "basis": "Move the fixed rail into the arc"}
 }
 ```
 
-| Field | Holds |
-| --- | --- |
-| `stages` | One entry for each motion of the source, under the motion's name. See the table below |
-| `cycle` | The operating and park stages in mission order. Service stages are left out |
-| `control` | The [displaced control](#the-displaced-control): a stage, one solid that stays still in it, one that moves, an offset and the basis |
-| `attachment` | `gapMm`, `floorZMm` and the labelled exceptions `unmounted` and `suspended`. [Nothing floats](#nothing-floats) |
-| `scopeGuidelines` | The project's own figures for solids and path tolerance, and an agreed `extendedBudget` |
-| `budgets` | The mass and current ledger, which names its limits. [Mass and voltage budgets](#mass-and-voltage-budgets) |
-| `premises`, `narrativeReview`, `missingInputs` | What the layout holds from upstream, the objectives it answers and what is still missing |
-| `presentation` | Everything the review page says: `components` with a purpose and rationale for each solid, titles, phases, replays and notes |
-| `interactions`, `trials`, `measurements` | What each interaction decides and its trial, and the library's records. [Interactions, trials and adjustments](#interactions-trials-and-adjustments) |
+The design source names each motion. The judgement gives its allowances, local purposes and narrative cycle, plus the displaced control and accepted premises. The team keeps the presentation in its page file. The requirements reference points to the team criteria used in [mass and voltage budgets](#mass-and-voltage-budgets).
 
 A stage holds:
 
@@ -120,7 +109,7 @@ A stage holds:
 ### What the check does not do
 
 - It runs no trial. The library runs them; the check reads their record. [Interactions, trials and adjustments](#interactions-trials-and-adjustments)
-- It has no early stop. It measures every case, or the ones named with `--cases`.
+- It measures the full layout after checking its required inputs.
 
 ## Work in three stages
 
@@ -130,7 +119,7 @@ A stage holds:
 | 2. Planar trials | Try each deciding interaction in its plane, with a control, brackets and a half-step repeat | Each trial passes, or its risk is listed as a bench test |
 | 3. 3D confirmation | Try the interactions a plane cannot show, on the settled layout | The same |
 
-A finding from stage 2 or 3 is fixed in the design source. Never edit a generated STEP, a manifest or a scene: the next generation would undo the edit and the receipt would describe solids nobody drew. After the fix, regenerate and rerun only what the change made stale: the layout check, and the trials that read the changed solids. A record says what it was made from, so an unchanged one stands. Two round trips on one interaction is a check-in with the user.
+A finding from stage 2 or 3 is fixed in the design source. Never edit a generated STEP, a manifest or a scene: the next generation would undo the edit and the receipt would describe solids nobody drew. After the fix, regenerate the solids, check the layout and rerun the deciding trial. Two round trips on one interaction is a check-in with the user.
 
 ## What a stage and the design source must say
 
@@ -238,123 +227,58 @@ The allowed depth is a best guess with a basis, like every other input. Treat it
 
 ### Mass and voltage budgets
 
-Register the whole-robot mass inventory and operating requirements in the budget ledger, apart from the geometry.
+The team criteria state the local bus threshold, link the kickoff game selection and account for excluded parts by physical design group.
 
-- **Mass.** Record one mass interval per contributor, the robot solids it represents, and named allowances for wiring, controls and unmodelled hardware. Fixtures are not in the ledger. Keep the payload separate to obtain the running mass range. Hold a reserve.
-- **Current.** Record simultaneous **battery-side** current ranges per source in each operating and park stage, including a weak pack.
+```json
+{
+  "schema": "agent-frc/design-criteria@1",
+  "basis": "Invented minimum from the controller duty review",
+  "minBusV": 9,
+  "game": {"file": "kickoff/scenario.json"},
+  "massAccounting": {
+    "BATTERY": {"groups": ["power-pack"], "basis": "The complete battery assembly is in this group."},
+    "LOCATION_TAG": {"groups": [], "basis": "The model's mass ledger contains no event tag."}
+  }
+}
+```
 
-The check bounds bus voltage as open-circuit voltage minus the simultaneous total current times series resistance. It compares the low end with the project's operating threshold and the minimum needed for the modelled duty.
+Use the kickoff scenario that selects the installed kernel season, its exact revision and native event kinds. The invented example selects an invented native snapshot. Use the prepared game runtime's Python for both the game and CAD.
 
-The designer justifies each duty minimum, current interval, source condition and omitted-stock allowance. The calculation covers nonnegative discharge on this lumped bus. [Review the loaded route](whole-robot-comparison.md) and [shared electrical loads](shared-power-review.md).
+For each native inspection rule, the checker submits the high end of the measured mass range that the rule counts. Game pieces, field fixtures and service gauges stay outside robot mass. Each exclusion needs a sourced part binding, keyed by native part role or Thing ID. Use an empty group list with a basis for a part absent from the model. Missing or ambiguous accounting keeps that rule open. The verdict identifies the edition, event context, reading, rule, native status, signed margin and accounted groups. The screen evaluates the modeled design ranges. Physical inspection uses the actual robot.
 
-After a geometry change, re-estimate every mass and current line whose solids changed. A ledger carried forward untouched describes the previous layout.
+The voltage check compares the low end of the loaded bus with the team's threshold and the motor voltage needed. A current-limited drive fails its check. [Shared electrical loads](shared-power-review.md) explains the accounting.
 
 ## Run the check
 
+From the project root, use `PLUGIN` to name the selected Agent FRC installation.
+
 ```sh
 python -m frc_design_kernel build cad/preliminary-design/releases/1.0/design.json --out cad/preliminary-design/releases/1.0/generated
-node scripts/design.mjs preliminary-check REPOSITORY cad/preliminary-design/releases/1.0/judgement.json --write-view --output cad/preliminary-design/releases/1.0/receipt.json
+node PLUGIN/scripts/design.mjs preliminary-check . cad/preliminary-design/releases/1.0/judgement.json --require-checked
+node PLUGIN/scripts/design.mjs preliminary-page . cad/preliminary-design/releases/1.0/judgement.json
 ```
+
+The check asks the kernel for fresh measurements and issues `records/layout-verdict.json` after completing the requested jobs. The review uses that issued result. Make a fresh check when geometry, motion, official inputs or budgets change.
 
 | Flag | Effect |
 | --- | --- |
-| `--write-view` | Creates the review page if it is missing and writes or replaces its scene |
-| `--output FILE` | Saves the receipt through a temporary file and a rename |
-| `--require-checked` | Exits 1 unless the receipt reads `layout-checked` |
-| `--cases A,B` | Measures only the named stages. The receipt is partial and is not one to publish |
-| `--physics-only` | Checks every case, the control and the budgets and leaves the view alone. The receipt is not one to publish |
-| `--view-only` | Rebuilds the page and scene from the saved receipt and measures nothing again. Refused, naming what changed, when the design source, the generated solids, a stage's measuring inputs, the groups, the mounts, the control or the budgets differ from that receipt |
-| `--workers N` | Worker processes that share the cases. Default: half the cores |
-| `--quiet` | Omits the progress lines |
+| `--require-checked` | Exits 1 when the fresh result is anything other than `layout-checked` |
+| `--json` | Prints the layout verdict as JSON |
+| `--issued` | Reads the saved layout verdict for review |
+| `--workers N` | Sets the kernel's worker count |
+| `--quiet` | Omits progress lines |
 
-The check prints what it ran and what it did not, and the time against the guidelines:
-
-```text
-[inputs] judgement cad/preliminary-design/releases/1.0/judgement.json sha256=...
-[scope] solids=8 (guideline: up to about 80 for a whole robot) finest path tolerance=40 mm in acquire (guideline: 10 mm or coarser) figures=plugin default
-[motion] loaded-turn pass: 3 of 28 pairs measured, closest head and rail at 41.2 mm
-[control] rail shifted [0, -50, 0] mm in loaded-turn: rejected, as it must be
-[attachment] acquire start pose, touching within 3 mm: 7 robot solids checked, 0 floating, ...
-[budgets] done mass=pass electrical=pass 0.00s
-[result] layout-checked
-[time] layout check of 5 case(s), the displaced control, attachment and budgets and the review view in 2 s. Guidelines: about 1 minute while editing, 5 before merging, 15 at a stage gate.
-```
-
-A pair's row in the receipt is `pass` with the proven lower bound of its gap over the whole stroke, `fail` with the stroke fraction, gap and shared volume where it was found, or `open` when the search reached its depth limit before it could prove the pair clear. An open pair is never passed off as clear. The receipt's `library` field records the design library's version and commit. It is information: nothing compares it.
-
-The receipt's status says where the layout stands:
-
-| Status | Meaning |
-| --- | --- |
-| `layout-checked` | Every represented case, reserve and budget passes and the displaced control is rejected |
-| `provisional` | Nothing fails, and something is missing. `missingInputs` names it. A partial layout stays useful |
-| `blocked` | A nominal case violates clearance, mass or voltage |
-| `reopen` | A premise is outside its accepted condition. Change the design or have the premise accepted again upstream, then run the check again |
-
-Use `--require-checked` to exit non-zero for anything but `layout-checked`. A malformed or stale registration exits with a diagnostic. For an early concept, name what is missing under `missingInputs` and keep the provisional receipt.
-
-Detailed seat geometry, loads, tolerances, retention, actuator dynamics and physical performance are outside this check.
-
-### Keep the view in its release folder
-
-The project is the repository. A design keeps its plan, its inputs, the review page and the scene together in one folder inside it, `cad/preliminary-design/releases/VERSION/` in the stock layout. The judgement file's `view` names the page from the repository root, in the judgement file's own folder, such as `"view": "cad/preliminary-design/releases/1.0/package-motion.html"`. The scene is written beside it.
-
-Save the receipt beside the page with `--output`, because the page reads `receipt.json` from its own folder.
-
-Two paths are refused, each with the expected path in the message:
-
-- A view outside the judgement file's folder.
-- With `--write-view`, a view at the project root. This happens when a design's folder is passed as `PROJECT`. Nothing generated lands at the top of a project.
-
-One design has one review page. A new mission phase or a new trial is one more entry in that page's animation list, and a new case is one more row of its check results. Do not write a second page for it.
-
-### Save the receipt while others read
-
-Add `--output receipt.json`, a path relative to the project, to save the receipt instead of printing it. A shell redirect such as `> receipt.json` empties the file as the run starts, so use `--output`.
-
-The check writes a temporary file beside the target and renames it over the target. A reviewer or another agent reading the folder finds the previous receipt or the new one, never an empty or partial file. A run that ends in an error leaves the previous receipt in place. `--write-view` writes the page and its scene the same way, and only after the last check that can stop the run.
-
-On Windows a reader that opens a file during the rename itself can get a brief sharing error; it should retry. The check waits up to ten seconds for a reader that holds a target open, then stops with an error and leaves the previous file in place.
-
-`--write-view` replaces a stale scene, so there is no need to delete it first. It never replaces an existing page. A project script that deletes and regenerates files opens a gap for concurrent readers; pause the readers when that matters.
-
-### Check a draft by what changed
-
-A draft is published on the check of what changed. Add `--carry`, with the saved receipt at the `--output` path (or name it with `--from-receipt FILE`):
-
-```sh
-node scripts/design.mjs preliminary-check REPOSITORY cad/preliminary-design/releases/1.0/judgement.json --write-view --carry --output cad/preliminary-design/releases/1.0/receipt.json
-```
-
-A case is carried from the earlier receipt when nothing it drew on changed: the solids present in it, with their volume, bounds and placement, its motion and the poses it names, the groups, the declared contacts, and its stage without the labels (its allowance, depth, absent solids, required contacts, compression rules and payload paths). The library's `used` block for the motion says what it drew on, and each case row records one digest of all of it as `inputsSha256`. Every other case is measured again. The displaced control is always measured again. A renamed design, an edited note and a new library or plugin version change nothing a case drew on, so they carry everything.
-
-Each case row says `checked: "rerun"` or `checked: "carried from FILE"`, and the receipt's `carriedFrom` names the receipt and how many cases came from it. The `[carry]` line gives the counts and the time. Staging accepts the receipt. The stage gate does not: the command that marks a design effective runs the full check on the committed design and trusts nothing carried.
+Read the named motions, attachments, weight findings, loaded voltages and first unmet requirement. The verdict is `layout-checked` when the required checks pass, `provisional` when evidence is open, `blocked` for a failing required check, and `reopen` for a premise the design has outgrown.
 
 ### Rebuild the review without rerunning the cases
 
-`--write-view` checks every case before it writes the scene. When only the presentation changed, add `--view-only` instead:
-
-```sh
-node scripts/design.mjs preliminary-check REPOSITORY cad/preliminary-design/releases/1.0/judgement.json --view-only --output cad/preliminary-design/releases/1.0/receipt.json
-```
-
-The run reads the saved receipt, reuses its case results and its displaced control, and rebuilds the page and scene around them. It reads the receipt at the `--output` path, or `receipt.json` beside the judgement file when the receipt is printed. Name another with `--from-receipt FILE`, relative to the project. A `--physics-only` receipt serves too, so a layout can be iterated with `--physics-only` and its review written once at the end.
-
-The case results stand only while the inputs that produced them are unchanged. The run compares the design source, the generated solids, the `issue` name, each stage's measuring inputs, the groups, the mounts, the displaced control and the weight and voltage budgets with what the receipt recorded. A change to a title, a phase name, a basis sentence or any `presentation` text is not a measuring input. When one differs, the run stops and names it:
-
-```text
---view-only reuses the checked cases of a receipt only while their inputs are unchanged. Changed since that receipt: the stages. Run the full check with --write-view
-```
-
-Everything else is checked again as in a full run: the groups and their roles, mounts, stages, payload relations and their trial references, the cycle, premises, the narrative review, component explanations and the view itself. A reworded clearance basis, a renamed group or a new component explanation is therefore accepted, and a missing explanation still leaves the receipt provisional. For the same files the receipt and the scene are the ones a full `--write-view` check writes, so publishing and the publication check accept them unchanged.
-
-`--view-only` is refused with `--cases` or `--physics-only`, for a partial receipt, and for a receipt whose displaced control was not rejected.
+For a presentation edit, run `design preliminary-page` by itself. It assembles the review from the issued evidence and the authored display fields. `preliminary-page ... --check` compares the committed scene with the assembled review and writes nothing.
 
 ### Look at the result
 
-Serve the generated `package-motion.html` and its `review-scene.json.gz` over HTTP and open the page. `python PLUGIN/scripts/serve_preliminary_review.py` serves the published site from the project root; `python -m http.server` in that folder also works. Opened from `file://` the page cannot load the scene.
+Serve the generated `review.html` and its `review-scene.json.gz` over HTTP and open the page. `python PLUGIN/scripts/serve_preliminary_review.py` serves the published site from the project root; `python -m http.server` in that folder also works. Opened from `file://` the page cannot load the scene.
 
-The page is the plugin's stock review page. It fetches and decompresses the scene, which holds every value it shows. Check a scene with `node PLUGIN/scripts/review-scene.mjs validate review-scene.json.gz --receipt RECEIPT.json`.
+The page is the plugin's stock review page. It fetches and decompresses the scene, which holds every value it shows. Check a scene with `node PLUGIN/scripts/review-scene.mjs validate review-scene.json.gz --verdict records/layout-verdict.json`.
 
 Select an animation, orbit and pan around its solids, then play or scrub the position on the path. The page uses the same starting poses and ordered rigid transformations as the check, including simultaneous motion. The frames illustrate the stroke. The receipt gives the numerical bound, obstruction or open interval.
 
@@ -406,7 +330,7 @@ A judgement file that names no phase needs no edit. The phase of a case is then 
 
 The displaced control is listed once, under **Check control**, by its title. A replay is listed under **Trial replays**. A link to `?case=ID` opens an animation, a replay or a case; a case opens inside its animation at its own start.
 
-The scene carries the list as `animations`: each entry holds `id`, `title`, `mission` and the `cases` it plays in order. Each check row carries the `pathToleranceMm` its stage declares. A tolerance declared or changed in the judgement file therefore changes the scene: rebuild the view, and `--view-only` is enough when the cases themselves have not changed.
+The scene carries the list as `animations`. Each entry holds `id`, `title`, `mission` and the `cases` it plays in order. If a judged path tolerance changes, run the layout check before rebuilding the view.
 
 ## Nothing floats
 
@@ -552,9 +476,9 @@ The guidelines, kept in the plugin, send an interaction to `needs 3D` when:
 
 It goes to `configurable` when a squeeze is deeper than about a tenth of the piece's thickness or a meeting solid is compliant or flexible. These are guidelines. When the author knows better, override the verdict with the reason: `"override": {"verdict": "planar is enough", "reason": "The second ball waits behind the gate"}`. The receipt keeps the screened verdict beside the override, and the review page and the readiness report list every override.
 
-### Trials, records and what is stale
+### Trials and issued evidence
 
-Write each trial as data in the design source and run it with the library: `python -m frc_design_kernel try design.json --out records`. The check reads its record and says, per interaction, the trial's result word, its engine, its stated and standing assumptions, every input with its source and range, the input it leans on most, and the adjustment windows the coverage campaign found. The check asks the library's `status` whether the record is current. A stale record is marked, with what changed. A stale or failing trial never blocks the layout; the readiness report holds it against the bar.
+Write each trial as data in the design source and run it with the library: `python -m frc_design_kernel try design.json --out records`. The check reads its record and says, per interaction, the trial's result word, its engine, its stated and standing assumptions, every input with its source and range, the input it leans on most, and the adjustment windows the coverage campaign found. The readiness report compares the recorded trial outcome with the interaction's acceptance bar.
 
 A stage binds a payload's motion to a trial by name, so the animation is the trial's own path:
 
@@ -574,7 +498,7 @@ What the built robot can change is design data in the source: a slotted mount (`
 2. Planar trials, for the interactions that are `planar is enough` or `configurable`.
 3. 3D trials on the settled layout, for `needs 3D`.
 
-Fix a finding from a later stage in the design source or the trial data, never in a generated scene. Sort a 3D finding before changing anything: the design is wrong, a mechanism setting is wrong, or the 3D model is wrong. Then rerun only what `status` reports stale, starting from the earliest stage it touches. Two round trips between planar and 3D on one interaction is a check-in with the owner.
+Fix a finding from a later stage in the design source or the trial data, never in a generated scene. Sort a 3D finding before changing anything: the design is wrong, a mechanism setting is wrong, or the 3D model is wrong. Start at the earliest affected stage and name the check or trial to run. Two round trips between planar and 3D on one interaction is a check-in with the owner.
 
 ## Size the checks to the risk
 
@@ -602,7 +526,7 @@ Find out which before moving a part. A sliver of a few cubic millimetres between
 
 **Size each trial to its question.** Rank the risks, write down the decision each trial could change, and stop when the decision is made. [Trials and replays](../skills/frc-preliminary-design/references/trials.md#size-a-trial-to-the-question)
 
-**Keep presentation separate from physics.** Names, colours, explanations and grouping do not change a clearance. After such an edit, [rebuild the review with `--view-only`](#rebuild-the-review-without-rerunning-the-cases): it reuses the checked cases of the saved receipt and writes the scene and a new receipt in seconds. Use `--physics-only` while only the layout or motion is changing, then `--view-only` to write the review page from that receipt. A change to a status needs no check run at all.
+**Keep presentation separate from physics.** After renaming or editing text, [rebuild the review](#rebuild-the-review-without-rerunning-the-cases) from its issued layout evidence. Run a fresh check when layout or motion changes. Status and page edits read the recorded evidence.
 
 **Share the machine.** Pass `--workers` at half the cores when other work is running. Commit results as each step finishes so an interrupted campaign keeps what it found.
 
@@ -618,7 +542,7 @@ The [exit criteria](design-phase-detail.md#exit-criteria-for-an-effective-prelim
 node scripts/design.mjs effective-readiness PROJECT
 ```
 
-`PROJECT` is the folder that holds `judgement.json`, its saved `receipt.json`, `missions.json` and the trial files they name. Name other files with `--plan`, `--receipt` and `--missions`, relative to that folder. When the project is the repository and the three files sit in a release folder, name it once: `effective-readiness REPOSITORY --release cad/preliminary-design/releases/1.0`. Add `--design "NAME 1.0"` to title the report with the design name and version, as the publication check and the stage gate do. Trial paths still resolve from the project. Add `--json` for the machine-readable report. The command writes nothing, never changes a receipt and exits 0 whatever it finds. Only an unusable project folder is an error. The [stage gate](design-publication.md#the-stage-gate) runs the same report on the committed design, with the receipt it publishes, and refuses to mark the design effective unless it meets every criterion.
+`effective-readiness REPOSITORY --release cad/preliminary-design/releases/1.0` reads the release's judgement and issued layout verdict. Add `--design "NAME 1.0"` for a title or `--json` for the machine-readable report. The command reads existing evidence and exits 0 once the project folder is readable. Marking effective requires a separate full check on the committed design.
 
 ```text
 Effective-readiness report for Turning carrier 1.0 (synthetic-package-1.0)

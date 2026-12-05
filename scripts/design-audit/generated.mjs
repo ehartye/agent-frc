@@ -1,18 +1,14 @@
 /**
- * Outputs that do not regenerate: the library's records (manifest, measurements, trials, screen) and STEP files
- * whose stamp names an earlier source, whose content disagrees with their own stamp, or that the library no longer
- * makes from the source.
+ * Generated model integrity: the build manifest and STEP files, checked against their stated source.
  *
- * Fingerprints are compared without the library. Where the library can be run, the audit also rebuilds each design
- * into a temporary folder and asks the library's status command about each folder of records. It writes nothing in
- * the project.
+ * The library can rebuild the models into a temporary folder. A measurement or trial is evidence of an issued
+ * run, so the audit does not classify it as current or stale.
  */
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {libraryRecords} from './code.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 /** The fingerprint the library gives a custom code file: of its text with line ends made plain. */
@@ -22,28 +18,19 @@ const fixedStepTime = "2000-01-01T00:00:00";
 const readJson = full => { try { return JSON.parse(readFileSync(full, 'utf8')); } catch { return null; } };
 const plural = (count, one, many = one + 's') => count + ' ' + (count === 1 ? one : many);
 
-const JOB = 'frc-design-kernel/measurement-job@1';
-/** A measurement job record: RECORDS/measurements/<job id>.json, one per job the library answered. */
-const jobRecord = output => output.record.schema === JOB;
-
-/** The library records among a project's files: [{file, record}]. */
-export function libraryOutputs(root, files) {
-  return files.filter(file => libraryRecords.includes(path.posix.basename(file)) || path.posix.basename(path.posix.dirname(file)) === 'measurements' && file.endsWith('.json'))
+/** The library's generated build manifests among a project's files. */
+function manifests(root, files) {
+  return files.filter(file => path.posix.basename(file) === 'manifest.json')
     .map(file => ({file, record: readJson(path.join(root, file))}))
-    .filter(({record}) => typeof record?.schema === 'string' && record.schema.startsWith('frc-design-kernel/'));
+    .filter(({record}) => record?.schema === 'frc-design-kernel/manifest@1');
 }
 
-/** The folder of records an output belongs to: a job record's is the folder above measurements/. */
-const recordsFolder = output => jobRecord(output) ? path.posix.dirname(path.posix.dirname(output.file)) : path.posix.dirname(output.file);
-
-/** The design source an output was made from: the nearest source of the recorded name in its folder or above it. A job
- *  record names no source: it belongs to the one design source nearest its records folder. */
+/** The nearest design source of the recorded name in the manifest folder or above it. */
 function ownerOf(output, sources) {
   const name = output.record.design?.source;
-  let folder = recordsFolder(output);
+  let folder = path.posix.dirname(output.file);
   for (;;) {
-    const here = sources.filter(source => path.posix.dirname(source.file) === folder);
-    const found = jobRecord(output) ? (here.length === 1 ? here[0] : null) : here.find(source => path.posix.basename(source.file) === name);
+    const found = sources.find(source => path.posix.dirname(source.file) === folder && path.posix.basename(source.file) === name);
     if (found) return found;
     if (folder === '.' || !folder) return null;
     folder = path.posix.dirname(folder);
@@ -124,22 +111,6 @@ function rebuild(root, output, source, found, add, ran) {
 }
 const versionOf = generator => generator ? generator.version + (generator.commit ? ' at ' + short(generator.commit) : '') : 'unknown';
 
-/** Ask the library's status command about one folder of measurement and trial records. */
-function status(root, folder, records, source, found, add, ran) {
-  const begun = Date.now(), done = library(found, ['status', path.join(root, source.file), path.join(root, folder), '--json'], 600000);
-  ran.push('asked status of ' + folder + ' in ' + ((Date.now() - begun) / 1000).toFixed(1) + ' s');
-  const text = done.stdout ?? '', start = text.indexOf('\n{') >= 0 ? text.indexOf('\n{') + 1 : text.startsWith('{') ? 0 : -1;
-  let result = null;
-  if (done.status === 0 && start >= 0) try { result = JSON.parse(text.slice(start)); } catch { /* reported below */ }
-  if (!result) { add('stale-output', records[0].file, 'the library\'s status command could not compare it with ' + source.file + ' (' + lastLine(done) + ')'); return; }
-  for (const row of result.records ?? []) {
-    if (row.state !== 'stale') continue;
-    const record = records.find(item => /^trial /.test(row.record) ? item.record.schema.includes('trial') : item.file === path.posix.join(folder, row.file ?? '')) ?? records[0];
-    const stamped = !jobRecord(record) && record.record.design?.sourceSha256 === source.sha256;
-    add(stamped ? 'hand-edited-output' : 'stale-output', record.file, row.record + ' is stale' + (stamped ? ' though its stamp names the current source (edited by hand, or made by another library version)' : '') + ': ' + (row.changes ?? []).slice(0, 3).join('; ') + ((row.changes ?? []).length > 3 ? '; ...' : ''));
-  }
-}
-
 /**
  * The findings about a project's generated outputs. sources are {file, sha256, ...}; found is findLibrary's result
  * or {reason} when the library is not to be run. Returns {findings, info, ran, notRun}.
@@ -147,21 +118,15 @@ function status(root, folder, records, source, found, add, ran) {
 export function generatedFindings(root, files, sources, found) {
   const findings = [], info = [], ran = [], notRun = [];
   const add = (form, file, detail) => findings.push({form, file, line: null, detail});
-  const outputs = libraryOutputs(root, files), folders = new Map();
+  const outputs = manifests(root, files);
   for (const output of outputs) {
     const source = ownerOf(output, sources);
     if (!source) { add('stale-output', output.file, 'names the design source ' + (output.record.design?.source ?? '(none)') + ', which is not in its folder or above it: it cannot be made again'); continue; }
     stampFindings(root, output, source, add);
-    if (output.record.schema.startsWith('frc-design-kernel/manifest')) {
-      stepFindings(root, output, add);
-      if (found.python) rebuild(root, output, source, found, add, ran);
-    } else if (/measurement|trial/.test(output.record.schema)) {
-      const folder = recordsFolder(output), entry = folders.get(folder) ?? {source, records: []};
-      entry.records.push(output); folders.set(folder, entry);
-    }
+    stepFindings(root, output, add);
+    if (found.python) rebuild(root, output, source, found, add, ran);
   }
-  for (const [folder, {source, records}] of folders) if (found.python) status(root, folder, records, source, found, add, ran);
-  if (!found.python && outputs.length) notRun.push('Did not run the design library to rebuild ' + plural(outputs.length, 'generated record') + ' and ask their status: ' + found.reason + '. Only their fingerprints were compared.');
-  for (const source of sources) if (!outputs.some(output => ownerOf(output, sources) === source)) info.push({file: source.file, text: 'has no generated manifest or record beside it or below it, so nothing of it was compared'});
+  if (!found.python && outputs.length) notRun.push('Did not run the design library to rebuild ' + plural(outputs.length, 'generated manifest') + ': ' + found.reason + '. Only build integrity checks ran.');
+  for (const source of sources) if (!outputs.some(output => ownerOf(output, sources) === source)) info.push({file: source.file, text: 'has no generated manifest beside it or below it, so no build was compared'});
   return {findings, info, ran, notRun, outputs};
 }

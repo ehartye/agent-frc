@@ -1,72 +1,32 @@
-"""Judge one design from the library's records, on demand. Nothing here writes a file.
-
-judge() reads every input first and refuses, with the whole list, when one is missing or invalid. Then:
-
-  - a draft check (judge_only=False) has the library measure each job whose record is not current, carrying the
-    rest; the library writes each record as its job finishes, so a stopped run keeps what it measured;
-  - a judge-only check (judge_only=True) measures nothing and refuses any job record that is stale or missing.
-
-Either way a trial record the judgement uses must be current. The verdict is returned, never stored: the stage gate
-writes the one stored verdict, gate.json.
-"""
+"""Measure the requested layout from scratch and issue a verdict for presentation."""
+import json
 from pathlib import Path
 from time import perf_counter
 
-from . import attachment, interactions, jobs as asking, judge as judging, limits, measure, premises, scope, stages
+from atomic_file import write_atomic
+from . import attachment, interactions, jobs as asking, judge as judging, limits, measure, official_weight, premises, scope, stages
 from .files import read
 from .inputs import library, load, refused
 
 VERDICT = "agent-frc/layout-verdict@1"
+VERDICT_FILE = "layout-verdict.json"
 REQUIRED_ROLES = ("structure", "bumper", "drive", "battery", "mechanism", "payload")
 
 
-def used_trials(inputs):
-    """Every trial the judgement uses: its interactions, its mission cases and its payload bindings."""
-    names = {e["trial"] for e in (inputs.judgement.get("interactions") or {}).values() if isinstance(e, dict) and e.get("trial")}
-    names |= {row["trial"] for row in inputs.judgement.get("missionCases", [])}
-    names |= {spec["trial"] for case in inputs.cases for field in stages.PATHS for spec in (case["bindings"].get(field) or {}).values()}
-    return names
-
-
-def trial_records(inputs, say):
-    """(trials.json or None, the library's status of the records folder, seconds). Refuses a stale trial record the judgement uses."""
+def trial_records(inputs):
+    """Read the separately issued campaign evidence."""
     path = inputs.records / "trials.json"
-    campaign = read(path) if path.is_file() else None
-    names = used_trials(inputs) & set((campaign or {}).get("trials", {}))
-    if not names:
-        return campaign, {}, 0.0
-    began = perf_counter()
-    state = measure.status(inputs.source, inputs.records)
-    seconds = perf_counter() - began
-    stale = [r for r in state["records"] if r["record"] in {f'trial "{n}"' for n in names} and r["state"] != "current"]
-    if stale:
-        raise refused([r["record"] + " is stale: " + "; ".join(r["changes"]) + ". Run it again with python -m frc_design_kernel try SOURCE --out RECORDS"
-                       for r in stale], "before measuring, because a trial record it uses is not current")
-    say(f"[records] {len(names)} trial record(s) the judgement uses are current; status took {seconds:.1f} s")
-    return campaign, state, seconds
+    return read(path) if path.is_file() else None
 
 
-def measured(inputs, asked, judge_only, workers, say):
-    """({tag: result}, the jobs as listed in the verdict, seconds the staleness check took)."""
+def measured(inputs, asked, workers, say):
+    """({tag: result}, the jobs just measured)."""
     listed = [job for job, _ in asked]
-    if judge_only:
-        began = perf_counter()
-        rows = measure.check(inputs.source, listed, inputs.records)
-        seconds = perf_counter() - began
-        bad = [r for r in rows if r["state"] != "current"]
-        if bad:
-            raise ValueError("Refused: " + str(len(bad)) + " of " + str(len(rows)) + " job records are not current. Measure again with preliminary-check, "
-                             "without --judge-only: it carries every current job and measures the rest.\n"
-                             + "\n".join("- " + r["file"] + " is " + r["state"] + ": " + "; ".join(r["changes"]) for r in bad))
-        records = [measure.read(inputs.records, r["record"]) for r in rows]
-        return ({tag: held["result"] for (_, tag), held in zip(asked, records)},
-                [dict(id=r["record"], kind=r["kind"], file=r["file"], action="current") for r in rows], seconds)
-    report = lambda entry: say(f"[records] {entry['id']}: {entry['action']}")
-    entries = measure.record(inputs.source, listed, inputs.records, workers=workers, report=report)
-    done = sum(1 for e in entries if e["action"] == "measured")
-    say(f"[records] {done} measured, {len(entries) - done} carried, in {inputs.records.relative_to(inputs.root).as_posix()}/measurements")
+    entries = measure.record(inputs.design, listed, inputs.records, workers=workers,
+                             report=lambda entry: say(f"[records] {entry['id']}: measured"))
+    say(f"[records] {len(entries)} measured in {inputs.records.relative_to(inputs.root).as_posix()}/measurements")
     return ({tag: e["record"]["result"] for (_, tag), e in zip(asked, entries)},
-            [dict(id=e["id"], kind=e["kind"], file=e["file"], action=e["action"]) for e in entries], 0.0)
+            [dict(id=e["id"], kind=e["kind"], file=e["file"], action="measured") for e in entries])
 
 
 def structure(inputs, found):
@@ -101,7 +61,7 @@ def upstream(inputs, mass, campaign):
     return rows, reopen, unmet
 
 
-def judged(inputs, results, campaign, state, adjustments, paths, path_unmet, say):
+def judged(inputs, results, campaign, adjustments, paths, path_unmet, native, say):
     """The verdict from the records, and the stderr lines said along the way."""
     unmet, motions = list(path_unmet), {}
     for case in inputs.cases:
@@ -118,16 +78,19 @@ def judged(inputs, results, campaign, state, adjustments, paths, path_unmet, say
     found, lines = attachment.report(inputs, results[("attachment",)])
     for line in lines:
         say(line)
-    weight, more = limits.weight(inputs, results[("mass",)])
+    weight, more = limits.weight(inputs, results[("mass",)], native)
+    for row in weight["limits"]:
+        say(f"[weight] {row['rule'] or row['name']}: {row['status']}" +
+            (f" ({row['marginKg']:+.2f} kg)" if row["marginKg"] is not None else f" ({row['reason']})"))
     power, extra = limits.electrical(inputs, results)
     cycle, gaps = stages.continuity(inputs)
     rows, reopen, upper = upstream(inputs, results[("mass",)], campaign)
-    screened, unexplained = interactions.judge(inputs, measure.Screened(inputs), campaign, state, say)
+    screened, unexplained = interactions.judge(inputs, measure.Screened(inputs), campaign, say)
     unmet += [*structure(inputs, found), *more, *extra, *stages.coverage(inputs, paths), *gaps, *upper, *unexplained]
     verdict = dict(schema=VERDICT, issue=inputs.judgement["issue"], design=inputs.data["name"], library=library().generator(), motions=motions,
                    control=control, attachment=found, weight=weight, electrical=power, cycle=cycle, premises=rows, reopen=reopen,
                    narrative=inputs.narrative, interactions=screened, adjustments=interactions.extremes(inputs, adjustments, results),
-                   missionCases=interactions.mission_cases(inputs, campaign, state), risks=inputs.judgement.get("risks", []),
+                   missionCases=interactions.mission_cases(inputs, campaign), risks=inputs.judgement.get("risks", []),
                    groups=inputs.groups)
     verdict["status"], verdict["firstUnmet"], verdict["unmet"] = judging.decide(verdict, unmet)
     verdict["scope"], lines = scope.report(inputs, len(inputs.roster - inputs.fixtures), len(inputs.fixtures))
@@ -136,21 +99,36 @@ def judged(inputs, results, campaign, state, adjustments, paths, path_unmet, say
     return verdict
 
 
-def judge(root, file, *, judge_only=False, workers=None, progress=None):
+def issued(inputs):
+    """Read the result already issued for this review. It cannot drive a fresh layout check."""
+    path = inputs.records / VERDICT_FILE
+    if not path.is_file():
+        raise ValueError("No issued layout verdict. Run design preliminary-check for this design before reading its evidence.")
+    verdict = read(path)
+    if verdict.get("schema") != VERDICT or verdict.get("issue") != inputs.judgement["issue"]:
+        raise ValueError("The issued layout verdict does not identify this judgement.")
+    return verdict
+
+
+def judge(root, file, *, workers=None, progress=None):
     """Judge one design and return its verdict. Raises ValueError, naming every problem, when it cannot be judged."""
     say, began = progress or (lambda line: None), perf_counter()
     inputs = load(Path(root), Path(file))
     if inputs.records is None:
         raise refused(["Name the folder of the library's records as records: {folder}"])
-    campaign, state, status_seconds = trial_records(inputs, say)
+    native = official_weight.prepare(inputs)
+    campaign = trial_records(inputs)
     problems, path_unmet = [], []
     paths = stages.fits(inputs, campaign, problems, path_unmet)
     if problems:
         raise refused(problems)
     asked = asking.asked(inputs, stages.control(inputs, []))
-    results, listed, check_seconds = measured(inputs, asked, judge_only, workers, say)
+    verdict_path = inputs.records / VERDICT_FILE
+    verdict_path.unlink(missing_ok=True)
+    results, listed = measured(inputs, asked, workers, say)
     adjustments = read(inputs.records / "adjustments.json") if (inputs.records / "adjustments.json").is_file() else None
-    verdict = judged(inputs, results, campaign, state, adjustments, paths, path_unmet, say)
+    verdict = judged(inputs, results, campaign, adjustments, paths, path_unmet, native, say)
     verdict["records"] = dict(folder=inputs.records.relative_to(inputs.root).as_posix(), jobs=listed)
-    verdict["seconds"] = dict(total=perf_counter() - began, status=status_seconds + check_seconds)
+    verdict["seconds"] = dict(total=perf_counter() - began)
+    write_atomic(verdict_path, (json.dumps(verdict, indent=1, allow_nan=False) + "\n").encode("utf-8"))
     return verdict

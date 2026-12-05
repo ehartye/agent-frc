@@ -2,9 +2,10 @@
 the motion's own clock and readout from its records.
 
 Nothing here measures. The library builds the solids and tessellates them for display; it states each group's placement
-along a motion; its records state each commanded joint's start and end, and each powered motion's currents and bus
+along a motion. Its build manifest states each commanded joint's endpoints, and its records give currents and bus
 voltage. A frame is an even step of the motion's stroke.
 """
+from .files import read, require
 from .inputs import library
 
 FRAMES = 25
@@ -16,9 +17,8 @@ UNITS = {"rotation": "°", "slide": " mm"}
 def built(inputs):
     """The library's assembly of the design source, and each solid's volume as the library computes it."""
     kernel = library()
-    from frc_design_kernel.measure import carry
     assembly = kernel.build(inputs.design)
-    return assembly, {name: figures[0] for name, figures in carry.figures(assembly).items()}
+    return assembly, {name: figures[0] for name, figures in assembly.figures.items()}
 
 
 def clock(duration, frames=FRAMES):
@@ -31,23 +31,26 @@ def clock(duration, frames=FRAMES):
     return out
 
 
-def joint_rows(inputs, motion, record):
-    """[(drive, kind, start, end)] for each drive the motion commands, from the joints its clearance record used."""
-    joints = record["used"].get("joints") or {}
-    drives = inputs.data.get("drives") or {}
-    rows = []
-    for name in sorted((inputs.data["motions"][motion].get("drive") or {})):
-        joint = drives[name]["joint"]
-        found = joints.get(joint["group"])
-        if found:
-            rows.append((name, found["kind"], found["from"], found["to"]))
-    return rows
+def commands_of(inputs):
+    """Joint endpoints from the native generated build manifest."""
+    driven = {name: motion["drive"] for name, motion in inputs.data["motions"].items() if motion.get("drive")}
+    if not driven:
+        return {}
+    path = inputs.source.parent / "generated" / "manifest.json"
+    require(path.is_file(), "Build the design into its generated folder before rendering its commanded motions.")
+    manifest = read(path)
+    require(manifest.get("schema") == "frc-design-kernel/manifest@1",
+            "Use the native generated build manifest for motion readout.")
+    commands = {name: manifest["motions"].get(name, {}).get("commands", {}) for name in driven}
+    for name, drives in driven.items():
+        require(set(commands[name]) == set(drives),
+                f"Build the design before rendering {name}; its commands are missing from the manifest.")
+    return commands
 
 
-def readout(inputs, case, record, power):
+def readout(inputs, case, joints, power):
     """(time per frame or None, readout per frame): the drives' joint values, peak currents and the bus, or the stated cause."""
     entry = inputs.data["motions"][case["id"]]
-    joints = joint_rows(inputs, case["id"], record)
     if not joints:
         line = ("By " + entry["by"] if entry.get("by") else "No stated cause") + ": no motor drives this motion"
         if power:
@@ -58,7 +61,8 @@ def readout(inputs, case, record, power):
     for k in range(FRAMES):
         s = k / (FRAMES - 1)
         words = []
-        for name, kind, start, end in joints:
+        for name, command in joints.items():
+            kind, start, end = command["kind"], command["from"], command["to"]
             word = "%s %.1f%s of %g–%g%s" % (name, start + (end - start) * s, UNITS[kind], start, end, UNITS[kind])
             if name in drives:
                 word += ", up to %.2f A" % drives[name]["currentA"][1]

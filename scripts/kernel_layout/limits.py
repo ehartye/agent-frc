@@ -1,8 +1,7 @@
 """Judge the weight against the season's limits and each powered motion's bus voltage, from the library's records.
 
-Weight: the mass record states each group's weight range. A limit passes when the high end of the weight it counts
-is at or under its limitKg. A limit counts every robot group except the ones it excludes; game pieces and service
-gauges (groups of role payload and service) are never robot weight.
+The native game evaluator judges each official inspection claim. Payload, service gauges and field fixtures are
+outside the robot mass. The design's mass record and declared part accounting supply the group ranges.
 
 Voltage: each powered motion's electrical record states, for every drive the motion runs, the current and the motor
 voltage it needs, and the bus voltage under all of them at once. The motion passes when the weak pack's bus, the low
@@ -10,26 +9,26 @@ end of the bus range, is at or above both the season's minBusV and the highest m
 and no drive is clamped at its current limit, which would mean it cannot make its torque. Adding every drive's peak
 current at once is conservative, and the record says so.
 """
-NOT_ROBOT = ("payload", "service")
+from . import official_weight
 
 
-def weight(inputs, mass):
+def weight(inputs, mass, native):
     """(the verdict's weight field, unmet rows) from the mass record."""
-    groups, auto = mass["groups"], sorted(g for g in mass["groups"] if inputs.groups.get(g, {}).get("role") in NOT_ROBOT)
-    limits, unmet = [], []
-    for row in inputs.requirements.get("weightLimits", []):
-        left = set(row["excludesGroups"]) | set(auto)
-        counted = [g for g in groups if g not in left]
-        low, high = (sum(groups[g]["rangeKg"][i] for g in counted) for i in (0, 1))
-        margin = row["limitKg"] - high
-        limits.append(dict(name=row["name"], limitKg=row["limitKg"], excludesGroups=row["excludesGroups"], basis=row["basis"], rangeKg=[low, high],
-                           marginKg=margin, status="pass" if margin >= 0 else "fail"))
-        if margin < 0:
-            unmet.append(dict(kind="weight", text="Weight limit %s: up to %.2f kg against %.2f kg (%+.2f kg)" % (row["name"], high, row["limitKg"], margin)))
+    groups = mass["groups"]
+    excluded = sorted(g for g in groups if inputs.groups.get(g, {}).get("role") in ("payload", "service", "fixture"))
+    official = official_weight.check(inputs, {g: row for g, row in groups.items() if g not in excluded}, native)
+    unmet = []
+    for row in official["limits"]:
+        name = row.get("rule") or row["name"]
+        if row["status"] == "fail":
+            unmet.append(dict(kind="weight", text=f"Weight limit {name} ({row['name']}): up to {row['rangeKg'][1]:.2f} kg "
+                              f"against {row['limitKg']:.2f} kg ({row['marginKg']:+.2f} kg)"))
+        elif row["status"] == "open":
+            unmet.append(dict(kind="weight", status="open", text=f"Weight limit {name} is open. {row['reason']}"))
     stray = sorted(set(mass["unweighed"]) - inputs.members(("service",)))
     if stray:
         unmet.append(dict(kind="weight", text="The mass record lists unweighed robot solids: " + ", ".join(stray)))
-    return dict(totalKg=mass["totalKg"], rangeKg=mass["rangeKg"], notRobotWeight=auto, limits=limits), unmet
+    return dict(totalKg=mass["totalKg"], rangeKg=mass["rangeKg"], notRobotWeight=excluded, **official), unmet
 
 
 def motion_power(inputs, motion, found, floor):

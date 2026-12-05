@@ -7,7 +7,7 @@
 # @subject test/fixtures/ready_example.py
 """Interactions on the design library: the screen verdict, the trial record and the adjustment extremes the check judges.
 
-Failure caught: a design reaches the effective bar on a trial that is stale, on a verdict that hides what one
+Failure caught: a design reaches the effective bar without a trial, on a verdict that hides what one
 section cannot show, or on an adjustment whose ends were never measured. The invented starter gains a tray and a
 wall on the field, a ball, one interaction, one planar trial and one mechanical adjustment. Each control changes one
 input and must change what is judged."""
@@ -91,14 +91,14 @@ class KernelInteractionsCheck(unittest.TestCase):
         self.assertEqual(verdict["status"], "layout-checked", verdict["unmet"])
         self.assertEqual((row["verdict"], row["decides"]), ("planar is enough", "Invented: whether the wall needs a lip"))
         trial = row["trial"]
-        self.assertEqual((trial["name"], trial["engine"], trial["result"], trial["state"]), (TRIAL, "planar", "passed", "current"))
+        self.assertEqual((trial["name"], trial["engine"], trial["result"], trial["state"]), (TRIAL, "planar", "passed", "recorded"))
         self.assertEqual(trial["sensitivity"][0], "loads.push.accelerationMps2")
         self.assertIn(dict(path="pieces.ball.massKg", value=0.2, source="assumed", range=[0.15, 0.25]), trial["inputs"])
         self.assertIn("flat-tray", [a["id"] for a in trial["assumptions"]])
         self.assertEqual(trial["adjustments"], ["wall position"])
         self.assertEqual([(a["name"], a["measured"], a["findings"]) for a in verdict["adjustments"]], [("wall position", True, [])])
         self.assertEqual(verdict["missionCases"], [dict(name="deliver", trial=TRIAL, accomplishes="delivered", objective="Acquire, turn and release",
-                                                       state="current", result="passed")])
+                                                       state="recorded", result="passed")])
         self.assertIn("[screen] tray stop: planar is enough", run.stderr)
         self.assertIn("[trial] " + TRIAL + " (planar): passed", run.stderr)
         # The readiness report judges the same records: the interaction meets its bar and backs the mission case.
@@ -111,15 +111,18 @@ class KernelInteractionsCheck(unittest.TestCase):
                       criteria["interactions"]["notes"])
         self.assertEqual((criteria["whole-cycle"]["reasons"], criteria["risks-resolved"]["reasons"]), ([], []))
 
-    def test_a_changed_solid_makes_the_trial_stale_and_judging_refuses(self):
-        source = self.copy(self.source)
-        source["fixtures"][-1]["shape"]["toMm"][2] = 70
-        self.refresh(source, trial=False, extremes=False)
-        run, verdict, _ = self.check()
-        self.assertEqual(run.returncode, 2)
-        self.assertIsNone(verdict)
-        self.assertIn('trial "' + TRIAL + '" is stale', run.stderr)
-        self.assertIn('"wall"', run.stderr)
+    def test_an_unissued_trial_remains_open_for_readiness(self):
+        (self.root / RELEASE / "records/trials.json").unlink()
+        run, verdict, interaction = self.check()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(interaction["trial"]["state"], "not run")
+        self.assertEqual(verdict["missionCases"][0]["state"], "not run")
+        report = subprocess.run(["node", str(PLUGIN / "scripts/design.mjs"), "effective-readiness", str(self.root),
+                                 "--release", RELEASE, "--json"], capture_output=True, text=True)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        criterion = next(c for c in json.loads(report.stdout)["criteria"] if c["id"] == "interactions")
+        self.assertFalse(criterion["met"])
+        self.assertTrue(any("not run yet" in reason and TRIAL in reason for reason in criterion["reasons"]))
 
     def test_the_screen_sends_what_a_section_cannot_show_to_3d_and_an_override_needs_a_reason(self):
         source = self.copy(self.source)

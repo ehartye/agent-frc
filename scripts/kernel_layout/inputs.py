@@ -15,8 +15,9 @@ motors and drives, the battery, poses and motions. The judgement file is the plu
 A file is named by its path alone. The page file holds the review page's words and display choices; only the page
 reads it (package_view.py), so it never reaches the verdict. The season's requirements file is shared by every release of the season:
 
-    {"schema": "agent-frc/season-requirements@1", "basis": "...", "minBusV": 9,
-     "weightLimits": [{"name", "limitKg", "excludesGroups": [...], "basis"}]}
+    {"schema": "agent-frc/design-criteria@1", "basis": "...", "minBusV": 9,
+     "game": {"file": "kickoff/game-selection.json"},
+     "massAccounting": {"BATTERY": {"groups": [...], "basis": "..."}}}
 """
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +26,7 @@ from . import missions, premises, rules, stages
 from .files import named, number, read, reference
 
 SCHEMA = "agent-frc/layout-judgement@2"
-REQUIREMENTS = "agent-frc/season-requirements@1"
+REQUIREMENTS = "agent-frc/design-criteria@1"
 INSTALL = "pip install --upgrade git+https://github.com/ehartye/frc-design-kernel"
 ROLES = ("structure", "bumper", "drive", "battery", "mechanism", "payload", "service", "other", "fixture")
 # Group roles that are not physical robot parts: game pieces, and service gauges or clearance envelopes.
@@ -59,7 +60,9 @@ class Inputs:
     judgement: dict     # the judgement file as written
     design: object      # the library's loaded design source
     records: Path       # the folder of the library's records
-    requirements: dict  # the season's requirements
+    requirements: dict  # the team's design criteria
+    criteria_file: Path
+    game_file: Path
     premises: list      # the accepted premises
     narrative: dict     # the narrative's file and the objectives it was reviewed for
     cases: list         # one record per motion: its purpose, rules and bindings, and the groups it moves
@@ -102,25 +105,28 @@ def unweighed(data, groups):
                   and "massKg" not in s and "densityKgM3" not in s and s["group"] not in lumps)
 
 
-def season(root, judgement, groups, problems):
-    """The season's requirements, read and checked: the bus floor and each weight limit with the groups it leaves out."""
+def criteria(root, judgement, groups, problems):
+    """Read team criteria: the bus floor, native game selection reference and recorded part accounting."""
     path = reference(root, judgement.get("requirements"), "requirements", problems)
     if path is None:
-        return {}
+        return {}, path, None
     found = read(path)
-    if not (isinstance(found, dict) and found.get("schema") == REQUIREMENTS and named(found.get("basis")) and number(found.get("minBusV"))
-            and found["minBusV"] > 0 and isinstance(found.get("weightLimits"), list) and set(found) <= {"schema", "basis", "minBusV", "weightLimits"}):
-        problems.append("A requirements file has schema " + REQUIREMENTS + ", a basis, minBusV above zero and a list of weightLimits")
-        return {}
-    for row in found["weightLimits"]:
-        if not (isinstance(row, dict) and set(row) == {"name", "limitKg", "excludesGroups", "basis"} and named(row["name"]) and number(row["limitKg"])
-                and row["limitKg"] > 0 and isinstance(row["excludesGroups"], list) and named(row["basis"])):
-            problems.append("A weight limit names itself, its limitKg above zero, the groups it excludes and its basis")
+    if not (isinstance(found, dict) and set(found) == {"schema", "basis", "minBusV", "game", "massAccounting"}
+            and found["schema"] == REQUIREMENTS and named(found["basis"]) and number(found["minBusV"])
+            and found["minBusV"] > 0 and isinstance(found["massAccounting"], dict)):
+        problems.append("Use " + REQUIREMENTS + " with a team basis, minBusV above zero, the kickoff game file and massAccounting. The installed native game supplies official weight limits.")
+        return {}, path, None
+    game = reference(root, found["game"], "the kickoff game selection", problems)
+    for part, row in found["massAccounting"].items():
+        if not (named(part) and isinstance(row, dict) and set(row) == {"groups", "basis"} and named(row["basis"])
+                and isinstance(row["groups"], list) and all(named(g) for g in row["groups"])
+                and len(row["groups"]) == len(set(row["groups"]))):
+            problems.append("Mass accounting for " + repr(part) + " needs distinct named groups and a basis. Use an empty group list for witnessed absence.")
             continue
-        for group in row["excludesGroups"] if groups is not None else []:
-            if group not in groups:
-                problems.append("Weight limit " + row["name"] + " excludes " + str(group) + ", which is not a group of the design")
-    return found
+        for group in row["groups"] if groups is not None else []:
+            if group not in groups or groups[group]["role"] in (*NOT_ROBOT, "fixture"):
+                problems.append(f"Mass accounting for {part} requires a robot group of the design; {group} is not one")
+    return found, path, game
 
 
 def top_level(raw, problems):
@@ -165,19 +171,20 @@ def load(root, file):
     narrative = premises.narrative(root, raw, problems)
     design = design_of(root, raw, problems)
     if design is None:
-        season(root, raw, None, problems)
+        criteria(root, raw, None, problems)
         premises.read_all(root, raw, None, problems)
         raise refused(problems)
     data = design.data
     fixtures = {s["name"] for s in data["fixtures"]}
     groups = source_groups(data, fixtures, problems)
     roster = {m for g in groups.values() for m in g["members"]}
-    requirements = season(root, raw, groups, problems)
+    requirements, criteria_file, game_file = criteria(root, raw, groups, problems)
     payloads = {m for g in groups.values() if g["role"] == "payload" for m in g["members"]}
     cases = rules.cases(raw, data, roster, payloads, problems)
     physical(design, groups, cases, problems)
     accepted = premises.read_all(root, raw, groups, problems)
-    inputs = Inputs(root=root, file=Path(file), judgement=raw, design=design, records=folder, requirements=requirements, premises=accepted, narrative=narrative,
+    inputs = Inputs(root=root, file=Path(file), judgement=raw, design=design, records=folder, requirements=requirements,
+                    criteria_file=criteria_file, game_file=game_file, premises=accepted, narrative=narrative,
                     cases=cases, groups=groups, fixtures=fixtures, roster=roster,
                     mounts=[dict(group=m["group"], on=m["on"], pointMm=m["atMm"], basis=m.get("note"), **({"member": m["member"]} if "member" in m else {}))
                             for m in data["mounts"]])

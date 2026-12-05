@@ -1,9 +1,4 @@
-"""Judge a preliminary layout from its design source, its judgement file and the design library's records.
-
-The library builds and measures, and keeps each answer as a record; this judges. A draft check has the library
-measure the jobs whose records are not current and carries the rest. --judge-only measures nothing: it judges the
-committed records and refuses any that is stale. Neither writes a file of its own.
-"""
+"""Judge a preliminary layout from fresh native measurements, or read its issued verdict."""
 import argparse
 import json
 from pathlib import Path
@@ -21,7 +16,7 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
     parser.add_argument("judgement", help="The project-relative judgement file; it names the design source and the records folder")
-    parser.add_argument("--judge-only", action="store_true", help="Measure nothing: judge the committed records, refusing any that is stale or missing")
+    parser.add_argument("--issued", action="store_true", help="Read the recorded verdict for review without evaluating the design")
     parser.add_argument("--require-checked", action="store_true", help="Exit 1 unless the verdict is layout-checked")
     parser.add_argument("--json", action="store_true", help="Print the verdict as JSON on stdout")
     parser.add_argument("--workers", type=int, metavar="N", help="Worker processes the library shares the measuring between (default: half the cores)")
@@ -29,25 +24,20 @@ def arguments():
     return parser.parse_args()
 
 
-def ran(args, verdict):
-    """In words: what this run did."""
-    jobs = verdict["records"]["jobs"]
-    if args.judge_only:
-        return f"judged {len(jobs)} record(s)"
-    done = sum(1 for row in jobs if row["action"] == "measured")
-    return f"measured {done} and carried {len(jobs) - done} of {len(jobs)} record(s), then judged them"
-
-
 def main():
     args = arguments()
     started = perf_counter()
     try:
         from kernel_layout.scope import time_lines
-        from kernel_layout.verdict import judge
+        from kernel_layout.inputs import load
+        from kernel_layout.verdict import issued, judge
         root = args.project.resolve()
         file = project_path(root, args.judgement)
         require(args.workers is None or args.workers >= 1, "Give --workers as a whole number of 1 or more")
-        verdict = judge(root, file, judge_only=args.judge_only, workers=args.workers, progress=None if args.quiet else say)
+        require(not args.issued or (not args.require_checked and args.workers is None),
+                "--issued reads review evidence. Run a fresh check for --require-checked or --workers.")
+        verdict = (issued(load(root, file)) if args.issued else
+                   judge(root, file, workers=args.workers, progress=None if args.quiet else say))
         first = verdict["firstUnmet"]
         if args.json:
             sys.stdout.write(json.dumps(verdict, indent=1, allow_nan=False) + "\n")
@@ -55,11 +45,11 @@ def main():
             print("verdict: " + verdict["status"])
             print("firstUnmet: " + (first["text"] if first else "none"))
         if not args.quiet:
-            seconds = verdict["seconds"]
-            for line in time_lines(perf_counter() - started, ran(args, verdict), after=f", status {seconds['status']:.1f} s of it" if args.judge_only else ""):
+            did = "read issued layout evidence" if args.issued else f"measured {len(verdict['records']['jobs'])} job(s), then judged them"
+            for line in time_lines(perf_counter() - started, did):
                 say(line)
         return int(args.require_checked and verdict["status"] != "layout-checked")
-    except (KeyError, IndexError, ValueError, TypeError, OSError, RuntimeError) as error:
+    except (KeyError, IndexError, LookupError, ValueError, TypeError, OSError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 2
 

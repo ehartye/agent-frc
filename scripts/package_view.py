@@ -3,10 +3,9 @@ design library's records, and write it beside the judgement file.
 
     design preliminary-page PROJECT JUDGEMENT [--check] [--quiet]
 
-The verdict is judged from the committed records and nothing is measured: a stale or missing record refuses the page,
-naming it. The page is review.html, created once from the stock template and never replaced, and its scene,
-review-scene.json.gz, which is rebuilt whenever what it shows changes. With --check nothing is written: it says whether
-the committed scene is the one the current records build, and exits 1 when it is not.
+The page displays an issued layout verdict and its measurement records. A missing or unreadable record refuses the
+page. The page is review.html, created once from the stock template, with a generated review-scene.json.gz.
+With --check the command compares the scene with this review and writes nothing.
 
 The page file holds only words and display choices, and it never reaches the verdict. The judgement file names it as
 page: {file}. Every field is optional, and a solid with no entry shows its name, its group and its note from the source:
@@ -290,7 +289,7 @@ def weight_of(inputs, verdict, mass):
     extra = [dict(name=e["name"], group=e["group"], rangeKg=list(span(e["massKg"])[1:]), note=e.get("note")) for e in inputs.data.get("extraMass", [])]
     w = verdict["weight"]
     return dict(totalKg=w["totalKg"], rangeKg=w["rangeKg"], notRobotWeight=w["notRobotWeight"], unweighed=mass.get("unweighed", []), groups=groups,
-                extraMass=extra, limits=w["limits"])
+                extraMass=extra, limits=w["limits"], authority=w["authority"])
 
 
 def power_of(inputs, verdict, order, electrical):
@@ -346,13 +345,13 @@ def trial_replays(found, meshes, bodies, placed, palette):
 
 
 def scene_of(root, file):
-    """(the scene, the verdict) of one design: the verdict judged from its committed records, which measures nothing."""
+    """(the scene, the issued verdict) of one design. The review measures nothing."""
     from component_palette import resolve_palette
     from kernel_layout import measure, replays, view
     from kernel_layout.inputs import load
-    from kernel_layout.verdict import REQUIRED_ROLES, judge
-    verdict = judge(root, file, judge_only=True)
+    from kernel_layout.verdict import REQUIRED_ROLES, issued
     inputs = load(root, file)
+    verdict = issued(inputs)
     page, page_pin = page_file(inputs)
     by_id, cycle = {c["id"]: c for c in inputs.cases}, [m for e in verdict["cycle"] for m in e.get("motions", [])]
     order = list(dict.fromkeys([m for m in cycle if m in by_id] + [c["id"] for c in inputs.cases]))
@@ -366,12 +365,13 @@ def scene_of(root, file):
     bodies = bodies_of(inputs, assembly, volumes, page, palette)
     power = power_of(inputs, verdict, order, electrical)
     powered = {p["motion"]: p for p in power["motions"]}
+    commands = view.commands_of(inputs)
     cases = []
     for placed in placed_cases:
         control = placed["id"] == CONTROL_ID
         m = verdict["control"]["motion"] if control else placed["id"]
         case, row = by_id[m], verdict["motions"][m]
-        time, lines = view.readout(inputs, case, clearances[m], powered.get(m))
+        time, lines = view.readout(inputs, case, commands.get(m, {}), powered.get(m))
         shown = dict(id=placed["id"], label="Displaced control" if control else m + " (" + case["purpose"] + ")", kind="displaced control" if control else "nominal",
                      purpose=case["purpose"], cause=case["cause"], basis=verdict["control"]["basis"] if control else basis_of(inputs.data["motions"][m]),
                      status=("fail" if verdict["control"]["rejected"] else "pass") if control else row["status"], allowanceMm=case["minGapMm"],
@@ -452,7 +452,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", type=Path)
     parser.add_argument("judgement", help="The project-relative judgement file; the page is written beside it")
-    parser.add_argument("--check", action="store_true", help="Write nothing; exit 1 unless the committed scene is the one the current records build")
+    parser.add_argument("--check", action="store_true", help="Write nothing; exit 1 if the committed scene differs from the review")
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
     try:
@@ -467,8 +467,8 @@ def main():
     told = (f"{motions} motion(s)" + (", the displaced control" if any(c["kind"] == "displaced control" for c in scene["cases"]) else "")
             + f" and {len(scene.get('replays', []))} trial replay(s) from {len(scene['records']['jobs'])} record(s); verdict {scene['decision']['status']}")
     if args.check:
-        print(found["file"] + (" is the page built from the current records: " + told if found["current"] else
-                               " is not the page built from the current records. Build it again with design preliminary-page " + args.project.as_posix()
+        print(found["file"] + (" matches the review of the issued verdict: " + told if found["current"] else
+                               " differs from the review of the issued verdict. Build it again with design preliminary-page " + args.project.as_posix()
                                + " " + args.judgement))
         return 0 if found["current"] else 1
     if not args.quiet:

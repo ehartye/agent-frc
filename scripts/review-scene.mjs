@@ -1,10 +1,10 @@
 /**
  * Validate an Agent FRC preliminary review scene against its schema, cross-check it, and compare it with the verdict
- * judged from the design library's records.
+ * issued by the layout check.
  *
  *   node review-scene.mjs validate SCENE.json[.gz]|- [--verdict VERDICT.json]
  *
- * A verdict is the JSON that design preliminary-check --judge-only --json prints (agent-frc/layout-verdict@1).
+ * A verdict is the JSON that design preliminary-check issues (agent-frc/layout-verdict@1).
  */
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -154,6 +154,7 @@ export function validateScene(scene) {
   // Findings rather than errors: the page keeps them on screen.
   for (const r of scene.required) if (!r.ids.length) warnings.push('No ' + r.role + ' group in the design source');
   for (const l of scene.weight.limits) if (l.marginKg < 0) warnings.push('Weight limit ' + l.name + ' is exceeded by ' + (-l.marginKg).toFixed(3) + ' kg');
+  for (const l of scene.weight.limits) if (l.status === 'open') warnings.push('Weight limit ' + l.name + ' is open. ' + l.reason);
   for (const m of scene.power.motions) if (m.marginV < 0) warnings.push(m.motion + ': the weak-pack bus falls ' + (-m.marginV).toFixed(2) + ' V below what it needs');
   for (const key of PAGE_FIELDS) if (scene[key] === null || scene[key] === undefined) warnings.push('Not supplied: page.json ' + key);
   return {errors, warnings};
@@ -185,7 +186,7 @@ export function compareWithVerdict(scene, verdict) {
   const control = (scene.cases || []).find(c => c.kind === 'displaced control');
   if (!!control !== !!verdict.control || control && (control.status === 'fail') !== verdict.control.rejected) errors.push('Scene displaced control differs from the verdict');
   const w = scene.weight, v = verdict.weight;
-  if (!w || !v || !same([w.totalKg, w.rangeKg, w.notRobotWeight, w.limits], [v.totalKg, v.rangeKg, v.notRobotWeight, v.limits])) errors.push('Scene weight differs from the verdict');
+  if (!w || !v || !same([w.totalKg, w.rangeKg, w.notRobotWeight, w.limits, w.authority], [v.totalKg, v.rangeKg, v.notRobotWeight, v.limits, v.authority])) errors.push('Scene weight differs from the verdict');
   const bus = m => [m.status, m.busV, m.requiredV, m.marginV, m.governs, m.clamped];
   const power = Object.fromEntries((scene.power?.motions || []).map(m => [m.motion, bus(m)]));
   const judgedPower = Object.fromEntries(Object.entries(verdict.electrical?.motions || {}).map(([m, r]) => [m, bus(r)]));

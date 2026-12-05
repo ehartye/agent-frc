@@ -7,9 +7,8 @@
 # @subject examples/design-source/create.py
 """The review page built from the design source, the judgement file, the page file and the library's records.
 
-Failure caught: a page whose scene claims what the records do not hold, that needs a receipt, that measures, that a page
-edit can change a verdict through, or that stays published after its records go stale. Each control below changes one
-input of the invented example and must be refused or reported."""
+Failure caught: a page whose scene claims what the issued evidence does not hold, that measures after a presentation
+edit or that silently builds despite missing evidence."""
 import gzip
 import json
 from pathlib import Path
@@ -29,7 +28,7 @@ def node(*args):
 
 
 def verdict_of(root):
-    run = node("preliminary-check", str(root), RELEASE + "/judgement.json", "--judge-only", "--json", "--quiet")
+    run = node("preliminary-check", str(root), RELEASE + "/judgement.json", "--issued", "--json", "--quiet")
     assert run.returncode == 0, run.stderr
     found = json.loads(run.stdout)
     found.pop("seconds")
@@ -106,6 +105,8 @@ class ReviewPage(unittest.TestCase):
         self.assertEqual([j["id"] for j in scene["records"]["jobs"]], [j["id"] for j in verdict["records"]["jobs"]])
         # Weight and power come from the records.
         self.assertEqual(scene["weight"]["rangeKg"], verdict["weight"]["rangeKg"])
+        self.assertEqual(scene["weight"]["authority"], verdict["weight"]["authority"])
+        self.assertTrue(all(rule["nativeStatus"] == "PASS" for rule in scene["weight"]["limits"]))
         self.assertEqual(sorted(m["motion"] for m in scene["power"]["motions"]), sorted(verdict["electrical"]["motions"]))
 
     # The brief: each driven motion's readout shows its drives, joint values, currents and bus voltage from the electrical records.
@@ -175,7 +176,7 @@ class ReviewPage(unittest.TestCase):
         self.assertEqual((plain["title"], plain["bodies"]["head"]["name"]), (None, "head"))
         self.assertEqual(verdict_of(self.root), before)
 
-    def test_a_stale_record_refuses_the_page_and_the_check_reports_a_page_built_from_other_records(self):
+    def test_missing_issued_evidence_refuses_the_page_and_the_check_reports_a_pending_page_edit(self):
         self.assertEqual(self.page().returncode, 0)
         self.assertEqual(self.page("--check").returncode, 0, "the committed page is the one the records build")
         # A page edit not yet built is reported, and --check writes nothing.
@@ -183,7 +184,7 @@ class ReviewPage(unittest.TestCase):
         before = (self.root / RELEASE / "review-scene.json.gz").read_bytes()
         differs = self.page("--check")
         self.assertEqual(differs.returncode, 1)
-        self.assertIn("is not the page built from the current records", differs.stdout + differs.stderr)
+        self.assertIn("differs from the review of the issued verdict", differs.stdout + differs.stderr)
         self.assertEqual((self.root / RELEASE / "review-scene.json.gz").read_bytes(), before)
         # The design auditor reports the same committed scene, and nothing once the page is built again.
         def audit():
@@ -196,11 +197,11 @@ class ReviewPage(unittest.TestCase):
         self.assertEqual(audit(), [], "control: the page built from the current records is not reported")
         self.edit("page.json", lambda page: page.update(title="Invented: not built yet"))
         before = (self.root / RELEASE / "review-scene.json.gz").read_bytes()
-        # A moved solid makes a record stale: the page is refused and nothing is measured or written.
-        self.edit("design.json", lambda source: next(s for s in source["solids"] if s["name"] == "rail")["shape"].update(fromMm=[19, 72, 18], toMm=[24, 77, 23]))
-        stale = self.page()
-        self.assertEqual(stale.returncode, 2)
-        self.assertIn("clearance.motion.loaded-turn.json is stale", stale.stderr)
+        # The page cannot invent missing evidence and leaves the prior scene on disk.
+        (self.root / RELEASE / "records/measurements/clearance.motion.loaded-turn.json").unlink()
+        missing = self.page()
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("Missing issued measurement clearance.motion.loaded-turn", missing.stderr)
         self.assertEqual((self.root / RELEASE / "review-scene.json.gz").read_bytes(), before)
         # Control: measured again, the page builds.
         self.assertEqual(node("preliminary-check", str(self.root), RELEASE + "/judgement.json", "--quiet").returncode, 0)
