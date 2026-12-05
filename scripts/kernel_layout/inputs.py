@@ -22,7 +22,7 @@ reads it (package_view.py), so it never reaches the verdict. The season's requir
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import missions, premises, rules, stages
+from . import missions, premises, rules, source_capture, stages
 from .files import named, number, read, reference
 
 SCHEMA = "agent-frc/layout-judgement@2"
@@ -58,6 +58,7 @@ class Inputs:
     root: Path          # the project
     file: Path          # the judgement file
     judgement: dict     # the judgement file as written
+    source: Path        # the original project path of the native design
     design: object      # the library's loaded design source
     records: Path       # the folder of the library's records
     requirements: dict  # the team's design criteria
@@ -74,10 +75,6 @@ class Inputs:
     @property
     def data(self):
         return self.design.data
-
-    @property
-    def source(self):
-        return self.design.path
 
     def members(self, roles):
         return {m for g in self.groups.values() if g["role"] in roles for m in g["members"]}
@@ -140,12 +137,12 @@ def top_level(raw, problems):
         problems.append("The judgement file has no field " + ", ".join(unknown) + "; it holds " + ", ".join(KEYS))
 
 
-def design_of(root, judgement, problems):
-    path = reference(root, judgement.get("source"), "source", problems)
+def design_of(path, problems, source_folder):
     if path is None:
         return None
     try:
-        return library().load(path)
+        kernel = library()
+        return kernel.load(path) if source_folder is None else source_capture.capture(kernel, path, source_folder)
     except (ValueError, OSError) as problem:
         problems.append("The design source does not load: " + str(problem))
         return None
@@ -160,7 +157,7 @@ def physical(design, groups, cases, problems):
                         + " draw" + ("" if len(powered) > 1 else "s") + " from it")
 
 
-def load(root, file):
+def load(root, file, *, source_folder=None):
     """Read the judgement file, the season's requirements, the premises and the design source. Raises ValueError listing every problem."""
     root, problems = Path(root).resolve(), []
     raw = read(Path(file))
@@ -169,7 +166,8 @@ def load(root, file):
     top_level(raw, problems)
     folder = reference(root, raw.get("records"), "records", problems, kind="folder")
     narrative = premises.narrative(root, raw, problems)
-    design = design_of(root, raw, problems)
+    source = reference(root, raw.get("source"), "source", problems)
+    design = design_of(source, problems, source_folder)
     if design is None:
         criteria(root, raw, None, problems)
         premises.read_all(root, raw, None, problems)
@@ -183,7 +181,7 @@ def load(root, file):
     cases = rules.cases(raw, data, roster, payloads, problems)
     physical(design, groups, cases, problems)
     accepted = premises.read_all(root, raw, groups, problems)
-    inputs = Inputs(root=root, file=Path(file), judgement=raw, design=design, records=folder, requirements=requirements,
+    inputs = Inputs(root=root, file=Path(file), judgement=raw, source=source, design=design, records=folder, requirements=requirements,
                     criteria_file=criteria_file, game_file=game_file, premises=accepted, narrative=narrative,
                     cases=cases, groups=groups, fixtures=fixtures, roster=roster,
                     mounts=[dict(group=m["group"], on=m["on"], pointMm=m["atMm"], basis=m.get("note"), **({"member": m["member"]} if "member" in m else {}))

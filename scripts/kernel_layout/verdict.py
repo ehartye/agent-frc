@@ -2,7 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 from shutil import rmtree
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 from time import perf_counter
 
 from . import attachment, interactions, issue, jobs as asking, judge as judging, limits, measure, official_weight, premises, scope, stages
@@ -108,7 +108,12 @@ def issued(root, file):
 def judge(root, file, *, workers=None, progress=None):
     """Judge one design and return its verdict. Raises ValueError, naming every problem, when it cannot be judged."""
     say, began = progress or (lambda line: None), perf_counter()
-    inputs = load(Path(root), Path(file))
+    with TemporaryDirectory(prefix="frc-layout-source-") as folder:
+        inputs = load(Path(root), Path(file), source_folder=Path(folder))
+        return _judge(inputs, workers, say, began)
+
+
+def _judge(inputs, workers, say, began):
     if inputs.records is None:
         raise refused(["Name the folder of the library's records as records: {folder}"])
     native = official_weight.prepare(inputs)

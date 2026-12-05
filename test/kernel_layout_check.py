@@ -9,11 +9,14 @@
 # @subject scripts/kernel_layout/attachment.py
 # @subject scripts/kernel_layout/stages.py
 # @subject scripts/kernel_layout/premises.py
+# @subject scripts/kernel_layout/source_capture.py
 # @subject examples/design-source/create.py
 """The layout check on the design library's records: it passes a clear invented layout and can fail in each way that matters.
 
 Failure caught: the check passes a layout that interferes, floats, is too heavy or sags the bus; reuses a prior
 measurement; measures before it has read every input; or writes during an evidence-only read."""
+import gzip
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -190,6 +193,65 @@ class KernelLayoutCheck(unittest.TestCase):
             run, result = self.check("--require-checked", "--workers", "2", env={**os.environ, "PYTHONPATH": str(shadow)})
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(result["status"], "layout-checked")
+
+    def test_issued_playback_uses_the_custom_shape_measured_in_that_attempt(self):
+        from unittest.mock import patch
+        from kernel_layout import issue, source_capture, verdict
+
+        document = self.copy(self.source)
+        document["custom"] = {"head": {"reason": "Invented alternate head shape", "limits": "The test head is drawn as a sharp-edged box."}}
+        next(s for s in document["solids"] if s["name"] == "head")["shape"] = {"kind": "custom", "use": "head"}
+        self.put("design.json", document)
+        hook = self.root / RELEASE / "custom/head.py"
+        hook.parent.mkdir()
+        source = """from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Pnt
+
+def build(parameters):
+    return BRepPrimAPI_MakeBox(gp_Pnt(28.0, -2.0, 18.0), %s, 4.0, 4.0).Shape()
+"""
+        hook.write_text(source % "4.0", encoding="utf-8")
+        top = self.root / RELEASE / "design.json"
+        original = top.read_bytes()
+        real_measured = verdict.measured
+        attempt_sources = []
+
+        def edit_after_measurement(*args):
+            attempt_sources.append(args[0].design.path)
+            result = real_measured(*args)
+            hook.write_text(source % "44.0", encoding="utf-8")
+            top.write_bytes(original + b"\n")
+            return result
+
+        judgement = self.root / RELEASE / "judgement.json"
+        with patch.object(verdict, "measured", edit_after_measurement):
+            checked = verdict.judge(self.root, judgement, workers=1)
+        self.assertEqual(checked["status"], "layout-checked")
+        self.assertFalse(attempt_sources[0].exists(), "the private captured sources are released")
+        with gzip.open(self.result_folder() / issue.CAPTURE, "rt", encoding="utf-8") as stream:
+            scene = json.load(stream)["scene"]
+        self.assertEqual(scene["bodies"]["head"]["volumeMm3"], 64.0)
+        self.assertEqual(scene["sources"]["design"], {"file": RELEASE + "/design.json", "sha256": sha256(original).hexdigest()})
+
+        records = self.result_folder().parent
+        held = snapshot(records)
+        real_copy = source_capture.copyfile
+
+        def remove_before_copy(path, target):
+            if path == hook:
+                path.unlink()
+            return real_copy(path, target)
+
+        with patch.object(source_capture, "copyfile", remove_before_copy), patch.object(verdict, "measured") as measured:
+            with self.assertRaisesRegex(ValueError, "head.py"):
+                verdict.judge(self.root, judgement, workers=1)
+            measured.assert_not_called()
+        self.assertEqual(snapshot(records), held)
+        hook.write_text(source % "44.0", encoding="utf-8")
+
+        run, changed = self.check("--workers", "2")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(changed["status"], "blocked", changed["unmet"])
 
     # Acceptance 6: a missing input stops the check in seconds, before anything is measured, with the whole list.
     def test_a_missing_input_is_refused_before_measuring_with_every_one_listed(self):

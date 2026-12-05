@@ -258,7 +258,7 @@ node PLUGIN/scripts/design.mjs preliminary-check . cad/preliminary-design/releas
 node PLUGIN/scripts/design.mjs preliminary-page . cad/preliminary-design/releases/1.0/judgement.json
 ```
 
-The check asks the kernel for fresh measurements and captures the physical playback from that attempt. `records/layout-issue.json` selects the complete result, including its verdict, native job records and playback. An interrupted check leaves the previously issued result available. Make a fresh check when geometry, motion, official inputs or budgets change.
+The check captures the native design source and its referenced subsystem, trial, STEP and custom model files before requesting fresh measurements. The kernel uses those same files for every job, adjustment and the physical playback. `records/layout-issue.json` selects the complete result, including its verdict, native job records and playback. If a required file cannot be captured or the check is interrupted, the previously issued result stays available. Run a fresh check when geometry, motion, official inputs or budgets change.
 
 | Flag | Effect |
 | --- | --- |
