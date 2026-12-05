@@ -48,6 +48,10 @@ textarea{width:100%;min-height:5rem;font:inherit;display:block;margin:.45rem 0;b
 <header><div><h1>Field Lab</h1><p id="game"></p></div><small id="context"></small></header>
 <main>
 <p id="status" role="status">Loading the prepared referee…</p>
+<noscript><p>Enable JavaScript to play the offline referee and see the assessed match.</p></noscript>
+<fieldset id="practice" hidden><legend>Practice scenario</legend>
+<label>Placement evidence <select id="practice-scenario"></select></label>
+<p>Run both cases and compare awarded credit and open observations.</p></fieldset>
 <div class="layout" id="workbench" hidden>
 <section class="board" aria-label="Match playback">
 <fieldset id="robot-cards" hidden><legend>Assign concepts to robot slots</legend><div id="concept-choices"></div></fieldset>
@@ -76,6 +80,6 @@ textarea{width:100%;min-height:5rem;font:inherit;display:block;margin:.45rem 0;b
 <button type="button" id="save-notes">Download narrative and observations</button>
 </details>
 </main>
-<script type="module" src="/private.js"></script>
+<script type="module" src="./private.js"></script>
 </body>
 </html>

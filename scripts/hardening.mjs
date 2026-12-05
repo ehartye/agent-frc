@@ -7,7 +7,7 @@ import {reviewCohort} from './throughput-cohort.mjs';
 export {auditPieceWindow} from './piece-window.mjs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {studyRows} from './strategy-lab.mjs';
+import {studyRows} from './strategy-comparison.mjs';
 import {readStudy,atPointer,evidenceReader,label} from './study-evidence.mjs';
 
 import {finitePair,spatialReactions} from './spatial-elevation.mjs';

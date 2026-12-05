@@ -6,13 +6,9 @@ import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as tournament from '../scripts/concept-tournament.mjs';
-import * as select from '../scripts/concept-select.mjs';
-import {writeResultsPage} from '../scripts/concept-results-page.mjs';
-import {applyProfileDefaults} from '../scripts/concept-bot.mjs';
 import {sweepableQuantities} from '../scripts/concept-study.mjs';
 
 const read=rel=>JSON.parse(readFileSync(new URL(rel,import.meta.url),'utf8'));
-const training=read('../examples/kickoff/training-field.json');
 
 // A hand-built tournament with known margins: three base candidates over two contexts, and one-at-a-time variants.
 // A: 8, 6 (mean 7, worst 6). B: 10, 4 (mean 7, worst 4), heavier and with more features. C: 2, 0 (mean 1), lightest.
@@ -74,15 +70,6 @@ test('a competitive range ends at a found break-even on one side and the sweep e
   assert.deepEqual(trailing.margins.map(m=>m.value),[1,2]);
 });
 
-test('cost signals come from the concept with its profile defaults',()=>{
-  const signals=id=>tournament.costSignals(applyProfileDefaults(read('../examples/concept-bots/'+id+'.json'),training));
-  // Turret shooter: 27 of 28 labelled numbers are assumed, including the default 95 lb mass (95% of 100 lb).
-  assert.deepEqual(signals('turret-shooter'),{massLbMax:95,inputPorts:1,outputPorts:1,ranged:true,turret:true,
-    adjustableElevation:true,firesWhileMoving:true,assumedShare:27/28});
-  assert.deepEqual(signals('front-intake-placer'),{massLbMax:110,inputPorts:1,outputPorts:1,ranged:false,turret:false,
-    adjustableElevation:false,firesWhileMoving:false,assumedShare:21/22});
-});
-
 test('every sweepable quantity has a fixed better direction',()=>{
   const higher=['topSpeedInS','accelInS2','rotationDegS','successFraction','capacity'],lower=['secondsPerPiece','transferS'];
   for(const id of ['turret-shooter','fixed-shooter','front-intake-placer'])
@@ -93,77 +80,12 @@ test('every sweepable quantity has a fixed better direction',()=>{
   assert.throws(()=>tournament.betterDirection('/body/frameLengthIn/value'),/frameLengthIn/);
 });
 
-// A two-candidate concept study without sweeps, pinned beside its profile and concepts in a temporary folder.
-const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-function project(t,over={}){
-  const dir=mkdtempSync(path.join(tmpdir(),'concept-tournament-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const copy=(rel,name)=>{const bytes=readFileSync(new URL(rel,import.meta.url));writeFileSync(path.join(dir,name),bytes);return {file:name,sha256:sha(bytes)};};
-  const shuttle={Opening:'shuttle','Main play':'shuttle'};
-  const alliance=read('../examples/design-methods/alliance.json');
-  const study={schema:'agent-frc/alliance-study@1',side:'blue',profile:copy('../examples/kickoff/training-field.json','profile.json'),
-    roles:[{id:'turret',basis:'Invented turret candidate.',plans:shuttle,endgame:null,concept:copy('../examples/concept-bots/turret-shooter.json','turret.json')},
-      {id:'placer',basis:'Invented placer candidate.',plans:shuttle,endgame:null,concept:copy('../examples/concept-bots/front-intake-placer.json','placer.json')}],
-    contexts:alliance.contexts,conceptSweeps:{defaults:false},...over};
-  writeFileSync(path.join(dir,'study.json'),JSON.stringify(study));
-  return dir;
-}
-// Runs the CLI in-process with a clock that advances `stepMs` per reading.
-async function cli(args,stepMs=0){
-  let clock=0,readings=0;const lines=[];
-  const code=await tournament.main(args,{now:()=>{readings++;return clock+=stepMs;},log:s=>lines.push(s),error:s=>lines.push(s)});
-  return {code,out:lines.join('\n'),readings};
-}
-
-test('the run budget: a max-matches stop before play, a projected long run stopped after three matches, and --allow-long',async t=>{
-  // The results go into a nested folder that does not exist yet.
-  const dir=project(t),study=path.join(dir,'study.json'),out=path.join(dir,'runs','first','results.json');
-  const capped=await cli([study,'--out',out,'--max-matches','2']);
-  assert.equal(capped.code,3);assert.match(capped.out,/4 matches/);assert.equal(capped.readings,0);
-  // 100 s per match projects 400 s for four matches, above the 300 s guideline.
-  const long=await cli([study,'--out',out],100000);
-  assert.equal(long.code,3);assert.match(long.out,/after 3 of 4 matches/);assert.match(long.out,/400 s/);
-  assert.equal(existsSync(out),false);
-  const allowed=await cli([study,'--out',out,'--allow-long'],100000);
-  assert.equal(allowed.code,0,allowed.out);
-  const results=JSON.parse(readFileSync(out,'utf8'));
-  assert.equal(results.schema,'agent-frc/concept-results@1');
-  assert.equal(results.comparison.cells.length,4);
-  assert.deepEqual(results.comparison.cells.map(c=>c.focal.concept),['turret-shooter','front-intake-placer','turret-shooter','front-intake-placer']);
-  assert.match(results.scope,/Expected points use declared success fractions; no physical reliability is inferred\./);
-  // The default keeps per-cell summaries: no event log, periods or rosters, and under 2 MB for 297 matches.
-  assert.equal(results.detail,'summary');
-  for(const cell of results.comparison.cells){
-    assert.deepEqual(['events','periods','roster','setup','attempts','occupied'].filter(k=>k in cell),[]);
-    assert.ok(Number.isFinite(cell.margin) && Number.isFinite(cell.regret) && cell.byRobot.length>0);
-  }
-  assert.ok(readFileSync(out).length/4*297<2e6,'about '+Math.round(readFileSync(out).length/4)+' bytes per match');
-  // The placer's 90–110 lb range is over the training field's 100 lb limit: flagged, while Pareto is unchanged.
-  const placer=results.ranking.find(r=>r.id==='placer'),turret=results.ranking.find(r=>r.id==='turret');
-  assert.deepEqual(placer.limits.exceeds,[{check:'mass',value:110,limit:100,unit:'lb'}]);
-  assert.equal(placer.limits.checks.mass,'exceeds');
-  assert.deepEqual(turret.limits.exceeds,[]);
-  assert.match(allowed.out,/Warning: placer exceeds the mass limit: 110 lb over 100 lb/);
-  // The selection and the page work from the summary results.
-  assert.equal(await select.main([path.relative(dir,out),'--candidate',results.leader,'--basis','Why.','--out','sel'],{cwd:dir,log:()=>{},error:()=>{}}),0);
-  await writeResultsPage(results,path.join(dir,'page.html'));
-  // --full keeps every cell's event log.
-  const full=await cli([study,'--out',path.join(dir,'full.json'),'--allow-long','--full']);
-  assert.equal(full.code,0,full.out);
-  const detailed=JSON.parse(readFileSync(path.join(dir,'full.json'),'utf8'));
-  assert.equal(detailed.detail,'full');
-  assert.ok(detailed.comparison.cells.every(c=>Array.isArray(c.events) && Array.isArray(c.periods)));
-});
-
-test('invalid concept studies exit 2: a stale concept pin names the file, and one base role is too few',async t=>{
-  const dir=project(t),study=JSON.parse(readFileSync(path.join(dir,'study.json'),'utf8'));
-  study.roles[0].concept.sha256='0'.repeat(64);writeFileSync(path.join(dir,'stale.json'),JSON.stringify(study));
-  const stale=await cli([path.join(dir,'stale.json'),'--out',path.join(dir,'r.json')]);
-  assert.equal(stale.code,2);assert.match(stale.out,/turret\.json/);
-  study.roles=[JSON.parse(readFileSync(path.join(dir,'study.json'),'utf8')).roles[0]];
-  writeFileSync(path.join(dir,'one.json'),JSON.stringify(study));
-  const one=await cli([path.join(dir,'one.json'),'--out',path.join(dir,'r.json')]);
-  assert.equal(one.code,2);assert.match(one.out,/2–8 base roles/);
-  // An output folder that cannot be created (its parent is a file) exits 2 before any match, naming the path.
-  const blocked=await cli([path.join(dir,'study.json'),'--out',path.join(dir,'study.json','results.json')]);
-  assert.equal(blocked.code,2);assert.match(blocked.out,/study\.json/);assert.doesNotMatch(blocked.out,/Planned/);
+test('the tournament refuses a legacy profile study before writing results', async t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'concept-tournament-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const study=path.join(dir,'study.json'), output=path.join(dir,'result.json'), errors=[];
+  writeFileSync(study,JSON.stringify({schema:'agent-frc/alliance-study@1',profile:{file:'old.json'}}));
+  assert.equal(await tournament.main([study,'--out',output],{error:message=>errors.push(message)}),2);
+  assert.match(errors.join(' '),/native Strategy role demand/);
+  assert.equal(existsSync(output),false);
 });

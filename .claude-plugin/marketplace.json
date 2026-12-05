@@ -10,7 +10,7 @@
     {
       "name": "agent-frc",
       "source": "./",
-      "description": "FRC robot design and WPILib development for student teams, with explicit evidence and optional local vault grounding.",
+      "description": "Select the kernel game, compare match roles and advance robot designs through Conceptual, Preliminary and Detailed Design. Includes WPILib development and optional local vault grounding.",
       "author": {
         "name": "ehartye"
       },

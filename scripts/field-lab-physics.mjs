@@ -118,7 +118,7 @@ function slew(current,target,speed,dt) {
 /** Physical stock, custody, dispatch and ballistic passage. The state behind this model has no points or awards. */
 export function createFieldLabGame({scenario, geometry, geom, bindings}, referee) {
   const item = key => bindings.items[key];
-  const motion = createFieldPieceMotion({},geom);
+  const motion = createFieldPieceMotion(geom);
   const sourceBindings = new Map(scenario.supplies.map(row => [row.key,row]));
   const sources = new Map(bindings.supplies.map(row => [row.key,{...row,item:item(row.key)}]));
   const targets = new Map(scenario.targets.map(key => {

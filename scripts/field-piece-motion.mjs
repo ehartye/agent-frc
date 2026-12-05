@@ -1,5 +1,5 @@
-/** Top-down loose-piece contact for the fixed-step field rehearsal. Serialized into the offline lab. */
-export function createFieldPieceMotion(profile, geom) {
+/** Top-down loose-piece contact for the fixed-step field rehearsal. */
+export function createFieldPieceMotion(geom) {
   const pair = value => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
   const positive = value => Number.isFinite(value) && value > 0;
   const ordered = (a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -135,7 +135,7 @@ export function createFieldPieceMotion(profile, geom) {
     return moved;
   }
 
-  function advance(state,dt,robots=[],setup=profile.rehearsal?.setups?.[0]) {
+  function advance(state,dt,robots=[],setup) {
     if (!Number.isFinite(dt) || dt<0) throw Error('Use nonnegative elapsed time for field pieces.');
     if (!dt || !state.pieces.length) return;
     const solids=walls(setup);

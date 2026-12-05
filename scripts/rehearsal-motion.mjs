@@ -1,4 +1,4 @@
-export function createRehearsalMotion({geom,model,game,terminal=null,supported=true,field,frameProfile,
+export function createRehearsalMotion({geom,model,game,supported=true,field,frameProfile,
   metresPerUnit=.0254,robotSlots=3}) {
   const L=field.length,W=field.width,dt=0.05;
   const inch=.0254/metresPerUnit;
@@ -50,12 +50,12 @@ export function createRehearsalMotion({geom,model,game,terminal=null,supported=t
     }
     return Object.fromEntries([...names].map(key=>[key,{owner:null,queue:[]}]));
   }
-  function create(roster,setup,tieWinner=model?.defaultTieWinner,atRestAfterS,match) {
+  function create(roster,setup) {
     if(roster?.length!==2*robotSlots)throw Error(robotSlots===3?'A match needs exactly six unique alliance slots, three per side.':
       'A match needs exactly '+(2*robotSlots)+' robots in its unique alliance slots.');
-    return createProbe(roster,setup,tieWinner,atRestAfterS,match);
+    return createProbe(roster,setup);
   }
-  function createProbe(roster,setup=model?.setups[0],tieWinner,atRestAfterS,match) {
+  function createProbe(roster,setup=model?.setups[0]) {
     if(!supported)throw Error('Supply an external rehearsal geometry and behavior model.');
     if(!model.setups.includes(setup))throw Error('Unknown obstacle setup.');
     if(!Array.isArray(roster) || roster.length>2*robotSlots)throw Error('Use up to '+robotSlots+' robots per alliance.');
@@ -86,22 +86,8 @@ export function createRehearsalMotion({geom,model,game,terminal=null,supported=t
       robots.push({...b,p,leg:0,waypoints:null,target:0,dwell:0,wait:0,travelIn:0,visits:0,blocked:'',action:'',...(b.concept?{currentSpeedInS:0}:{})});
     }
     robots.sort((a,b)=>a.id.localeCompare(b.id));
-    const ledger=game.start(robots,tieWinner,setup);
-    if(terminal){
-      ledger.endgame=terminal.start(robots,atRestAfterS,setup);
-      const g=ledger.endgame;
-      if(model.scoreAssessment && g.assessmentTimeS>g.activeCutoffS+(phases.at(-1).passiveAfterS??0)+1e-9)
-        throw Error('Include the registered final assessment time in the continuous replay clock.');
-    }
-    else if(robots.some(r=>r.endgame!==undefined) || atRestAfterS!==undefined)throw Error('Supply an endgame model before scheduling a terminal action.');
-    const sim={robots,setup,game:ledger,phase:phases[0].name,phaseIndex:0,ticks:0,paused:true,ended:false,resources:reservations(),hotspots:[],
+    const sim={robots,setup,game:game.start(robots),phase:phases[0].name,phaseIndex:0,ticks:0,paused:true,ended:false,resources:reservations(),hotspots:[],
       log:[], carry:0,phaseHistory:[],deadlocks:[],waitCycles:{},waitCycleLog:[]};
-    if(model.scoreAssessment){
-      const sameExecution=match && roster.length===2*robotSlots && setup===match.setup &&
-        tieWinner===(match.tieWinner??model.defaultTieWinner) && atRestAfterS===match.endgameAtRestAfterS &&
-        JSON.stringify(completeRoster(roster))===JSON.stringify(completeRoster(match.roster));
-      game.startObservations(sim,sameExecution?match:null);
-    }
     game.replenish(sim,0);
     return sim;
   }
@@ -172,12 +158,7 @@ export function createRehearsalMotion({geom,model,game,terminal=null,supported=t
   }
   function proposal(sim,r) {
     r.blocked='';turnTo=undefined;nextSpeed=0;portLeg=false;
-    const goal=terminal?.enter(sim,r,sim.ticks*dt);
-    if(goal)delete r.pickup;
-    if(goal && terminal.inside(r,goal)){
-      r.action='Holding at '+goal.label;return r.p;
-    }
-    const legs=goal?[{point:goal.at,action:'Approach '+goal.label}]:itinerary(r,sim);
+    const legs=itinerary(r,sim);
     if(!legs.length || r.leg>=legs.length){r.action=legs.length?'Holding at destination':'Holding position';return r.p;}
     const leg=legs[r.leg];
     r.action=leg.action;
@@ -362,7 +343,6 @@ export function createRehearsalMotion({geom,model,game,terminal=null,supported=t
     sim.robots.forEach((r,i)=>{r.travelIn+=norm(begins[i],ends[i]);r.p=ends[i];r.heading=headings[i];});
     resolveWaitCycles(sim);
     game.move(sim,dt,begins);
-    terminal?.observe(sim,begins,sim.ticks*dt,(sim.ticks+1)*dt);
   }
   // The nearest pose, in 4 in rings out to 48 in, where a concept robot's circumscribed circle clears the walls,
   // obstacles and every other robot's present footprint, with a route there around those footprints.
@@ -439,16 +419,10 @@ export function createRehearsalMotion({geom,model,game,terminal=null,supported=t
     if(sim.ticks<duration(sim.phase))poweredStep(sim);
     sim.ticks++;
     game.observe(sim,sim.ticks*dt);
-    const endgame=sim.game.endgame;
-    if(endgame && model.scoreAssessment && sim.phase===endgame.period){
-      const elapsed=endgame.activeCutoffS-endgame.periodCutoffS+sim.ticks*dt;
-      if(elapsed+1e-9>=endgame.assessmentTimeS)terminal.assess(sim);
-    }
     if(sim.ticks>=wallDuration(sim.phase)){
       // Unpowered ticks after the active clock are not waiting time.
       for(const [key,state] of Object.entries(sim.waitCycles))closeWaitCycle(sim,key,state,'period-end',Math.min(sim.ticks,duration(sim.phase)));
       sim.waitCycles={};
-      if(!model.scoreAssessment)terminal?.assess(sim);
       sim.paused=true;sim.ended=true;sim.carry=0;
       sim.phaseHistory.push({phase:sim.phase,seconds:duration(sim.phase)*dt,
         ...(sim.ticks>duration(sim.phase)?{elapsedSeconds:sim.ticks*dt}:{}),
@@ -473,6 +447,6 @@ export function createRehearsalMotion({geom,model,game,terminal=null,supported=t
     for(const r of sim.robots){delete r.goal;delete r.makeRoom;delete r.stuck;}
     for(const r of sim.robots)Object.assign(r,{pickup:null,leg:0,waypoints:null,target:0,dwell:0,wait:0,travelIn:0,visits:0,blocked:'',action:'',...(r.concept?{currentSpeedInS:0}:{})});
   }
-  return {supported,behaviors,defaults,startingRoster,completeRoster,create,createProbe,advance,nextPhase,assessRoute,geom,waypoint,intake:game?.intake,mouth:game?.mouth,dt,periods:phases,terminal,
+  return {supported,behaviors,defaults,startingRoster,completeRoster,create,createProbe,advance,nextPhase,assessRoute,geom,waypoint,intake:game?.intake,mouth:game?.mouth,dt,periods:phases,
     phaseSeconds:name=>duration(name)*dt,elapsedSeconds:name=>wallDuration(name)*dt};
 }

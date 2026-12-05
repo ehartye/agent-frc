@@ -515,3 +515,18 @@ test('a moving intake captures first and completes transfer later without exceed
   const custody=frames.find(frame=>frame.pieces?.[captured[0].piece]?.holder==='B1');
   assert.ok(custody.t<acquired[0].t,'the captured piece is already in robot custody during transfer');
 });
+
+test('native Field Lab keeps simultaneous reservations of distinct resources independent', async () => {
+  const {createFieldLab}=await import('../scripts/field-lab.mjs');
+  const {input:fixture}=input(contexts[0]);
+  const resources=['near passage','far passage'];
+  for (const [i,robot] of fixture.scenario.robots.entries()) {
+    robot.program=[{label:'Occupy passage',at:robot.start,dwell:.5,lock:resources[i],release:true}];
+  }
+  const lab=createFieldLab(fixture,cappedReferee().referee());
+  lab.advance(.05);
+  assert.deepEqual(resources.map(key=>lab.sim.resources[key].owner),['B1','R1']);
+  lab.advance(1);
+  assert.deepEqual(resources.map(key=>lab.sim.resources[key].owner),[null,null]);
+  lab.close();
+});

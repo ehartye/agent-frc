@@ -7,9 +7,9 @@ const clone=a=>JSON.parse(JSON.stringify(a));
 test('seed and serialization roundtrip preserve complete editable artifact',()=>{const a=createDesign(),s=canonicalStringify(a);assert.equal(canonicalStringify(JSON.parse(s)),s);assert.deepEqual(a,JSON.parse(s));assert.equal(validateDesign(a).valid,true)});
 const source = {id:'drawing',url:'https://example.org/spec',locator:'edition A, drawing 4',scope:'Fixture geometry',sha256:null};
 function profiled() {
-  const rules = [['height',1.2],['stow',0],['bumper-zone',.2],['frame-perimeter',2.8]]
+  const designLimits = [['height',1.2],['stow',0],['bumper-zone',.2],['frame-perimeter',2.8]]
     .map(([id,maximumM])=>({id,maximumM,sourceId:'drawing'}));
-  return createDesign({rules,sources:[source]});
+  return createDesign({designLimits,sources:[source]});
 }
 function status(a,id){return spatialChecks(a).find(c=>c.id===id).status}
 test('revision edit invalidates prior checks and preserves source',()=>{
@@ -51,17 +51,17 @@ test('project inputs set dimensions, source-backed limits and target placement',
   assert.equal(status(base,'stow'),'not-applicable');
   assert.equal(status(base,'bumper-coverage'),'unknown');
 });
-test('invalid rules or dimensions cannot produce evidence',()=>{
+test('invalid design limits or dimensions cannot produce evidence',()=>{
   const a=profiled();
   for(const edit of [
-    x=>x.rules[0].sourceId='missing',x=>x.rules.push(x.rules[0]),x=>x.rules[0].maximumM=-1,
-    x=>x.rules[0].maximumM=Infinity,x=>x.workspace.targetSizeM=[1,0,1],
+    x=>x.designLimits[0].sourceId='missing',x=>x.designLimits.push(x.designLimits[0]),x=>x.designLimits[0].maximumM=-1,
+    x=>x.designLimits[0].maximumM=Infinity,x=>x.workspace.targetSizeM=[1,0,1],
     x=>x.workspace.pieceCenterM=['1',2,3],x=>x.workspace.lengthM=0,
   ]) {const b=clone(a);edit(b);assert.equal(validateDesign(b).valid,false);}
   assert.throws(()=>createDesign({unrecognized:true}));
 });
 test('budget sums components and keeps assumptions',()=>{const b=rehearsalBudget(createDesign());assert.equal(b.totalS,b.driveS+b.turnS+b.actionS);assert.equal(b.basis,'assumed');assert.equal(b.actionS,3);const a=createDesign();a.rehearsal.route=[a.rehearsal.route[0]];assert.equal(rehearsalBudget(a).totalS,0)});
-test('CLI new, validate, reversible revision, handoff and no overwrite',()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'frc-design-'));try{const run=(...args)=>spawnSync(process.execPath,['scripts/design.mjs',...args],{encoding:'utf8'});const input=path.join(dir,'a.json'),next=path.join(dir,'b.json'),out=path.join(dir,'cad');const profile=path.join(dir,'project.json');fs.writeFileSync(profile,JSON.stringify({id:'custom',rules:profiled().rules,sources:[source]}));assert.equal(run('new',input,profile).status,0);assert.equal(JSON.parse(fs.readFileSync(input)).id,'custom');assert.equal(run('validate',input).status,0);assert.equal(run('opening',input,next,'on').status,0);assert.equal(run('export',next,out).status,0);assert.equal(run('export',next,out).status,1);assert.equal(run('new',input).status,1);assert.deepEqual(JSON.parse(fs.readFileSync(next)),JSON.parse(fs.readFileSync(path.join(out,'design.json'))));for(const name of ['HANDOFF.md','geometry.json','checks.json','blockout.scad'])assert(fs.statSync(path.join(out,name)).size>0);assert(fs.readFileSync(path.join(out,'HANDOFF.md'),'utf8').includes('Project maximum'));}finally{fs.rmSync(dir,{recursive:true,force:true})}});
+test('CLI new, validate, reversible revision, handoff and no overwrite',()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'frc-design-'));try{const run=(...args)=>spawnSync(process.execPath,['scripts/design.mjs',...args],{encoding:'utf8'});const input=path.join(dir,'a.json'),next=path.join(dir,'b.json'),out=path.join(dir,'cad');const profile=path.join(dir,'project.json');fs.writeFileSync(profile,JSON.stringify({id:'custom',designLimits:profiled().designLimits,sources:[source]}));assert.equal(run('new',input,profile).status,0);assert.equal(JSON.parse(fs.readFileSync(input)).id,'custom');assert.equal(run('validate',input).status,0);assert.equal(run('opening',input,next,'on').status,0);assert.equal(run('export',next,out).status,0);assert.equal(run('export',next,out).status,1);assert.equal(run('new',input).status,1);assert.deepEqual(JSON.parse(fs.readFileSync(next)),JSON.parse(fs.readFileSync(path.join(out,'design.json'))));for(const name of ['HANDOFF.md','geometry.json','checks.json','blockout.scad'])assert(fs.statSync(path.join(out,name)).size>0);assert(fs.readFileSync(path.join(out,'HANDOFF.md'),'utf8').includes('Project maximum'));}finally{fs.rmSync(dir,{recursive:true,force:true})}});
 test('chassis bay preserves provisional front support strip',()=>{const a=createDesign(),cut=deriveGeometry(a).openings[0];assert(Math.abs(a.design.parameters.frameLengthM/2-(cut.center[0]+cut.size[0]/2)-.05)<1e-12);assert.equal(spatialChecks(a).find(x=>x.id==='bumper-support').status,'unknown')});
 test('CAD output explicitly converts metres to millimetres',()=>{const s=exportCad(createDesign());assert(s.includes('Output units: millimetres'));assert(s.includes('scale([1000,1000,1000]) {'));assert(s.endsWith('}\n'))});
 test('mechanical and controls decisions retain traceability',()=>{
@@ -71,4 +71,9 @@ test('mechanical and controls decisions retain traceability',()=>{
   assert.deepEqual(a.disciplinePlans.programming.states[0].requirementIds,['deliver']);
   assert.equal(a.strategy.narratives[0].status,'exploring');
   assert.equal(a.strategy.requirements.find(r=>r.id==='piece-variation').status,'unknown');
+});
+
+test('project planning cannot reintroduce a local game rules profile',()=>{
+  assert.throws(()=>createDesign({rules:[]}), /active Kickoff game selection/);
+  assert.equal(validateDesign({...createDesign(),rules:[]}).valid,false);
 });

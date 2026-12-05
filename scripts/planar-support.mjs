@@ -1,5 +1,5 @@
 import {atPointer, label} from './study-evidence.mjs';
-import {studyRows} from './strategy-lab.mjs';
+import {studyRows} from './strategy-comparison.mjs';
 
 const finite = Number.isFinite;
 const pair = v => Array.isArray(v) && v.length === 2 && v.every(finite);

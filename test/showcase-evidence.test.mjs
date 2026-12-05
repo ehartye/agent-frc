@@ -37,7 +37,7 @@ test('kickoff publication, independent slow-motion event clock and versioned wor
   const git=(...args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim();
   git('init','-q');await mkdir(path.join(root,'kickoff'));
   await writeFile(path.join(root,'kickoff','analysis.md'),'# Pickup opportunities');
-  await writeFile(path.join(root,'docs','workflow.md'),'| Agent FRC skill | Project output | Supporting evidence |\n| --- | --- | --- |\n| frc-case-study | [Opportunities](../kickoff/analysis.md) | [Run](../observations.json) |\n');
+  await writeFile(path.join(root,'docs','workflow.md'),'| Agent FRC skill | Project output | Supporting evidence |\n| --- | --- | --- |\n| frc-season-meta | [Opportunities](../kickoff/analysis.md) | [Run](../observations.json) |\n');
   git('add','docs/workflow.md','kickoff/analysis.md','observations.json');git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture');
   const head=git('rev-parse','HEAD');
   spec.workflow={revisionUrl:'https://github.com/example/fixture/blob/'+head};

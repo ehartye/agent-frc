@@ -16,6 +16,12 @@ For conflicting records, say which claim each record supports and how its date, 
 
 When resuming a registered Fusion master, run the read-only lineage verifier before editing. Use the native inventory collector for any missing commissioned pose that the mechanical review requires. [Resume a registered master](fusion-authority.md#resume-a-registered-master)
 
+## Route the next milestone
+
+Check the current Kickoff selection and prepared kernel before using saved role or concept evidence. Match the revision, edition, event and modeled reading to the record. If any differs, retain the previous record as historical evidence. Rerun the needed comparison under the current basis and ask the team to accept the new decision explicitly.
+
+For a fresh project or missing role decision, go to [Strategy](season-meta-lab.md) after [Kickoff](project-rules-model.md). For an accepted role with no applicable concept choice, go to [Conceptual Design](concept-study.md). With an applicable concept selection, give its premises and open checks to [Preliminary Design](preliminary-design.md). Start Detailed Design from the effective preliminary release and its handoff.
+
 ## When the decision is missing from this checkout
 
 Start with the current project and the locators supplied by the team. If a selection is missing or two records materially disagree, look for a relevant local branch or registered worktree of this repository. A plain folder, or a project without Git available, still has its files and any records the owner supplied. Describe what is missing and use the shared-work and priority question above.

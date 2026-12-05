@@ -1,6 +1,6 @@
 # Agent FRC
 
-[![From game rules to robot design. Five steps: case study, strategy, conceptual design, preliminary design and detailed design. The robot goes from a page of rules to a plain box, a blockout and a detailed machine.](docs/workflow.png)](https://ehartye.github.io/agent-frc/)
+[![From game rules to robot design. Three milestones from the selected game to an effective detailed design.](docs/workflow.png)](https://ehartye.github.io/agent-frc/)
 
 Agent FRC is a plugin for coding agents. It takes a student team from a new game manual to a robot design they can build, one decision at a time. The students make the decisions. The agent reads, models, measures and keeps the record. [Open the interactive guide](https://ehartye.github.io/agent-frc/) or [try the field lab](https://ehartye.github.io/agent-frc/field-lab.html).
 
@@ -12,11 +12,9 @@ Each phase settles one decision and hands its record to the next.
 
 | Phase | The decision | What goes in | What comes out |
 | --- | --- | --- | --- |
-| **1. [Case study](skills/frc-case-study/SKILL.md)** | What does the game allow and reward? | The manual, its updates and the field drawings | The game's rules with their sources, a field model and the field lab |
-| **2. [Strategy](skills/frc-strategic-narrative/SKILL.md)** | Which match role will we play? | The rules, and what students saw in the field lab | The chosen role, its match story and fallback, and the requirements it sets |
-| **3. [Conceptual design](skills/frc-conceptual-design/SKILL.md)** | Which kind of robot plays it best? | The role, its requirements and the rules | The concept the student chose and why, with how far it can slip before the choice changes |
-| **4. [Preliminary design](skills/frc-preliminary-design/SKILL.md)** | Which arrangement of the whole robot works? | The match story and the chosen concept | A blockout of the robot that moves through the whole match cycle, its trials, one review page and a handoff |
-| **5. [Detailed design](skills/frc-detailed-design/SKILL.md)** | Can we build it, and will it hold up? | The preliminary design the team accepted | A Fusion assembly, the package to make it from and a readiness verdict |
+| **Kickoff to Conceptual** | Which role should we play, and which concept should play it? | [Select the kernel game](docs/project-rules-model.md), [compare roles](skills/frc-season-meta/SKILL.md), then [compare concepts](skills/frc-conceptual-design/SKILL.md). | The team's role decision, concept selection and accepted premises |
+| **Conceptual to Preliminary** | Can the whole robot carry out the mission? | [Check the blockout](skills/frc-preliminary-design/SKILL.md) for clearance, mass and loaded voltage. Run the trials that could change the layout. | Effective preliminary release and its design handoff |
+| **Preliminary to Detailed** | Can we build and verify the chosen design? | [Detail it in Fusion](skills/frc-detailed-design/SKILL.md), then [review mechanical readiness](skills/frc-mechanical-readiness/SKILL.md). | Effective assembly, fabrication information and bench-test record |
 
 A later phase can send work back. When a concept can't meet its requirements, or a detailed part can't fit the space reserved for it, the decision that made it reopens. [What ends each phase](docs/design-phase-detail.md)
 

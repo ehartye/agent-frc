@@ -15,7 +15,7 @@ When asked to apply an agreed layout, keep a working GradleRIO project at its ex
 
 | Folder | What students find there |
 | --- | --- |
-| `kickoff/` | The supplied rules register, field model, student pre-sim and strategic narrative |
+| `kickoff/` | The kernel game selection, team Field Lab scenarios, comparison and strategy narrative |
 | `cad/` | Current Fusion design or authorized project link, editable archives, purchased-part register and reopen receipts |
 | `controls/` | Interface decisions, coordinate conventions and calibration references shared by CAD, simulation and code |
 | `src/` | WPILib program, native test source sets and deploy assets when using GradleRIO |

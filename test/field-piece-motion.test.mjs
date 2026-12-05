@@ -9,7 +9,7 @@ const geometry={
   obstacles:setup=>setup==='rail'?[{poly:rect(58,20,.25,50).reverse(),low:2}]:[],
   footprint:([x,y],r)=>rect(x-r.length/2,y-r.width/2,r.length,r.width)
 };
-const model=createFieldPieceMotion({rehearsal:{setups:['open']}},geometry);
+const model=createFieldPieceMotion(geometry);
 const piece=(id,x,y,options={})=>({id,type:'disc',p:[x,y],radiusIn:2,...options});
 const near=(a,b,t=1e-6)=>assert.ok(Math.abs(a-b)<t,`expected ${a} near ${b}`);
 

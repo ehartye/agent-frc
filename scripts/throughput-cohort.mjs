@@ -1,6 +1,5 @@
 import {atPointer,label} from './study-evidence.mjs';
-import {studyRows} from './strategy-lab.mjs';
-import {checkRoleInventory,deriveRoleDemand} from './role-handoff.mjs';
+import {studyRows} from './strategy-comparison.mjs';
 import {auditPieceWindow} from './piece-window.mjs';
 
 function check(ok,message){if(!ok)throw Error(message);}
@@ -8,17 +7,6 @@ const open=reason=>({status:'open',reason});
 const close=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<1e-8;
 const readAt=(ref,read)=>atPointer(read(ref),ref.pointer);
 const supportedEvidence=['timing-model','field-rehearsal','integrated-simulation','physical'];
-
-function readDemand(ref,read){
-  const source=readAt(ref,read);
-  if(source.schema==='agent-frc/role-selection@1'){
-    const role=deriveRoleDemand(source,read),d=role.identity;
-    return {criterionId:role.contractKey,criterion:d.criterion,focalRobot:d.focalRobot,outcome:d.outcome,station:d.station,
-      requiredPieces:role.requiredPieces,windowS:d.windowS[1]-d.windowS[0],
-      anchor:{basis:'phase-start',phase:d.phase,offsetS:d.windowS[0]},basis:role.scope,role:d.role,context:d.context,roleDemand:role};
-  }
-  return source;
-}
 
 function declaredValue(axis,value){
   if(axis.type==='number')return Number.isFinite(value);
@@ -99,11 +87,6 @@ function assess(r,c,cohort,demand,sha){
     'Native execution parameters differ in value or type from the frozen case.');
   const clock=actualWindow(r,demand);
   if(clock.reason)return clock;
-  if(demand.roleDemand){
-    const offset=clock.windowS[0]-demand.roleDemand.identity.windowS[0];
-    const issue=checkRoleInventory(r,demand.roleDemand,offset);
-    if(issue)return issue;
-  }
   const {supplied,failed,attempts}=auditPieceWindow(r);
   const kind=demand.outcome==='acquired'?'acquire':'accept';
   const custody=r.events.filter(e=>!['return','arrive'].includes(e.kind));
@@ -123,7 +106,7 @@ export function reviewCohort(input,read,expectedDigest){
   const ref=input.cohort;
   check(ref&&/^[a-f0-9]{64}$/.test(ref.sha256)&&ref.pointer==='','Pin the complete frozen cohort file by its SHA-256.');
   check(expectedDigest===undefined||ref.sha256===expectedDigest,'Supplied freeze digest differs from the study.');
-  const cohort=readAt(ref,read),demand=readDemand(cohort.demand,read);
+  const cohort=readAt(ref,read),demand=readAt(cohort.demand,read);
   validateFreeze(cohort,demand,read);
   const entries=studyRows(input.episodes,'execution entry',0,256),known=new Set(cohort.cases.map(c=>c.id));
   check(entries.every(e=>known.has(e.id)),'The journal contains a case outside the freeze.');

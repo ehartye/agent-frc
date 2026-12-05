@@ -1,19 +1,16 @@
 import {framePlan} from './frame-profile.mjs';
 
 // Embedded in the offline lab as well as used directly by the Node tests.
-export function fieldGeometry(profile, nativeField) {
+export function fieldGeometry(config) {
   const EPS = 1e-8;
-  const L = profile?.field.length, W = profile?.field.width;
-  const config = nativeField ?? profile.rehearsal;
-  const mmPerUnit = nativeField ? 1000 : 25.4;
+  const mmPerUnit = 1000;
   const cornerOffset = .15 * 25.4 / mmPerUnit;
   const dot = (p,q) => p[0]*q[0] + p[1]*q[1];
-  const rect = (x,y,l,w) => [[x-l/2,y-w/2],[x+l/2,y-w/2],[x+l/2,y+w/2],[x-l/2,y+w/2]];
   const add = (p,q) => [p[0]+q[0],p[1]+q[1]];
   const minus = (p,q) => [p[0]-q[0],p[1]-q[1]];
   const validPoint = p => Array.isArray(p) && p.length===2 && p.every(Number.isFinite);
-  const profileOf=b=>b.frameProfile??profile?.frameProfile;
-  const validShape=b=>{try{framePlan(b.length,b.width,profileOf(b),b.bumper,mmPerUnit);return true;}catch{return false;}};
+  const frameOf=b=>b.frameProfile;
+  const validShape=b=>{try{framePlan(b.length,b.width,frameOf(b),b.bumper,mmPerUnit);return true;}catch{return false;}};
   const validBody = b => b && [b.length,b.width,b.height].every(n=>Number.isFinite(n) && n>0) &&
     Number.isFinite(b.heading) && Number.isFinite(b.bumper) && b.bumper>=0 && validShape(b);
   const polygonPlanes = poly => {
@@ -25,25 +22,8 @@ export function fieldGeometry(profile, nativeField) {
       return {origin,normal:[-dy*winding/length,dx*winding/length],name:'Field boundary '+(i+1)};
     });
   };
-  const planes = nativeField ? polygonPlanes(nativeField.boundary) : [
-    {name:'Blue end wall',normal:[1,0],origin:[0,0]}, {name:'Red end wall',normal:[-1,0],origin:[L,0]},
-    {name:'South guardrail',normal:[0,1],origin:[0,0]}, {name:'North guardrail',normal:[0,-1],origin:[0,W]}
-  ];
-  for (const face of config?.planes || []) {
-    const a=face.inwardDeg*Math.PI/180;
-    planes.push({name:face.name,normal:[Math.cos(a),Math.sin(a)],origin:face.at});
-  }
-  function clip(poly,plane) {
-    const result=[];
-    for(let i=0;i<poly.length;i++){
-      const a=poly[i],b=poly[(i+1)%poly.length];
-      const x=dot(minus(a,plane.origin),plane.normal),y=dot(minus(b,plane.origin),plane.normal);
-      if(x>=0) result.push(a);
-      if((x>=0)!==(y>=0)) result.push([a[0]+(b[0]-a[0])*x/(x-y),a[1]+(b[1]-a[1])*x/(x-y)]);
-    }
-    return result;
-  }
-  const boundary=nativeField?.boundary ?? planes.reduce(clip,rect(L/2,W/2,L,W));
+  const {boundary}=config;
+  const planes=polygonPlanes(boundary);
   // A body with circleIn occupies a polygon circumscribing that circle (a rotating robot), at any heading.
   function offsets(body) {
     if(body.circleIn>0){
@@ -51,11 +31,11 @@ export function fieldGeometry(profile, nativeField) {
       return Array.from({length:n},(_,i)=>[r*Math.cos(2*Math.PI*i/n),r*Math.sin(2*Math.PI*i/n)]);
     }
     const a=body.heading*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
-    return framePlan(body.length,body.width,profileOf(body),body.bumper,mmPerUnit).outer
+    return framePlan(body.length,body.width,frameOf(body),body.bumper,mmPerUnit).outer
       .map(([x,y])=>[x*c-y*s,x*s+y*c]);
   }
   // Radius of the circle that circumscribes the frame outline plus bumper, about the robot centre.
-  const circumradius=body=>Math.max(...framePlan(body.length,body.width,profileOf(body),body.bumper,mmPerUnit).outer.map(q=>Math.hypot(...q)));
+  const circumradius=body=>Math.max(...framePlan(body.length,body.width,frameOf(body),body.bumper,mmPerUnit).outer.map(q=>Math.hypot(...q)));
   const footprint=(p,body)=>offsets(body).map(q=>add(p,q));
   // Counterclockwise convex hull for Minkowski expansion by a reflected footprint.
   function hull(points) {
@@ -75,21 +55,7 @@ export function fieldGeometry(profile, nativeField) {
     return [...chain(sorted),...chain(sorted.slice().reverse())];
   }
   const expand=(poly,shape)=>hull(poly.flatMap(p=>shape.map(q=>minus(p,q))));
-  function solid(name,poly,low,kind) {return {name,poly,low,kind};}
-  function obstacles(setup=config?.setups[0]) {
-    if(nativeField)return nativeField.obstacles;
-    const solids=profile.landmarks.map(m=>{
-      const r=m.acrossFlats/(2*Math.cos(Math.PI/m.sides));
-      return solid(m.name,Array.from({length:m.sides},(_,i)=>{
-        const a=(2*i+1)*Math.PI/m.sides;return [m.x+r*Math.cos(a),m.y+r*Math.sin(a)];
-      }),0,'landmark');
-    });
-    for(const item of config?.obstacles || []){
-      const low=typeof item.lower==='number'?item.lower:item.lower[setup];
-      solids.push(solid(item.name,item.poly,low,item.kind));
-    }
-    return solids;
-  }
+  const obstacles=()=>config.obstacles;
   // The forbidden region is convex. Clip the swept center segment by every inward face.
   // Return first intersection of the interiors. Tangency alone permits sliding and separation.
   function prepare(poly) {
@@ -112,11 +78,11 @@ export function fieldGeometry(profile, nativeField) {
   }
   const cache=new Map();
   function space(body,setup) {
-    const key=[body.length,body.width,body.height,body.heading,body.bumper,JSON.stringify(profileOf(body)),body.circleIn,setup].join('/');
+    const key=[body.length,body.width,body.height,body.heading,body.bumper,JSON.stringify(frameOf(body)),body.circleIn,setup].join('/');
     if(cache.has(key))return cache.get(key);
     const shape=offsets(body);
     const walls=planes.map(p=>({...p,offset:dot(p.normal,p.origin)-Math.min(...shape.map(q=>dot(q,p.normal)))}));
-    const solids=obstacles(setup).filter(o=>body.height>=o.low-EPS).map(o=>{
+    const solids=obstacles().filter(o=>body.height>=o.low-EPS).map(o=>{
       const inflated=expand(o.poly,shape);return {...o,inflated,faces:prepare(inflated)};
     });
     // No search through field-exterior nodes. Offset corner candidates outward to avoid numeric grazing.
@@ -157,7 +123,7 @@ export function fieldGeometry(profile, nativeField) {
   }
   function robotContact(a,b,body,c,d,peer) {
     const relativeA=minus(a,c),relativeB=minus(b,d);
-    const key='relative/'+[body.length,body.width,body.bumper,body.heading,JSON.stringify(profileOf(body)),body.circleIn,peer.length,peer.width,peer.bumper,peer.heading,JSON.stringify(profileOf(peer)),peer.circleIn].join('/');
+    const key='relative/'+[body.length,body.width,body.bumper,body.heading,JSON.stringify(frameOf(body)),body.circleIn,peer.length,peer.width,peer.bumper,peer.heading,JSON.stringify(frameOf(peer)),peer.circleIn].join('/');
     if(!cache.has(key))cache.set(key,prepare(expand(offsets(peer),offsets(body))));
     return enter(relativeA,relativeB,cache.get(key));
   }

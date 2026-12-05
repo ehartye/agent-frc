@@ -37,28 +37,11 @@ Model uncertainty must be reported separately from random trial variation. Curre
 
 Run `npm run validate` and `npm run test:changed`. To inspect a saved graph: `npm run chain -- study.json`. JSON parsing/graph failures exit nonzero. The CLI is read-only. Tests exercise independent strategy and design branches, shared and branch-local invalidation, explicit rebasing, changed hashes, revision conflicts, invalid handoffs, season contamination and forged decisions.
 
-## Machine-readable field and game semantics
+## Kernel game and field references
 
-`validateFieldModel` in `scripts/field-semantics.mjs` validates `frc-field-semantics/v1`. Put this under Game Analysis `content.fieldModel` to make the same exact revision available to strategy and simulator consumers. The graph invokes this validator when the field model is present; legacy analyses can omit it, but omission is not a completed field analysis.
+Record the [active Kickoff selection](project-rules-model.md) and prepared kernel revision in Game Analysis. Reference the native edition, event and modeled reading used in each comparison. Use native lookups for official entities and geometry, and preserve source pointers for the facts that decided an outcome. A changed basis participates in the same revision history as any Game Analysis update.
 
-The model contains season, version-pinned sources, frames, locations, zones and obstacles. Each entity has a stable ID, rule/update semantic source references, explicit phases/conditions/possession/replenishment (null means unknown), geometry and `reachability: not-assessed`. Locations declare scoring or retrieval purpose. Geometry is either unknown with a reason and no coordinates, or sourced with metric frame, dimensionality, shape, coordinates, uncertainty (null means unknown), and official CAD/drawing source references. Frames explicitly identify origin and axes. Every source includes kind, season, URL, revision, retrieval date, locator and body SHA-256. Source labels are asserted provenance, not independently authenticated by the validator.
-
-Unknown is not a centered default, zero-sized region or traversable area. Consumers must block geometry-dependent scoring, retrieval or collision claims until required geometry and semantics are resolved. Empty locations/zones/obstacles do not establish complete field coverage. Reachability, robot clearance and legal action feasibility require the selected robot/strategy plus game conditions; they are not properties inferred from a CAD point. A field revision participates in the same exact-pin invalidation as any Game Analysis revision.
-
-### FieldPackage, Scenario and RobotAffordanceMap boundaries
-
-The field model is the authoritative **FieldPackage payload**, versioned by its containing Game Analysis artifact and digest. It describes published geometry and rule semantics, not a particular robot or initial game-piece arrangement. A strategy consumes that same exact package pin as the simulator. A Scenario separately pins it and supplies dynamic piece locations/counts, replenishment sources, match phase, other-agent states and random-process configuration. A RobotAffordanceMap separately pins it plus the robot concept, recording robot-specific reach/clearance, approach and release envelopes, accessibility assumptions and uncertainty. Neither dynamic scenario state nor affordances may overwrite authoritative field geometry.
-
-For each scoring location, semantic adapters must distinguish the permitted **release region**, physical **entry region**, and rules-defined **assessment condition**. A null region is unresolved, not equal to either of the other two. For retrieval, separate the physical acquisition region from available inventory, possession constraints, replenishment schedule/conditions and source capacity. A Scenario transition must conserve pieces except for explicit rule/model-defined source and sink events; successful scores, retrievals and replenishments must not create duplicate pieces. Declare zone and obstacle coverage incomplete until verified. These behavioral checks belong in the simulator/semantic adapter and are not yet implemented by the graph validator.
-
-Suggested adapter interfaces (all references include artifact ID, revision and SHA-256):
-
-- `Scenario`: fieldPackageRef, initialState, exogenousProcessRefs, sourceSinkRules, assumptions, unresolvedInputs.
-- `RobotAffordanceMap`: fieldPackageRef, robotConceptRef, capabilityContractRef, entityAffordances, validationEvidenceRefs, unresolvedInputs.
-- `ExperimentManifest`: fieldPackageRef, scenarioRef, robotConceptRef, strategyPolicyRef, simulatorRef, seedSchedule, observationContract, tuningBudget, metrics, stoppingRule.
-- `RunEvidence`: experimentManifestRef, branchRef, runtimeVersions, outputDigests, executionStatus, failures, uncertainty, limitations.
-
-A future adapter must reject mixed package hashes within a comparison cohort and unresolved quantities needed for a metric. Current v1 intentionally supplies the dependency/version foundation and field data validation, not a misleading executable match simulator.
+Keep initial piece arrangements, robot capabilities, routes, measurements and assumptions in project evidence. Record missing geometry and permissions as open questions. The physical release region, entry region and assessment condition can affect a comparison in different ways. Read each from its owning native rule, field reference or project observation. See [Strategy](season-meta-lab.md) for comparable scenario execution and [field route evidence](field-route-evidence.md) for recording measured clearance.
 
 ## Preliminary robot envelopes
 

@@ -120,7 +120,7 @@ function startFieldLab(input,referee) {
   const model=motionModel(scenario,bindings);
   if (model.periods.some(p => p.seconds<tick)) throw Error('A native control phase is shorter than one planar motion tick.');
   const obstacles=nativeObstacles(bindings.items,scenario.obstacles);
-  const geom=fieldGeometry(undefined,{boundary:geometry.boundary,obstacles,setups:model.setups});
+  const geom=fieldGeometry({boundary:geometry.boundary,obstacles,setups:model.setups});
   const effect=createFieldLabGame({...input,geom},referee);
   const motion=createRehearsalMotion({geom,model,game:{
     ...effect, observe() {}

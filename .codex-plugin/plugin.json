@@ -1,7 +1,7 @@
 {
   "name": "agent-frc",
   "version": "0.160.0",
-  "description": "FRC robot design and WPILib development for student teams, with explicit evidence and optional local vault grounding.",
+  "description": "Select the kernel game, compare match roles and advance robot designs through Conceptual, Preliminary and Detailed Design. Includes WPILib development and optional local vault grounding.",
   "author": {
     "name": "ehartye"
   },
@@ -18,7 +18,7 @@
   "interface": {
     "displayName": "Agent FRC",
     "shortDescription": "FRC robot design and code",
-    "longDescription": "Turn a game manual into a field rehearsal, strategy comparison and buildable robot design. Write, build, test and simulate the WPILib robot program. Skills cover toolchain checks, swerve, vision, fault diagnosis, mechanical readiness and student showcases.",
+    "longDescription": "Use the kernel game to rehearse match roles, select a concept and build a robot design. Write, build, test and simulate the WPILib robot program. Skills cover toolchain checks, swerve, vision, fault diagnosis, mechanical readiness and student showcases.",
     "developerName": "ehartye",
     "category": "Education",
     "capabilities": [
@@ -28,7 +28,7 @@
     "websiteURL": "https://github.com/ehartye/agent-frc",
     "defaultPrompt": [
       "Check my Agent FRC setup for this project.",
-      "Turn our game manual into a rules model and field rehearsal.",
+      "Turn our game rules into a Field Lab rehearsal so we can compare match strategies.",
       "Compare whole-robot architectures for our chosen strategy."
     ]
   }

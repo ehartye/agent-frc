@@ -4,7 +4,7 @@ New blockouts start with the two back corners cut diagonally in plan view. Local
 
 ## Choose the project outline
 
-A newly initialized project stores its choice in `cad/frame-profile.json`. Existing design evidence and prior saved artifacts keep their explicit outlines. `design new` reads the setting from the project containing the output file. A project JSON supplied to that command can override it with a `frameProfile` property. `rules compile` copies the project setting into its newly written field profile. An explicit trial, rehearsal robot, or project profile can supply its own shape.
+A newly initialized project stores its choice in `cad/frame-profile.json`. Existing design evidence and prior saved artifacts keep their explicit outlines. `design new` reads the setting from the project containing the output file. A project JSON supplied to that command can override it with a `frameProfile` property. Declare the intended footprint in the native Field Lab scenario or candidate robot. Use [native screening](preliminary-design.md#mass-and-voltage-budgets) with the active game selection for official limits.
 
 ```json
 {"kind":"rear-chamfer","shortSideFractions":[0.1,0.1]}

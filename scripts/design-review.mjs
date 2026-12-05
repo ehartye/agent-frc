@@ -1,9 +1,8 @@
 import path from 'node:path';
 import {reviewAllianceCompletion} from './alliance-completion.mjs';
 import {buildAllianceReport,buildRoleReport} from './role-design-report.mjs';
-import {compareRefinements} from './role-handoff.mjs';
 import {pathToFileURL} from 'node:url';
-import {studyRows} from './strategy-lab.mjs';
+import {studyRows} from './strategy-comparison.mjs';
 import {readStudy,evidenceReader,atPointer,label} from './study-evidence.mjs';
 
 function compareResourceUse(budgets,claims) {
@@ -26,6 +25,7 @@ function compareResourceUse(budgets,claims) {
 }
 
 export function reviewConcepts(study,read) {
+  if(study?.roleHandoff!==undefined) throw Error('Use native Strategy role evidence and concept:study for role refinement. A design review compares recorded project objectives.');
   if(study?.schema!=='agent-frc/design-review@1') throw Error('Expected design-review@1.');
   const goals=studyRows(study.objectives,'objective'), cases=studyRows(study.cases,'case',2);
   const designs=studyRows(study.concepts,'concept',2);
@@ -67,7 +67,6 @@ export function reviewConcepts(study,read) {
     return {id:d.id,architecture:d.architecture,interfaces:d.interfaces,cases:results,status:verdict(results)};
   });
   return {schema:'agent-frc/design-comparison@1',objectives:goals,resources:budgets,cases,concepts,
-    ...(study.roleHandoff?{roleHandoff:compareRefinements(study.roleHandoff,concepts,read)}:{}),
     qualifiedForTheseCases:concepts.filter(c=>c.status==='pass').map(c=>c.id),
     scope:'Recorded values compared in declared units. Check native metric definitions, execution identity and failure coverage before promoting a concept.'};
 }

@@ -174,32 +174,27 @@
       "deliverable": "An expected/observed evidence table with source and next verification step"
     },
     "case-study": {
-      "title": "Rulebook-to-robot case study",
+      "title": "Practice a native Strategy comparison",
       "queries": [
         "Season Materials",
         "simulation",
         "CAD"
       ],
       "context": [
-        "One selected game season and exact official source snapshot",
-        "Team goals, tools, budget and available fabrication time",
-        "Scope of implemented robot slice and unexecuted CAD/hardware work"
+        "Selected kernel game and event context",
+        "The team’s hypotheses, time and evidence limits"
       ],
       "steps": [
-        "Read selected official requirements and build a trace register before strategy choices",
-        "For a fresh kickoff, open docs/kickoff-field-lab.md. Have students move and resize a plain robot, capture observations and use them to draft their match story before showing historical strategies.",
-        "Compare at least three original strategy options using explicit assumptions and reliability/cost tradeoffs",
-        "Allocate subsystem interfaces and implement a tested Java vertical slice",
-        "Generate CAD inputs and record native Fusion execution/export/reopen separately",
-        "Run simulator nominal and fault scenarios; distinguish modeled behavior from physical validation"
+        "Select the current game through Kickoff and verify its source edition",
+        "Open Strategy to make a Field Lab rehearsal against the project’s physical assumptions",
+        "Compare plausible roles under the same peers, supplies and starting conditions",
+        "Record the team’s chosen role, the scenario evidence, fallback and open checks"
       ],
       "acceptance": [
-        "Every requirement links to a source section and design/test evidence or an explicit gap",
-        "Historical game rules never imply historical software compatibility",
-        "Native CAD and simulator claims name executed artifacts and actual results",
-        "No hardware operation, automatic deployment or publication"
+        "The role decision names its kernel revision, edition, context and observed evidence",
+        "The practice exercise leaves team choices to the project"
       ],
-      "deliverable": "A season-specific evidence package with strategy comparison, subsystem contracts, runnable code, CAD inputs, simulator results and unresolved gates"
+      "deliverable": "A Strategy comparison and decision brief, or practice observations on the invented game"
     }
   }
 }

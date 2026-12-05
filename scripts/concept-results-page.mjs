@@ -30,12 +30,7 @@ svg{display:block;width:100%;height:auto}svg text{fill:var(--muted);font:11px va
 .badge{display:inline-block;border-radius:4px;padding:0 6px;font-size:.85rem;white-space:nowrap}.badge.warn{background:var(--warn-bg);border:1px solid var(--warn-edge)}
 #official-limits details{padding:.6rem 0;border-bottom:1px solid var(--line)}#official-limits summary{cursor:pointer;overflow-wrap:anywhere}
 #official-limits th,#official-limits td{min-width:6.5rem}#official-limits td:nth-child(5){min-width:15rem}
-#limits{border-left:5px solid var(--warn-edge);padding:6px 14px;margin:1rem 0}`;
-
-// The robot-limit screen of one candidate (concept:check): a warning badge per exceedance, or "within".
-const limitCell=limits=>!limits?'—':limits.exceeds.length?limits.exceeds.map(x=>
-  `<span class="badge warn">exceeds ${esc(x.check)}: ${num(x.value)} ${esc(x.unit)} over ${num(x.limit)} ${esc(x.unit)}</span>`).join(' '):
-  Object.values(limits.checks).includes('unresolved')?'within known limits':'within';
+`;
 
 const screenId=id=>'robot-limits-'+encodeURIComponent(id);
 const readingRows=(screen,rows)=>rows.filter(group=>screen.basis.reading===undefined || group.reading===screen.basis.reading);
@@ -116,9 +111,7 @@ export function resultsPage(results) {
 <td class="n">${num(s(r).massLbMax)}</td><td class="n">${num(s(r).inputPorts)}</td><td class="n">${num(s(r).outputPorts)}</td>
 <td>${yes(s(r).ranged)}</td><td>${yes(s(r).turret)}</td><td>${yes(s(r).adjustableElevation)}</td><td>${yes(s(r).firesWhileMoving)}</td>
 <td class="n">${pct(s(r).assumedShare)}</td><td class="n">${num(r.featureCount)}</td><td>${yes(r.pareto)}</td><td>${screens?.[r.id]?
-  `<a href="#${esc(screenId(r.id))}">${esc(officialLabel(screens[r.id]))}</a>`:limitCell(r.limits)}</td></tr>`).join('\n');
-  const over=ranking.filter(r=>r.limits?.exceeds?.length);
-  const limitNote=over.length?`<p id="limits"><strong>Over a robot limit:</strong> ${over.map(r=>esc(r.id)).join(', ')}. The ranking and Pareto flags do not account for it; fix the concept or the limit before selecting it.</p>`:'';
+  `<a href="#${esc(screenId(r.id))}">${esc(officialLabel(screens[r.id]))}</a>`:'—'}</td></tr>`).join('\n');
   const banner=results.fragility?.fragile?`<section id="fragility" role="alert"><strong>Fragile: ${esc(leader?.id)} leads, but depends on these assumptions.</strong>
 Each variant below changes one assumed quantity and, by mean margin, would put another candidate first.
 <ul>${flips.map(f=>`<li><code>${esc(f.pointer)}</code> = ${num(f.value)} (${esc(f.variant.split('@')[0])}) puts <strong>${esc(f.newLeader)}</strong> first</li>`).join('')}</ul></section>`:'';
@@ -131,7 +124,6 @@ Each variant below changes one assumed quantity and, by mean margin, would put a
     `<p>First by the ranking: <strong>${esc(leader?.id??'—')}</strong>${decided?' — decided '+decided:''}. The ranking is a recommendation; the student selects the concept and records why.</p>`;
   const unmodeled=(results.native?.openAxes??[]).length?`<h2>Assumptions still open</h2><ul>${results.native.openAxes
     .map(axis=>`<li>${esc(axis.baseRole)} · <code>${esc(axis.pointer)}</code></li>`).join('')}</ul>`:'';
-  const points=results.native?'paid match points':'expected points';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Concept study results</title><style>${inlineThemeFonts()}${STYLE}</style></head>
@@ -140,12 +132,11 @@ Each variant below changes one assumed quantity and, by mean margin, would put a
 <p>Study <code>${esc(results.study?.file??'')}</code> · ${results.plannedMatches??'—'} matches · focal side ${esc(results.side??'')}</p>
 ${heading}
 ${banner}
-${limitNote}
 <h2>Ranking</h2>
 <div class="scroll"><table id="ranking"><thead><tr><th>Rank</th><th>Candidate</th><th>Concept</th><th>Mean margin</th><th>Worst margin</th><th>Max regret</th>
 <th>Mass max (lb)</th><th>Input ports</th><th>Output ports</th><th>Ranged</th><th>Turret</th><th>Adjustable elevation</th><th>Fires moving</th><th>Assumed</th><th>Features</th><th>Pareto</th><th>Limits</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
-<p class="muted">Margins are alliance points minus opponent points in ${points}, averaged over the contexts. Regret is against the best base candidate in each context. Pareto: no other candidate has an equal or higher mean margin with an equal or lower maximum mass and feature count and is better in one of them.</p>
+<p class="muted">Margins are alliance points minus opponent points in paid match points, averaged over the contexts. Regret is against the best base candidate in each context. Pareto: no other candidate has an equal or higher mean margin with an equal or lower maximum mass and feature count and is better in one of them.</p>
 ${screens?nativeLimitDetails(screens):''}
 <h2>Margin by context</h2>
 <div class="scroll"><table id="contexts"><thead><tr><th>Context</th>${ranking.map(r=>`<th>${esc(r.id)}</th>`).join('')}<th>Basis</th></tr></thead>

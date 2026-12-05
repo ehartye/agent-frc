@@ -67,12 +67,13 @@ const premiseId=(concept,tag)=>(concept+'.'+tag).replace(/[^A-Za-z0-9._-]/g,'_')
 // The selection record and premise records for one candidate. renames maps a default interface name to a group.
 export function conceptSelection({results,resultsRef,conceptRef,document,study,studyFile,candidate,basis,selectionFile,renames=new Map()}) {
   if(results?.schema!=='agent-frc/concept-results@1')throw Error('Supply an agent-frc/concept-results@1 file.');
-  if(results.native && results.status!=='complete')throw Error('Resolve the open native study before selecting a candidate.');
+  if(!results.native)throw Error('Rerun concept:study from current native Strategy role evidence.');
+  if(results.status!=='complete')throw Error('Resolve the open native study before selecting a candidate.');
   if(!label(basis))throw Error('Give the student’s reason for the selection with --basis.');
   const entry=results.ranking.find(r=>r.id===candidate);
   if(!entry)throw Error('Unknown candidate '+candidate+': choose one of '+results.ranking.map(r=>r.id).join(', ')+'.');
   const officialLimits=results.officialLimits?.[candidate];
-  if(results.native && !officialLimits)throw Error('Rerun the native concept study to record official robot-limit screening for '+candidate+'.');
+  if(!officialLimits)throw Error('Rerun the native concept study to record official robot-limit screening for '+candidate+'.');
   const scenarioId=label(study?.id)?study.id:path.basename(studyFile,path.extname(studyFile));
   const scenario=candidate+(candidate===document.id?'':' (concept '+document.id+')')+' as the focal '+results.side+' robot in concept study '+scenarioId+
     ', contexts '+results.contexts.map(c=>c.id).join(', ')+'.';
@@ -95,7 +96,7 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
     const at=v=>Number(v.toFixed(3))+(unit==='1'?'':' '+unit);
     premises.push({id:premiseId(scenarioId+'.'+document.id,segments(row.pointer).join('.')),...shared,
       basis:'Concept study '+scenarioId+': '+candidate+' stays competitive with runner-up '+row.runnerUp+' (mean margin at least '+
-        Number(row.runnerUpMeanMargin.toFixed(3))+(results.native?' paid match points) for ':' expected points) for ')+row.pointer+(higher?' down to ':' up to ')+at(last)+
+        Number(row.runnerUpMeanMargin.toFixed(3))+' paid match points) for '+row.pointer+(higher?' down to ':' up to ')+at(last)+
         ', base '+at(row.base)+'; it stops being competitive at '+at(worse)+'; '+(higher?'higher':'lower')+' is better for this quantity, so '+
         'the premise bounds only the '+(higher?'lower':'upper')+' side; the '+(higher?'upper':'lower')+' bound is the validity limit '+
         at(higher?limitHigh:limitLow)+'. Other quantities held at base.',
@@ -103,10 +104,9 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
       pointer:row.pointer,betterDirection:direction,base:row.base});
   }
   const mass=entry.massLb;
-  if(!mass || !Number.isFinite(mass.max))throw Error('Candidate '+candidate+' has no mass range: give the concept massLb'+
-    (results.native?'.':', or the profile a weightLimits entry named "inspection".'));
+  if(!mass || !Number.isFinite(mass.max))throw Error('Candidate '+candidate+' has no mass range: give the concept massLb.');
   const rates=premises.length;
-  const massSource=mass.authority?'the kernel-sourced project budget':mass.default?'the profile default':'the concept document';
+  const massSource=mass.authority?'the kernel-sourced project budget':'the concept document';
   premises.push({id:premiseId(scenarioId+'.'+document.id,'massLb'),...shared,
     basis:'Mass range '+mass.min+'–'+mass.max+' lb, labelled '+mass.label+', from '+massSource+': '+mass.basis.replace(/\.$/,'')+'. The drive and rate assumptions of '+document.id+
       ' were made for a robot at most '+mass.max+' lb.',
@@ -138,8 +138,8 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
     pareto:entry.pareto,fragile:results.fragility.fragile,flips:results.fragility.flips,
     ratePremises,notBounded,...(behind.length?{overtakes:behind.map(r=>({pointer:r.pointer,low:r.overtakes?.low??null,high:r.overtakes?.high??null}))}:{}),
     ranking:results.ranking,premises:premises.map(p=>({id:p.id,file:folder+'/premises/'+p.id+'.json'})),
-    ...(results.native?{native:results.native}:{}),
-    ...(officialLimits?{officialLimits}:{}),
+    native:results.native,
+    officialLimits,
     scope:results.scope,
     note:'The ranking is a recommendation from the modelled field; the student made this selection for the basis given.'};
   return {selection,premises,warnings};
@@ -157,7 +157,7 @@ export function stalePremises(folder,written,selectionFile) {
 }
 
 // The command line. Returns the exit code; io injects the project root and output for tests.
-export async function main(args,{cwd=process.cwd(),log=console.log,error=console.error}={}) {
+export async function main(args,{cwd=process.cwd(),log=console.log,error=console.error,runtimeResolver=resolveGameRuntime}={}) {
   let resultsArg,candidate,basis,out,gameRuntime;const renames=new Map();
   try{
     for(let i=0;i<args.length;i++){
@@ -189,20 +189,18 @@ export async function main(args,{cwd=process.cwd(),log=console.log,error=console
       return {file,bytes};
     };
     if(results?.schema!=='agent-frc/concept-results@1')throw Error('Supply an agent-frc/concept-results@1 file.');
-    if(results.native && results.status!=='complete')throw Error('Resolve the open native study before selecting a candidate.');
-    if(!results.native && gameRuntime!==undefined)throw Error('--game-runtime is for a native concept selection.');
+    if(!results.native)throw Error('Rerun concept:study from current native Strategy role evidence.');
+    if(results.status!=='complete')throw Error('Resolve the open native study before selecting a candidate.');
     if(!results.ranking?.some(r=>r.id===candidate))throw Error('Unknown candidate '+candidate+': choose one of '+(results.ranking??[]).map(r=>r.id).join(', ')+'.');
     const pin=results.concepts?.find(c=>c.role===candidate);
     if(!pin)throw Error('Candidate '+candidate+' pins no concept bot.');
     const concept=readPin(pin,'the '+candidate+' concept'), study=readPin(results.study,'the study');
     const conceptStudy=decode(study.bytes);
-    if(results.native){
-      const {native}=results, evidence=evidenceReader(root)(native.evidence);
-      if(!isDeepStrictEqual(conceptStudy.roleDemand,native.evidence) || !isDeepStrictEqual(evidence.rules,native.rules) ||
-         !isDeepStrictEqual(evidence.identity,native.role) || conceptStudy.kernelRevision!==native.rules.kernelRevision)
-        throw Error('Rerun the native concept study with the accepted role and matching kernel basis.');
-      resolveGameRuntime({root:gameRuntime,expectedRevision:native.rules.kernelRevision});
-    }
+    const {native}=results, evidence=evidenceReader(root)(native.evidence);
+    if(!isDeepStrictEqual(conceptStudy.roleDemand,native.evidence) || !isDeepStrictEqual(evidence.rules,native.rules) ||
+       !isDeepStrictEqual(evidence.identity,native.role) || conceptStudy.kernelRevision!==native.rules.kernelRevision)
+      throw Error('Rerun the native concept study with the accepted role and matching kernel basis.');
+    runtimeResolver({root:gameRuntime,expectedRevision:native.rules.kernelRevision});
     const selectionFile=project(path.join(outDir,'concept-selection.json'));
     const {selection,premises,warnings}=conceptSelection({results,document:decode(concept.bytes),study:conceptStudy,studyFile:study.file,
       candidate,basis,selectionFile,renames,

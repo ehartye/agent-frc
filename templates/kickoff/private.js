@@ -1,5 +1,5 @@
-import {loadGameModel} from '/runtime/referee.mjs';
-import {createFieldLab} from '/scripts/field-lab.mjs';
+import {loadGameModel} from './runtime/referee.mjs';
+import {createFieldLab} from './scripts/field-lab.mjs';
 
 const byId=id => document.getElementById(id);
 const canvas=byId('field'), context=canvas.getContext('2d');
@@ -26,9 +26,12 @@ const save=(value,name,type) => {
 };
 
 try {
-  const {input,wheel}=await fetch('/config.json').then(response => response.json());
-  const pyodide=new URL('/runtime/pyodide/',location.href);
-  const game=await loadGameModel({wheel:new URL(wheel,location.href),pyodide:new URL('pyodide.mjs',pyodide).href,indexURL:pyodide.href});
+  const response=await fetch(new URL('./config.json',import.meta.url));
+  if (!response.ok) throw Error('The Field Lab scenario could not be loaded.');
+  const {input: initial, wheel, practice}=await response.json();
+  let input=initial;
+  const pyodide=new URL('./runtime/pyodide/',import.meta.url);
+  const game=await loadGameModel({wheel:new URL(wheel,import.meta.url),pyodide:new URL('pyodide.mjs',pyodide).href,indexURL:pyodide.href});
   if (!/^3\.14(?:\.|$)/.test(game.python) || game.pyodide!==input.provenance.pyodideVersion) {
     throw Error('The browser did not load the prepared kernel runtime. Run game-model setup with --prepare-game-runtime.');
   }
@@ -36,15 +39,18 @@ try {
   const assignment={...input.conceptSelection};
   const launched=performance.now(), status=byId('status');
   const referee=game.referee(input.game);
-  const title=typeof input.gameName==='string'?input.gameName:'Kernel game';
-  byId('game').textContent=title+' · '+input.scenario.id;
-  byId('context').textContent=input.selection.level+' · kernel '+input.provenance.revision.slice(0,8);
-  byId('basis').textContent=input.scenario.basis??'Prescribed team behavior. Ballistic passage is modeled without drag or contact in flight.';
-  row(byId('source-list'),'Kernel revision '+input.provenance.revision);
-  for (const document of input.edition) {
-    if (document.kind==='MANUAL') row(byId('source-list'),'Manual '+(typeof document.edition==='string'?document.edition:document.trace?.labels?.join(', ')));
+  function identify() {
+    const title=practice?'Invented practice game':typeof input.gameName==='string'?input.gameName:'Kernel game';
+    byId('game').textContent=title+' · '+input.scenario.id;
+    byId('context').textContent=input.selection.level+' · kernel '+input.provenance.revision.slice(0,8);
+    byId('basis').textContent=input.scenario.basis??'Prescribed team behavior. Ballistic passage is modeled without drag or contact in flight.';
+    byId('source-list').replaceChildren();
+    row(byId('source-list'),'Kernel revision '+input.provenance.revision);
+    for (const document of input.edition) {
+      if (document.kind==='MANUAL') row(byId('source-list'),'Manual '+(typeof document.edition==='string'?document.edition:document.trace?.labels?.join(', ')));
+    }
+    for (const key of [...input.scenario.supplies.map(s => s.key),...input.scenario.targets]) row(byId('source-list'),key);
   }
-  for (const key of [...input.scenario.supplies.map(s => s.key),...input.scenario.targets]) row(byId('source-list'),key);
   const bounds=[0,1].map(i => [Math.min(...input.geometry.boundary.map(p => p[i])),Math.max(...input.geometry.boundary.map(p => p[i]))]);
   const scale=Math.min((canvas.width-38)/(bounds[0][1]-bounds[0][0]),(canvas.height-38)/(bounds[1][1]-bounds[1][0]));
   const map=([x,y]) => [canvas.width/2+scale*(x-(bounds[0][0]+bounds[0][1])/2),canvas.height/2-scale*(y-(bounds[1][0]+bounds[1][1])/2)];
@@ -199,8 +205,19 @@ try {
     }
     byId('robot-cards').hidden=false;
   }
+  if (practice) {
+    const select=byId('practice-scenario');
+    for (const {id} of practice) select.append(new Option(id==='supported'?'Support observed':'Support unobserved',id));
+    select.onchange=()=>{
+      input={...practice.find(example=>example.id===select.value).input,game:initial.game};
+      identify();
+      reset();
+    };
+    byId('practice').hidden=false;
+  } else byId('notes').hidden=false;
+  identify();
   reset();
-  for (const id of ['workbench','sources','notes']) byId(id).hidden=false;
+  for (const id of ['workbench','sources']) byId(id).hidden=false;
   status.dataset.readyMs=String(performance.now()-launched+game.timings.ready_ms);
 } catch (problem) {
   byId('status').textContent=problem.message;

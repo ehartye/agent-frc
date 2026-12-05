@@ -1,7 +1,7 @@
 # Design workflow and data ownership
 
-The project owns the rules register, field model, trials, strategy decisions, CAD and verification receipts. The plugin supplies skills, portable interpreters, active-design references and original teaching fixtures.
+The kernel owns native rules, geometry, time, scoring and inspection findings. The plugin supplies the workflow, physical motion, role and concept comparisons and evidence tools. The project holds its kernel selection, physical assumptions, design source, trials and decisions.
 
-The rules reader captures source clauses and their interpretation. The field lab consumes the resulting profile, derives route hypotheses, then rehearses finite footprints under the declared match clock. Students record observations and use them to choose a strategy. Subsystem contracts identify what must fit, move, survive and be measured. Simulation and CAD checkers consume the resulting evidence with exact revisions.
+Kickoff opens the [selected kernel game](project-rules-model.md). Strategy compares roles and records the team’s choice. Conceptual Design compares candidate robots against that accepted role and records the selection and premises. Preliminary Design checks the whole robot through the mission. Detailed Design builds on the effective preliminary release.
 
-Start with [rules decomposition](project-rules-model.md). Resume through [the decision record](strategy-first-continuation.md).
+For an existing design, [recover the applicable project decision](strategy-first-continuation.md) before starting another run.

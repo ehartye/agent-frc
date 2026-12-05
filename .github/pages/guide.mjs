@@ -1,14 +1,13 @@
 // Skill directory and guide groupings. The Process page owns the milestone progression.
 export const stages = [
   {
-    id: 'case-study', name: 'Case study',
-    skills: ['frc-case-study', 'frc-season', 'frc-project-setup', 'frc-test-strategy', 'frc-project-ci', 'frc-setup'],
+    id: 'case-study', name: 'Kickoff',
+    skills: ['frc-season', 'frc-project-setup', 'frc-test-strategy', 'frc-project-ci', 'frc-setup'],
     docs: [
-      ['Prepare a project rules model', 'docs/project-rules-model.md'],
-      ['Ask a season’s rules folder, and write one from the documents', 'skills/frc-season/references/season-documents.md'],
+      ['Select a kernel game at Kickoff', 'docs/project-rules-model.md'],
+      ['Open the native rules and source edition', 'skills/frc-season/references/season-documents.md'],
       ['Scan every pushed branch for machine paths and credentials', 'docs/project-ci.md#the-path-and-secret-scan'],
       ['Write the CI a project owns, and audit the project for use of the plugin', 'docs/project-ci.md#audit-the-project-for-use-of-the-plugin'],
-      ['Invented training profile', 'examples/kickoff/training-field.json'],
       ['Kickoff field lab', 'docs/kickoff-field-lab.md'],
       ['Resume a game with a saved kernel revision', 'docs/setup-health.md#resume-a-game-with-a-saved-kernel-revision'],
       ['Match rehearsal', 'docs/field-rehearsal.md'],
@@ -24,7 +23,7 @@ export const stages = [
       ['Capability contract', 'templates/capability-contract.md'],
       ['Follow stored pieces through a loaded gate', 'docs/storage-to-service.md'],
       ['Impact-load example', 'docs/impact-load-envelope.md'],
-      ['Find and resolve robot wait cycles in a match series', 'docs/match-series.md#find-and-resolve-robot-wait-cycles'],
+      ['Investigate robot wait cycles in a replay', 'docs/match-series.md#find-and-resolve-robot-wait-cycles'],
       ['Score a piece across a period boundary', 'docs/score-assessment.md'],
       ['Terminal objectives and shared capacity', 'docs/terminal-objectives.md'],
       ['Play a series of complete matches', 'docs/match-series.md'],
@@ -39,7 +38,6 @@ export const stages = [
       ['Describe and rehearse a concept bot', 'docs/concept-bots.md'],
       ['Screen a concept against official robot limits', 'docs/concept-bots.md#screen-a-concept-against-native-robot-limits'],
       ['Rank concept bots in a concept study', 'docs/concept-study.md'],
-      ['Invented concept study', 'examples/concept-study/study.json'],
       ['Trace partner custody through the final reset', 'docs/alliance-completion.md']
     ]
   },
@@ -177,8 +175,7 @@ export const purpose = {
   'frc-mechanism-hardening': 'Find where a mechanism stops working in three stages: alone, installed in the robot, and after a fault and repair.',
   'frc-robot-highlights': 'Open the design review to rotate the assembly, inspect its parts and watch mechanism motion. Publish the styled results page and its source evidence on GitHub Pages, linked to that one review, with the effective design front and center and an in-progress design labelled beside it.',
   'frc-swerve': 'Choose and place modules. Define the wheel, module and gyro conventions for Robot Code to use.',
-  'frc-season': 'Pin the season, applicable manual edition and source boundaries. Ask a project’s rules folder by code, word or name before opening a manual, and read every change notice when writing one.',
-  'frc-case-study': 'Trace game objectives through strategy, subsystems and engineering evidence.',
+  'frc-season': 'Pin the season, applicable manual edition and source boundaries. Read native kernel answers and follow their edition and citations.',
   'frc-conceptual-design': 'Describe candidate robots as concept bots, review official robot limits and evidence, compare their match performance and record the team’s selection for preliminary design.',
   'frc-strategic-narrative': 'Turn match roles into explicit stories and provisional requirements.',
   'frc-detailed-design': 'Carry the effective preliminary design through Fusion in order: work list, Fusion file from the blockout, one subsystem at a time, reservations rechecked, drafts published, readiness review, effective.',

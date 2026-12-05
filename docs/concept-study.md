@@ -1,6 +1,6 @@
 # Rank concept bots in a concept study
 
-A concept study puts several hand-authored [concept bots](concept-bots.md) into one alliance study as roles. `concept:study` plays every candidate in the same published match contexts, together with variants that each change one assumed number. It ranks the candidates by expected-point margin beside their cost signals and a Pareto flag. It warns when a swept assumption would change the leader, and it reports where each candidate stops being competitive. The student then selects a concept with `concept:select` and records why. That command writes the selection and the one-sided premise records that preliminary design's layout check reads.
+A concept study puts several hand-authored [concept bots](concept-bots.md) into one alliance study as roles. `concept:study` plays every candidate in the same published match contexts, together with variants that each change one assumed number. It ranks the candidates by mean paid match-point margin beside their cost signals and a Pareto flag. It warns when a swept assumption would change the leader, and it reports where each candidate stops being competitive. The student then selects a concept with `concept:select` and records why. That command writes the selection and the one-sided premise records that preliminary design's layout check reads.
 
 The ranking is a recommendation from the modelled field. It is not a decision. The tools never select a concept, never promote one and never combine the measures into one score. The student selects, and the selection keeps the student's reason.
 
@@ -11,7 +11,7 @@ Study → rank → select → hand off:
 3. The student reads the ranking, fragility and ranges, then runs `concept:select` with a basis.
 4. `frc-preliminary-design` starts from the selection and lists its premises.
 
-The plugin ships an invented [example study](../examples/concept-study/study.json) on its own invented [field](../examples/concept-study/field.json), and three example concepts: a [front-intake placer](../examples/concept-bots/front-intake-placer.json), a [turret shooter](../examples/concept-bots/turret-shooter.json) and a [fixed shooter](../examples/concept-bots/fixed-shooter.json). Every number in them is a placeholder.
+The plugin ships an invented [front-intake placer](../examples/concept-bots/front-intake-placer.json), [turret shooter](../examples/concept-bots/turret-shooter.json) and [fixed shooter](../examples/concept-bots/fixed-shooter.json) for learning the concept format.
 
 ## Study candidates for a native role
 
@@ -34,24 +34,9 @@ node "<plugin-root>/scripts/concept-select.mjs" kickoff/concept-results.json --c
 
 Take the selection and its observed scope into preliminary design. Rerun the comparison and make a fresh selection when the authoritative rules basis changes. A measured input outside its accepted premise reopens the concept. Rate observations from this rehearsal remain provisional until the receiving trials check them.
 
-## Write the study
-
-A concept study is an `agent-frc/alliance-study@1` file, the format of the [matched alliance study](season-meta-lab.md), with three additions:
-
-| Field | Contents |
-| --- | --- |
-| `id` | The study ID. The selection and every premise record carry it as `scenarioId`. Without it the study file name is used |
-| `profile` | The rules profile as `{file, sha256}` |
-| `roles[].concept` | Each candidate's concept bot as `{file, sha256}` |
-| `conceptSweeps` | Optional: `{defaults, axes}`, described below |
-
-Both kinds of pin resolve from the study's folder. A pin whose SHA-256 no longer matches its file stops the run and names the file. Each role still carries its `basis`, `plans` and optional `endgame`, and each context names a published match, a focal slot and a basis, as in any alliance study. A concept study needs 2 to 8 base roles.
-
-Choose contexts that change what the focal robot faces: an open lane, an opponent crossing the route, or a partner sharing the supply. Put enough loose pieces on the field that the candidates still have work in the last period. A loose piece is a physical body that robots push and that leaves play when scored; a `returns` rule instead moves a scored piece back without travel, so prefer physical stock for a comparison. Give partner and opponent robots without a concept a front `intake` in the rules model's `defaults`, or they collect only at a step's waypoint and a context that says they share the supply will not be true. With `"waitCycles": "yield"` in the rules model, the rehearsal resolves robots that hold each other, as described in [match series](match-series.md#find-and-resolve-robot-wait-cycles).
-
 ## Sweep the assumptions
 
-A variant changes one quantity of one candidate. Every other quantity stays at its base value. A variant is played as its own role, with ID `<role>@<pointer>=<value>` and the same plans and endgame as its base. Its concept ID is `<concept id>.<path>.<value>`, for example `turret-shooter.drive.topSpeedInS.90`. The base value of each sweep is played by the base role itself.
+A variant changes one quantity of one candidate. Every other quantity stays at its base value. A variant is played as its own role, with ID `<role>@<pointer>=<value>` and the same declared tasks and initial conditions as its base. Its concept ID is `<concept id>.<path>.<value>`, for example `turret-shooter.drive.topSpeedInS.90`. The base value of each sweep is played by the base role itself.
 
 These quantities can be swept. Each is a JSON Pointer to a quantity's `value`. Ranges such as `{min, max}` are never swept.
 
@@ -67,7 +52,7 @@ These quantities can be swept. Each is a JSON Pointer to a quantity's `value`. R
 
 **Default sweeps.** With `defaults: true`, the default, every sweepable quantity labelled `assumed` is swept over its base value × 0.5, 0.75, 1, 1.25 and 1.5. Each value is clipped to the quantity's [validity range](concept-bots.md#validity-ranges). Capacities are rounded to whole pieces, and duplicate values are removed, so a capacity of 1 sweeps only 1 and 2. A success fraction of 0.8 sweeps 0.4, 0.6, 0.8 and 1. Values are rounded to 12 significant digits. Quantities labelled `required` or `observed` are not swept by default. With `defaults: false`, only explicit axes are swept.
 
-**Explicit axes.** `axes` maps a role ID to a list of `{pointer, values}`. The [example study](../examples/concept-study/study.json) turns the defaults off and sweeps six quantities of each candidate at three values, for example:
+**Explicit axes.** `axes` maps a role ID to a list of `{pointer, values}`. Use explicit axes to compare the assumptions that matter:
 
 ```json
 "conceptSweeps": {
@@ -81,7 +66,7 @@ These quantities can be swept. Each is a JSON Pointer to a quantity's `value`. R
 
 An explicit axis replaces the default sweep for its pointer. It takes 2 to 9 distinct values, and they must include the base value. It may sweep a quantity of any label. Its values are not clipped or rounded. Each variant is validated again as a concept bot. A variant the validator rejects, such as a success fraction of 1.2 or a capacity of 2.5, is listed with its error and is not played.
 
-A flat sweep is a finding too. On the example field the tiles lie about 20 in apart, closer than a robot needs to reach top speed at its acceleration, so the shooters' margins did not change at all between 120 and 240 in/s. Acceleration and rotation decided the drive's share of the cycle instead. The example therefore sweeps acceleration and rotation and leaves top speed at base.
+A flat sweep is a finding. A short route may exercise acceleration and rotation without reaching top speed. Hold other quantities fixed and examine the recorded motion before deciding which assumption to test next.
 
 ## Run the study
 
@@ -91,9 +76,7 @@ From the team project, run the installed plugin's script. In the plugin checkout
 node "<plugin-root>/scripts/concept-tournament.mjs" study.json --out results.json [--html page.html] [--allow-long] [--max-matches N] [--full]
 ```
 
-The runner creates the folders for `--out` and `--html` before it plays any match, so a path it cannot write stops the run at once with exit 2. It prints the planned number of matches: base roles plus variants, times contexts. It refuses to start when that number exceeds `--max-matches`, 2000 by default. It times the first 3 matches and stops if the projected run exceeds 5 minutes, the merge-time guideline in [Test by need and risk](testing-methodology.md). It prints the projection, and `--allow-long` lets the run continue. Default sweeps cover every assumed quantity of every candidate. On a field of many loose pieces that can pass the 5-minute stop: the invented example would plan 297 matches and project about 290 s. Sweep the quantities that matter with explicit axes instead, as the example does, or pass `--allow-long` once you know how long the run will take. The example plans 114 matches and runs in about 2 minutes.
-
-The offline practice runner screens each candidate against the profile's robot limits, as [`concept:check`](concept-bots.md#check-a-concept-in-the-offline-practice-lab) does. It prints a warning for each limit a candidate exceeds and shows it in the ranking. An exceedance does not change the ranking or the Pareto flags: fix the concept or the limit before selecting that candidate.
+The runner limits the number of base and variant candidates × contexts × shared samples. It uses the first three plays to project runtime. Use explicit axes to limit the deciding comparison, and review the projection before using `--allow-long`. The official findings stay alongside the ranking. Record open and failed findings when choosing what to check in preliminary design.
 
 | Exit | Meaning |
 | --- | --- |
@@ -102,19 +85,19 @@ The offline practice runner screens each candidate against the profile's robot l
 | 3 | The run budget stopped it: too many planned matches, or a projection over 5 minutes without `--allow-long` |
 
 The results file, `agent-frc/concept-results@1`, holds:
-- the study, profile and concept pins;
+- the study and concept pins plus the accepted native role evidence;
 - the contexts and the planned match count;
 - the ranking with each candidate's mass range and limit screen, fragility, competitive ranges and axes (each with its `betterDirection`), variants and the variants not played;
 - the scope statement;
-- the embedded `alliance-comparison@1` result. By default, `detail: "summary"`, each cell keeps its margin, scores, regret, baseline changes and each robot's per-period tallies. `--full` also keeps every event, period and roster.
+- the embedded `alliance-comparison@1` result. By default, `detail: "summary"`, each cell keeps its margin, scores, regret, baseline changes and its paired trials. `--full` keeps the native snapshots and referee replies.
 
 ## Read the ranking
 
-Margins are in **expected points**. A credited release scores the target's points × the port's `successFraction`, or × its moving fraction while moving. Margin is alliance points minus opponent points in one context.
+Margin is paid alliance points minus opponent points. A variant produces a physical outcome for each declared common sample before the kernel adjudicates the match.
 
 The ranking covers the base candidates only. It orders them by mean margin across the contexts, then by worst margin, then by ID. `leaderDecidedBy` says which of the three put the leader first. Each row also gives the margin in every context and the maximum regret: the largest gap to the best base candidate in the same context.
 
-Each candidate carries eight cost signals, read from its document with the profile's defaults applied:
+Each candidate carries eight cost signals, read from its document :
 
 | Signal | Meaning |
 | --- | --- |

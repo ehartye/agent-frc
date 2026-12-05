@@ -25,19 +25,24 @@ function project(t,over={}){
   const put=(name,bytes)=>{mkdirSync(path.dirname(path.join(root,name)),{recursive:true});writeFileSync(path.join(root,name),bytes);return {file:name,sha256:sha(bytes)};};
   const concept=put('concepts/turret.json',readFileSync(new URL('../examples/concept-bots/turret-shooter.json',import.meta.url)));
   const placer=put('concepts/placer.json',readFileSync(new URL('../examples/concept-bots/front-intake-placer.json',import.meta.url)));
-  const study=put('study.json',JSON.stringify({schema:'agent-frc/alliance-study@1',id:'invented-study',side:'blue',roles:[],contexts:[]}));
+  const rules={kernelRevision:'a'.repeat(40)},role={role:'carry'};
+  const selected=put('role.json',JSON.stringify({rules,identity:role}));
+  const evidence={path:selected.file,sha256:selected.sha256};
+  const study=put('study.json',JSON.stringify({schema:'agent-frc/alliance-study@1',id:'invented-study',side:'blue',roles:[],contexts:[],
+    roleDemand:evidence,kernelRevision:rules.kernelRevision}));
+  const clear={basis:{reading:null},reply:{readings:[{reading:null,findings:[]}]},coverage:[{reading:null,findings:[]}]};
   const range=(pointer,base,values,range,breakEven,role='turret')=>({role,pointer,label:'assumed',base,runnerUp:role==='turret'?'placer':'turret',
     runnerUpMeanMargin:4,competitiveAtBase:true,range,breakEven,margins:curve(values,base,v=>v>=range[0]&&v<=range[1]),heldAtBase:true,
     statement:'Competitive where the mean margin is at least 4 expected points. Other swept quantities are held at their base values.'});
   const signals={massLbMax:95,inputPorts:1,outputPorts:1,ranged:true,turret:true,adjustableElevation:true,firesWhileMoving:true,assumedShare:27/28};
-  const results={schema:'agent-frc/concept-results@1',study:{file:'../study.json',sha256:study.sha256},profile:{file:'../profile.json',sha256:'0'.repeat(64)},
+  const results={schema:'agent-frc/concept-results@1',study:{file:'../study.json',sha256:study.sha256},native:{rules,role,evidence},status:'complete',officialLimits:{turret:clear,placer:clear},
     concepts:[{role:'turret',id:'turret-shooter',file:'../concepts/turret.json',sha256:concept.sha256},
       {role:'placer',id:'front-intake-placer',file:'../concepts/placer.json',sha256:placer.sha256}],
     side:'blue',contexts:[{id:'open',basis:'An open lane.'},{id:'busy',basis:'A shared lane.'}],plannedMatches:20,
     leader:'turret',leaderDecidedBy:'meanMargin',
     ranking:[
       {rank:1,id:'turret',concept:'turret-shooter',meanMargin:5,worstMargin:3,maximumRegret:0,margins:{open:7,busy:3},costSignals:signals,featureCount:5,pareto:true,
-        massLb:{min:75,max:95,label:'assumed',basis:'Default 75–95% of the inspection limit (robot-mass)',default:true},
+        massLb:{min:75,max:95,label:'assumed',basis:'Default 75–95% of the inspection limit (robot-mass)',authority:{rule:'limit.mass'}},
         limits:{checks:{perimeter:'within',startingHeight:'within',maxHeight:'within',extension:'within',mass:'within'},exceeds:[]}},
       {rank:2,id:'placer',concept:'front-intake-placer',meanMargin:4,worstMargin:2,maximumRegret:1,margins:{open:6,busy:2},costSignals:null,featureCount:null,pareto:null,
         massLb:{min:90,max:110,label:'assumed',basis:'Invented student estimate.',default:false},
@@ -59,7 +64,7 @@ function project(t,over={}){
 }
 async function cli(root,args){
   const lines=[];
-  const code=await select.main(['runs/results.json',...args],{cwd:root,log:s=>lines.push(s),error:s=>lines.push(s)});
+  const code=await select.main(['runs/results.json',...args],{cwd:root,log:s=>lines.push(s),error:s=>lines.push(s),runtimeResolver:({expectedRevision})=>assert.equal(expectedRevision,'a'.repeat(40))});
   return {code,out:lines.join('\n')};
 }
 const readJson=(root,name)=>JSON.parse(readFileSync(path.join(root,name),'utf8'));
@@ -125,7 +130,7 @@ test('a selection writes its record and one-sided premises only for pointers wit
   assert.deepEqual([mass.unit,mass.interfaces,mass.criterion,mass.observes],['lb',['robot'],{range:[0,95]},'mass.rangeKg']);
   // A rate premise names no library fact: the author adds observes once a record states it.
   assert.equal(handling.observes,undefined);
-  assert.match(mass.basis,/75–95 lb/);assert.match(mass.basis,/assumed/);assert.match(mass.basis,/default/);assert.match(mass.basis,/at most 95 lb/);
+  assert.match(mass.basis,/75–95 lb/);assert.match(mass.basis,/assumed/);assert.match(mass.basis,/kernel-sourced project budget/);assert.match(mass.basis,/at most 95 lb/);
   assert.deepEqual(selection.premises.map(p=>p.file).sort(),readdirSync(path.join(root,'sel/premises')).map(f=>'sel/premises/'+f).sort());
 });
 
@@ -187,8 +192,7 @@ test('the results page shows the ranking, the fragility banner, the context tabl
   assert.equal((html.match(/<svg/g)??[]).length,results.competitiveRanges.length);
   assert.doesNotMatch(html,/EVERY-CELL-MARKER/);
   assert.doesNotMatch(html,/<script[^>]*\bsrc=/);
-  assert.equal((html.match(/class="badge warn"/g)??[]).length,1);
-  assert.match(html,/exceeds mass: 110 lb over 100 lb/);
+  assert.match(html,/Official robot-limit screening/);
   // Control: a ranking that is not fragile has no banner.
   await page.writeResultsPage({...results,fragility:{fragile:false,flips:[]}},file);
   assert.doesNotMatch(readFileSync(file,'utf8'),/id="fragility"/);

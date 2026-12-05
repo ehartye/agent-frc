@@ -5,7 +5,7 @@ description: "Guide a student from match goals to explicit strategic narratives 
 
 # Turn a field trial into a match strategy
 
-Use the project-owned [rules model](../../docs/project-rules-model.md) and saved [field lab](../../docs/kickoff-field-lab.md) trials. When resuming a design, recover the current decision and most recent applicable test using [design continuation](../../docs/strategy-first-continuation.md).
+Use the project-owned [native kernel game](../../docs/project-rules-model.md) and saved [field lab](../../docs/kickoff-field-lab.md) trials. When resuming a design, recover the current decision and most recent applicable test using [design continuation](../../docs/strategy-first-continuation.md).
 
 Ask a student to describe one whole cycle in order: where the robot starts, which pieces it can reach in the chosen period, how it acquires and retains them, where it travels, how it scores and what happens if the lane or mechanism is unavailable. Link each step to a rule locator or an explicitly labeled assumption.
 

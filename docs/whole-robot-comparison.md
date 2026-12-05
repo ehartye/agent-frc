@@ -50,21 +50,4 @@ Read each governing margin alongside the trajectory and resource assumptions. A 
 
 ## Test a refinement against the selected role
 
-Ask the student which constraint could be wrong. In this example the receiver needs four seconds to reset. Must the whole robot wait with it? The reversible common channel keeps possession until reset finishes. The separate gate frees the drivetrain to fetch another piece. Draw the changed exchange and name what either architecture costs elsewhere in the robot.
-
-```sh
-node scripts/role-handoff.mjs examples/design-methods/role-selection.json .
-node scripts/design-review.mjs examples/design-methods/role-architectures.json . --html design-decision.html
-```
-
-The [role selection](../examples/design-methods/role-selection.json) replays a 45 s field window. Four identified pieces remain at the supply and one is already aboard. Five credited placements give a target of 0.111 pieces/s. The [executable teaching model](../examples/design-methods/role-fixture.mjs) uses the same field conditions and stock in both designs. Their reset schedules give three versus five accepted pieces. Making the receiver unavailable for the first twelve seconds changes the comparison to three versus four. Open the generated HTML and select each case to see the design change, witnesses and remaining deficit. The model uses assumed timing. Student hardware needs its own integrated run.
-
-In the [design manifest](../examples/design-methods/role-architectures.json), `roleHandoff.selection` identifies a source-pinned role selection. Each pair names before and after concept IDs, one common case, the challenged premise and the change made. The comparison shows the two interface maps. The student explains whether their physical paths really differ or whether this is a refinement of the same architecture.
-
-Each native architecture execution can supply a `roleEpisode`, either a JSON pointer inside that execution or a pinned project-relative JSON reference. It must carry the execution’s concept, case and run ID, the distinct design revision, evidence class, actual field setup, peer plans, opening poses, cargo, queues and occupancy, and the role demand’s contract key, focal robot, period, station, criterion and window. Bind the executed clock start and cutoff to observations in `clockWitnesses`. Record the trial’s disturbance in `variation`, opening station stock in `initialPieces`, pieces aboard in `preloadedPieces`, and the time-ordered custody events. A credited outcome needs a witness from the focal robot at the selected station. New supply must agree with the field source, piece identity and return time. [Executable episode records](../examples/design-methods/role-fixture-results.json)
-
-When two registered field policies illustrate the proposed change, supply their IDs in the pair’s optional `fieldPolicies.before` and `fieldPolicies.after`. The engine replays both for the selected station, phase, slot and context. It compares the window-entry conditions and shows their observed counts separately from the architecture trials. This can establish the value of an alternate route while installed transfer remains open.
-
-Use the field actor, supply identity and clock in the installed experiment. A shorter bench clip, an incompatible stock mapping or a different scoring definition leaves the role-level delta open. Keep the narrower result in the existing objective table. A matched delta can support a refinement even while other whole-robot requirements fail. Repeatability needs the broader [hardening cohort](mechanism-hardening.md).
-
-When a role relies on a partner, [compare the complete alliance service chain](alliance-completion.md) before selecting the robot architecture. Track the same piece from finite supply through delivery and reset on the match clock. Change partner availability and inspect which design completes more cycles.
+Start from the team’s accepted role evidence. Keep the task, native window, initial stock, peers and paired samples fixed for each concept. Vary the incoming route or mechanism behavior that is expected to change physical outcomes. Inspect the [native concept study](concept-study.md#study-candidates-for-a-native-role) for the signed score margin and the actual observations. Make a separate recorded architecture comparison for support, power or service metrics when simulation cannot establish them. Keep the original evidence as a control and record which experiment would reopen the choice.

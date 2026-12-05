@@ -1,6 +1,6 @@
 # Write the strategy brief
 
-Start with the [reviewed rules model](project-rules-model.md) and an observation saved from the [field rehearsal](field-rehearsal.md). Name the opportunity, robot start, available supply, scoring window, intended route and fallback. Trace the proposed action to its governing source and conditions.
+Start with the [selected native game](project-rules-model.md) and an observation saved from the [field rehearsal](field-rehearsal.md). Name the opportunity, robot start, available supply, scoring window, intended route and fallback. Trace the proposed action to its governing source and conditions.
 
 Compare two feasible roles under the same clock and inventory. State how many pieces arrive in the window, how many the team can reach, points per delivery and target capacity. Subtract travel, handling, waits and recovery to estimate attainable throughput. Show which assumption changes the preferred role.
 

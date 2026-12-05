@@ -9,7 +9,6 @@ import {createDesign,deriveGeometry,exportCad,spatialChecks,frameReviewBasis,rev
 import {framePlan,starterFrameProfile} from '../scripts/frame-profile.mjs';
 import {frameDxf} from '../scripts/frame-dxf.mjs';
 import {fieldGeometry} from '../scripts/field-rehearsal-geometry.mjs';
-import {createFieldRehearsal} from '../scripts/field-rehearsal.mjs';
 
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} ≠ ${b}`);
 const area=points=>points.reduce((sum,[x,y],i)=>{const q=points[(i+1)%points.length];return sum+(x*q[1]-q[0]*y)/2;},0);
@@ -47,18 +46,17 @@ test('existing unshaped artifacts retain square geometry and a sourced override 
 });
 
 test('walls, obstacles and peer collisions distinguish a cut rear corner at yaw and use separate cache keys',()=>{
-  const profile=JSON.parse(fs.readFileSync(new URL('../examples/kickoff/training-field.json',import.meta.url)));
-  profile.landmarks=[];profile.rehearsal.obstacles=[{name:'post',kind:'solid',lower:0,poly:[[52,136],[54,136],[54,138],[52,138]]}];
-  profile.frameProfile={kind:'rear-chamfer',shortSideFractions:[.25,.25]};
-  const geometry=fieldGeometry(profile),center=[100,100],corner=[53,137];
-  const frame={length:100,width:80,height:20,bumper:0,heading:0};
-  const square={...frame,frameProfile:{kind:'square'}},peer={length:2,width:2,height:3,bumper:0,heading:0,frameProfile:{kind:'square'}};
+  const metres=value=>value*.0254, point=values=>values.map(metres);
+  const geometry=fieldGeometry({boundary:[[0,0],[10,0],[10,8],[0,8]],
+    obstacles:[{name:'post',kind:'solid',low:0,poly:[[52,136],[54,136],[54,138],[52,138]].map(point)}],setups:['open']});
+  const center=point([100,100]),corner=point([53,137]);
+  const frame={length:metres(100),width:metres(80),height:metres(20),bumper:0,heading:0,
+    frameProfile:{kind:'rear-chamfer',shortSideFractions:[.25,.25]}};
+  const square={...frame,frameProfile:{kind:'square'}},peer={length:metres(2),width:metres(2),height:metres(3),bumper:0,heading:0,frameProfile:{kind:'square'}};
   assert.equal(geometry.hit(center,center,square)?.name,'post');assert.equal(geometry.hit(center,center,frame),null);
   assert.equal(geometry.hit(center,center,{...frame,heading:180})?.name,'post');
   assert.equal(geometry.robotContact(center,center,frame,corner,corner,peer),null);
   assert.notEqual(geometry.robotContact(center,center,square,corner,corner,peer),null);
-  const sim=createFieldRehearsal(profile),red=sim.defaults('red',1),blue=sim.defaults('blue',1);
-  assert.equal(geometry.footprint([0,0],red).length,6);near(Math.abs(red.heading-blue.heading),180);
 });
 
 test('project initialization and design CLI adopt an explicit override without overwriting it',t=>{
@@ -87,4 +85,15 @@ test('direct edits, revised designs and CLI imports cannot inherit a stale attac
   const file=path.join(root,'changed.json');fs.writeFileSync(file,JSON.stringify(changed));
   const report=JSON.parse(execFileSync(process.execPath,['scripts/design.mjs','validate',file]));
   assert.equal(report.checks.find(c=>c.id==='frame-rules-attachment').status,'unknown');
+});
+
+test('native field sweeps distinguish continuous peer contact from clear endpoint motion',()=>{
+  const {robotContact}=fieldGeometry({boundary:[[-2,-2],[2,-2],[2,2],[-2,2]],obstacles:[],setups:['project']});
+  const square=size=>({length:size,width:size,height:.4,bumper:0,heading:0});
+  const moving=square(.1), body=square(.3);
+  assert.ok(Math.abs(robotContact([0,0],[1,0],moving,[.6,-.6],[.6,.4],moving)-.5)<1e-7);
+  assert.ok(Math.abs(robotContact([0,0],[1,0],moving,[1,0],[0,0],moving)-.45)<1e-7);
+  assert.equal(robotContact([0,0],[1,0],moving,[0,.11],[1,.11],moving),null);
+  assert.equal(robotContact([0,0],[-.1,0],body,[.3,0],[.3,0],body),null);
+  assert.equal(robotContact([0,0],[0,0],{...body,heading:45},[.35,0],[.35,0],body),0);
 });

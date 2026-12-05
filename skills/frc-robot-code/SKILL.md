@@ -8,7 +8,7 @@ Everything that runs is done by the robot-code library, `frc-dev-kernel` (its `f
 
 Use this workflow for a requested code change, build, test or simulation. This includes fixes informed by diagnostic logs. Use [Modes](../frc-modes/SKILL.md) for expected driver and autonomous behavior, [Vision](../frc-vision/SKILL.md) for camera capture times, frame transforms and fusion, and [Swerve](../frc-swerve/SKILL.md) for wheel, module and gyro kinematics, conversions and odometry. Settle any requested design decisions before implementing them.
 
-When the requested result is fault isolation, [Troubleshoot](../frc-troubleshoot/SKILL.md) leads and this workflow retrieves any supporting robot logs. For a readiness-only question, use [Setup](../frc-setup/SKILL.md). A Field Lab rehearsal compares match strategies in the [design workflow](../frc-case-study/SKILL.md). WPILib desktop simulation runs the robot program.
+When the requested result is fault isolation, [Troubleshoot](../frc-troubleshoot/SKILL.md) leads and this workflow retrieves any supporting robot logs. For a readiness-only question, use [Setup](../frc-setup/SKILL.md). A Field Lab rehearsal compares match strategies in the [Strategy workflow](../frc-season-meta/SKILL.md). WPILib desktop simulation runs the robot program.
 
 Read the [grounding policy](../../docs/grounding.md). Start with the [learning brief](../../docs/briefs.md): `npm run brief -- --workflow robot-code --season YEAR --as-of YYYY-MM-DD`. It is optional scaffolding, not a substitute for reading the sources.
 

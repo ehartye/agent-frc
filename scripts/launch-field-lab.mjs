@@ -116,7 +116,7 @@ function python(runtime,args,input) {
   return JSON.parse(result.stdout);
 }
 
-export async function readFieldLabScenario(source, root, replay, trial) {
+export async function readFieldLabScenario(source, root, replay, trial, evaluator) {
   const {scenario,keys,states}=teamScenario(JSON.parse(await readFile(source,'utf8')),Boolean(trial));
   const alternatives=[];
   if (trial) {
@@ -136,7 +136,11 @@ export async function readFieldLabScenario(source, root, replay, trial) {
   if (revision!==undefined && scenario.kernelRevision!==undefined && revision!==scenario.kernelRevision) {
     throw Error('The replay and the scenario name different kernel revisions.');
   }
-  const runtime=trial?.runtime??resolveGameRuntime({root,expectedRevision:revision??scenario.kernelRevision});
+  if(evaluator){
+    require(scenario.snapshot && !scenario.season && scenario.kernelRevision===undefined,
+      'Public practice requires an invented native snapshot and field.');
+  }
+  const runtime=evaluator??trial?.runtime??resolveGameRuntime({root,expectedRevision:revision??scenario.kernelRevision});
   const selection={events:scenario.events??[],level:scenario.level??'QUALIFICATION'};
   let answers, geometryDocument, game, gameInput, paths={};
   if (scenario.season) {
@@ -166,7 +170,7 @@ export async function readFieldLabScenario(source, root, replay, trial) {
   return {input,runtime,alternatives};
 }
 
-const screenAssets=new Map([
+export const fieldLabAssets=new Map([
   ['/',script('../templates/kickoff/private.html')],['/private.js',script('../templates/kickoff/private.js')],
   ...['field-lab','field-lab-referee','field-lab-physics','field-piece-motion','field-rehearsal-geometry','frame-profile','rehearsal-motion']
     .map(file => ['/scripts/'+file+'.mjs',script('./'+file+'.mjs')])
@@ -175,7 +179,7 @@ const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=u
   '.wasm':'application/wasm','.json':'application/json; charset=utf-8'};
 
 async function serve({input,runtime}) {
-  const assets=new Map(screenAssets);
+  const assets=new Map(fieldLabAssets);
   let wheel;
   for (const [name,file] of runtime.browserAssets()) {
     assets.set('/runtime/'+name,file);

@@ -3,7 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
-import {compareRoles} from '../scripts/strategy-lab.mjs';
 import {reviewConcepts} from '../scripts/design-review.mjs';
 import {reviewElevation,reviewThroughput} from '../scripts/hardening.mjs';
 import {evidenceReader} from '../scripts/study-evidence.mjs';
@@ -11,20 +10,6 @@ import {evidenceReader} from '../scripts/study-evidence.mjs';
 const examples=new URL('../examples/design-methods/',import.meta.url);
 const read=id=>JSON.parse(readFileSync(new URL(id+'.json',examples),'utf8'));
 const pinned=evidenceReader(fileURLToPath(examples));
-
-test('one focal role changes a complete matched result and the preferred role reverses with traffic',()=>{
-  const profile=read('../kickoff/training-field'),study=read('alliance');
-  const run=compareRoles(profile,study);
-  assert.deepEqual(run.cells.map(c=>c.margin),[0,-4,-6,-5]);
-  assert.equal(run.tippingPoints[0].shareOfSecondContext,0.8);
-  const congested=run.cells[2],clear=run.cells[0];
-  assert.ok(congested.byRobot.find(r=>r.id==='B1').waitS>clear.byRobot.find(r=>r.id==='B1').waitS);
-  assert.ok(clear.byRobot.some(r=>r.travelIn>0 && r.acceptedPerSecond>0));
-  assert.deepEqual(run.cells[3].roster.filter(r=>r.slot!==1||r.side!=='blue'),congested.roster.filter(r=>r.slot!==1||r.side!=='blue'));
-  assert.equal(run.cells[3].endgame.attempts.find(a=>a.robot==='B1').points,1);
-  study.contexts[0].peers=[{side:'blue',slot:1}];
-  assert.throws(()=>compareRoles(profile,study),/focal/);
-});
 
 test('architecture receipts bind the case and source metrics, summing simultaneous resource uses',()=>{
   const input=read('architectures'),result=reviewConcepts(input,pinned);
