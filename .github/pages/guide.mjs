@@ -65,7 +65,7 @@ export const stages = [
       ['Keep a preliminary layout a blockout and check in before going deeper', 'docs/preliminary-design.md#keep-the-layout-a-blockout'],
       ['Find and fix floating parts before a review', 'docs/preliminary-design.md#nothing-floats'],
       ['Tell mission animations from check cases, and name the phase of each stage', 'docs/preliminary-design.md#animations-show-the-mission-the-check-list-shows-the-evidence'],
-      ['Rebuild the review after a presentation edit without rerunning the cases', 'docs/preliminary-design.md#rebuild-the-review-without-rerunning-the-cases'],
+      ['Update presentation on an issued layout review', 'docs/preliminary-design.md#rebuild-the-review-without-rerunning-the-cases'],
       ['Name the files of a design by path, without typing a hash', 'docs/preliminary-design.md#name-files-by-path'],
       ['Check a payload moved by rollers or a lip instead of a carrier', 'docs/preliminary-design.md#move-a-payload-by-contact-transport'],
       ['Test a design premise before detailing', 'docs/whole-robot-comparison.md#decide-what-to-fix-before-detailing'],

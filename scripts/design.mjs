@@ -41,15 +41,15 @@ try{
    if(!input||!out)throw Error('Usage: design preliminary-check PROJECT JUDGEMENT.json [--issued] [--require-checked] [--json] [--workers N] [--quiet]');
    // Inherited streams keep the verdict on stdout and let measurement progress reach stderr.
    const run=spawnSync(process.env.PYTHON||(process.platform==='win32'?'python':'python3'),
-     ['-B',path.join(import.meta.dirname,'layout_check.py'),input,out,...rest],{stdio:'inherit'});
+     ['-E','-s','-B',path.join(import.meta.dirname,'layout_check.py'),input,out,...rest],{stdio:'inherit'});
    if(run.error)throw run.error;
    process.exitCode=run.status??2;
  }
  else if(command==='preliminary-page'){
-   if(!input||!out)throw Error('Usage: design preliminary-page PROJECT JUDGEMENT.json [--check] [--quiet]');
-   // Builds the review page from the design source, the judgement, the page file and the committed records; it measures nothing.
+   if(!input||!out)throw Error('Usage: design preliminary-page PROJECT JUDGEMENT.json [--latest-draft] [--check] [--quiet]');
+   // Applies authored presentation to an issued physical capture.
    const run=spawnSync(process.env.PYTHON||(process.platform==='win32'?'python':'python3'),
-     ['-B',path.join(import.meta.dirname,'package_view.py'),input,out,...rest],{stdio:'inherit'});
+     ['-E','-s','-B',path.join(import.meta.dirname,'package_view.py'),input,out,...rest],{stdio:'inherit'});
    if(run.error)throw run.error;
    process.exitCode=run.status??2;
  }

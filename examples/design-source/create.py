@@ -213,7 +213,7 @@ def build_and_check(project, folder):
     """Generate the solids with the design library, measure and judge the design (the library writes its records), then build
     the review page from those records."""
     rel = folder.relative_to(project).as_posix()
-    run([sys.executable, "-m", "frc_design_kernel", "build", rel + "/design.json", "--out", rel + "/generated"], project)
+    run([sys.executable, "-I", "-B", "-m", "frc_design_kernel", "build", rel + "/design.json", "--out", rel + "/generated"], project)
     run(["node", str(PLUGIN / "scripts/design.mjs"), "preliminary-check", ".", rel + "/judgement.json", "--require-checked"], project)
     run(["node", str(PLUGIN / "scripts/design.mjs"), "preliminary-page", ".", rel + "/judgement.json", "--quiet"], project)
 

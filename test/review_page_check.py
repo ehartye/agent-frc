@@ -39,6 +39,11 @@ def scene_of(root):
     return json.loads(gzip.decompress((root / RELEASE / "review-scene.json.gz").read_bytes()))
 
 
+def result_folder(root):
+    records = root / RELEASE / "records"
+    return records / json.loads((records / "layout-issue.json").read_text(encoding="utf-8"))["latest"]
+
+
 class ReviewPage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -114,11 +119,11 @@ class ReviewPage(unittest.TestCase):
         self.assertEqual(self.page().returncode, 0)
         scene = scene_of(self.root)
         turn = next(c for c in scene["cases"] if c["id"] == "loaded-turn")
-        record = json.loads((self.root / RELEASE / "records/measurements/electrical.loaded-turn.json").read_text(encoding="utf-8"))["result"]
+        record = json.loads((result_folder(self.root) / "measurements/electrical.loaded-turn.json").read_text(encoding="utf-8"))["result"]
         frames = len(turn["measure"])
         self.assertEqual(frames, len(turn["bodies"]["head"]["matrices"]))
         self.assertIn("pivot 0.0°", turn["measure"][0])
-        self.assertIn("pivot 90.0°", turn["measure"][-1])
+        self.assertIn("pivot 90.0° of 90° travel", turn["measure"][-1])
         self.assertIn("gate 12.0 mm", turn["measure"][-1])
         self.assertIn("%.2f A" % record["drives"]["pivot"]["currentA"]["range"][1], turn["measure"][0])
         low, high = record["bus"]["volts"]["range"]
@@ -176,7 +181,67 @@ class ReviewPage(unittest.TestCase):
         self.assertEqual((plain["title"], plain["bodies"]["head"]["name"]), (None, "head"))
         self.assertEqual(verdict_of(self.root), before)
 
-    def test_missing_issued_evidence_refuses_the_page_and_the_check_reports_a_pending_page_edit(self):
+    def test_presentation_changes_keep_the_issued_physical_capture(self):
+        self.assertEqual(self.page().returncode, 0)
+        prior = scene_of(self.root)
+        self.edit("design.json", lambda source: source["motions"]["loaded-turn"]["drive"]["pivot"].update(to=60))
+        self.edit("generated/manifest.json", lambda manifest: manifest["motions"]["loaded-turn"]["commands"]["pivot"].update(to=9000))
+        self.edit("page.json", lambda page: page.update(title="Invented title for the prior issued review"))
+        run = self.page()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        current = scene_of(self.root)
+        self.assertEqual(current["title"], "Invented title for the prior issued review")
+        self.assertEqual(current["cases"], prior["cases"])
+        self.assertEqual(current["meshes"], prior["meshes"])
+        self.assertEqual(current["weight"], prior["weight"])
+        for file in ("design.json", "generated/manifest.json"):
+            (self.root / RELEASE / file).unlink()
+        self.assertEqual(self.page().returncode, 0)
+        self.assertEqual(scene_of(self.root), current)
+
+    def test_a_provisional_draft_keeps_the_reviewed_pass_available(self):
+        self.assertEqual(self.page().returncode, 0)
+        prior = scene_of(self.root)
+        path = self.root / "cad/preliminary-design/requirements.json"
+        criteria = json.loads(path.read_text(encoding="utf-8"))
+        del criteria["massAccounting"]["BUMPERS"]
+        path.write_text(json.dumps(criteria), encoding="utf-8")
+        draft = node("preliminary-check", str(self.root), RELEASE + "/judgement.json", "--require-checked")
+        self.assertEqual(draft.returncode, 1, draft.stderr)
+        self.assertEqual(verdict_of(self.root)["status"], "provisional", "readiness reads the new unresolved result")
+        normal = self.page()
+        self.assertEqual(normal.returncode, 0, normal.stderr)
+        self.assertIn("latest draft", normal.stdout)
+        self.assertEqual(scene_of(self.root), prior)
+        self.assertEqual(self.page("--latest-draft").returncode, 0)
+        self.assertEqual(scene_of(self.root)["decision"]["status"], "provisional")
+        self.assertEqual(self.page().returncode, 0)
+        self.assertEqual(scene_of(self.root), prior)
+
+    def test_a_reader_uses_the_generation_selected_before_a_new_successful_check(self):
+        from unittest.mock import patch
+        from kernel_layout import issue
+        import package_view
+
+        self.assertEqual(self.page().returncode, 0)
+        prior = scene_of(self.root)
+        select = issue.select
+
+        def finish_other_writer(*args, **kwargs):
+            selected = select(*args, **kwargs)
+            finished = node("preliminary-check", str(self.root), RELEASE + "/judgement.json", "--require-checked")
+            self.assertEqual(finished.returncode, 0, finished.stderr)
+            return selected
+
+        with patch("kernel_layout.issue.select", finish_other_writer):
+            read_while_posting = package_view.build(self.root, self.root / RELEASE / "judgement.json")
+        self.assertEqual(read_while_posting["scene"], prior)
+        self.assertEqual(self.page().returncode, 0)
+        current = scene_of(self.root)
+        self.assertNotEqual(current["records"]["folder"], prior["records"]["folder"])
+        self.assertEqual(current["cases"], prior["cases"])
+
+    def test_missing_issued_capture_refuses_the_page_and_the_check_reports_a_pending_page_edit(self):
         self.assertEqual(self.page().returncode, 0)
         self.assertEqual(self.page("--check").returncode, 0, "the committed page is the one the records build")
         # A page edit not yet built is reported, and --check writes nothing.
@@ -197,11 +262,14 @@ class ReviewPage(unittest.TestCase):
         self.assertEqual(audit(), [], "control: the page built from the current records is not reported")
         self.edit("page.json", lambda page: page.update(title="Invented: not built yet"))
         before = (self.root / RELEASE / "review-scene.json.gz").read_bytes()
-        # The page cannot invent missing evidence and leaves the prior scene on disk.
-        (self.root / RELEASE / "records/measurements/clearance.motion.loaded-turn.json").unlink()
+        # Playback does not read individual mutable measurement files, but it needs its issued capture.
+        (result_folder(self.root) / "measurements/clearance.motion.loaded-turn.json").unlink()
+        self.assertEqual(self.page().returncode, 0)
+        before = (self.root / RELEASE / "review-scene.json.gz").read_bytes()
+        (result_folder(self.root) / "playback.json.gz").unlink()
         missing = self.page()
         self.assertEqual(missing.returncode, 2)
-        self.assertIn("Missing issued measurement clearance.motion.loaded-turn", missing.stderr)
+        self.assertIn("playback.json.gz", missing.stderr)
         self.assertEqual((self.root / RELEASE / "review-scene.json.gz").read_bytes(), before)
         # Control: measured again, the page builds.
         self.assertEqual(node("preliminary-check", str(self.root), RELEASE + "/judgement.json", "--quiet").returncode, 0)
@@ -223,7 +291,7 @@ class ReviewPage(unittest.TestCase):
         [replay] = scene["replays"]
         self.assertEqual(replay["id"], "trial-ball-stays-at-the-wall")
         self.assertEqual(replay["time"], [row[0] for row in trace["rows"]], "the replay runs on the trial's own clock")
-        self.assertEqual(replay["evidence"][0]["file"], RELEASE + "/records/trials.json")
+        self.assertEqual(replay["evidence"][0]["file"], (result_folder(self.root) / "trials.json").relative_to(self.root).as_posix())
         self.assertEqual(self.validate(verdict_of(self.root))["errors"], [])
         self.assertEqual([i["id"] for i in scene["interactions"]], ["tray stop"])
 

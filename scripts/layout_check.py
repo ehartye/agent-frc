@@ -29,14 +29,13 @@ def main():
     started = perf_counter()
     try:
         from kernel_layout.scope import time_lines
-        from kernel_layout.inputs import load
         from kernel_layout.verdict import issued, judge
         root = args.project.resolve()
         file = project_path(root, args.judgement)
         require(args.workers is None or args.workers >= 1, "Give --workers as a whole number of 1 or more")
         require(not args.issued or (not args.require_checked and args.workers is None),
                 "--issued reads review evidence. Run a fresh check for --require-checked or --workers.")
-        verdict = (issued(load(root, file)) if args.issued else
+        verdict = (issued(root, file) if args.issued else
                    judge(root, file, workers=args.workers, progress=None if args.quiet else say))
         first = verdict["firstUnmet"]
         if args.json:

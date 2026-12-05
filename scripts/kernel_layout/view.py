@@ -2,10 +2,9 @@
 the motion's own clock and readout from its records.
 
 Nothing here measures. The library builds the solids and tessellates them for display; it states each group's placement
-along a motion. Its build manifest states each commanded joint's endpoints, and its records give currents and bus
-voltage. A frame is an even step of the motion's stroke.
+along a motion. Its electrical record gives each commanded drive's joint travel, currents and bus voltage.
+A frame is an even step of the motion's stroke.
 """
-from .files import read, require
 from .inputs import library
 
 FRAMES = 25
@@ -31,42 +30,23 @@ def clock(duration, frames=FRAMES):
     return out
 
 
-def commands_of(inputs):
-    """Joint endpoints from the native generated build manifest."""
-    driven = {name: motion["drive"] for name, motion in inputs.data["motions"].items() if motion.get("drive")}
-    if not driven:
-        return {}
-    path = inputs.source.parent / "generated" / "manifest.json"
-    require(path.is_file(), "Build the design into its generated folder before rendering its commanded motions.")
-    manifest = read(path)
-    require(manifest.get("schema") == "frc-design-kernel/manifest@1",
-            "Use the native generated build manifest for motion readout.")
-    commands = {name: manifest["motions"].get(name, {}).get("commands", {}) for name in driven}
-    for name, drives in driven.items():
-        require(set(commands[name]) == set(drives),
-                f"Build the design before rendering {name}; its commands are missing from the manifest.")
-    return commands
-
-
-def readout(inputs, case, joints, power):
-    """(time per frame or None, readout per frame): the drives' joint values, peak currents and the bus, or the stated cause."""
+def readout(inputs, case, power):
+    """(time per frame or None, readout per frame): measured travel, peak currents and the bus, or the stated cause."""
     entry = inputs.data["motions"][case["id"]]
-    if not joints:
+    drives = (power or {}).get("drives", [])
+    if not drives:
         line = ("By " + entry["by"] if entry.get("by") else "No stated cause") + ": no motor drives this motion"
         if power:
             line += " · bus %.2f–%.2f V with %s running" % (*power["busV"], ", ".join(r["drive"] for r in power["alsoRunning"]))
         return None, [line] * FRAMES
-    drives = {d["drive"]: d for d in (power or {}).get("drives", [])}
     lines = []
     for k in range(FRAMES):
         s = k / (FRAMES - 1)
         words = []
-        for name, command in joints.items():
-            kind, start, end = command["kind"], command["from"], command["to"]
-            word = "%s %.1f%s of %g–%g%s" % (name, start + (end - start) * s, UNITS[kind], start, end, UNITS[kind])
-            if name in drives:
-                word += ", up to %.2f A" % drives[name]["currentA"][1]
-            words.append(word)
+        for drive in drives:
+            unit = UNITS[drive["kind"]]
+            words.append("%s %.1f%s of %g%s travel, up to %.2f A" %
+                         (drive["drive"], drive["change"] * s, unit, drive["change"], unit, drive["currentA"][1]))
         if power:
             words.append("bus %.2f–%.2f V" % tuple(power["busV"]))
         lines.append(" · ".join(words))

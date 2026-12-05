@@ -92,7 +92,7 @@ These need no permission and no reminder. If you cannot do one, say so in your r
 8. **Revise in place.** An edit to an in-progress design republishes the same version as the next draft.
 9. **One review page, one animation list.** One entry per mission phase, then replays. Animations show the mission and the check results show the evidence: a segment is not an animation. When a phase is split into several cases, name it under `stages.CASE.phase`. Add no second page, tab, player or status banner. The page chip and the picker already show the status.
 10. **Everything generated stays in the design's own folder.** Nothing lands at the repository root.
-11. **A presentation edit uses `design preliminary-page`.** The page reads the last issued layout verdict.
+11. **A presentation edit uses `design preliminary-page`.** It applies the page's words and display choices to the issued physical capture. A newer unresolved check remains available with `--latest-draft`.
 
 **Checks and trials**
 

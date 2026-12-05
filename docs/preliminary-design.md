@@ -244,7 +244,7 @@ The team criteria state the local bus threshold, link the kickoff game selection
 
 Use the kickoff scenario that selects the installed kernel season, its exact revision and native event kinds. The invented example selects an invented native snapshot. Use the prepared game runtime's Python for both the game and CAD.
 
-For each native inspection rule, the checker submits the high end of the measured mass range that the rule counts. Game pieces, field fixtures and service gauges stay outside robot mass. Each exclusion needs a sourced part binding, keyed by native part role or Thing ID. Use an empty group list with a basis for a part absent from the model. Missing or ambiguous accounting keeps that rule open. The verdict identifies the edition, event context, reading, rule, native status, signed margin and accounted groups. The screen evaluates the modeled design ranges. Physical inspection uses the actual robot.
+For each native inspection rule, the checker submits the high end of the measured mass range that the rule counts. Game pieces, field fixtures and service gauges stay outside robot mass. Each exclusion needs a sourced part binding, keyed by native part role or Thing ID. A battery or bumper binding must list exactly the corresponding group roles in the model. Use an empty group list with a basis for an absent part. Missing or contradictory accounting keeps the affected rule open. The verdict identifies the edition, event context, reading, rule, native status, signed margin and accounted groups. The screen evaluates the modeled design ranges. Physical inspection uses the actual robot.
 
 The voltage check compares the low end of the loaded bus with the team's threshold and the motor voltage needed. A current-limited drive fails its check. [Shared electrical loads](shared-power-review.md) explains the accounting.
 
@@ -258,13 +258,13 @@ node PLUGIN/scripts/design.mjs preliminary-check . cad/preliminary-design/releas
 node PLUGIN/scripts/design.mjs preliminary-page . cad/preliminary-design/releases/1.0/judgement.json
 ```
 
-The check asks the kernel for fresh measurements and issues `records/layout-verdict.json` after completing the requested jobs. The review uses that issued result. Make a fresh check when geometry, motion, official inputs or budgets change.
+The check asks the kernel for fresh measurements and captures the physical playback from that attempt. `records/layout-issue.json` selects the complete result, including its verdict, native job records and playback. An interrupted check leaves the previously issued result available. Make a fresh check when geometry, motion, official inputs or budgets change.
 
 | Flag | Effect |
 | --- | --- |
 | `--require-checked` | Exits 1 when the fresh result is anything other than `layout-checked` |
 | `--json` | Prints the layout verdict as JSON |
-| `--issued` | Reads the saved layout verdict for review |
+| `--issued` | Reads the latest completed check, including an unresolved draft |
 | `--workers N` | Sets the kernel's worker count |
 | `--quiet` | Omits progress lines |
 
@@ -272,13 +272,13 @@ Read the named motions, attachments, weight findings, loaded voltages and first 
 
 ### Rebuild the review without rerunning the cases
 
-For a presentation edit, run `design preliminary-page` by itself. It assembles the review from the issued evidence and the authored display fields. `preliminary-page ... --check` compares the committed scene with the assembled review and writes nothing.
+For a presentation edit, run `design preliminary-page` by itself. It applies the authored display fields to the issued physical capture. The command names the reviewed result and keeps the last passing capture visible while a newer draft is unresolved. To inspect the newer capture, run `preliminary-page ... --latest-draft`. If the design has yet to pass its first check, the review shows the latest completed draft. `preliminary-page ... --check` compares the saved scene with that review without writing.
 
 ### Look at the result
 
 Serve the generated `review.html` and its `review-scene.json.gz` over HTTP and open the page. `python PLUGIN/scripts/serve_preliminary_review.py` serves the published site from the project root; `python -m http.server` in that folder also works. Opened from `file://` the page cannot load the scene.
 
-The page is the plugin's stock review page. It fetches and decompresses the scene, which holds every value it shows. Check a scene with `node PLUGIN/scripts/review-scene.mjs validate review-scene.json.gz --verdict records/layout-verdict.json`.
+The page fetches and decompresses the scene, which holds every value it shows. Use `design preliminary-page ... --check` to verify the scene against the selected issued capture and authored presentation.
 
 Select an animation, orbit and pan around its solids, then play or scrub the position on the path. The page uses the same starting poses and ordered rigid transformations as the check, including simultaneous motion. The frames illustrate the stroke. The receipt gives the numerical bound, obstruction or open interval.
 

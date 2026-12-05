@@ -1,15 +1,14 @@
 """Measure the requested layout from scratch and issue a verdict for presentation."""
-import json
+from dataclasses import replace
 from pathlib import Path
+from shutil import rmtree
+from tempfile import mkdtemp
 from time import perf_counter
 
-from atomic_file import write_atomic
-from . import attachment, interactions, jobs as asking, judge as judging, limits, measure, official_weight, premises, scope, stages
+from . import attachment, interactions, issue, jobs as asking, judge as judging, limits, measure, official_weight, premises, scope, stages
 from .files import read
 from .inputs import library, load, refused
 
-VERDICT = "agent-frc/layout-verdict@1"
-VERDICT_FILE = "layout-verdict.json"
 REQUIRED_ROLES = ("structure", "bumper", "drive", "battery", "mechanism", "payload")
 
 
@@ -87,7 +86,7 @@ def judged(inputs, results, campaign, adjustments, paths, path_unmet, native, sa
     rows, reopen, upper = upstream(inputs, results[("mass",)], campaign)
     screened, unexplained = interactions.judge(inputs, measure.Screened(inputs), campaign, say)
     unmet += [*structure(inputs, found), *more, *extra, *stages.coverage(inputs, paths), *gaps, *upper, *unexplained]
-    verdict = dict(schema=VERDICT, issue=inputs.judgement["issue"], design=inputs.data["name"], library=library().generator(), motions=motions,
+    verdict = dict(schema=issue.VERDICT_SCHEMA, issue=inputs.judgement["issue"], design=inputs.data["name"], library=library().generator(), motions=motions,
                    control=control, attachment=found, weight=weight, electrical=power, cycle=cycle, premises=rows, reopen=reopen,
                    narrative=inputs.narrative, interactions=screened, adjustments=interactions.extremes(inputs, adjustments, results),
                    missionCases=interactions.mission_cases(inputs, campaign), risks=inputs.judgement.get("risks", []),
@@ -99,15 +98,11 @@ def judged(inputs, results, campaign, adjustments, paths, path_unmet, native, sa
     return verdict
 
 
-def issued(inputs):
+def issued(root, file):
     """Read the result already issued for this review. It cannot drive a fresh layout check."""
-    path = inputs.records / VERDICT_FILE
-    if not path.is_file():
-        raise ValueError("No issued layout verdict. Run design preliminary-check for this design before reading its evidence.")
-    verdict = read(path)
-    if verdict.get("schema") != VERDICT or verdict.get("issue") != inputs.judgement["issue"]:
-        raise ValueError("The issued layout verdict does not identify this judgement.")
-    return verdict
+    records, judgement = issue.locations(root, file)
+    folder, _ = issue.select(records)
+    return issue.verdict_at(folder, judgement)
 
 
 def judge(root, file, *, workers=None, progress=None):
@@ -117,18 +112,37 @@ def judge(root, file, *, workers=None, progress=None):
     if inputs.records is None:
         raise refused(["Name the folder of the library's records as records: {folder}"])
     native = official_weight.prepare(inputs)
-    campaign = trial_records(inputs)
-    problems, path_unmet = [], []
-    paths = stages.fits(inputs, campaign, problems, path_unmet)
-    if problems:
-        raise refused(problems)
-    asked = asking.asked(inputs, stages.control(inputs, []))
-    verdict_path = inputs.records / VERDICT_FILE
-    verdict_path.unlink(missing_ok=True)
-    results, listed = measured(inputs, asked, workers, say)
-    adjustments = read(inputs.records / "adjustments.json") if (inputs.records / "adjustments.json").is_file() else None
-    verdict = judged(inputs, results, campaign, adjustments, paths, path_unmet, native, say)
-    verdict["records"] = dict(folder=inputs.records.relative_to(inputs.root).as_posix(), jobs=listed)
-    verdict["seconds"] = dict(total=perf_counter() - began)
-    write_atomic(verdict_path, (json.dumps(verdict, indent=1, allow_nan=False) + "\n").encode("utf-8"))
+    records = inputs.records
+    records.mkdir(parents=True, exist_ok=True)
+    attempt = Path(mkdtemp(prefix="layout-", dir=records))
+    inputs = replace(inputs, records=attempt)
+    try:
+        for name in ("trials.json", "adjustments.json"):
+            try:
+                data = (records / name).read_bytes()
+            except FileNotFoundError:
+                continue
+            (attempt / name).write_bytes(data)
+        campaign = trial_records(inputs)
+        problems, path_unmet = [], []
+        paths = stages.fits(inputs, campaign, problems, path_unmet)
+        if problems:
+            raise refused(problems)
+        asked = asking.asked(inputs, stages.control(inputs, []))
+        results, listed = measured(inputs, asked, workers, say)
+        adjustments = read(attempt / "adjustments.json") if (attempt / "adjustments.json").is_file() else None
+        verdict = judged(inputs, results, campaign, adjustments, paths, path_unmet, native, say)
+        verdict["records"] = dict(folder=attempt.relative_to(inputs.root).as_posix(), jobs=listed)
+        physics = perf_counter() - began
+        from package_view import capture_layout
+        playback = capture_layout(inputs, verdict)
+        elapsed = perf_counter() - began
+        verdict["seconds"] = dict(total=elapsed, layout=physics, playback=elapsed - physics)
+    except BaseException:
+        # It has not been named in the index and has no readers.
+        rmtree(attempt, ignore_errors=True)
+        raise
+    # From the start of publication, never remove the folder. A process can be interrupted after
+    # the index replacement and before the publication helper returns.
+    issue.publish(records, attempt, verdict, playback)
     return verdict

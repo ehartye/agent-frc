@@ -220,7 +220,7 @@ function sceneFindings(root, files, found) {
     try { json = JSON.parse(readText(root, file)); } catch { continue; }
     if (json?.schema !== 'agent-frc/layout-judgement@2') continue;
     if (!found.python) { notRun.push('Did not compare ' + scene + ' with the page its records build: ' + found.reason + '.'); continue; }
-    const done = spawnSync(found.python, ['-B', script, root, file, '--check', '--quiet'], {encoding: 'utf8', timeout: 300000, maxBuffer: 1 << 26});
+    const done = spawnSync(found.python, ['-E', '-s', '-B', script, root, file, '--check', '--quiet'], {encoding: 'utf8', timeout: 300000, maxBuffer: 1 << 26});
     if (done.status === 1) findings.push({form: 'stale-scene', file: scene, line: null, detail: 'differs from the review of the issued verdict. Rebuild it with design preliminary-page . ' + file});
     else if (done.status !== 0) info.push({file: scene, text: 'was not compared with the page its records build: ' + ((done.stderr || String(done.error?.message || '')).trim().split('\n').filter(Boolean).pop() || 'exit ' + done.status)});
   }

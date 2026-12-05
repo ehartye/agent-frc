@@ -65,9 +65,9 @@ node PLUGIN/scripts/design.mjs preliminary-check . cad/preliminary-design/releas
 node PLUGIN/scripts/design.mjs preliminary-page . cad/preliminary-design/releases/1.0/judgement.json
 ```
 
-Use the prepared game's Python for an installed game. The team criteria point to the kickoff selection and hold the part accounting and local voltage threshold. Use `--workers N` when sharing the computer. A full check measures each job and issues `records/layout-verdict.json`. The [layout reference](../../../docs/preliminary-design.md#mass-and-voltage-budgets) describes the native weight findings and the evidence they require.
+Use the prepared game's Python for an installed game. The team criteria point to the kickoff selection and hold the part accounting and local voltage threshold. Use `--workers N` when sharing the computer. A full check issues a complete attempt with its own measurements, verdict and physical playback. The [layout reference](../../../docs/preliminary-design.md#mass-and-voltage-budgets) describes the native weight findings and evidence.
 
-When changing presentation, run `preliminary-page` alone. It reads the issued evidence. `preliminary-check --issued --json` prints that evidence for review. Run a fresh layout check when the design or its judgement changes.
+When changing presentation, run `preliminary-page` alone. It applies the edited display fields to the issued capture and names the reviewed result. Use `--latest-draft` to inspect a newer unresolved capture. `preliminary-check --issued --json` prints the latest complete verdict for engineering review. Run a fresh layout check when the design or its judgement changes.
 
 Read `[records]`, `[motion]`, `[attachment]`, `[weight]`, `[scope]` and `[time]`, then the verdict and first unmet requirement. Give missing observations a source and use the current layout when correcting a failure.
 

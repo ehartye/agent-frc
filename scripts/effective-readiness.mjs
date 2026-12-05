@@ -33,7 +33,7 @@ function load(root,name){
 /** Read issued layout evidence, or {reason} when there is no usable result. */
 export function judgedVerdict(root,file){
   const python=process.env.PYTHON||(process.platform==='win32'?'python':'python3');
-  const run=spawnSync(python,['-B',fileURLToPath(new URL('./layout_check.py',import.meta.url)),root,path.relative(root,file).split(path.sep).join('/'),
+  const run=spawnSync(python,['-E','-s','-B',fileURLToPath(new URL('./layout_check.py',import.meta.url)),root,path.relative(root,file).split(path.sep).join('/'),
     '--issued','--json','--quiet'],{encoding:'utf8',maxBuffer:256*1024*1024});
   if(run.error)return {reason:'The layout judgement could not run: '+run.error.message};
   if(run.status===0)try{return JSON.parse(run.stdout);}catch{/* reported below */}

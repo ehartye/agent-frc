@@ -1,10 +1,12 @@
 """Submit the layout's accounted inspection mass to the selected native game evaluator."""
 from fractions import Fraction
+from importlib import util
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
+import sysconfig
 
 from game_model import Basis, Blank, EventKind, Per, Stage, Thing, ThingKind, Unbounded
 from game_model.answer_values import trace
@@ -23,6 +25,18 @@ from .files import named, read, require
 ROBOT_MASS = next(need for need in NEEDS if need.what == "robot mass")
 SETUP = Path(__file__).resolve().parents[1] / "check-environment.mjs"
 REVISION = re.compile(r"[0-9a-f]{40}")
+PART_GROUP_ROLES = {PartRole.BATTERY: "battery", PartRole.BUMPERS: "bumper"}
+
+
+def verify_running_kernel():
+    """The active layout process must import the same installed packages as the setup probe."""
+    packages = Path(sysconfig.get_path("purelib")).resolve()
+    for package in ("frc_design_kernel", "game_model", "game_model_seasons"):
+        spec = util.find_spec(package)
+        expected = (packages / package).resolve()
+        actual = [] if spec is None else [Path(path).resolve() for path in spec.submodule_search_locations or ()]
+        require(actual == [expected], f"The running layout imports {package} outside the prepared kernel. "
+                "Use the prescribed game runtime and the ordinary preliminary-check command.")
 
 
 def prepared_revision(expected):
@@ -41,6 +55,7 @@ def prepared_revision(expected):
     actual = model["provenance"]["revision"]
     require(actual == expected, f"The kickoff game selects kernel {expected}; the prepared runtime is {actual}. "
             "Use the prescribed game setup and accept a current kickoff selection before checking the design.")
+    verify_running_kernel()
     return actual
 
 
@@ -95,6 +110,13 @@ def accounting(model, inputs):
                 f"Mass accounting for {key} must name a native robot part.")
         require(part.id not in result, f"Mass accounting repeats the same native part through {key}.")
         result[part.id] = dict(evidence, binding=key)
+        group_roles = {PART_GROUP_ROLES[role] for role in part.roles if role in PART_GROUP_ROLES}
+        if group_roles:
+            wanted = {name for name, group in inputs.groups.items() if group["role"] in group_roles}
+            if set(evidence["groups"]) != wanted:
+                required = ", ".join(sorted(wanted)) or "no groups (absence)"
+                result[part.id]["problem"] = (f"Correct massAccounting for {key}. Its native part roles require "
+                                              f"the complete modeled group set: {required}.")
     return result
 
 
@@ -112,6 +134,9 @@ def observation(row, groups, bindings):
     if missing:
         return None, {}, "Bind the excluded parts in massAccounting: " + ", ".join(missing)
     excluded = {part.id: bindings[part.id] for part in row.excludes}
+    invalid = [part["problem"] for part in excluded.values() if "problem" in part]
+    if invalid:
+        return None, {}, " ".join(invalid)
     left = [group for part in excluded.values() for group in part["groups"]]
     if len(left) != len(set(left)) or not set(left) <= set(groups):
         return None, {}, "Bind each excluded part to its own measured groups."
