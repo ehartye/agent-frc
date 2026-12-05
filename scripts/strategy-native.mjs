@@ -125,6 +125,21 @@ export function playNativeComparison(study,prepared,gameModel,{full=false,allowL
         contribution:{status:'open',reason:'Station-level paid credit needs an attributable native witness.'}});
     }
   }
+  for(const [i,{input}] of prepared.entries()){
+    const {id,field}=contexts[i];
+    const placements=new Set();
+    for(const cell of cells.filter(row=>row.context===id)){
+      const focal=cell.focal.side[0].toUpperCase()+cell.focal.slot;
+      for(const {match} of cell.trials){
+        for(const event of match.motion.events){
+          if(event.operation==='place' && event.robot===focal && label(event.piece) && label(event.support))
+            placements.add(event.key);
+        }
+      }
+    }
+    for(const key of input.scenario.targets.filter(target=>placements.has(target)))
+      field.stations.push({key,outcome:'placed'});
+  }
   const profile={game:first.gameName,edition:first.edition};
   const complete=cells.every(cell=>cell.score!==null);
   const comparison=complete?summarizeComparison({profile,side,roles,contexts},cells):

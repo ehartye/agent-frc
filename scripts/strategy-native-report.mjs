@@ -14,12 +14,15 @@ export function nativeStrategyPage(comparison,pin) {
     roles:[...new Set(cells.map(({role})=>role))],
     contexts:contexts.map(({id,field})=>({id,
       phases:field.phases.map(({name,start,end})=>({name,start,end})),
-      stations:field.stations.map(({key})=>key)
+      stations:field.stations
     })),
     cells:cells.map(({role,context,focal,trials})=>({role,context,
       robot:focal.side[0].toUpperCase()+focal.slot,
-      trials:trials.map(({sample,score,status,scoringOpen})=>({sample,score,status,
-        scoringOpen:scoringOpen.map(({test,holder})=>({test,holder}))}))
+      trials:trials.map(({sample,score,status,scoringOpen,match})=>({sample,score,status,
+        scoringOpen:scoringOpen.map(({test,holder})=>({test,holder})),
+        placements:match.motion.events.filter(row=>row.operation==='place' && row.robot===focal.side[0].toUpperCase()+focal.slot)
+          .map(({key,t,piece,support})=>({key,t,piece,support}))
+      }))
     }))
   };
   const ranking=status==='complete'?

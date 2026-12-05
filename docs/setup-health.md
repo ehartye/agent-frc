@@ -51,19 +51,13 @@ Preparation builds the kernel wheel, installs it and its Python dependencies in 
 A saved rehearsal or study names its exact kernel revision. If the prepared runtime needs updating, prepare it from current kernel main. When the saved revision still differs from the current runtime, retain the old run as evidence and make a new rehearsal or comparison using the project's inputs and the current rules. Record the team's acceptance of the new rules basis before using the new result in a design handoff.
 ## Check the design library
 
-The layout check of a preliminary design builds and measures with the design library, `frc-design-kernel`. Check it in the geometry Python environment:
+The official preliminary layout check measures with the design library and screens the selected game using the same prepared kernel revision.
 
 ```sh
-node scripts/check-environment.mjs --task preliminary-design --python PYTHON_EXECUTABLE
+node scripts/check-environment.mjs --task game-model
 ```
 
-The report lists the CAD kernel and the library, each with its version; the library also shows the commit it was installed at. Both are required for this task. When the library is missing, `nextSteps` gives the command that installs or updates it:
-
-```sh
-pip install --upgrade git+https://github.com/ehartye/frc-design-kernel
-```
-
-The library has no pinned version: its main branch is the release, and what runs on a machine is whatever was last installed there. Run the command again to update, with the owner's agreement, as for any change to an environment. While the library is in its settling period an update can change a format; its message then says what to fix in the design source. The check installs nothing itself. A receipt records the library's version and commit as information only.
+When preparing the runtime for the first time, follow [Prepare the game runtime](#prepare-the-private-game-runtime). Reuse the prepared installation for the layout check and carry the active Kickoff selection into Preliminary Design. For standalone OCP import diagnostics, use `--task native-cad`.
 
 ## Check the selected toolchain
 
@@ -93,7 +87,7 @@ The report lists the library, `frc-dev-kernel` (module `frc_dev`), with its vers
 
 The plugin holds no JDK check of its own: the library owns it, so the same check runs for an agent and in a project's CI. Readiness covers the selected interpreter and the library's report only, not a build: run `python -m frc_dev build` as the next step. See the [robot-code reference](robot-code.md).
 
-Use `--task preliminary-design` for the layout check on the design library. Use npm run setup:check -- --task core for Node-only artifact/trace tools. No Python process is launched for core. Use --task physics --python PATH_OR_COMMAND for MuJoCo/NumPy imports, with Matplotlib optional. Use --task native-cad for the optional headless OCP workflow (cadquery-ocp distribution/OCP import); this does not test Fusion or replace a native Fusion deliverable. These are explicit profiles, not universal project requirements.
+Use npm run setup:check -- --task core for Node-only artifact/trace tools. No Python process is launched for core. Use --task physics --python PATH_OR_COMMAND for MuJoCo/NumPy imports, with Matplotlib optional. Use --task native-cad for the optional headless OCP workflow (cadquery-ocp distribution/OCP import); this does not test Fusion or replace a native Fusion deliverable. These are explicit profiles, not universal project requirements.
 
 Supply the project's actual Python executable, including its virtual-environment executable when applicable. The default command python means whichever that command resolves to here, not a claim it is the intended project environment. Output records sys.executable, Python version, prefix/basePrefix and virtual-environment status plus each selected installed distribution version, import health and module location. Imports execute installed package initialization; no installer, network call or hardware operation is requested by the probe. Only use trusted project environments. Each Python probe is bounded by a 20-second timeout and 1 MiB output limit.
 

@@ -87,6 +87,7 @@
           <h3 id="evidence-heading">Selected trial evidence</h3>
           <p id="trial" role="status">Choose a role, context and sample.</p>
           <ul id="open-checks" aria-label="Open match-point checks" hidden></ul>
+          <ul id="placement-observations" aria-label="Observed placements" hidden></ul>
           <p id="station-note" hidden>Follow the trial trace in the strategy narrative and capability record when this role has no compatible station.</p>
         </aside>
       </div>
@@ -132,6 +133,16 @@
       checks.hidden=!items.length;
       byId('station-note').hidden=!station.value||stations[Number(station.value)]!==null;
       const limit=activePhase();
+      const task=station.value?stations[Number(station.value)]:null;
+      const placements=byId('placement-observations');
+      const observations=(active?.placements??[]).filter(row=>task?.outcome==='placed'&&row.key===task.key&&
+        limit&&row.t>=limit.start+start.valueAsNumber&&row.t<limit.start+end.valueAsNumber);
+      placements.replaceChildren(...observations.map(row=>{
+        const item=document.createElement('li');
+        item.textContent=cell().robot+' placed '+row.piece+' at match time '+row.t+' s with support from '+row.support+'.';
+        return item;
+      }));
+      placements.hidden=!observations.length;
       const invalid=limit&&start.value!==''&&end.value!==''&&end.valueAsNumber<=start.valueAsNumber;
       end.setCustomValidity(invalid?'Choose an end after the start.':'');
       save.disabled=!active||!limit||!station.value||!form.checkValidity();
@@ -150,7 +161,7 @@
       const geometry=field();
       stations=geometry?[null,...geometry.stations]:[];
       options(phase,(geometry?.phases??[]).map(row=>named(row.name)));
-      options(station,stations.map((key,i)=>[i,key===null?'No compatible station':key]));
+      options(station,stations.map((task,i)=>[i,task===null?'No compatible station':task.key+(task.outcome==='placed'?' · placement':'')]));
       options(sample,(cell()?.trials??[]).map(row=>named(row.sample)));
       changePhase();
     }
@@ -170,9 +181,10 @@
     form.addEventListener('submit',event=>{
       event.preventDefault();
       if(save.disabled)return;
+      const task=stations[Number(station.value)];
       const selection={schema:'agent-frc/role-selection@2',comparison:data.comparison,
         role:role.value,context:context.value,sample:sample.value,phase:phase.value,
-        windowS:[start.valueAsNumber,end.valueAsNumber],station:stations[Number(station.value)]};
+        windowS:[start.valueAsNumber,end.valueAsNumber],station:task?.key??null,...(task?{outcome:task.outcome}:{})};
       const url=URL.createObjectURL(new Blob([JSON.stringify(selection,null,2)+'\n'],{type:'application/json'}));
       const link=document.createElement('a');
       link.href=url;

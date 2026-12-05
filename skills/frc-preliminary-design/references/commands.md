@@ -4,7 +4,7 @@ Run every command from the repository root. `PLUGIN` stands for the installed pl
 
 `PLUGIN` must not change during a run. Point it at an installed copy of the plugin, or at a worktree of your own. A shared checkout that another session updates mid-run spoils the result. Record the revision with each result. The project holds no plugin file: every plugin command here is one you run, from the project root.
 
-The commands that build and measure need the design library, `frc-design-kernel`, in the geometry Python environment. Check it with `node PLUGIN/scripts/check-environment.mjs --task preliminary-design --python PYTHON`. The report names the installed version and commit, or the command that installs it. [Environment check](../../../docs/setup-health.md#check-the-design-library)
+The official layout commands use the prepared game runtime for native geometry and game-rule screening. Run `node PLUGIN/scripts/check-environment.mjs --task game-model` and reuse its prepared interpreter and kernel revision in the layout check. [Environment check](../../../docs/setup-health.md#check-the-design-library)
 
 ## Contents
 

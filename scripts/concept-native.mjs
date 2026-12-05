@@ -25,19 +25,20 @@ export function prepareConceptAlternatives(input,context,study,documents,demand,
   const fieldPhase=bindings.phases.find(row=>row.name===phase);
   if(!fieldPhase || fieldPhase.control==='NO_CONTROL' || matchWindowS[0]<fieldPhase.start || matchWindowS[1]>fieldPhase.end)
     throw Error(context.id+': the accepted role window needs a native control phase.');
-  const roleAction=step=>outcome==='credited'?['attempt','place'].includes(step.operation):step.operation==='acquire';
+  const operation={credited:'attempt',placed:'place',acquired:'acquire'}[outcome];
+  const matchesRole=step=>step.operation===operation&&step.station===station;
   const focal=scenario.robots[index];
   const focalId=focal.alliance[0]+focal.slot;
   if((scenario.observations??[]).some(row=>Object.hasOwn(row.robots??{},focalId)))
     throw Error(context.id+': a project witness overrides the focal robot. Remove the override to compare its candidate physics.');
-  if(station && !study.program.some(step=>roleAction(step) && step.station===station))
+  if(station && !study.program.some(matchesRole))
     throw Error('The shared focal program needs the selected role’s exact station and outcome.');
   return study.roles.map(role=>{
     const body=bodies?.get(role.id)??compileFieldLabConcept(documents.get(role.id)), robots=[...scenario.robots];
     const program=role.program??study.program;
     const task=steps=>steps.filter(step=>step.operation).map(step=>[
       step.operation==='acquire'?'acquire':'release',step.station,step.maxPieces??null]);
-    if(!isDeepStrictEqual(task(program),task(study.program)))
+    if(!isDeepStrictEqual(task(program),task(study.program)) || (station && !program.some(matchesRole)))
       throw Error(role.id+': candidate actions must preserve the common task, exact copies and workload caps.');
     for(const step of program) {
       if(step.notBefore===undefined || step.notBefore<matchWindowS[0] || step.notBefore>=matchWindowS[1])
@@ -47,6 +48,43 @@ export function prepareConceptAlternatives(input,context,study,documents,demand,
       program:candidateProgram(program,matchWindowS[1])};
     return {...scenario,robots};
   });
+}
+
+export function verifyConceptRole(study,read) {
+  const demand=read(study.roleDemand);
+  const {identity,rules}=demand??{};
+  const usable=demand?.status==='observed-opportunity' || (identity?.station===null && demand?.comparisonTrace);
+  if(demand?.schema!=='agent-frc/role-demand@2' || !usable ||
+    rules?.kernelRevision!==study.kernelRevision || (!rules.season && !rules.gameInput) ||
+    identity?.focalRobot?.[0]!==study.side[0].toUpperCase() ||
+    !isDeepStrictEqual(demand,deriveNativeRoleDemand(demand.source,read)))
+    throw Error('Supply a verified native role-demand observation for the same side and revision. Unsupported or open roles need evidence before a native comparison.');
+  return demand;
+}
+
+export async function readConceptContexts(study,demand,{dir,gameRuntime,roles,runtime,readScenario=readFieldLabScenario}) {
+  const {rules}=demand;
+  const contexts=studyRows(study.contexts,'context',2,16);
+  const programs=(roles??study.roles).map(role=>({program:role.program??study.program}));
+  const verified=[];
+  for(const context of contexts){
+    if(!label(context.basis) || !label(context.scenario) || path.isAbsolute(context.scenario) ||
+      !Number.isSafeInteger(context.slot) || context.slot<1)
+      throw Error('Give each context a relative native scenario, focal slot and basis.');
+    const launch=await readScenario(path.resolve(dir,context.scenario),gameRuntime,
+      {kernelRevision:study.kernelRevision,roleSelection:demand.source},
+      {slot:context.slot,side:study.side,roles:programs,runtime});
+    runtime=launch.runtime;
+    const {input}=launch, {selection,scenario}=input;
+    if(input.provenance.revision!==rules.kernelRevision || (scenario.season??null)!==rules.season ||
+      !isDeepStrictEqual(input.gameName,rules.game) || !isDeepStrictEqual(input.gameInput,rules.gameInput) ||
+      !isDeepStrictEqual(input.edition,rules.documents) || selection.level!==rules.eventContext.level ||
+      !isDeepStrictEqual([...selection.events].sort(),[...rules.eventContext.events].sort()) ||
+      (scenario.reading!==undefined && scenario.reading!==rules.reading))
+      throw Error(context.id+': its native game inputs, document edition, event context or modeled reading differ from the role evidence.');
+    verified.push({context,input});
+  }
+  return {contexts:verified,runtime};
 }
 
 export async function compareNativeConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,log}) {
@@ -60,14 +98,7 @@ export async function compareNativeConcepts(study,expansion,documents,{dir,proje
     if([role.claims,role.limitEvidence].some(ref=>ref!==undefined && (!label(ref?.path) || !/^[a-f0-9]{64}$/.test(ref?.sha256))))
       throw Error('Pin candidate '+role.id+' robot-limit Claims and coverage as {path, sha256} from the project root.');
   }
-  const read=evidenceReader(projectRoot), demand=read(study.roleDemand);
-  const {identity,rules}=demand;
-  const usable=demand?.status==='observed-opportunity' || (identity?.station===null && demand?.comparisonTrace);
-  if(demand?.schema!=='agent-frc/role-demand@2' || !usable ||
-    rules?.kernelRevision!==study.kernelRevision || (!rules.season && !rules.gameInput) ||
-    identity.focalRobot?.[0]!==study.side[0].toUpperCase() ||
-    !isDeepStrictEqual(demand,deriveNativeRoleDemand(demand.source,read)))
-    throw Error('Supply a verified native role-demand observation for the same side and revision. Unsupported or open roles need evidence before a native comparison.');
+  const demand=verifyConceptRole(study,evidenceReader(projectRoot)), {rules}=demand;
   const contexts=studyRows(study.contexts,'context',2,16), samples=studyRows(study.samples,'sample');
   for(const sample of samples)
     if(!sample.draws || typeof sample.draws!=='object' || Array.isArray(sample.draws) ||
@@ -86,25 +117,9 @@ export async function compareNativeConcepts(study,expansion,documents,{dir,proje
   const expandedDocs=new Map([...documents,...variants.filter(row=>row.status==='ok').map(row=>[row.id,row.document])]);
   const bodies=new Map(candidates.map(role=>[role.id,compileFieldLabConcept(expandedDocs.get(role.id))]));
   const nativeStudy={...study,roles:candidates};
-  const prepared=[];
-  let runtime;
-  for(const context of contexts) {
-    if(!label(context.basis) || !label(context.scenario) || path.isAbsolute(context.scenario) ||
-      !Number.isSafeInteger(context.slot) || context.slot<1)
-      throw Error('Give each context a relative native scenario, focal slot and basis.');
-    const launch=await readFieldLabScenario(path.resolve(dir,context.scenario),gameRuntime,
-      {kernelRevision:study.kernelRevision,roleSelection:demand.source},
-      {slot:context.slot,side:study.side,roles:candidates.map(role=>({program:role.program??study.program})),runtime});
-    runtime=launch.runtime;
-    const {input}=launch, {selection}=input;
-    if((input.scenario.season??null)!==rules.season || !isDeepStrictEqual(input.gameName,rules.game) ||
-      (!rules.season && !isDeepStrictEqual(input.gameInput,rules.gameInput)) ||
-      !isDeepStrictEqual(input.edition,rules.documents) || selection.level!==rules.eventContext.level ||
-      !isDeepStrictEqual([...selection.events].sort(),[...rules.eventContext.events].sort()))
-      throw Error(context.id+': its native game inputs, document edition or event context differ from the role evidence.');
-    const alternatives=prepareConceptAlternatives(input,context,nativeStudy,expandedDocs,demand,bodies);
-    prepared.push({context,input,alternatives});
-  }
+  const {contexts:verifiedContexts,runtime}=await readConceptContexts(study,demand,{dir,gameRuntime,roles:candidates});
+  const prepared=verifiedContexts.map(({input,context})=>({input,context,
+    alternatives:prepareConceptAlternatives(input,context,nativeStudy,expandedDocs,demand,bodies)}));
   const first=prepared[0], {events,level}=first.input.selection;
   const gameSelector=rules.season?{season:rules.season}:
     {snapshot:path.resolve(path.dirname(path.resolve(dir,first.context.scenario)),first.input.scenario.snapshot)};

@@ -6,7 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs,promisify} from 'node:util';
 import {createFieldLab} from './field-lab.mjs';
-import {resolveGameRuntime} from './game-runtime.mjs';
+import {recovery, resolveGameRuntime} from './game-runtime.mjs';
 import {digest} from './study-evidence.mjs';
 
 export const fieldLabUsage='Usage: node scripts/kickoff.mjs --scenario SCENARIO.json [--concept CONCEPT.json] [--select ROBOT=CONCEPT] [--game-runtime DIRECTORY] [--no-open | --trace MATCH.json [--repeat COUNT]]';
@@ -62,6 +62,8 @@ function teamScenario(value, study=false) {
     'Each return needs a native route, bound copies, delay, floor position and basis.');
   for (const robot of value.robots) {
     for (const step of robot.program) {
+      require(!Object.hasOwn(step??{},'deliveryRatePerS'),
+        'The local deliveryRatePerS field is retired. Use native Field Lab physical actions on exact kernel field copies. '+recovery);
       require(string(step.label) && point(step.at,2) && (step.notBefore===undefined || number(step.notBefore) && step.notBefore>=0) &&
         (step.requiredHeading===undefined || number(step.requiredHeading)),
         'Give each action a label, a field position in metres and any team timing assumption.');

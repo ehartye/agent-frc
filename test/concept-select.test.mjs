@@ -9,6 +9,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as select from '../scripts/concept-select.mjs';
 import * as page from '../scripts/concept-results-page.mjs';
+import {deriveNativeRoleDemand} from '../scripts/role-handoff.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const speed='/drive/topSpeedInS/value',success='/outputs/0/successFraction/value',intake='/inputs/0/secondsPerPiece/value',transfer='/storage/transferS/value',
@@ -25,11 +26,24 @@ function project(t,over={}){
   const put=(name,bytes)=>{mkdirSync(path.dirname(path.join(root,name)),{recursive:true});writeFileSync(path.join(root,name),bytes);return {file:name,sha256:sha(bytes)};};
   const concept=put('concepts/turret.json',readFileSync(new URL('../examples/concept-bots/turret-shooter.json',import.meta.url)));
   const placer=put('concepts/placer.json',readFileSync(new URL('../examples/concept-bots/front-intake-placer.json',import.meta.url)));
-  const rules={kernelRevision:'a'.repeat(40)},role={role:'carry'};
-  const selected=put('role.json',JSON.stringify({rules,identity:role}));
+  const revision='a'.repeat(40), selection={level:'QUALIFICATION',events:[]};
+  const scenarios=[{id:'open',scenario:'open.json',slot:1,basis:'Invented open area.'},
+    {id:'busy',scenario:'busy.json',slot:1,basis:'Invented shared area.'}];
+  const source={season:null,game:'Invented transfer',documents:[],gameInput:{snapshotSha256:'b'.repeat(64),
+    extractedSha256:'c'.repeat(64),authoredSha256:'d'.repeat(64)}};
+  const comparison={schema:'agent-frc/alliance-comparison@1',provenance:{revision},selection,modeledReading:null,
+    contexts:scenarios.map(context=>({...context,field:{stations:[],phases:[{name:'period.play',start:0,end:30}]}})),
+    cells:[{context:'open',role:'carry',focal:{side:'blue',slot:1},trials:[{sample:'trial',status:'complete',score:{blue:0,red:0},scoringOpen:[],
+      match:{source,selection,provenance:{revision},modeledReading:null,
+        referee:{readings:[{reading:null,events:[],undecided:[]}]},motion:{events:[]}}}]}]};
+  const saved=put('strategy.json',JSON.stringify(comparison));
+  const chosen={schema:'agent-frc/role-selection@2',comparison:{path:saved.file,sha256:saved.sha256},
+    role:'carry',context:'open',sample:'trial',station:null,phase:'period.play'};
+  const demand=deriveNativeRoleDemand(chosen,()=>comparison), {rules,identity:role}=demand;
+  const selected=put('role.json',JSON.stringify(demand));
   const evidence={path:selected.file,sha256:selected.sha256};
-  const study=put('study.json',JSON.stringify({schema:'agent-frc/alliance-study@1',id:'invented-study',side:'blue',roles:[],contexts:[],
-    roleDemand:evidence,kernelRevision:rules.kernelRevision}));
+  const study=put('study.json',JSON.stringify({schema:'agent-frc/alliance-study@1',id:'invented-study',side:'blue',
+    roles:[{id:'turret'},{id:'placer'}],program:[],contexts:scenarios,roleDemand:evidence,kernelRevision:rules.kernelRevision}));
   const clear={basis:{reading:null},reply:{readings:[{reading:null,findings:[]}]},coverage:[{reading:null,findings:[]}]};
   const range=(pointer,base,values,range,breakEven,role='turret')=>({role,pointer,label:'assumed',base,runnerUp:role==='turret'?'placer':'turret',
     runnerUpMeanMargin:4,competitiveAtBase:true,range,breakEven,margins:curve(values,base,v=>v>=range[0]&&v<=range[1]),heldAtBase:true,
@@ -62,9 +76,20 @@ function project(t,over={}){
   put('runs/results.json',JSON.stringify(results));
   return root;
 }
-async function cli(root,args){
+async function cli(root,args,updateScenario=()=>{}){
   const lines=[];
-  const code=await select.main(['runs/results.json',...args],{cwd:root,log:s=>lines.push(s),error:s=>lines.push(s),runtimeResolver:({expectedRevision})=>assert.equal(expectedRevision,'a'.repeat(40))});
+  const {rules}=readJson(root,'role.json');
+  const code=await select.main(['runs/results.json',...args],{cwd:root,log:s=>lines.push(s),error:s=>lines.push(s),
+    runtimeResolver:({expectedRevision})=>{
+      assert.equal(expectedRevision,rules.kernelRevision);
+      return {};
+    },
+    readScenario(file,_root,_replay,{runtime}){
+      const input={scenario:{reading:rules.reading},selection:rules.eventContext,gameName:rules.game,gameInput:rules.gameInput,
+        edition:rules.documents,provenance:{revision:rules.kernelRevision}};
+      updateScenario(input,path.basename(file));
+      return {input,runtime};
+    }});
   return {code,out:lines.join('\n')};
 }
 const readJson=(root,name)=>JSON.parse(readFileSync(path.join(root,name),'utf8'));
@@ -196,4 +221,35 @@ test('the results page shows the ranking, the fragility banner, the context tabl
   // Control: a ranking that is not fragile has no banner.
   await page.writeResultsPage({...results,fragility:{fragile:false,flips:[]}},file);
   assert.doesNotMatch(readFileSync(file,'utf8'),/id="fragility"/);
+});
+
+
+test('selection refuses changed Strategy evidence or native context and preserves issued files',async t=>{
+  const root=project(t),args=['--candidate','turret','--basis','Team decision.','--out','sel'];
+  const result=await cli(root,args);
+  assert.equal(result.code,0,result.out);
+  const selection=path.join(root,'sel/concept-selection.json');
+  const premise=path.join(root,'sel/premises/invented-study.turret-shooter.massLb.json');
+  const original=[readFileSync(selection),readFileSync(premise)];
+  const strategy=path.join(root,'strategy.json'), bytes=readFileSync(strategy);
+  writeFileSync(strategy,Buffer.concat([bytes,Buffer.from(' ')]));
+  const broken=await cli(root,args);
+  assert.equal(broken.code,2);
+  assert.match(broken.out,/Evidence digest changed/);
+  writeFileSync(strategy,bytes);
+  for(const change of [
+    input=>{input.gameInput.extractedSha256='changed';},
+    input=>{input.gameInput.snapshotSha256='changed';},
+    input=>{input.scenario.season='another';},
+    input=>{input.provenance.revision='changed';},
+    input=>{input.edition=['another edition'];},
+    input=>{input.selection={...input.selection,events:['event.other']};},
+    input=>{input.selection={...input.selection,level:'PRACTICE'};},
+    input=>{input.scenario.reading='another';}
+  ]){
+    const saved=await cli(root,args,(input,file)=>{if(file==='busy.json')change(input);});
+    assert.equal(saved.code,2);
+    assert.match(saved.out,/busy: its native game inputs/);
+  }
+  assert.deepEqual([readFileSync(selection),readFileSync(premise)],original);
 });

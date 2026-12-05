@@ -60,8 +60,11 @@ def inspection_budget(season, events):
     }
 
 
-def assessment(found):
-    return {"status": found.status, "margin": encode(found.margin) if found.margin is not None else None}
+def assessment(found, per_copy):
+    result = {"status": found.status, "margin": encode(found.margin) if found.margin is not None else None}
+    if per_copy:
+        result["detail"] = found.detail
+    return result
 
 
 def scope(season, row, claims, events, evidence):
@@ -89,7 +92,7 @@ def scope(season, row, claims, events, evidence):
             missing.append(time_name(when))
 
     finding = next(item for item in check_robot(season, scoped, events) if item.rule == row.id)
-    return {**result, "missingTimes": missing, "scoped": assessment(finding)}
+    return {**result, "missingTimes": missing, "scoped": assessment(finding, result["perCopy"])}
 
 
 def query(request, claims_path, evidence_path):

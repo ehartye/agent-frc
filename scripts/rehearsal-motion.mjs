@@ -246,17 +246,6 @@ export function createRehearsalMotion({geom,model,game,supported=true,field,fram
     }
     if(r.target>=r.waypoints.length) {
       if(r.concept && Math.abs(turnLeft(r,turnTo))>=1e-9)return r.p;
-      if(leg.deliveryRatePerS){
-        const time=(sim.ticks+1)*dt;
-        if(!game.mayDeliver(sim,r,leg,sim.ticks*dt) || !game.mayDeliver(sim,r,leg,time))return finishLeg();
-        r.dwell+=dt*leg.deliveryRatePerS;
-        if(r.dwell+1e-9>=1){
-          game.apply(sim,r,{...leg,quantity:1},time);
-          r.dwell=Math.max(0,r.dwell-1);
-          if(!game.mayDeliver(sim,r,leg,time))return finishLeg();
-        }
-        return r.p;
-      }
       if(++r.dwell>=(leg.dwell || 0)) {
         game.apply(sim,r,leg,(sim.ticks+1)*dt);
         return finishLeg();

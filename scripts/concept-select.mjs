@@ -29,6 +29,8 @@ import {isDeepStrictEqual} from 'node:util';
 import {sweepableQuantities} from './concept-study.mjs';
 import {betterDirection} from './concept-tournament.mjs';
 import {resolveGameRuntime} from './game-runtime.mjs';
+import {readConceptContexts, verifyConceptRole} from './concept-native.mjs';
+import {createRefereeSession} from './field-lab-referee.mjs';
 import {evidenceReader} from './study-evidence.mjs';
 
 export const SELECTION_SCHEMA='agent-frc/concept-selection@1';
@@ -157,7 +159,7 @@ export function stalePremises(folder,written,selectionFile) {
 }
 
 // The command line. Returns the exit code; io injects the project root and output for tests.
-export async function main(args,{cwd=process.cwd(),log=console.log,error=console.error,runtimeResolver=resolveGameRuntime}={}) {
+export async function main(args,{cwd=process.cwd(),log=console.log,error=console.error,runtimeResolver=resolveGameRuntime,readScenario}={}) {
   let resultsArg,candidate,basis,out,gameRuntime;const renames=new Map();
   try{
     for(let i=0;i<args.length;i++){
@@ -196,11 +198,24 @@ export async function main(args,{cwd=process.cwd(),log=console.log,error=console
     if(!pin)throw Error('Candidate '+candidate+' pins no concept bot.');
     const concept=readPin(pin,'the '+candidate+' concept'), study=readPin(results.study,'the study');
     const conceptStudy=decode(study.bytes);
-    const {native}=results, evidence=evidenceReader(root)(native.evidence);
+    const {native}=results;
+    const evidence=verifyConceptRole(conceptStudy,evidenceReader(root));
     if(!isDeepStrictEqual(conceptStudy.roleDemand,native.evidence) || !isDeepStrictEqual(evidence.rules,native.rules) ||
        !isDeepStrictEqual(evidence.identity,native.role) || conceptStudy.kernelRevision!==native.rules.kernelRevision)
       throw Error('Rerun the native concept study with the accepted role and matching kernel basis.');
-    runtimeResolver({root:gameRuntime,expectedRevision:native.rules.kernelRevision});
+    const runtime=runtimeResolver({root:gameRuntime,expectedRevision:native.rules.kernelRevision});
+    const {contexts}=await readConceptContexts(conceptStudy,evidence,{dir:path.dirname(study.file),runtime,readScenario});
+    const implicit=contexts.find(({input})=>input.scenario.reading===undefined);
+    if(implicit){
+      const {input}=implicit, game=await runtime.loadReferee();
+      try {
+        const session=createRefereeSession(game.referee(input.game),input.selection);
+        try{
+          if(session.modeledReading!==native.rules.reading)
+            throw Error('The prepared referee now selects a different reading. Choose the accepted reading or rerun the native concept study.');
+        }finally{ session.close(); }
+      }finally{ game.close(); }
+    }
     const selectionFile=project(path.join(outDir,'concept-selection.json'));
     const {selection,premises,warnings}=conceptSelection({results,document:decode(concept.bytes),study:conceptStudy,studyFile:study.file,
       candidate,basis,selectionFile,renames,

@@ -49,9 +49,12 @@ function coverageFor(finding, scope, witness, claims, events, source) {
     const times=scope.when.length?' covering '+scope.when.join(', '):'';
     reasons.push('Supply source-bound observations'+times+' for this rule and reading.');
   } else {
-    if(scope.missingTimes.length) reasons.push('Missing matching observations for '+scope.missingTimes.join(', ')+'.');
-    if(!isDeepStrictEqual(scope.scoped,{status:finding.status,margin:finding.margin}))
+    if(scope.missingTimes?.length) reasons.push('Missing matching observations for '+scope.missingTimes.join(', ')+'.');
+    const {status,margin,detail}=scope.scoped??{};
+    if(!isDeepStrictEqual({status,margin},{status:finding.status,margin:finding.margin}))
       reasons.push('The kernel does not reproduce this verdict and margin from the cited claims.');
+    if(scope.perCopy && (!label(detail) || detail!==finding.detail))
+      reasons.push('The cited claims do not reproduce the full native copy-by-copy finding.');
     const copies=new Set(witness.claims.map(index=>claims[index].copy).filter(Boolean));
     if(((scope.perCopy || copies.size) && !witness.copies?.length) ||
       witness.copies?.some(copy=>!copies.has(copy)) || [...copies].some(copy=>!witness.copies?.includes(copy)))

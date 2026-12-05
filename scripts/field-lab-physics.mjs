@@ -172,15 +172,24 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
     sim.game.events.push(row);
   }
 
+  function reservedCargo(sim,robot) {
+    return [...sim.game.cargo[robot.id],...sim.game.incoming.filter(row=>row.event.robot===robot.id).map(row=>row.piece)];
+  }
+
   function acquire(sim, robot, leg, time, port, delay=0) {
     const bay=sim.game.cargo[robot.id], quantity=leg.quantity??1;
     const eligible=availableStock(sim,time,robot).filter(p => p.station===leg.station && (!leg.piece || p.id===leg.piece) &&
       (p.alliance===null || p.alliance===robot.side.toUpperCase()) && reaches(robot,p,port));
-    const selected=port?eligible.slice(0,1):eligible.slice(0,Math.min(quantity,robot.capacity-bay.length));
+    const occupied=reservedCargo(sim,robot);
+    const room=port?1:Math.max(0,robot.capacity-occupied.length);
+    const limit=Math.min(quantity,room);
     let count=0;
-    for (const piece of selected) {
+    for (const piece of eligible) {
+      if(count>=limit)break;
+      if(port && itemCount(occupied,piece.type)>=(robot.concept.capacity[piece.type]??0))continue;
       const duration=Math.max(delay,piece.transfer?.durationS??0), completed=toMoment(time+duration);
-      if(piece.transfer && !piece.transfer.windows.some(([start,end])=>start<=time && completed<end))continue;
+      if(completed>=(leg.activeUntil??Infinity) ||
+        (piece.transfer && !piece.transfer.windows.some(([start,end])=>start<=time && completed<end)))continue;
       if(piece.transfer)sim.game.staffed=sim.game.staffed.filter(row=>row!==piece);
       else motion.take(sim.game.motion,piece.id);
       const event={t:completed,robot:robot.id,operation:'acquire',key:leg.station,piece:piece.id,at:[...piece.p,piece.height??piece.radiusIn],
@@ -368,8 +377,8 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
 
   function seek(sim,r,leg,phaseTime) {
     if (leg.operation!=='acquire') return null;
-    const g=sim.game, pickup=r.pickup??={count:0};
-    if (g.cargo[r.id].length>=r.capacity || pickup.count>=(leg.quantity??1)) return {done:true};
+    const pickup=r.pickup??={count:0};
+    if (reservedCargo(sim,r).length>=r.capacity || pickup.count>=(leg.quantity??1)) return {done:true};
     const free=availableStock(sim,toClock(sim,phaseTime),r).filter(p =>
       p.station===leg.station && (p.alliance===null || p.alliance===r.side.toUpperCase()));
     const current=free.find(p => p.id===pickup.id);
@@ -400,11 +409,10 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
   const itemCount=(bay,kind)=>bay.filter(piece=>piece.type===kind).length;
 
   function conceptPickup(sim,robot,leg,time,dt,work) {
-    const bay=sim.game.cargo[robot.id], moving=robot.currentSpeedInS>epsilon;
-    const inTransit=sim.game.incoming.filter(row=>row.event.robot===robot.id).map(row=>row.piece);
+    const occupied=reservedCargo(sim,robot), moving=robot.currentSpeedInS>epsilon;
     const available=availableStock(sim,time,robot).filter(piece=>piece.station===leg.station && (!leg.piece || piece.id===leg.piece) &&
       (piece.alliance===null || piece.alliance===robot.side.toUpperCase()) &&
-      itemCount([...bay,...inTransit],piece.type)<robot.concept.capacity[piece.type]);
+      itemCount(occupied,piece.type)<robot.concept.capacity[piece.type]);
     const ports=robot.concept.inputs.filter(port=>!leg.port || port.id===leg.port);
     const choices=available.flatMap(piece=>ports.filter(port=>port.pieces.includes(piece.type) && inRange(piece.height??piece.radiusIn,port.heightM))
       .map(port=>({piece,port})));

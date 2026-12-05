@@ -342,7 +342,7 @@ test('physical concept placement reports supported custody and distinguishes a m
   const candidates=[...documents.keys()].map(id=>({id,basis:'Compare physical placement heights'}));
   const step={label:'Place',at:[0,0],notBefore:.25,operation:'place',station:target,
     placement:{at:[.3,0,.6]}};
-  const demand={identity:{phase:'period.play',station:target,outcome:'credited',matchWindowS:[0,2]}};
+  const demand={identity:{phase:'period.play',station:target,outcome:'placed',matchWindowS:[0,2]}};
   const compared={...study,roles:candidates,program:[acquire,step],samples:[samples[0]]};
   const fixture=input(contexts[0]);
   fixture.input.bindings.items[target]={kind:'SHAPE',supportingSolid:true,
@@ -353,6 +353,16 @@ test('physical concept placement reports supported custody and distinguishes a m
   const placed=supported.match.motion.events.find(row=>row.operation==='place');
   assert.equal(placed.port,output.id);
   assert.equal(placed.key,target);
+  assert.ok(result.contexts[0].field.stations.some(row=>row.key===target&&row.outcome==='placed'));
+  const {deriveNativeRoleDemand}=await import('../scripts/role-handoff.mjs');
+  const selected={schema:'agent-frc/role-selection@2',role:'place',context:fixture.context.id,sample:samples[0].id,
+    phase:'period.play',station:target,outcome:'placed'};
+  const placement=deriveNativeRoleDemand(selected,()=>result);
+  assert.equal(placement.status,'observed-opportunity');
+  assert.deepEqual(placement.witnesses,[placed]);
+  assert.equal(placement.focalPaidCredit.status,'open');
+  assert.equal(deriveNativeRoleDemand({...selected,role:'low'},()=>result).status,'open');
+  assert.equal(deriveNativeRoleDemand({...selected,windowS:[0,placed.t]},()=>result).status,'open');
   assert.equal(supported.match.frames.find(f=>f.pieces?.[placed.piece]?.borne_by===target).pieces[placed.piece].holder,undefined);
   assert.equal(miss.score.blue,0);
   assert.equal(miss.status,'complete');
@@ -514,6 +524,13 @@ test('a moving intake captures first and completes transfer later without exceed
   assert.ok(Math.abs(acquired[0].t-captured[0].t-.15)<1e-9);
   const custody=frames.find(frame=>frame.pieces?.[captured[0].piece]?.holder==='B1');
   assert.ok(custody.t<acquired[0].t,'the captured piece is already in robot custody during transfer');
+  for(const until of [acquired[0].t-.01,acquired[0].t]){
+    fixture.scenario.robots[0].program[0].activeUntil=until;
+    const bounded=createFieldLab(fixture,cappedReferee().referee());
+    bounded.advance(bounded.horizon);
+    assert.ok(!bounded.result.motion.events.some(row=>['capture','acquire'].includes(row.operation)));
+    assert.ok(!bounded.result.frames.some(frame=>Object.values(frame.pieces??{}).some(piece=>piece?.holder==='B1')));
+  }
 });
 
 test('native Field Lab keeps simultaneous reservations of distinct resources independent', async () => {
