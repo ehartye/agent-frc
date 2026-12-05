@@ -34,7 +34,7 @@ export async function buildPractice(output, {source, python=process.env.PYTHON??
     throw Error('Use a clean kernel checkout at '+kernelRevision+' for the public Field Lab.');
   }
   const version=run(python,['-I','-B','-c','import sys; print(sys.version.split()[0])']);
-  if (!validGamePython(version)) throw Error('The public Field Lab build needs Python 3.14.');
+  if (!validGamePython(version)) throw Error('The public Field Lab build needs Python 3.14 or later.');
   const scratch=await mkdtemp(path.join(tmpdir(),'field-lab-evaluator-'));
   const release=path.join(output,assetFolder);
   try {

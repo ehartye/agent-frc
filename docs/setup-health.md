@@ -32,13 +32,13 @@ Compare the recorded input hashes and toolchain versions separately. For a self-
 
 ## Prepare the private game runtime
 
-From the Agent FRC plugin root, use Node 22 or later and Python 3.14. The check reports the prepared kernel revision, native contract versions and available seasons. It runs offline after preparation.
+From the Agent FRC plugin root, use Node 22 or later and Python 3.14 or later. The check reports the prepared kernel revision, native contract versions and available seasons. It runs offline after preparation.
 
 ```sh
 node scripts/check-environment.mjs --task game-model
 ```
 
-When the runtime is missing or needs to be refreshed, explicitly prepare it from kernel main. Add `--python PYTHON_EXECUTABLE` to choose the Python 3.14 bootstrap. If you use `--game-runtime DIRECTORY`, use the same directory for the prepare and check commands. The default is `~/.agent-frc/game-runtime`.
+When the runtime is missing or needs to be refreshed, explicitly prepare it from kernel main. Add `--python PYTHON_EXECUTABLE` to choose a Python 3.14 or later bootstrap. If you use `--game-runtime DIRECTORY`, use the same directory for the prepare and check commands. The default is `~/.agent-frc/game-runtime`.
 
 ```sh
 node scripts/check-environment.mjs --task game-model --prepare-game-runtime

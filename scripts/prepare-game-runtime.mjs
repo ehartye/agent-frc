@@ -26,10 +26,10 @@ function dependencyFiles(directory, prefix) {
 // Executables and files stay at their final paths. Only the pointer is replaced, after verification succeeds.
 export function prepareGameRuntime({root, python = 'python'} = {}) {
   if (!validGameNode()) throw Error(`Use Node 22+ to prepare the game runtime; found ${process.versions.node}.`);
-  if (typeof python !== 'string' || !python.trim() || python.startsWith('-')) throw Error('Choose a Python 3.14 executable.');
+  if (typeof python !== 'string' || !python.trim() || python.startsWith('-')) throw Error('Choose an executable for Python 3.14 or later.');
   const bootstrap = JSON.parse(exec(python, ['-I', '-B', '-c',
     'import json, os, sys; print(json.dumps(dict(version=sys.version.split()[0], executable=os.path.normcase(os.path.realpath(sys._base_executable)))))']));
-  if (!validGamePython(bootstrap.version)) throw Error(`Use Python 3.14 to prepare the game runtime; found ${bootstrap.version}.`);
+  if (!validGamePython(bootstrap.version)) throw Error(`Use Python 3.14 or later to prepare the game runtime; found ${bootstrap.version}.`);
   const runtimeRoot = gameRuntimeRoot(root);
   const main = exec('git', ['ls-remote', '--exit-code', kernelRepository, 'refs/heads/main']);
   const revision = /^([a-f0-9]{40})\s+refs\/heads\/main$/.exec(main)?.[1];

@@ -7,7 +7,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 
 export const kernelRepository = 'https://github.com/ehartye/frc-design-kernel.git';
 export const runtimeFormat = 'agent-frc/game-runtime@1';
-export const recovery = 'Run node scripts/check-environment.mjs --task game-model --prepare-game-runtime with Node 22+. Use --python PYTHON_EXECUTABLE for the Python 3.14 bootstrap and reuse --game-runtime DIRECTORY if supplied.';
+export const recovery = 'Run node scripts/check-environment.mjs --task game-model --prepare-game-runtime with Node 22+. Use --python PYTHON_EXECUTABLE for a Python 3.14 or later bootstrap and reuse --game-runtime DIRECTORY if supplied.';
 
 const probe = fileURLToPath(new URL('./python-health.py', import.meta.url));
 const selectionCheck = fileURLToPath(new URL('./game-model-input.py', import.meta.url));
@@ -25,7 +25,12 @@ export function gameRuntimeRoot(root = process.env.FRC_GAME_RUNTIME || path.join
 }
 
 export const validGameNode = (version = process.versions.node) => Number(version.split('.')[0]) >= 22;
-export const validGamePython = version => /^3\.14(?:\.|$)/.test(version);
+export function validGamePython(version) {
+  const match = /^(\d+)\.(\d+)(?:\.|$)/.exec(version ?? '');
+  if (!match) return false;
+  const major = Number(match[1]), minor = Number(match[2]);
+  return major > 3 || (major === 3 && minor >= 14);
+}
 export const sha256File = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 export const runtimePython = generation => path.join(generation, 'python', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 
@@ -126,7 +131,7 @@ export function inspectGameGeneration(generation, {python: expectedPython, expec
   }
   const {interpreter, kernel} = json(child, 'the game runtime probe');
   if (!validGamePython(interpreter?.version)) {
-    throw setupError('wrong-python', `The game tools require Python 3.14, found ${interpreter?.version ?? 'an unknown version'}.`);
+    throw setupError('wrong-python', `The game tools require Python 3.14 or later, found ${interpreter?.version ?? 'an unknown version'}.`);
   }
   if (!interpreter.virtualEnvironment || kernel?.error) {
     throw setupError('mixed-runtime', kernel?.error || 'The game runtime Python is outside the prepared environment.');

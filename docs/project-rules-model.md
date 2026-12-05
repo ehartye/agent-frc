@@ -1,6 +1,6 @@
 # Select the native game at Kickoff
 
-Prepare the game tools with Node 22 and Python 3.14.
+Prepare the game tools with Node 22 or later and Python 3.14 or later.
 
 ```sh
 node PLUGIN/scripts/check-environment.mjs --task game-model --prepare-game-runtime

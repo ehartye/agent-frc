@@ -93,4 +93,4 @@ See the [Claude Code plugin marketplace documentation](https://code.claude.com/d
 
 ## Build the Process guide locally
 
-Run `node .github/pages/build.mjs OUTPUT --kernel-source CHECKOUT` with Python 3.14, Node 22 or newer and a clean checkout of the [kernel revision pinned by the Pages workflow](../.github/workflows/workflow-guide.yml). The build compiles the season-free practice evaluator and stages its browser runtime. For a quick documentation preview, run `node .github/pages/build.mjs OUTPUT --guide-only`. The preview shows a notice in place of the practice exercise.
+Run `node .github/pages/build.mjs OUTPUT --kernel-source CHECKOUT` with Python 3.14 or later, Node 22 or later and a clean checkout of the [kernel revision pinned by the Pages workflow](../.github/workflows/workflow-guide.yml). The build compiles the season-free practice evaluator and stages its browser runtime. For a quick documentation preview, run `node .github/pages/build.mjs OUTPUT --guide-only`. The preview shows a notice in place of the practice exercise.

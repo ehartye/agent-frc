@@ -88,8 +88,11 @@ test('setup accepts the resolved build and diagnoses version, installation and a
   assert.equal(ready.gameModel.provenance.revision, revision);
   assert.equal(ready.gameModel.provenance.distributionVersion, '0.1.0');
   assert.deepEqual(ready.gameModel.seasons, ['practice']);
+  for (const interpreterVersion of ['3.15.1', '4.0.0']) {
+    assert.equal(inspect({interpreterVersion}).ready, true, interpreterVersion);
+  }
   for (const [options, status] of [
-    [{interpreterVersion: '3.15.1'}, 'wrong-python'],
+    [{interpreterVersion: '3.13.12'}, 'wrong-python'],
     [{modelVersion: 26}, 'incompatible-kernel'],
     [{issue: 'Installed kernel is from another wheel'}, 'mixed-runtime']
   ]) {

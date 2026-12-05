@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
-import {GameRuntimeError, gameRuntimeRoot, recovery, resolveGameRuntime, validGameNode} from './game-runtime.mjs';
+import {GameRuntimeError, gameRuntimeRoot, recovery, resolveGameRuntime, validGameNode, validGamePython} from './game-runtime.mjs';
 // The robot-code library runs everything for robot code (build, test, simulate, reach a robot); the plugin only calls it.
 export const robotCodeLibrary={distribution:'frc-dev-kernel',module:'frc_dev',install:'pip install --upgrade "frc-dev-kernel[robot,nt] @ git+https://github.com/ehartye/frc-dev-kernel"'};
 const profiles={core:[],'robot-code':[{distribution:robotCodeLibrary.distribution,module:robotCodeLibrary.module,required:true},{distribution:'pyntcore',module:'ntcore',required:false},{distribution:'paramiko',module:'paramiko',required:false}],physics:[{distribution:'mujoco',module:'mujoco',required:true},{distribution:'numpy',module:'numpy',required:true},{distribution:'matplotlib',module:'matplotlib',required:false}], 'native-cad':[{distribution:'cadquery-ocp',module:'OCP',required:true},{distribution:'numpy',module:'numpy',required:false},{distribution:'vtk',module:'vtk',required:false}]};
@@ -20,9 +20,8 @@ export function selectLibraries(task){
 export function assessLibraries(libraries,expected={}){
  return libraries.map(r=>({...r,status:r.importStatus!=='ok'?'import-failed':!r.version?'metadata-missing':expected[r.distribution]&&r.version!==expected[r.distribution]?'version-mismatch':'available',expectedVersion:expected[r.distribution]??null}));
 }
-// The suite's one Python: CI, the design library and every project run it.
+// CI uses the minimum supported Python.
 export const suitePython='3.14';
-const pythonOkay=version=>{const at=/^(\d+)\.(\d+)/.exec(version??''),[major,minor]=suitePython.split('.').map(Number);return !!at&&(+at[1]>major||+at[1]===major&&+at[2]>=minor);};
 export function inspectEnvironment({task='core',python,expected={},project,expectedJava,cwd,appendPaths=[],gameRuntime,run=spawnSync}={}){
  if(task==='preliminary-design')throw Error('Official preliminary design uses the prepared game-model environment. '+recovery);
  if((cwd!==undefined||appendPaths.length)&&!['cad-physics','native-cad','physics'].includes(task))throw Error('Python launch context requires a Python task');
@@ -60,9 +59,9 @@ export function inspectEnvironment({task='core',python,expected={},project,expec
  if(child.error||child.status!==0){report.pythonStatus='probe-failed';report.ready=false;report.diagnostic=child.error?.code??'nonzero-exit';report.detail=String(child.stderr??'').slice(0,1000);return report;}
  let data;try{data=JSON.parse(child.stdout);}catch{report.pythonStatus='invalid-probe-output';report.ready=false;return report;}
  if(!data?.interpreter||!Array.isArray(data.libraries)||data.libraries.length!==selected.length||data.libraries.some((r,i)=>r.distribution!==selected[i].distribution||r.module!==selected[i].module||r.required!==selected[i].required||!['ok','failed'].includes(r.importStatus))){report.pythonStatus='invalid-probe-shape';report.ready=false;return report;}
- const supported=pythonOkay(data.interpreter.version);
+ const supported=validGamePython(data.interpreter.version);
  report.python={...data.interpreter,supported};report.pythonStatus='probed';report.libraries=assessLibraries(data.libraries,expected);report.ready=nodeOkay&&supported&&report.libraries.every(r=>!r.required||r.status==='available');
- report.nextSteps=[...(supported?[]:[{python:data.interpreter.version,required:true,action:'Use Python '+suitePython+' or newer, the one version this suite uses'}]),...report.libraries.filter(r=>r.status!=='available').map(r=>({distribution:r.distribution,required:r.required,action:r.distribution===robotCodeLibrary.distribution&&r.status!=='version-mismatch'?'Install or update the robot-code library in this interpreter, once the owner agrees: '+robotCodeLibrary.install+'. It has no pinned version: main is the release':['pyntcore','paramiko'].includes(r.distribution)&&r.status!=='version-mismatch'?'Optional: '+(r.distribution==='pyntcore'?'NetworkTables and choosing a routine in simulation':'reading logs off a robot')+' needs an extra of the robot-code library: '+robotCodeLibrary.install:r.status==='version-mismatch'?'Compare with project lockfile; do not silently upgrade':r.status==='metadata-missing'?'Import succeeded but distribution version is unresolved; inspect this interpreter':r.errorType==='ModuleNotFoundError'?'Confirm selected interpreter and project dependency manifest before proposing installation':'Inspect import exception and native dependency compatibility in the selected interpreter'}))];
+ report.nextSteps=[...(supported?[]:[{python:data.interpreter.version,required:true,action:'Use Python '+suitePython+' or newer, the minimum this suite requires'}]),...report.libraries.filter(r=>r.status!=='available').map(r=>({distribution:r.distribution,required:r.required,action:r.distribution===robotCodeLibrary.distribution&&r.status!=='version-mismatch'?'Install or update the robot-code library in this interpreter, once the owner agrees: '+robotCodeLibrary.install+'. It has no pinned version: main is the release':['pyntcore','paramiko'].includes(r.distribution)&&r.status!=='version-mismatch'?'Optional: '+(r.distribution==='pyntcore'?'NetworkTables and choosing a routine in simulation':'reading logs off a robot')+' needs an extra of the robot-code library: '+robotCodeLibrary.install:r.status==='version-mismatch'?'Compare with project lockfile; do not silently upgrade':r.status==='metadata-missing'?'Import succeeded but distribution version is unresolved; inspect this interpreter':r.errorType==='ModuleNotFoundError'?'Confirm selected interpreter and project dependency manifest before proposing installation':'Inspect import exception and native dependency compatibility in the selected interpreter'}))];
  if(task==='robot-code')report.robotCode=projectDoctor({python,project,expectedJava,run,library:report.libraries[0]});
  if(report.robotCode?.status==='failed')report.ready=false;
  return report;

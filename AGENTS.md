@@ -1,5 +1,9 @@
 # agent-frc project
 
+## Supported Python versions
+
+Python 3.14 is the minimum supported version. Use Python 3.14 or later for project work.
+
 ## Student CAD and project documentation
 
 Use the plugin's default CAD component palette for new robot designs. A robot repository can override individual roles or add named roles in `cad/component-palette.json`. Apply the resolved palette consistently to editable Fusion appearances, public CAD views and README stills. Preserve supplier finishes and use the project's documented alliance colors on bumper covers.
