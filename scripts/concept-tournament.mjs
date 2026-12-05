@@ -1,33 +1,15 @@
-// Concept study tournament: play every concept candidate and its one-at-a-time assumption variants in the same
-// published match contexts, then rank the base candidates and report fragility and competitive ranges.
-//
-// node <plugin-root>/scripts/concept-tournament.mjs STUDY.json --out RESULTS.json [--html PAGE.html] [--allow-long] [--max-matches N] [--full]
-//   (npm run concept:study -- … in a plugin checkout)
-//   STUDY.json is an agent-frc/alliance-study@1 study. It pins its rules profile as profile: {file, sha256} and each
-//   candidate's concept bot as concept: {file, sha256}, both resolved from the study's folder; conceptSweeps is
-//   optional (scripts/concept-study.mjs). Exit 0 on success, 2 on invalid input, 3 when the run budget stops it.
-//   The results keep a summary of each match (detail: "summary"); --full keeps every event, period and roster.
-//   Each base concept is also screened against the profile's robot limits (concept:check); an exceedance is
-//   reported in the ranking and printed as a warning, and does not change the ranking or the Pareto flags.
-//
-// Margins are in expected points: a credited release scores the target's points × the port's successFraction.
-// The ranking covers base candidates only. A variant changes one quantity; every other quantity stays at base.
 import path from 'node:path';
 import {readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
-import {loadScoreObservations} from './score-observations.mjs';
-import {embedConcepts} from './kickoff.mjs';
-import {applyProfileDefaults,LABELS} from './concept-bot.mjs';
+import {LABELS} from './concept-bot.mjs';
 import {expandConceptStudy} from './concept-study.mjs';
-import {prepareComparison,playRoleCell,summarizeComparison} from './strategy-lab.mjs';
-import {conceptCheck} from './concept-check.mjs';
+import {compareNativeConcepts,NATIVE_CONCEPT_SCOPE} from './concept-native.mjs';
 
 export const RESULTS_SCHEMA='agent-frc/concept-results@1';
 export const DEFAULT_MAX_MATCHES=2000;
 // The merge-time guideline of docs/testing-methodology.md, and the matches timed to project the run.
 export const TIME_GUIDELINE_S=300, TIMED_MATCHES=3;
-export const EXPECTED_POINTS_SCOPE='Expected points use declared success fractions; no physical reliability is inferred.';
 const HELD_AT_BASE='Other swept quantities are held at their base values.';
 
 const label=value=>typeof value==='string' && value.trim().length>0;
@@ -36,7 +18,7 @@ const decode=bytes=>JSON.parse(bytes.toString('utf8').replace(/^﻿/,''));
 const tidy=n=>Number(n.toPrecision(12));
 const posix=file=>file.split(path.sep).join('/');
 
-// The cost of a candidate, from its document with profile defaults applied (applyProfileDefaults).
+// The cost of a candidate, from its document .
 // assumedShare is the share of its labelled numbers (quantities and ranges) labelled `assumed`.
 export function costSignals(doc) {
   const outputs=doc.outputs??[], ranged=outputs.filter(o=>o?.kind==='ranged').map(o=>o.ranged??{});
@@ -64,7 +46,7 @@ const firstOf=rows=>[...rows].sort(byStanding)[0];
 
 // The analysis over played cells: {baseRoles: [{id, concept?}], contexts: [{id}], cells: [{role, context, margin}],
 // axes and variants as expandConceptStudy returns them, signals: {<roleId>: costSignals}}.
-export function analyzeTournament({baseRoles,contexts,cells,axes=[],variants=[],signals={}}) {
+export function analyzeTournament({baseRoles,contexts,cells,axes=[],variants=[],signals={},scoreLabel='paid match points'}) {
   const margin=new Map(cells.map(c=>[c.role+'\u0000'+c.context,c.margin]));
   const standing=id=>{
     const margins=contexts.map(c=>margin.get(id+'\u0000'+c.id));
@@ -130,7 +112,7 @@ export function analyzeTournament({baseRoles,contexts,cells,axes=[],variants=[],
         overtakes:{low:nearest(points.slice(0,at).reverse()),high:nearest(points.slice(at+1))}});
     }
     return {...entry,margins:points,heldAtBase:true,
-      statement:'Competitive where the mean margin is at least '+runnerUp.id+'’s '+runnerUp.meanMargin+' expected points. '+HELD_AT_BASE};
+      statement:'Competitive where the mean margin is at least '+runnerUp.id+'’s '+runnerUp.meanMargin+' '+scoreLabel+'. '+HELD_AT_BASE};
   });
   return {leader,leaderDecidedBy,ranking,fragility:{fragile:flips.length>0,flips},competitiveRanges,
     invalidVariants:variants.filter(v=>v.status==='invalid').map(({id,baseRole,pointer,value,error})=>({id,baseRole,pointer,value,error}))};
@@ -147,13 +129,6 @@ function readPin(dir,ref,what) {
   return {file,bytes};
 }
 
-// One match as the results keep it by default: the margin and scores, the regret and baseline changes, and each
-// robot's per-period tallies. The event log, period detail and full rosters are kept only with --full.
-export function summaryCell({context,match,role,focal,margin,score,ordinary,terminal,byRobot,regret,marginalAlliancePoints,marginChange}) {
-  return {context,match,role,focal:{side:focal.side,slot:focal.slot,...(focal.concept===undefined?{}:{concept:focal.concept})},
-    margin,score,ordinary,terminal,byRobot,regret,marginalAlliancePoints,marginChange};
-}
-
 // The better direction of each sweepable quantity: faster, quicker to accelerate and turn, more accurate and holding
 // more pieces is better; a shorter time per piece or transfer is better. concept-select bounds a premise only on the
 // worse side of this direction, and leaves the better side at the validity limit.
@@ -166,25 +141,13 @@ export function betterDirection(pointer) {
   throw Error('No better direction is defined for '+pointer+' ('+field+').');
 }
 
-const LIMIT_UNITS={perimeter:'in',startingHeight:'in',maxHeight:'in',extension:'in',mass:'lb'};
-// concept:check's limit screen of one concept against the profile: each check's status and the exceedances.
-export function limitScreen(document,profile) {
-  const report=conceptCheck(document,profile);
-  return {checks:report.limits,exceeds:Object.entries(report.limits).filter(([,status])=>status==='exceeds').map(([check])=>{
-    const row=report.limitValues[check];
-    return {check,value:row.conceptLb??row.conceptIn,limit:row.limit.value,unit:LIMIT_UNITS[check]};
-  })};
-}
-
 // Builds and plays the tournament. options: maxMatches, allowLong, now (milliseconds), log, outDir (the folder
 // result file references are relative to). Returns {status: 'ok', results} or {status: 'stopped', reason}.
-export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,now=()=>performance.now(),log=()=>{},outDir}={}) {
+export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,now=()=>performance.now(),log=()=>{},outDir,gameRuntime,projectRoot=process.cwd()}={}) {
   const studyPath=path.resolve(studyFile), dir=path.dirname(studyPath), refer=file=>posix(path.relative(outDir??dir,file));
   const studyBytes=readFileSync(studyPath), study=decode(studyBytes);
   if(study?.schema!=='agent-frc/alliance-study@1')throw Error('Supply an agent-frc/alliance-study@1 concept study.');
-  if(study.profile===undefined)throw Error('Pin the rules profile as profile: {file, sha256}.');
-  const profilePin=readPin(dir,study.profile,'the rules profile');
-  const profile=await loadScoreObservations(decode(profilePin.bytes),profilePin.file);
+  if(study.profile!==undefined || !study.kernelRevision || !study.roleDemand) throw Error('Pin a native Strategy role demand and the current kernel revision in the concept study.');
   const documents=new Map(), concepts=[];
   for(const role of Array.isArray(study.roles)?study.roles:[]){
     if(role?.concept===undefined)continue;
@@ -195,67 +158,38 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
     concepts.push({role:role.id,id:document?.id,file:refer(pin.file),sha256:role.concept.sha256});
   }
   const expansion=expandConceptStudy(study,documents);
-  // Embed each base and variant document once; two roles pinning one concept derive identical documents.
-  const embed=new Map();
-  for(const document of [...documents.values(),...expansion.variants.filter(v=>v.status==='ok').map(v=>v.document)])
-    if(!embed.has(document.id))embed.set(document.id,document);
-  const roles=expansion.roles.map(role=>documents.has(role.id) && role.concept?.file!==undefined?{...role,concept:{id:documents.get(role.id).id}}:role);
-  const prepared=prepareComparison(embedConcepts(profile,[...embed.values()]),{...study,roles},{maxRoles:roles.length,studyDir:dir});
-
-  const planned=roles.length*prepared.contexts.length;
-  log('Planned '+planned+' matches: '+roles.length+' roles ('+expansion.baseRoles.length+' base, '+(roles.length-expansion.baseRoles.length)+
-    ' variants) × '+prepared.contexts.length+' contexts.');
-  if(planned>maxMatches){
-    log('Stopped before play: '+planned+' matches exceed --max-matches '+maxMatches+'.');
-    return {status:'stopped',reason:'max-matches',planned};
-  }
-  const order=prepared.contexts.flatMap(context=>prepared.roles.map(role=>[role,context]));
-  // The clock is read at the start and after each timed match.
-  const cells=[], timed=Math.min(TIMED_MATCHES,order.length), start=now();
-  let last=start;
-  for(const [i,[role,context]] of order.entries()){
-    cells.push(playRoleCell(prepared,role,context));
-    if(i<timed)last=now();
-    if(i===timed-1){
-      const each=(last-start)/1000/timed, projected=each*planned;
-      log('Timed '+timed+' matches at '+each.toFixed(2)+' s each: projected '+Math.round(projected)+' s for '+planned+' matches.');
-      if(projected>TIME_GUIDELINE_S && !allowLong){
-        log('Stopped after '+timed+' of '+planned+' matches: the projection exceeds the '+TIME_GUIDELINE_S+' s guideline. Rerun with --allow-long to continue.');
-        return {status:'stopped',reason:'time',planned,projectedS:projected};
-      }
-    }
-  }
-  const comparison=summarizeComparison(prepared,cells);
-  const signals=Object.fromEntries([...documents].map(([role,document])=>[role,costSignals(applyProfileDefaults(document,profile))]));
-  const analysis=analyzeTournament({baseRoles:expansion.baseRoles.map(r=>({id:r.id,concept:documents.get(r.id)?.id??null})),
-    contexts:prepared.contexts,cells:comparison.cells,axes:expansion.axes,variants:expansion.variants,signals});
-  const limits=new Map([...documents].map(([role,document])=>[role,limitScreen(document,profile)]));
-  for(const [role,screen] of limits)for(const x of screen.exceeds)
-    log('Warning: '+role+' exceeds the '+x.check+' limit: '+x.value+' '+x.unit+' over '+x.limit+' '+x.unit+'.');
-  const mass=role=>{const m=documents.has(role)?applyProfileDefaults(documents.get(role),profile).massLb:undefined;
-    return m?{min:m.min,max:m.max,label:m.label,basis:m.basis,default:m.default===true}:null;};
-  const results={schema:RESULTS_SCHEMA,
-    study:{file:refer(studyPath),sha256:hash(studyBytes)},profile:{file:refer(profilePin.file),sha256:study.profile.sha256},concepts,
-    side:prepared.side,contexts:prepared.contexts.map(({id,basis})=>({id,basis})),plannedMatches:planned,
-    leader:analysis.leader,leaderDecidedBy:analysis.leaderDecidedBy,ranking:analysis.ranking.map(r=>({...r,massLb:mass(r.id),limits:limits.get(r.id)??null})),fragility:analysis.fragility,
+  if(documents.size!==expansion.baseRoles.length)throw Error('Pin a concept bot for each native candidate.');
+  const played=await compareNativeConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,log});
+  if(played.status!=='ok')return played;
+  const {comparison,axes,variants,openAxes,rules,role,officialLimits}=played;
+  const contexts=comparison.contexts.map(({id,basis})=>({id,basis}));
+  const signals=Object.fromEntries([...documents].map(([id,document])=>[id,costSignals(document)]));
+  const analysis=comparison.status==='complete'?analyzeTournament({
+    baseRoles:expansion.baseRoles.map(r=>({id:r.id,concept:documents.get(r.id).id})),
+    contexts,cells:comparison.cells,axes,variants,signals,scoreLabel:'paid match points'
+  }):{leader:null,leaderDecidedBy:null,ranking:[],fragility:{fragile:false,flips:[]},competitiveRanges:[],invalidVariants:[]};
+  const results={schema:RESULTS_SCHEMA,status:comparison.status,reason:comparison.reason,
+    study:{file:refer(studyPath),sha256:hash(studyBytes)},concepts,side:study.side,contexts,
+    native:{rules,role,evidence:study.roleDemand,openAxes},officialLimits,plannedMatches:comparison.plannedMatches,
+    ...analysis,ranking:analysis.ranking.map(r=>({...r,massLb:officialLimits[r.id].massBudget})),
     competitiveRanges:analysis.competitiveRanges.map(r=>({...r,betterDirection:betterDirection(r.pointer)})),
-    axes:expansion.axes.map(a=>({...a,betterDirection:betterDirection(a.pointer)})),
-    variants:expansion.variants.map(({document,...v})=>({...v,concept:document?.id??null})),invalidVariants:analysis.invalidVariants,
-    scope:comparison.scope+' '+EXPECTED_POINTS_SCOPE,detail:full?'full':'summary',
-    comparison:full?comparison:{...comparison,cells:comparison.cells.map(summaryCell)}};
+    axes:axes.map(a=>({...a,betterDirection:betterDirection(a.pointer)})),
+    variants:variants.map(({document,...v})=>({...v,concept:document?.id??null})),
+    scope:comparison.scope+' '+NATIVE_CONCEPT_SCOPE,detail:full?'full':'summary',comparison};
   return {status:'ok',results};
 }
 
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--html PAGE.html] [--allow-long] [--max-matches N] [--full]';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--allow-long] [--max-matches N] [--full]';
 
 // The command line. Returns the exit code; io injects the clock and output for tests.
 export async function main(args,{now,log=console.log,error=console.error}={}) {
-  let study,out,html,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
+  let study,out,html,gameRuntime,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
   for(let i=0;i<args.length;i++){
     const arg=args[i], value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
     try{
       if(arg==='--out' && out===undefined)out=value();
       else if(arg==='--html' && html===undefined)html=value();
+      else if(arg==='--game-runtime' && gameRuntime===undefined)gameRuntime=value();
       else if(arg==='--allow-long')allowLong=true;
       else if(arg==='--full')full=true;
       else if(arg==='--max-matches'){maxMatches=Number(value());if(!Number.isInteger(maxMatches) || maxMatches<1)throw Error('--max-matches takes a positive whole number.');}
@@ -271,7 +205,7 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
   };
   try{
     folder(out);if(html!==undefined)folder(html);
-    const run=await runTournament(study,{maxMatches,allowLong,full,log,outDir:path.dirname(path.resolve(out)),...(now?{now}:{})});
+    const run=await runTournament(study,{maxMatches,allowLong,full,log,gameRuntime,outDir:path.dirname(path.resolve(out)),...(now?{now}:{})});
     if(run.status!=='ok')return 3;
     try{writeFileSync(out,JSON.stringify(run.results)+'\n');}catch(e){throw Error('Cannot write '+out+': '+e.message);}
     log('Results: '+path.resolve(out));

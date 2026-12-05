@@ -53,18 +53,15 @@ test('Tampering, forged approval, stale writes and invalid handoffs fail closed'
  bad=structuredClone(s);bad.artifacts[0].season=2095;const {sha256,...body}=bad.artifacts[0];bad.artifacts[0].sha256=digest(body);assert.throws(()=>validateStudy(bad),/Season/);
 });
 
-import {validateFieldModel} from '../scripts/field-semantics.mjs';
-const fieldFixture=()=>({schema:'frc-field-semantics/v1',season:2096,sources:[{id:'rules',kind:'rulebook',season:2096,url:'https://example.test/fixture',revision:'fixture, not actual rules',retrieved:'2096-11-16',locator:'fixture',sha256:'0'.repeat(64)}],frames:[],locations:[{id:'target',purpose:'scoring',semanticSourceRefs:['rules'],semantics:{phases:null,conditions:null,possession:null,replenishment:null},geometry:{status:'unknown',reason:'No verified geometry imported'},reachability:'not-assessed'}],zones:[],obstacles:[]});
-test('Field semantics share pinned source revisions without invented coordinates',()=>{
- const model=fieldFixture();assert.equal(validateFieldModel(model),true);
- let s=createStudy(2096);s=add(s,'field','game-analysis','shared',[],{fieldModel:model});
- const bad=structuredClone(model);bad.locations[0].geometry.coordinates=[[0,0]];assert.throws(()=>validateFieldModel(bad),/invent/);
- bad.locations[0].geometry={status:'sourced',shape:'point',frame:'field',coordinates:[[1,2]],sourceRefs:['rules'],uncertainty:null};bad.frames=[{id:'field',unit:'m',dimensions:2,origin:'fixture only',axes:'fixture +x and +y'}];assert.throws(()=>validateFieldModel(bad),/CAD/);
- bad.sources.push({...bad.sources[0],id:'drawing',kind:'official-drawing'});bad.locations[0].geometry.sourceRefs=['drawing'];assert.equal(validateFieldModel(bad),true);
- bad.locations[0].reachability='reachable';assert.throws(()=>validateFieldModel(bad),/reachability/);
+test('Game analysis can reference a native kernel selection and refuses a local field model',()=>{
+ const s=createStudy(2096);
+ const gameSelection={scenario:'kickoff/game-scenario.json',kernelRevision:'1'.repeat(40)};
+ assert.deepEqual(head(add(s,'field','game-analysis','shared',[],{gameSelection}),'field').content.gameSelection,gameSelection);
+ assert.throws(()=>add(s,'field','game-analysis','shared',[],{fieldModel:{}}),/active Kickoff game selection/);
 });
 test('Shared field revision invalidates all dependent strategy branches',()=>{
- let s=fixture(),a=head(s,'rules');s=appendArtifact(s,{id:a.id,kind:a.kind,content:{fieldModel:fieldFixture()},expectedRevision:1});
+ let s=fixture(),a=head(s,'rules');
+ s=appendArtifact(s,{id:a.id,kind:a.kind,content:{gameSelection:{scenario:'kickoff/game-scenario.json',kernelRevision:'2'.repeat(40)}},expectedRevision:1});
  assert.equal(impactReport(s).heads.filter(a=>a.stale).length,12);
 });
 

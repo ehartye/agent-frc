@@ -131,7 +131,7 @@ function write(root, files) {
 const uses = {
   'tools/build.py': ['"""Build the invented carriage.', '', 'Usage: python tools/build.py, after node PLUGIN/scripts/design.mjs has run.', '"""', 'import os, subprocess, sys', 'from pathlib import Path',
     'TOOLS = Path(os.environ["AGENT_FRC"])', 'CLI = TOOLS / "scripts" / "design.mjs"', 'sys.path.insert(0, str(TOOLS / "scripts"))', 'import mechanical_motion', 'from showcase_contacts import load_solids',
-    'subprocess.run(["node", TOOLS / "scripts" / "rehearsal-series.mjs", "plan.json"], check=True)', 'subprocess.run(["node", str(CLI), "new"], check=True)'],
+    'subprocess.run(["node", TOOLS / "scripts" / "field-lab.mjs", "scenario.json"], check=True)', 'subprocess.run(["node", str(CLI), "new"], check=True)'],
   'tools/from_argument.py': ['import sys', 'from pathlib import Path', 'PLUGIN = Path(sys.argv[1])', 'def script(name):', '    return PLUGIN / "scripts" / name'],
   'tools/from_config.py': ['import json', 'CONFIG = json.load(open("config.json"))', "folder = CONFIG['plugin']"],
   'tools/argument_path.py': ['import sys', 'from pathlib import Path', 'sys.path.insert(0, str(Path(sys.argv[2]).resolve()))', 'import fusion_authority'],
@@ -161,7 +161,7 @@ test('the audit finds project code that runs or imports plugin code, in every fo
   assert.deepEqual(audit.uses.map(use => use.file), Object.keys(uses).sort());
   assert.deepEqual(form(audit, 'tools/build.py'), ['7: reads a plugin location or pin from the environment or a configuration value', '8: builds a path into the plugin\'s scripts folder',
     '9: puts the plugin folder on the import path', '10: imports the plugin module mechanical_motion', '11: imports the plugin module showcase_contacts',
-    '12: runs the plugin script rehearsal-series.mjs', '13: runs a command with the plugin folder']);
+    '12: runs the plugin script field-lab.mjs', '13: runs a command with the plugin folder']);
   assert.deepEqual(form(audit, 'tools/from_argument.py'), ['5: builds a path into the plugin\'s scripts folder']);
   assert.deepEqual(form(audit, 'tools/from_config.py'), ['3: reads a plugin location or pin from the environment or a configuration value']);
   assert.deepEqual(form(audit, 'tools/argument_path.py'), ['3: puts a folder from a command-line argument or the environment on the import path', '4: imports the plugin module fusion_authority']);

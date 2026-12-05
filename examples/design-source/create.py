@@ -13,6 +13,8 @@ requirements, the narrative, the accepted premises and the page file. The librar
 file, page.json, holds the review page's words; it never reaches the verdict.
 """
 import argparse
+from dataclasses import replace
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -115,11 +117,37 @@ def page(name):
             "solids": {"head": {"description": "Invented carrier head that holds the sample through the turn."}}}
 
 
-def requirements():
-    """The season's requirements, shared by every release: the weight limits, each with what it leaves out, and the bus floor."""
-    return {"schema": "agent-frc/season-requirements@1", "basis": "Invented design brief for teaching", "minBusV": 9,
-            "weightLimits": [dict(name="inspection", limitKg=15, excludesGroups=["bumper", "battery"], basis="Invented rule: weighed without bumpers and battery"),
-                             dict(name="with bumpers and battery", limitKg=20, excludesGroups=[], basis="Invented field estimate")]}
+def teaching_game(project):
+    """Write a small invented native game for the teaching example and return its kickoff selection."""
+    from game_model import Blank, Mass, Season
+    from game_model.example_season import BATTERY, BOOK, BUMPERS, MASS, ROBOT, X110
+    from game_model.snapshots import write_snapshot
+
+    first = "The robot at inspection must weigh at most 15 kg without its battery or bumpers."
+    second = "The robot at inspection must weigh at most 20 kg with its battery and bumpers."
+    book = replace(BOOK, id="doc.carrier-brief", label="Invented carrier brief", location=Blank.NOT_APPLICABLE,
+                   sha256=sha256((first + "\n" + second).encode()).hexdigest())
+    light_src = replace(X110, id="src.carrier-mass", key="C101", label="rule C101", document=book, quote=first)
+    full_src = replace(X110, id="src.carrier-mass-full", key="C102", label="rule C102", document=book, quote=second)
+    robot = replace(ROBOT, sources=(light_src, full_src))
+    battery, bumpers = (replace(part, part_of=(robot,), sources=(light_src,)) for part in (BATTERY, BUMPERS))
+    light = replace(MASS, label="inspection", sources=(light_src,), subject=robot, most=Mass(15), excludes=(bumpers, battery))
+    full = replace(MASS, id="limit.mass-equipped", label="with bumpers and battery", sources=(full_src,), subject=robot,
+                   most=Mass(20), excludes=())
+    folder = project / "kickoff"
+    write_snapshot(Season([light, full]), folder / "invented-carrier-snapshot.json")
+    selection = folder / "invented-carrier-selection.json"
+    selection.write_text(json.dumps({"snapshot": "invented-carrier-snapshot.json", "events": []}, indent=2) + "\n",
+                         encoding="utf-8", newline="\n")
+    return selection.relative_to(project).as_posix()
+
+
+def requirements(project):
+    """Team bus floor and design-group accounting for the invented kickoff selection."""
+    return {"schema": "agent-frc/design-criteria@1", "basis": "Invented design brief for teaching", "minBusV": 9,
+            "game": {"file": teaching_game(project)},
+            "massAccounting": {"BATTERY": {"groups": ["battery"], "basis": "The battery group holds the entire battery assembly."},
+                               "BUMPERS": {"groups": ["bumper"], "basis": "The bumper group holds both bumper assemblies."}}}
 
 
 def requirements_file(root, project):
@@ -145,7 +173,7 @@ def create(root, release_id="1.0", project=None, name="Turning carrier"):
     source = write("design.json", design_source(name + " " + release_id))
     season = requirements_file(root, project)
     if not season.exists():
-        season.write_text(json.dumps(requirements(), indent=2) + "\n", encoding="utf-8", newline="\n")
+        season.write_text(json.dumps(requirements(project), indent=2) + "\n", encoding="utf-8", newline="\n")
     (root / "narrative.md").write_text("Acquire a sample from the front and turn it past the gate for release. At the finish, park the carrier. "
                                        "If the gate stays closed, stop before the turn.\n", encoding="utf-8", newline="\n")
     shown = write("page.json", page(name + " " + release_id))
@@ -185,7 +213,7 @@ def build_and_check(project, folder):
     """Generate the solids with the design library, measure and judge the design (the library writes its records), then build
     the review page from those records."""
     rel = folder.relative_to(project).as_posix()
-    run([sys.executable, "-m", "frc_design_kernel", "build", rel + "/design.json", "--out", rel + "/generated"], project)
+    run([sys.executable, "-I", "-B", "-m", "frc_design_kernel", "build", rel + "/design.json", "--out", rel + "/generated"], project)
     run(["node", str(PLUGIN / "scripts/design.mjs"), "preliminary-check", ".", rel + "/judgement.json", "--require-checked"], project)
     run(["node", str(PLUGIN / "scripts/design.mjs"), "preliminary-page", ".", rel + "/judgement.json", "--quiet"], project)
 

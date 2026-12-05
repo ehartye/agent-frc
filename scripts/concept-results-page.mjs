@@ -21,19 +21,48 @@ p{margin:.3rem 0}.muted,figcaption{color:var(--muted)}figcaption{font-size:.9rem
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:.95rem}
 th,td{border-bottom:1px solid var(--line);padding:4px 10px 4px 0;text-align:left;vertical-align:top}th{font-weight:600}td.n{text-align:right}
 #fragility{background:var(--warn-bg);border-left:5px solid var(--warn-edge);padding:10px 14px;margin:1rem 0}#fragility ul{margin:.3rem 0 0;padding-left:1.2rem}
-.sweeps{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+.sweeps{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px}
 figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
 svg{display:block;width:100%;height:auto}svg text{fill:var(--muted);font:11px var(--body)}
 .axis{stroke:var(--line)}.curve{fill:none;stroke:var(--accent);stroke-width:2}.runner{stroke:var(--muted);stroke-dasharray:4 3}
 .range{fill:var(--band)}.even{stroke:var(--bad);stroke-width:1.5;stroke-dasharray:2 2}.base{stroke:var(--ink);stroke-width:1}
 .dot-in{fill:var(--good)}.dot-out{fill:var(--bad)}code{font-size:.9em}
 .badge{display:inline-block;border-radius:4px;padding:0 6px;font-size:.85rem;white-space:nowrap}.badge.warn{background:var(--warn-bg);border:1px solid var(--warn-edge)}
-#limits{border-left:5px solid var(--warn-edge);padding:6px 14px;margin:1rem 0}`;
+#official-limits details{padding:.6rem 0;border-bottom:1px solid var(--line)}#official-limits summary{cursor:pointer;overflow-wrap:anywhere}
+#official-limits th,#official-limits td{min-width:6.5rem}#official-limits td:nth-child(5){min-width:15rem}
+`;
 
-// The robot-limit screen of one candidate (concept:check): a warning badge per exceedance, or "within".
-const limitCell=limits=>!limits?'—':limits.exceeds.length?limits.exceeds.map(x=>
-  `<span class="badge warn">exceeds ${esc(x.check)}: ${num(x.value)} ${esc(x.unit)} over ${num(x.limit)} ${esc(x.unit)}</span>`).join(' '):
-  Object.values(limits.checks).includes('unresolved')?'within known limits':'within';
+const screenId=id=>'robot-limits-'+encodeURIComponent(id);
+const readingRows=(screen,rows)=>rows.filter(group=>screen.basis.reading===undefined || group.reading===screen.basis.reading);
+function officialLabel(screen) {
+  const failed=readingRows(screen,screen.reply.readings).flatMap(group=>group.findings).filter(row=>row.status==='FAIL').length;
+  const open=readingRows(screen,screen.coverage).flatMap(group=>group.findings).filter(row=>row.status==='open').length;
+  return [failed?`${failed} FAIL`:null,open?`${open} open`:null].filter(Boolean).join(' · ') || 'Screening details';
+}
+
+function nativeLimitDetails(screens) {
+  const candidates=Object.entries(screens).map(([id,screen])=>{
+    const readings=screen.reply.readings.map(group=>{
+      const coverage=new Map(screen.coverage.find(row=>row.reading===group.reading)?.findings.map(row=>[row.rule,row]));
+      const rows=group.findings.map(finding=>{
+        const evidence=coverage.get(finding.rule), margin=finding.margin;
+        return `<tr><th scope="row"><code>${esc(finding.rule)}</code><br>${esc(finding.label)}</th><td>${esc(finding.status)}</td>
+<td>${margin?`${num(margin.si)} ${esc(margin.base??'')}`:'—'}</td><td>${esc(evidence?.status??'open')}</td>
+<td>${esc(finding.detail??'')}${evidence?.reasons?.map(reason=>`<p>${esc(reason)}</p>`).join('')??''}
+${evidence?.basis?`<p>${esc(evidence.basis)} · <code>${esc(evidence.source.file)}${esc(evidence.source.pointer)}</code></p>`:''}</td></tr>`;
+      }).join('\n');
+      return `<h3>${esc(group.reading??'Base reading')}${screen.basis.reading===group.reading?' · selected':''}</h3>
+<div class="scroll"><table><thead><tr><th>Rule</th><th>Kernel finding</th><th>Native margin</th><th>Evidence coverage</th><th>Basis and details</th></tr></thead>
+<tbody>${rows}</tbody></table></div>`;
+    }).join('\n');
+    const budget=screen.massBudget;
+    return `<details id="${esc(screenId(id))}"><summary><strong>${esc(id)}</strong> · ${esc(officialLabel(screen))}</summary>
+${budget?`<p>Project mass budget ${num(budget.min)} to ${num(budget.max)} lb · ${esc(budget.label)}. ${esc(budget.basis)}</p>`:''}
+${readings}</details>`;
+  }).join('\n');
+  return `<section id="official-limits"><h2>Official robot-limit screening</h2>
+<p>Each candidate carries native findings and evidence coverage. The team reviews both when it records a choice.</p>${candidates}</section>`;
+}
 
 // One margin curve: mean margin against the swept value, the runner-up's mean, the competitive range and break-evens.
 function curve(row) {
@@ -76,13 +105,13 @@ export function resultsPage(results) {
   const leader=ranking[0], second=ranking[1];
   const decided={meanMargin:'by mean margin',worstMargin:`on worst margin: ${esc(second?.id)} has the same mean`,id:`only by ID order: ${esc(second?.id)} has the same mean and worst margin`}[results.leaderDecidedBy]??'';
   const s=r=>r.costSignals??{};
+  const screens=results.officialLimits;
   const rows=ranking.map(r=>`<tr><td class="n">${r.rank}</td><th scope="row">${esc(r.id)}</th><td>${esc(r.concept??'—')}</td>
 <td class="n">${num(r.meanMargin)}</td><td class="n">${num(r.worstMargin)}</td><td class="n">${num(r.maximumRegret)}</td>
 <td class="n">${num(s(r).massLbMax)}</td><td class="n">${num(s(r).inputPorts)}</td><td class="n">${num(s(r).outputPorts)}</td>
 <td>${yes(s(r).ranged)}</td><td>${yes(s(r).turret)}</td><td>${yes(s(r).adjustableElevation)}</td><td>${yes(s(r).firesWhileMoving)}</td>
-<td class="n">${pct(s(r).assumedShare)}</td><td class="n">${num(r.featureCount)}</td><td>${yes(r.pareto)}</td><td>${limitCell(r.limits)}</td></tr>`).join('\n');
-  const over=ranking.filter(r=>r.limits?.exceeds?.length);
-  const limitNote=over.length?`<p id="limits"><strong>Over a robot limit:</strong> ${over.map(r=>esc(r.id)).join(', ')}. The ranking and Pareto flags do not account for it; fix the concept or the limit before selecting it.</p>`:'';
+<td class="n">${pct(s(r).assumedShare)}</td><td class="n">${num(r.featureCount)}</td><td>${yes(r.pareto)}</td><td>${screens?.[r.id]?
+  `<a href="#${esc(screenId(r.id))}">${esc(officialLabel(screens[r.id]))}</a>`:'—'}</td></tr>`).join('\n');
   const banner=results.fragility?.fragile?`<section id="fragility" role="alert"><strong>Fragile: ${esc(leader?.id)} leads, but depends on these assumptions.</strong>
 Each variant below changes one assumed quantity and, by mean margin, would put another candidate first.
 <ul>${flips.map(f=>`<li><code>${esc(f.pointer)}</code> = ${num(f.value)} (${esc(f.variant.split('@')[0])}) puts <strong>${esc(f.newLeader)}</strong> first</li>`).join('')}</ul></section>`:'';
@@ -90,20 +119,25 @@ Each variant below changes one assumed quantity and, by mean margin, would put a
   const figures=(results.competitiveRanges??[]).map(row=>`<figure><h3>${esc(row.role)} · <code>${esc(row.pointer)}</code></h3>
 <p class="muted">${esc(row.label)} quantity · base ${num(row.base)}${row.betterDirection?' · '+esc(row.betterDirection)+' is better':''}</p>${curve(row)}<figcaption>${sweepCaption(row)}</figcaption></figure>`).join('\n');
   const invalid=(results.invalidVariants??[]).length?`<h2>Variants not played</h2><ul>${results.invalidVariants.map(v=>`<li><code>${esc(v.id)}</code>: ${esc(v.error)}</li>`).join('')}</ul>`:'';
+  const open=results.native && results.status==='open';
+  const heading=open?`<p role="alert"><strong>Native comparison still open.</strong> ${esc(results.reason)}</p>`:
+    `<p>First by the ranking: <strong>${esc(leader?.id??'—')}</strong>${decided?' — decided '+decided:''}. The ranking is a recommendation; the student selects the concept and records why.</p>`;
+  const unmodeled=(results.native?.openAxes??[]).length?`<h2>Assumptions still open</h2><ul>${results.native.openAxes
+    .map(axis=>`<li>${esc(axis.baseRole)} · <code>${esc(axis.pointer)}</code></li>`).join('')}</ul>`:'';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Concept study results</title><style>${inlineThemeFonts()}${STYLE}</style></head>
 <body><main>
 <h1>Concept study results</h1>
 <p>Study <code>${esc(results.study?.file??'')}</code> · ${results.plannedMatches??'—'} matches · focal side ${esc(results.side??'')}</p>
-<p>First by the ranking: <strong>${esc(leader?.id??'—')}</strong>${decided?' — decided '+decided:''}. The ranking is a recommendation; the student selects the concept and records why.</p>
+${heading}
 ${banner}
-${limitNote}
 <h2>Ranking</h2>
 <div class="scroll"><table id="ranking"><thead><tr><th>Rank</th><th>Candidate</th><th>Concept</th><th>Mean margin</th><th>Worst margin</th><th>Max regret</th>
 <th>Mass max (lb)</th><th>Input ports</th><th>Output ports</th><th>Ranged</th><th>Turret</th><th>Adjustable elevation</th><th>Fires moving</th><th>Assumed</th><th>Features</th><th>Pareto</th><th>Limits</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
-<p class="muted">Margins are alliance points minus opponent points in expected points, averaged over the contexts. Regret is against the best base candidate in each context. Pareto: no other candidate has an equal or higher mean margin with an equal or lower maximum mass and feature count and is better in one of them.</p>
+<p class="muted">Margins are alliance points minus opponent points in paid match points, averaged over the contexts. Regret is against the best base candidate in each context. Pareto: no other candidate has an equal or higher mean margin with an equal or lower maximum mass and feature count and is better in one of them.</p>
+${screens?nativeLimitDetails(screens):''}
 <h2>Margin by context</h2>
 <div class="scroll"><table id="contexts"><thead><tr><th>Context</th>${ranking.map(r=>`<th>${esc(r.id)}</th>`).join('')}<th>Basis</th></tr></thead>
 <tbody>${contextRows}</tbody></table></div>
@@ -111,6 +145,7 @@ ${limitNote}
 <p class="muted">Each curve changes one quantity of one candidate; every other quantity is held at base. The shaded band is the competitive range around the base value (vertical line), the dashed line the runner-up's mean margin and red dashed lines the break-even values.</p>
 <div class="sweeps" id="sweeps">${figures}</div>
 ${invalid}
+${unmodeled}
 <h2>Scope</h2><p class="muted">${esc(results.scope??'')}</p>
 </main></body></html>
 `;

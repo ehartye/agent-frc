@@ -331,7 +331,7 @@ test('the Pages exercise shows the two outcomes produced by the real review',asy
   if (!await readFile(build).catch(()=>null)) return t.skip('Site source is excluded from installed package');
   const folder=await mkdtemp(path.join(tmpdir(),'frc-power-guide-'));
   t.after(()=>rm(folder,{recursive:true,force:true}));
-  const run=spawnSync(process.execPath,[build,folder],{cwd:root,encoding:'utf8'});
+  const run=spawnSync(process.execPath,[build,folder,'--guide-only'],{cwd:root,encoding:'utf8'});
   assert.equal(run.status,0,run.stderr);
   const html=await readFile(path.join(folder,'exercises.html'),'utf8');
   for(const name of ['index','exercises','reference']) assert.doesNotMatch(await readFile(path.join(folder,name+'.html'),'utf8'),/[\u00c2\u00e2][^\x00-\x7f]/u, 'Guide contains misdecoded punctuation');

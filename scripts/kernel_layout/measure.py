@@ -1,38 +1,27 @@
-"""Ask the library to measure, to say which records are current and to state facts. The only module that calls its measuring.
-
-Nothing here measures: each function hands the library a list of jobs or a question and returns its plain answer.
-record() is the one entry point that measures: it writes each job's file under RECORDS/measurements/ as the job
-finishes and carries every job whose file is current. check() and status() measure nothing.
-"""
+"""Ask the native library for fresh measurement jobs and read issued records for display."""
+from .files import read as read_json
 from .inputs import library
 
 
-def record(source, jobs, folder, workers=None, report=None):
-    """Measure or carry each job and keep its record. Returns the library's entries, in job order."""
+def record(design, jobs, folder, workers=None, report=None):
+    """Measure every requested job with the loaded native design."""
     library()
-    from frc_design_kernel.measure import records
-    return records.record(str(source), jobs, str(folder), workers=workers, carry=True, report=report)
-
-
-def check(source, jobs, folder):
-    """For each job, whether its record is current, stale (and why) or missing. Measures nothing."""
-    library()
-    from frc_design_kernel.measure import records
-    return records.check(str(source), jobs, str(folder))
+    from frc_design_kernel.measure import records, run
+    with run.Bench(design, workers) as bench:
+        return records.record(bench, jobs, folder, report)
 
 
 def read(folder, name):
-    """The stored record of one job, by its id."""
+    """Read one native record for the review page."""
     library()
     from frc_design_kernel.measure import records
-    return records.read_record(records.path_of(folder, name))
-
-
-def status(source, folder):
-    """Every record in a folder against the design source now: job records and each trial in trials.json, current or stale."""
-    library()
-    from frc_design_kernel import status as states
-    return states.status(str(source), str(folder))
+    path = records.path_of(folder, name)
+    if not path.is_file():
+        raise ValueError(f"Missing issued measurement {name}. Run the layout check for this design.")
+    record = read_json(path)
+    if not isinstance(record, dict) or record.get("schema") != records.SCHEMA or record.get("id") != name or "result" not in record:
+        raise ValueError(f"{name}: expected an issued {records.SCHEMA} record. Run the layout check for this design.")
+    return record
 
 
 class Screened:

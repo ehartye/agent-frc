@@ -9,6 +9,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as select from '../scripts/concept-select.mjs';
 import * as page from '../scripts/concept-results-page.mjs';
+import {deriveNativeRoleDemand} from '../scripts/role-handoff.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const speed='/drive/topSpeedInS/value',success='/outputs/0/successFraction/value',intake='/inputs/0/secondsPerPiece/value',transfer='/storage/transferS/value',
@@ -25,19 +26,37 @@ function project(t,over={}){
   const put=(name,bytes)=>{mkdirSync(path.dirname(path.join(root,name)),{recursive:true});writeFileSync(path.join(root,name),bytes);return {file:name,sha256:sha(bytes)};};
   const concept=put('concepts/turret.json',readFileSync(new URL('../examples/concept-bots/turret-shooter.json',import.meta.url)));
   const placer=put('concepts/placer.json',readFileSync(new URL('../examples/concept-bots/front-intake-placer.json',import.meta.url)));
-  const study=put('study.json',JSON.stringify({schema:'agent-frc/alliance-study@1',id:'invented-study',side:'blue',roles:[],contexts:[]}));
+  const revision='a'.repeat(40), selection={level:'QUALIFICATION',events:[]};
+  const scenarios=[{id:'open',scenario:'open.json',slot:1,basis:'Invented open area.'},
+    {id:'busy',scenario:'busy.json',slot:1,basis:'Invented shared area.'}];
+  const source={season:null,game:'Invented transfer',documents:[],gameInput:{snapshotSha256:'b'.repeat(64),
+    extractedSha256:'c'.repeat(64),authoredSha256:'d'.repeat(64)}};
+  const comparison={schema:'agent-frc/alliance-comparison@1',provenance:{revision},selection,modeledReading:null,
+    contexts:scenarios.map(context=>({...context,field:{stations:[],phases:[{name:'period.play',start:0,end:30}]}})),
+    cells:[{context:'open',role:'carry',focal:{side:'blue',slot:1},trials:[{sample:'trial',status:'complete',score:{blue:0,red:0},scoringOpen:[],
+      match:{source,selection,provenance:{revision},modeledReading:null,
+        referee:{readings:[{reading:null,events:[],undecided:[]}]},motion:{events:[]}}}]}]};
+  const saved=put('strategy.json',JSON.stringify(comparison));
+  const chosen={schema:'agent-frc/role-selection@2',comparison:{path:saved.file,sha256:saved.sha256},
+    role:'carry',context:'open',sample:'trial',station:null,phase:'period.play'};
+  const demand=deriveNativeRoleDemand(chosen,()=>comparison), {rules,identity:role}=demand;
+  const selected=put('role.json',JSON.stringify(demand));
+  const evidence={path:selected.file,sha256:selected.sha256};
+  const study=put('study.json',JSON.stringify({schema:'agent-frc/alliance-study@1',id:'invented-study',side:'blue',
+    roles:[{id:'turret'},{id:'placer'}],program:[],contexts:scenarios,roleDemand:evidence,kernelRevision:rules.kernelRevision}));
+  const clear={basis:{reading:null},reply:{readings:[{reading:null,findings:[]}]},coverage:[{reading:null,findings:[]}]};
   const range=(pointer,base,values,range,breakEven,role='turret')=>({role,pointer,label:'assumed',base,runnerUp:role==='turret'?'placer':'turret',
     runnerUpMeanMargin:4,competitiveAtBase:true,range,breakEven,margins:curve(values,base,v=>v>=range[0]&&v<=range[1]),heldAtBase:true,
     statement:'Competitive where the mean margin is at least 4 expected points. Other swept quantities are held at their base values.'});
   const signals={massLbMax:95,inputPorts:1,outputPorts:1,ranged:true,turret:true,adjustableElevation:true,firesWhileMoving:true,assumedShare:27/28};
-  const results={schema:'agent-frc/concept-results@1',study:{file:'../study.json',sha256:study.sha256},profile:{file:'../profile.json',sha256:'0'.repeat(64)},
+  const results={schema:'agent-frc/concept-results@1',study:{file:'../study.json',sha256:study.sha256},native:{rules,role,evidence},status:'complete',officialLimits:{turret:clear,placer:clear},
     concepts:[{role:'turret',id:'turret-shooter',file:'../concepts/turret.json',sha256:concept.sha256},
       {role:'placer',id:'front-intake-placer',file:'../concepts/placer.json',sha256:placer.sha256}],
     side:'blue',contexts:[{id:'open',basis:'An open lane.'},{id:'busy',basis:'A shared lane.'}],plannedMatches:20,
     leader:'turret',leaderDecidedBy:'meanMargin',
     ranking:[
       {rank:1,id:'turret',concept:'turret-shooter',meanMargin:5,worstMargin:3,maximumRegret:0,margins:{open:7,busy:3},costSignals:signals,featureCount:5,pareto:true,
-        massLb:{min:75,max:95,label:'assumed',basis:'Default 75–95% of the inspection limit (robot-mass)',default:true},
+        massLb:{min:75,max:95,label:'assumed',basis:'Default 75–95% of the inspection limit (robot-mass)',authority:{rule:'limit.mass'}},
         limits:{checks:{perimeter:'within',startingHeight:'within',maxHeight:'within',extension:'within',mass:'within'},exceeds:[]}},
       {rank:2,id:'placer',concept:'front-intake-placer',meanMargin:4,worstMargin:2,maximumRegret:1,margins:{open:6,busy:2},costSignals:null,featureCount:null,pareto:null,
         massLb:{min:90,max:110,label:'assumed',basis:'Invented student estimate.',default:false},
@@ -57,12 +76,46 @@ function project(t,over={}){
   put('runs/results.json',JSON.stringify(results));
   return root;
 }
-async function cli(root,args){
+async function cli(root,args,updateScenario=()=>{}){
   const lines=[];
-  const code=await select.main(['runs/results.json',...args],{cwd:root,log:s=>lines.push(s),error:s=>lines.push(s)});
+  const {rules}=readJson(root,'role.json');
+  const code=await select.main(['runs/results.json',...args],{cwd:root,log:s=>lines.push(s),error:s=>lines.push(s),
+    runtimeResolver:({expectedRevision})=>{
+      assert.equal(expectedRevision,rules.kernelRevision);
+      return {};
+    },
+    readScenario(file,_root,_replay,{runtime}){
+      const input={scenario:{reading:rules.reading},selection:rules.eventContext,gameName:rules.game,gameInput:rules.gameInput,
+        edition:rules.documents,provenance:{revision:rules.kernelRevision}};
+      updateScenario(input,path.basename(file));
+      return {input,runtime};
+    }});
   return {code,out:lines.join('\n')};
 }
 const readJson=(root,name)=>JSON.parse(readFileSync(path.join(root,name),'utf8'));
+
+test('native official findings stay with the team’s choice and remain visible while scoring is open',t=>{
+  const findings=[{rule:'limit.mass',label:'Robot mass',status:'FAIL',margin:{si:-1,base:'kg'},detail:'At inspection.'},
+    {rule:'limit.height',label:'Robot height',status:'PASS',margin:{si:.25,base:'m'},detail:'Opening observation.'}];
+  const screen={basis:{reading:null},reply:{readings:[{reading:null,findings}]},coverage:[{reading:null,findings:[
+    {rule:'limit.mass',status:'source-bound',reasons:[]},{rule:'limit.height',status:'open',reasons:['Supply the main phase.']},
+  ]}]};
+  const root=project(t,{native:{},status:'complete',officialLimits:{placer:screen}});
+  const results=readJson(root,'runs/results.json'),input={results,document:readJson(root,'concepts/placer.json'),
+    studyFile:'study.json',candidate:'placer',basis:'The team chooses the simpler design and will address the findings.',
+    selectionFile:'sel/concept-selection.json'};
+  const {selection,warnings}=select.conceptSelection(input);
+  assert.equal(selection.selected,'placer');
+  assert.equal(selection.wasFirst,false);
+  assert.deepEqual(selection.ranking.map(row=>row.id),['turret','placer']);
+  assert.deepEqual(selection.officialLimits,screen);
+  assert.match(warnings.join(' '),/FAIL findings and open evidence coverage/);
+  const html=page.resultsPage({...results,status:'open',ranking:[]});
+  assert.match(html,/Official robot-limit screening/);
+  assert.match(html,/limit\.mass[\s\S]*FAIL/);
+  assert.match(html,/limit\.height[\s\S]*PASS[\s\S]*Supply the main phase/);
+  assert.throws(()=>select.conceptSelection({...input,results:{...results,officialLimits:undefined}}),/Rerun the native concept study/);
+});
 
 test('a selection writes its record and one-sided premises only for pointers with a break-even, plus the mass premise',async t=>{
   const root=project(t);
@@ -102,7 +155,7 @@ test('a selection writes its record and one-sided premises only for pointers wit
   assert.deepEqual([mass.unit,mass.interfaces,mass.criterion,mass.observes],['lb',['robot'],{range:[0,95]},'mass.rangeKg']);
   // A rate premise names no library fact: the author adds observes once a record states it.
   assert.equal(handling.observes,undefined);
-  assert.match(mass.basis,/75–95 lb/);assert.match(mass.basis,/assumed/);assert.match(mass.basis,/default/);assert.match(mass.basis,/at most 95 lb/);
+  assert.match(mass.basis,/75–95 lb/);assert.match(mass.basis,/assumed/);assert.match(mass.basis,/kernel-sourced project budget/);assert.match(mass.basis,/at most 95 lb/);
   assert.deepEqual(selection.premises.map(p=>p.file).sort(),readdirSync(path.join(root,'sel/premises')).map(f=>'sel/premises/'+f).sort());
 });
 
@@ -164,9 +217,39 @@ test('the results page shows the ranking, the fragility banner, the context tabl
   assert.equal((html.match(/<svg/g)??[]).length,results.competitiveRanges.length);
   assert.doesNotMatch(html,/EVERY-CELL-MARKER/);
   assert.doesNotMatch(html,/<script[^>]*\bsrc=/);
-  assert.equal((html.match(/class="badge warn"/g)??[]).length,1);
-  assert.match(html,/exceeds mass: 110 lb over 100 lb/);
+  assert.match(html,/Official robot-limit screening/);
   // Control: a ranking that is not fragile has no banner.
   await page.writeResultsPage({...results,fragility:{fragile:false,flips:[]}},file);
   assert.doesNotMatch(readFileSync(file,'utf8'),/id="fragility"/);
+});
+
+
+test('selection refuses changed Strategy evidence or native context and preserves issued files',async t=>{
+  const root=project(t),args=['--candidate','turret','--basis','Team decision.','--out','sel'];
+  const result=await cli(root,args);
+  assert.equal(result.code,0,result.out);
+  const selection=path.join(root,'sel/concept-selection.json');
+  const premise=path.join(root,'sel/premises/invented-study.turret-shooter.massLb.json');
+  const original=[readFileSync(selection),readFileSync(premise)];
+  const strategy=path.join(root,'strategy.json'), bytes=readFileSync(strategy);
+  writeFileSync(strategy,Buffer.concat([bytes,Buffer.from(' ')]));
+  const broken=await cli(root,args);
+  assert.equal(broken.code,2);
+  assert.match(broken.out,/Evidence digest changed/);
+  writeFileSync(strategy,bytes);
+  for(const change of [
+    input=>{input.gameInput.extractedSha256='changed';},
+    input=>{input.gameInput.snapshotSha256='changed';},
+    input=>{input.scenario.season='another';},
+    input=>{input.provenance.revision='changed';},
+    input=>{input.edition=['another edition'];},
+    input=>{input.selection={...input.selection,events:['event.other']};},
+    input=>{input.selection={...input.selection,level:'PRACTICE'};},
+    input=>{input.scenario.reading='another';}
+  ]){
+    const saved=await cli(root,args,(input,file)=>{if(file==='busy.json')change(input);});
+    assert.equal(saved.code,2);
+    assert.match(saved.out,/busy: its native game inputs/);
+  }
+  assert.deepEqual([readFileSync(selection),readFileSync(premise)],original);
 });

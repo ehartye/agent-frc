@@ -1,12 +1,10 @@
-"""Build the review page of a preliminary design from its design source, its judgement file, its page file and the
-design library's records, and write it beside the judgement file.
+"""Build the review page beside the judgement from one issued physical capture and the authored page file.
 
-    design preliminary-page PROJECT JUDGEMENT [--check] [--quiet]
+    design preliminary-page PROJECT JUDGEMENT [--latest-draft] [--check] [--quiet]
 
-The verdict is judged from the committed records and nothing is measured: a stale or missing record refuses the page,
-naming it. The page is review.html, created once from the stock template and never replaced, and its scene,
-review-scene.json.gz, which is rebuilt whenever what it shows changes. With --check nothing is written: it says whether
-the committed scene is the one the current records build, and exits 1 when it is not.
+The page displays the last passing issued capture, or the latest capture for a design awaiting its first pass.
+The page is review.html, created once from the stock template, with a generated review-scene.json.gz.
+With --check the command compares the scene with this review and writes nothing.
 
 The page file holds only words and display choices, and it never reaches the verdict. The judgement file names it as
 page: {file}. Every field is optional, and a solid with no entry shows its name, its group and its note from the source:
@@ -17,8 +15,8 @@ page: {file}. Every field is optional, and a solid with no entry shows its name,
      "solids": {"<solid>": {"name", "subsystem", "description", "category", "material"}},
      "cutaway": {"label": "...", "hides": ["<fixture>"], "outline": [[x, y, z], ...]}}
 
-Each motion's timeline comes from the motion itself: a driven motion plays on its nominal duration from rest to rest,
-and reads out each drive's joint value and peak current and the bus voltage from its electrical record.
+Each driven motion uses its issued nominal duration and shows the travel, peak current and bus voltage from the
+electrical measurement.
 """
 import argparse
 import gzip
@@ -79,14 +77,13 @@ def safe_href(href):
         or not parts.scheme and not parts.netloc and not href.startswith("/") and ":" not in href.split("/")[0])
 
 
-def page_file(inputs):
+def page_file(root, ref, motions, solids, fixtures):
     """(the page file, its pin) or ({}, None) when the judgement names none. Refuses a page file the page cannot use, naming it."""
     from kernel_layout.stages import PHASES
-    ref = inputs.judgement.get("page")
     if ref is None:
         return {}, None
     problems = []
-    path = reference(inputs.root, ref, "page", problems)
+    path = reference(root, ref, "page", problems)
     require(not problems, "Refused the page: " + "; ".join(problems))
     name, page = path.name, read(path)
     require(isinstance(page, dict) and page.get("schema") == PAGE_SCHEMA, name + " has schema " + PAGE_SCHEMA)
@@ -100,27 +97,27 @@ def page_file(inputs):
     if not (isinstance(page.get("links", []), list) and all(isinstance(k, dict) and set(k) == {"label", "href"} and named(k["label"]) and safe_href(k["href"])
                                                           for k in page.get("links", []))):
         problems.append(name + ": links holds {label, href} with relative or https links")
-    if "opening" in page and page["opening"] not in inputs.data["motions"]:
+    if "opening" in page and page["opening"] not in motions:
         problems.append(name + ": opening names " + str(page["opening"]) + ", which is not a motion of the design source")
     phases = page.get("phases", {})
     if not (isinstance(phases, dict) and set(phases) <= set(PHASES) and all(isinstance(v, dict) and set(v) <= {"title", "headline"} and named(v.get("title", "x"))
                                                                           and isinstance(v.get("headline", True), bool) for v in phases.values())):
         problems.append(name + ": phases maps a phase of the cycle (" + ", ".join(PHASES) + ") to {title, headline}")
-    solids = page.get("solids", {})
-    if not isinstance(solids, dict):
+    labels = page.get("solids", {})
+    if not isinstance(labels, dict):
         problems.append(name + ": solids maps a solid of the design source to {" + ", ".join(SOLID_KEYS) + "}")
-        solids = {}
-    for solid, entry in sorted(solids.items()):
-        if solid not in inputs.roster:
+        labels = {}
+    for solid, entry in sorted(labels.items()):
+        if solid not in solids:
             problems.append(name + ": solids names " + solid + ", which is not a solid or fixture of the design source")
         elif not (isinstance(entry, dict) and set(entry) <= set(SOLID_KEYS) and all(named(v) for v in entry.values())):
             problems.append(name + ": solids." + solid + " holds words for " + ", ".join(SOLID_KEYS))
     cut = page.get("cutaway")
-    if cut is not None and not (isinstance(cut, dict) and named(cut.get("label")) and isinstance(cut.get("hides"), list) and set(cut["hides"]) <= inputs.fixtures
+    if cut is not None and not (isinstance(cut, dict) and named(cut.get("label")) and isinstance(cut.get("hides"), list) and set(cut["hides"]) <= fixtures
                                 and set(cut) <= {"label", "hides", "outline"}):
         problems.append(name + ": cutaway needs a label and the fixtures it hides")
     require(not problems, "Refused the page: " + "; ".join(problems))
-    return page, dict(file=path.relative_to(inputs.root).as_posix(), sha256=digest(path))
+    return page, dict(file=path.relative_to(root).as_posix(), sha256=digest(path))
 
 
 def _colour(palette, category, role, alliance, fixture):
@@ -133,11 +130,9 @@ def _colour(palette, category, role, alliance, fixture):
     return own or palette.get(ROLE_COLOURS.get(role, "")) or palette.get("reference") or "#8a9199"
 
 
-def bodies_of(inputs, assembly, volumes, page, palette):
-    """Every solid and fixture: what the source says of it, with the page file's words where it gives them."""
-    alliance = page.get("alliance", "blue")
-    require("bumper-" + alliance in palette, "The page's alliance names a bumper colour of the palette, such as red or blue: bumper-" + alliance + " is not one")
-    data, own = inputs.data, page.get("solids", {})
+def bodies_of(inputs, assembly, volumes, palette):
+    """Every solid and fixture's issued physical record and default display labels."""
+    data = inputs.data
     motors = {}
     for name, drive in sorted((data.get("drives") or {}).items()):
         if drive.get("motorSolid"):
@@ -145,13 +140,13 @@ def bodies_of(inputs, assembly, volumes, page, palette):
     lumps = {g for g, entry in data["groups"].items() if "massKg" in entry}
     out = {}
     for name, solid in assembly.solids.items():
-        said, role, fixture = own.get(name, {}), inputs.groups[solid.group]["role"], solid.fixture
-        category = said.get("category") or ("field" if fixture and role != "payload" else role)
+        role, fixture = inputs.groups[solid.group]["role"], solid.fixture
+        category = "field" if fixture and role != "payload" else role
         volume = volumes.get(name)
-        out[name] = dict(name=said.get("name", name), category=category, role=role, color=_colour(palette, category, role, alliance, fixture).lower(),
-                         subsystem=said.get("subsystem", solid.group), motionGroup=solid.group, material=said.get("material"),
+        out[name] = dict(name=name, category=category, role=role, color=_colour(palette, category, role, "blue", fixture).lower(),
+                         subsystem=solid.group, motionGroup=solid.group, material=None,
                          volumeMm3=None if volume is None else round(volume, 3), closed=volume is not None, fixture=fixture,
-                         description=said.get("description") or solid.note or None, massKg=solid.mass_kg,
+                         description=solid.note or None, massKg=solid.mass_kg,
                          massRangeKg=list(solid.mass_range_kg) if solid.mass_range_kg else None,
                          massFrom=solid.mass_from or ("group" if solid.group in lumps else None),
                          massExcluded="Field fixture; not robot weight" if fixture else "Not robot weight (" + role + ")" if role in NOT_ROBOT else None,
@@ -246,17 +241,16 @@ def motion_evidence(inputs, verdict, order, records):
     return rows
 
 
-def animations(inputs, verdict, page):
+def animations(inputs, verdict):
     """One entry per phase of the cycle, playing its motions end to end; a motion outside the cycle plays alone."""
-    titles, purpose, placed, out = page.get("phases", {}), {c["id"]: c["purpose"] for c in inputs.cases}, set(), []
+    purpose, placed, out = {c["id"]: c["purpose"] for c in inputs.cases}, set(), []
     for entry in verdict["cycle"]:
         motions = [m for m in entry.get("motions", []) if m not in placed]
         if not motions:
             continue
         placed.update(motions)
-        own = titles.get(entry["phase"], {})
-        out.append(dict(id=entry["phase"], title=own.get("title", entry["phase"].capitalize()),
-                        mission=own.get("headline", any(purpose[m] == "operating" for m in motions)), cases=motions))
+        out.append(dict(id=entry["phase"], title=entry["phase"].capitalize(),
+                        mission=any(purpose[m] == "operating" for m in motions), cases=motions))
     taken = {a["id"] for a in out}
     for case in inputs.cases:
         if case["id"] not in placed:
@@ -290,7 +284,7 @@ def weight_of(inputs, verdict, mass):
     extra = [dict(name=e["name"], group=e["group"], rangeKg=list(span(e["massKg"])[1:]), note=e.get("note")) for e in inputs.data.get("extraMass", [])]
     w = verdict["weight"]
     return dict(totalKg=w["totalKg"], rangeKg=w["rangeKg"], notRobotWeight=w["notRobotWeight"], unweighed=mass.get("unweighed", []), groups=groups,
-                extraMass=extra, limits=w["limits"])
+                extraMass=extra, limits=w["limits"], authority=w["authority"])
 
 
 def power_of(inputs, verdict, order, electrical):
@@ -345,15 +339,12 @@ def trial_replays(found, meshes, bodies, placed, palette):
     return rows
 
 
-def scene_of(root, file):
-    """(the scene, the verdict) of one design: the verdict judged from its committed records, which measures nothing."""
+def capture_layout(inputs, verdict):
+    """Capture physical playback from the same loaded design and new records as the verdict."""
     from component_palette import resolve_palette
     from kernel_layout import measure, replays, view
-    from kernel_layout.inputs import load
-    from kernel_layout.verdict import REQUIRED_ROLES, judge
-    verdict = judge(root, file, judge_only=True)
-    inputs = load(root, file)
-    page, page_pin = page_file(inputs)
+    from kernel_layout.verdict import REQUIRED_ROLES
+    root = inputs.root
     by_id, cycle = {c["id"]: c for c in inputs.cases}, [m for e in verdict["cycle"] for m in e.get("motions", [])]
     order = list(dict.fromkeys([m for m in cycle if m in by_id] + [c["id"] for c in inputs.cases]))
     record = lambda name: measure.read(inputs.records, name)
@@ -363,7 +354,7 @@ def scene_of(root, file):
     captured, volumes = view.scenes(inputs, assembly, volumes, order, verdict["control"])
     meshes, placed_cases = scene_payload(captured)
     palette = {k: v.lower() for k, v in resolve_palette(root).items()}
-    bodies = bodies_of(inputs, assembly, volumes, page, palette)
+    bodies = bodies_of(inputs, assembly, volumes, palette)
     power = power_of(inputs, verdict, order, electrical)
     powered = {p["motion"]: p for p in power["motions"]}
     cases = []
@@ -371,7 +362,7 @@ def scene_of(root, file):
         control = placed["id"] == CONTROL_ID
         m = verdict["control"]["motion"] if control else placed["id"]
         case, row = by_id[m], verdict["motions"][m]
-        time, lines = view.readout(inputs, case, clearances[m], powered.get(m))
+        time, lines = view.readout(inputs, case, powered.get(m))
         shown = dict(id=placed["id"], label="Displaced control" if control else m + " (" + case["purpose"] + ")", kind="displaced control" if control else "nominal",
                      purpose=case["purpose"], cause=case["cause"], basis=verdict["control"]["basis"] if control else basis_of(inputs.data["motions"][m]),
                      status=("fail" if verdict["control"]["rejected"] else "pass") if control else row["status"], allowanceMm=case["minGapMm"],
@@ -385,18 +376,18 @@ def scene_of(root, file):
         for member, body in case["bodies"].items():
             first.setdefault(member, body["mesh"])
     narrative = verdict["narrative"]["file"]
-    scene = dict(schema=SCENE_SCHEMA, issue=verdict["issue"], design=verdict["design"], title=page.get("title"), context=page.get("context"),
-                 architecture=page.get("architecture"), datum=inputs.data.get("frame"), units=UNITS, links=page.get("links", []), focus=page.get("focus"),
-                 notes=page.get("notes"), cutaway=page.get("cutaway"),
+    scene = dict(schema=SCENE_SCHEMA, issue=verdict["issue"], design=verdict["design"], title=None, context=None,
+                 architecture=None, datum=inputs.data.get("frame"), units=UNITS, links=[], focus=None,
+                 notes=None, cutaway=None,
                  sources=dict(design=dict(file=inputs.source.relative_to(root).as_posix(), sha256=inputs.design.sha256),
-                              narrative=dict(file=narrative, sha256=digest(root / narrative)), page=page_pin),
+                              narrative=dict(file=narrative, sha256=digest(root / narrative)), page=None),
                  records=dict(folder=verdict["records"]["folder"], jobs=[dict(id=r["id"], file=r["file"], sha256=digest(inputs.records / r["file"]))
                                                                          for r in verdict["records"]["jobs"]],
                               trials=dict(file=(inputs.records / "trials.json").relative_to(root).as_posix(), sha256=digest(inputs.records / "trials.json"))
                               if (inputs.records / "trials.json").is_file() else None),
                  decision=dict(status=verdict["status"], firstUnmet=verdict["firstUnmet"]), unmet=verdict["unmet"], reopen=verdict["reopen"],
                  premises=verdict["premises"], palette=palette, meshes=meshes, bodies=bodies, cases=cases,
-                 openingCase=page.get("opening") or order[0], animations=animations(inputs, verdict, page), parked=parked(inputs, clearances),
+                 openingCase=order[0], animations=animations(inputs, verdict), parked=parked(inputs, clearances),
                  weight=weight_of(inputs, verdict, record("mass.drawn")["result"]), power=power,
                  required=[dict(role=role, ids=sorted(inputs.members((role,)))) for role in REQUIRED_ROLES],
                  narrativeReview=dict(source=dict(file=narrative, sha256=digest(root / narrative)), objectives=verdict["narrative"]["objectives"]),
@@ -405,7 +396,43 @@ def scene_of(root, file):
     rows = trial_replays(replays.build(inputs), scene["meshes"], scene["bodies"], first, palette)
     if rows:
         scene["replays"] = rows
-    return scene, verdict
+    return dict(scene=scene, solids=sorted(inputs.roster), fixtures=sorted(inputs.fixtures))
+
+
+def presented(root, reference_, capture, verdict):
+    """Apply presentation-only choices to the already issued physical capture."""
+    from component_palette import resolve_palette
+    scene = capture["scene"]
+    page, pin = page_file(root, reference_, verdict["motions"], set(capture["solids"]), set(capture["fixtures"]))
+    palette = {k: v.lower() for k, v in resolve_palette(root).items()}
+    alliance = page.get("alliance", "blue")
+    require("bumper-" + alliance in palette, "The page's alliance needs a bumper colour in the component palette.")
+    scene["palette"] = palette
+    scene["sources"]["page"] = pin
+    scene.update({key: page.get(key) for key in ("title", "context", "architecture", "focus", "notes", "cutaway")})
+    scene["links"] = page.get("links", [])
+    scene["openingCase"] = page.get("opening", scene["openingCase"])
+    phases = {row["phase"] for row in verdict["cycle"] if row.get("motions")}
+    for animation in scene["animations"]:
+        if animation["id"] in phases:
+            display = page.get("phases", {}).get(animation["id"], {})
+            animation["title"] = display.get("title", animation["title"])
+            animation["mission"] = display.get("headline", animation["mission"])
+    for name, body in scene["bodies"].items():
+        body.update(page.get("solids", {}).get(name, {}))
+        body["color"] = _colour(palette, body["category"], body["role"], alliance, body["fixture"])
+    return scene
+
+
+def scene_of(root, file, *, latest=False):
+    """Read one immutable issued capture without opening the physical source files."""
+    from kernel_layout import issue
+    records, judgement = issue.locations(root, file)
+    selected, newest = issue.select(records, review=not latest)
+    verdict = issue.verdict_at(selected, judgement)
+    with gzip.open(selected / issue.CAPTURE, "rt", encoding="utf-8") as stream:
+        capture = json.load(stream)
+    return presented(root, judgement.get("page"), capture, verdict), verdict, selected.name, newest
 
 
 def validate(content, verdict):
@@ -422,12 +449,12 @@ def validate(content, verdict):
     require(not errors, "The review scene is invalid: " + "; ".join(errors[:5]))
 
 
-def build(root, file, check=False):
+def build(root, file, check=False, *, latest=False):
     """Build the page of one design, or with check say whether the committed scene is the one its records build.
 
     Returns {file, scene, bytes, current, written, verdict}. Nothing is written with check, or when the scene is current."""
     root, file = Path(root).resolve(), Path(file).resolve()
-    scene, verdict = scene_of(root, file)
+    scene, verdict, selected, newest = scene_of(root, file, latest=latest)
     content = json.dumps(scene, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     validate(content, verdict)
     page, scene_file = file.with_name(PAGE_NAME), file.with_name(SCENE_FILE)
@@ -445,30 +472,35 @@ def build(root, file, check=False):
         if not current:
             write_atomic(scene_file, gzip.compress(content, compresslevel=9, mtime=0))
             written.append(SCENE_FILE)
-    return dict(file=scene_file.relative_to(root).as_posix(), scene=scene, bytes=len(content), current=current, written=written, verdict=verdict)
+    return dict(file=scene_file.relative_to(root).as_posix(), scene=scene, bytes=len(content), current=current, written=written,
+                verdict=verdict, selected=selected, newest=newest)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", type=Path)
     parser.add_argument("judgement", help="The project-relative judgement file; the page is written beside it")
-    parser.add_argument("--check", action="store_true", help="Write nothing; exit 1 unless the committed scene is the one the current records build")
+    parser.add_argument("--check", action="store_true", help="Write nothing; exit 1 if the committed scene differs from the review")
+    parser.add_argument("--latest-draft", action="store_true", help="Display the latest completed check, including an unresolved draft")
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
     try:
         from kernel_layout.files import project_path
         root = args.project.resolve()
-        found = build(root, project_path(root, args.judgement), check=args.check)
+        found = build(root, project_path(root, args.judgement), check=args.check, latest=args.latest_draft)
     except (KeyError, IndexError, ValueError, TypeError, OSError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 2
     scene = found["scene"]
     motions = sum(1 for c in scene["cases"] if c["kind"] != "displaced control")
     told = (f"{motions} motion(s)" + (", the displaced control" if any(c["kind"] == "displaced control" for c in scene["cases"]) else "")
-            + f" and {len(scene.get('replays', []))} trial replay(s) from {len(scene['records']['jobs'])} record(s); verdict {scene['decision']['status']}")
+            + f" and {len(scene.get('replays', []))} trial replay(s) from {len(scene['records']['jobs'])} record(s); "
+              f"issued {found['selected']}, verdict {scene['decision']['status']}")
+    if found["selected"] != found["newest"]:
+        told += f"; latest draft {found['newest']} is unresolved"
     if args.check:
-        print(found["file"] + (" is the page built from the current records: " + told if found["current"] else
-                               " is not the page built from the current records. Build it again with design preliminary-page " + args.project.as_posix()
+        print(found["file"] + (" matches the review of the issued verdict: " + told if found["current"] else
+                               " differs from the review of the issued verdict. Build it again with design preliminary-page " + args.project.as_posix()
                                + " " + args.judgement))
         return 0 if found["current"] else 1
     if not args.quiet:

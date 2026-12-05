@@ -1,11 +1,11 @@
 ---
 name: frc-season-meta
-description: "Discover and compare FRC match roles before CAD. Use when asked what roles the game allows, what our robot should do, how a robot could help its partners, or which role changes the alliance result. Use frc-conceptual-design to compare robot concepts for a role the team has chosen."
+description: "Discover and compare FRC match roles before CAD. Use when asked to turn our game rules into a Field Lab rehearsal to compare match strategies, what roles the game allows, what our robot should do, how a robot could help its partners, or which role changes the alliance result. Use frc-conceptual-design to compare robot concepts for a role the team has chosen."
 ---
 
 # Discover and compare match roles
 
-Read the release-day rules artifact and its field profile. Separate ordinary points, terminal capacity, ranking incentives, penalties and legality. Leave an incentive unevaluated until its project-owned rules and witness exist. Count reachable game pieces by period, scoring station and return time. Subtract travel, queues and time reserved for terminal actions from the available handling time. Carry unknown windows and rates forward as questions.
+Read the installed game’s native answers and geometry from the project’s selected kernel revision. Separate ordinary points, terminal capacity, ranking incentives, penalties and legality. Leave an incentive unevaluated until its native rule and project witness exist. Count reachable game pieces by period, scoring station and return time. Subtract travel, queues and time reserved for terminal actions from the available handling time. Carry unknown windows and rates forward as questions.
 
 **Find the roles before naming mechanisms.** Start with a simple independent scoring cycle. Look for ways to help a partner through documented match play or through traces from generic robots taking legal actions. Change route, timing or priority and inspect which pieces reach a scoring opportunity, where time is lost and whose action changes the outcome. Record the source and season for historical observations. Record modeled actions and assumptions for simulations, and keep a historical candidate open when its action is outside the model.
 
@@ -15,7 +15,9 @@ Give students a card for each plausible role. Record what it does for each partn
 
 Hand the student-selected role, scope, demand window, unresolved rule questions and fallback to the strategic narrative. A modeled score establishes a field opportunity. A competitive mechanism rate needs accepted events from the installed design.
 
-When the team selects a role, save its period and station from the Field Lab. Replay the [role handoff](../../docs/season-meta-lab.md#hand-the-selected-opportunity-to-the-robot-designers) to identify exactly which pieces and actors established the observed demand.
+When the team chooses a role from a native Strategy comparison, record the decision and use **Save role selection** in the comparison report to [carry that trial into conceptual design](../../docs/season-meta-lab.md#carry-native-strategy-evidence-into-conceptual-design). Keep the actors, piece IDs, conditions and open evidence. A supported placement carries its exact target copy, timestamp and support to the candidate `place` action. Paid credit stays at alliance scope. An observed rate describes the selected sample. Name the team's capability target and its basis separately. A terminal or partner-dependent role without a compatible station uses the trial trace in the strategy narrative and capability record.
+
+Use the [public Field Lab practice](../../docs/season-meta-lab.md#practice-the-distinction-between-motion-and-credit) to compare motion, observation and referee credit on the same invented task.
 
 When a role relies on a partner, [compare the complete alliance service chain](../../docs/alliance-completion.md) before selecting the robot architecture. Track the same game piece from finite supply through delivery, partner acquisition, credited outcome and reset on the match clock. Change partner availability and inspect which design completes more cycles.
 

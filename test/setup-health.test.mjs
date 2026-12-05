@@ -36,7 +36,13 @@ test('native CAD pins require the selected bindings together for this invocation
   const unknown=parseArgs(['--task','native-cad','--expect','__proto__=1']);
   assert.throws(()=>inspectEnvironment(unknown),/native-cad: cadquery-ocp, numpy, vtk/);
 });
-test('the preliminary design task needs the design library and says how to install or update it',()=>{const missing=inspectEnvironment({task:'preliminary-design',run:fake({'frc-design-kernel':{importStatus:'failed',errorType:'ModuleNotFoundError',version:null}})});assert.equal(missing.ready,false);assert.match(missing.nextSteps[0].action,/pip install --upgrade git\+https:\/\/github\.com\/ehartye\/frc-design-kernel\. It has no pinned version: main is the release/);const found=inspectEnvironment({task:'preliminary-design',run:fake()});assert.equal(found.ready,true);assert.deepEqual(found.libraries.map(r=>r.module),['OCP','frc_design_kernel']);});
+test('official layout health uses the prepared game runtime; standalone OCP probing stays scoped',()=>{
+  assert.throws(()=>inspectEnvironment({task:'preliminary-design',run:()=>assert.fail('do not probe ordinary imports')}),/--task game-model --prepare-game-runtime/);
+  const geometry=inspectEnvironment({task:'native-cad',run:fake()});
+  assert.equal(geometry.ready,true);
+  assert.equal(geometry.task,'native-cad');
+  assert.equal(geometry.gameModel,undefined);
+});
 test('an interpreter older than the suite Python is not ready, and the next step names the version',()=>{
   // Catches a check that calls an older Python ready. Control: the same probe on the suite version is ready.
   const at=version=>inspectEnvironment({task:'physics',run:(exe,args,options)=>{const made=fake()(exe,args,options),data=JSON.parse(made.stdout);data.interpreter.version=version;return {...made,stdout:JSON.stringify(data)};}});

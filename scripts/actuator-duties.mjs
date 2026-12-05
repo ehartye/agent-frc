@@ -1,5 +1,5 @@
 import {atPointer,label} from './study-evidence.mjs';
-import {studyRows} from './strategy-lab.mjs';
+import {studyRows} from './strategy-comparison.mjs';
 
 const finite=Number.isFinite;
 const positive=v=>finite(v)&&v>0;

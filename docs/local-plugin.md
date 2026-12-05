@@ -50,13 +50,7 @@ The guides write commands such as `npm run kickoff` and `node scripts/design.mjs
 
 ## Try the commands
 
-These run from the plugin root, installed or checked out. Fill the register and field profile from the team's sources before compiling, and open the generated HTML locally. For a quick trial, run the last command with [the invented training field](../examples/kickoff/training-field.json) as the profile. Outputs use new filenames, so earlier revisions are kept.
-
-```sh
-npm run rules -- init ../robot-project/register.json
-npm run rules -- compile ../robot-project/register.json ../robot-project/field-profile.json ../robot-project/reviewed-rules.json
-npm run kickoff -- --profile ../robot-project/reviewed-rules.json --output ../robot-project/field.html
-```
+From a project with a prepared installation, use the installed kernel to choose the game and start the [team Field Lab](kickoff-field-lab.md). The [public practice Field Lab](https://ehartye.github.io/agent-frc/field-lab.html) has an invented match. The [coding lesson](robot-code.md) uses its own launcher.
 
 ## Develop from a checkout
 
@@ -96,3 +90,7 @@ A successful plugin installation does not install Java, WPILib, Python physics p
 For a release-day exercise, ask Agent FRC to open the kickoff field lab. The [kickoff guide](kickoff-field-lab.md) includes the standalone command and student narrative handoff.
 
 See the [Claude Code plugin marketplace documentation](https://code.claude.com/docs/en/plugin-marketplaces) and the [OpenAI plugin packaging documentation](https://developers.openai.com/plugins/build/plugins) for current marketplace and cache behavior.
+
+## Build the Process guide locally
+
+Run `node .github/pages/build.mjs OUTPUT --kernel-source CHECKOUT` with Python 3.14 or later, Node 22 or later and a clean checkout of the [kernel revision pinned by the Pages workflow](../.github/workflows/workflow-guide.yml). The build compiles the season-free practice evaluator and stages its browser runtime. For a quick documentation preview, run `node .github/pages/build.mjs OUTPUT --guide-only`. The preview shows a notice in place of the practice exercise.

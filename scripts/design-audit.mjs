@@ -15,7 +15,7 @@
  *   3. a hatch doing too much: a custom shape that returns several solids, places itself, reads or writes files or
  *      imports past its contract; custom trial code that tells the method's runs apart, keeps state, steers the
  *      piece or always passes; registrations with no reason or limits, or that nothing uses;
- *   4. a review scene that is not the page its current records build, a MuJoCo scene kept as a file, engine settings
+ *   4. a review scene that differs from its issued evidence and authored presentation, a MuJoCo scene kept as a file, engine settings
  *      typed into a trial;
  *   5. drift back toward a builder: the share of custom solids and the size of custom/ against the plugin's
  *      guidelines (scripts/design-audit/guidelines.json), trial numbers that restate a parameter, a custom shape a
@@ -71,7 +71,7 @@ export const forms = {
   'custom-criterion-always': 'A custom criterion that always passes',
   'custom-guide-force': 'A custom force law that steers the piece',
   'custom-stands-in': 'A custom force law that stands in for a contact, drive or load the library has',
-  'stale-scene': 'A committed review scene that is not the page its current records build. A generated scene is never edited: build it again with design preliminary-page',
+  'stale-scene': 'A committed review scene differs from the review of the issued verdict. Rebuild it with design preliminary-page',
   'engine-scene-file': 'A physics engine scene kept as a file. The library makes it from the design source',
   'engine-setting-in-trial': 'Engine settings typed into a trial instead of physical inputs',
   'custom-share': 'More custom solids than the guideline',
@@ -209,8 +209,7 @@ function judgementFindings(root, files) {
 }
 
 /**
- * Each committed review scene beside a judgement file, against the page its current records build. The page command
- * builds that page in memory and writes nothing (--check); a stale record leaves the scene uncompared, with the reason.
+ * Compare each committed scene with the authored review and issued layout evidence using a write-free page check.
  */
 function sceneFindings(root, files, found) {
   const findings = [], info = [], notRun = [], script = fileURLToPath(new URL('./package_view.py', import.meta.url));
@@ -221,8 +220,8 @@ function sceneFindings(root, files, found) {
     try { json = JSON.parse(readText(root, file)); } catch { continue; }
     if (json?.schema !== 'agent-frc/layout-judgement@2') continue;
     if (!found.python) { notRun.push('Did not compare ' + scene + ' with the page its records build: ' + found.reason + '.'); continue; }
-    const done = spawnSync(found.python, ['-B', script, root, file, '--check', '--quiet'], {encoding: 'utf8', timeout: 300000, maxBuffer: 1 << 26});
-    if (done.status === 1) findings.push({form: 'stale-scene', file: scene, line: null, detail: 'is not the page ' + file + ' and its current records build: build it again with design preliminary-page . ' + file});
+    const done = spawnSync(found.python, ['-E', '-s', '-B', script, root, file, '--check', '--quiet'], {encoding: 'utf8', timeout: 300000, maxBuffer: 1 << 26});
+    if (done.status === 1) findings.push({form: 'stale-scene', file: scene, line: null, detail: 'differs from the review of the issued verdict. Rebuild it with design preliminary-page . ' + file});
     else if (done.status !== 0) info.push({file: scene, text: 'was not compared with the page its records build: ' + ((done.stderr || String(done.error?.message || '')).trim().split('\n').filter(Boolean).pop() || 'exit ' + done.status)});
   }
   return {findings, info, notRun};

@@ -135,12 +135,7 @@ def extremes(inputs, adjustments, results):
     return rows
 
 
-def trial_state(state, trial):
-    row = next((r for r in state.get("records", []) if r["record"] == f'trial "{trial}"'), None)
-    return dict(state=row["state"] if row else "not run", changes=row["changes"] if row else [])
-
-
-def judge(inputs, screen, campaign, state, say):
+def judge(inputs, screen, campaign, say):
     """(interaction rows, unmet rows). screen gives the library's screen facts of an interaction; campaign is trials.json or None.
 
     Only an interaction the judgement file does not explain is unmet: what it decides is settled at the arrangement
@@ -170,15 +165,15 @@ def judge(inputs, screen, campaign, state, say):
         if not campaign or trial not in campaign.get("trials", {}):
             row["trial"] = dict(name=trial, result=None, state="not run")
             continue
-        row["trial"] = dict(trial_facts(campaign, trial), **trial_state(state, trial))
+        row["trial"] = dict(trial_facts(campaign, trial), state="recorded")
         say(f"[trial] {trial} ({row['trial']['engine']}): {row['trial']['result']}")
     return rows, unmet
 
 
-def mission_cases(inputs, campaign, state):
-    """Each mission case with the state and result of its trial's record."""
+def mission_cases(inputs, campaign):
+    """Each mission case with the result its issued trial recorded."""
     out = []
     for row in inputs.judgement.get("missionCases", []):
         found = (campaign or {}).get("trials", {}).get(row["trial"])
-        out.append(dict(row, state=trial_state(state, row["trial"])["state"] if found else "not run", result=found["result"] if found else None))
+        out.append(dict(row, state="recorded" if found else "not run", result=found["result"] if found else None))
     return out

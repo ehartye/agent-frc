@@ -15,4 +15,4 @@ The launcher reports the lesson, path, URL and whether it opened the browser. If
 
 Have the student predict which case fails and check it in the browser. For live coding, point them to the two Java downloads and the transfer instructions for a practice WPILib checkout with JUnit. The student makes the one-line fix. Launching the workshop opens the lesson and leaves the project files alone.
 
-When asked to run actual checks or edit robot code, use [Robot Code](../frc-robot-code/SKILL.md). Report the browser exercise and project JUnit results at the level each reached. For toolchain checks, use [Setup](../frc-setup/SKILL.md). For building a Field Lab, use [Case Study](../frc-case-study/SKILL.md).
+When asked to run actual checks or edit robot code, use [Robot Code](../frc-robot-code/SKILL.md). Report the browser exercise and project JUnit results at the level each reached. For toolchain checks, use [Setup](../frc-setup/SKILL.md). For building a Field Lab, use [Strategy](../frc-season-meta/SKILL.md).

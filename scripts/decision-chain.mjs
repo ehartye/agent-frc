@@ -4,7 +4,6 @@ import {validateHardwareCatalogArtifact} from './hardware-catalog.mjs';
 import {validateHypotheticalEnvelopeArtifact} from './hypothetical-envelope-validation.mjs';
 import {validateComparisonArtifact} from './comparison-link-validation.mjs';
 import {validateResources} from './resource-baseline.mjs';
-import {validateFieldModel} from './field-semantics.mjs';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
@@ -83,7 +82,8 @@ export function validateStudy(study) {
   if(old)assert(old.branch===a.branch && old.kind===a.kind,'Artifact cannot change branch or kind');
   const {sha256,...body}=a; assert(digest(body)===sha256,'Content hash mismatch');
   assert(a.content && typeof a.content==='object'&&!Array.isArray(a.content),'Content object required');
-  if(a.kind==='game-analysis' && a.content.fieldModel){validateFieldModel(a.content.fieldModel);assert(a.content.fieldModel.season===study.season,'Field/study season mismatch');}
+  if(a.kind==='game-analysis')assert(!Object.hasOwn(a.content,'fieldModel'),
+   'Local field models are retired. Reference the active Kickoff game selection and query its kernel field.');
   if(a.kind==='resource-baseline' && a.content.schema==='frc-resource-baseline/v1'){validateResources(a.content);assert(a.content.season===study.season,'Resource/study season mismatch');}
   assert(Array.isArray(a.inputs),'Inputs array required');
   const kinds=new Set(), refs=new Set();

@@ -2,8 +2,8 @@
 the motion's own clock and readout from its records.
 
 Nothing here measures. The library builds the solids and tessellates them for display; it states each group's placement
-along a motion; its records state each commanded joint's start and end, and each powered motion's currents and bus
-voltage. A frame is an even step of the motion's stroke.
+along a motion. Its electrical record gives each commanded drive's joint travel, currents and bus voltage.
+A frame is an even step of the motion's stroke.
 """
 from .inputs import library
 
@@ -16,9 +16,8 @@ UNITS = {"rotation": "°", "slide": " mm"}
 def built(inputs):
     """The library's assembly of the design source, and each solid's volume as the library computes it."""
     kernel = library()
-    from frc_design_kernel.measure import carry
     assembly = kernel.build(inputs.design)
-    return assembly, {name: figures[0] for name, figures in carry.figures(assembly).items()}
+    return assembly, {name: figures[0] for name, figures in assembly.figures.items()}
 
 
 def clock(duration, frames=FRAMES):
@@ -31,38 +30,23 @@ def clock(duration, frames=FRAMES):
     return out
 
 
-def joint_rows(inputs, motion, record):
-    """[(drive, kind, start, end)] for each drive the motion commands, from the joints its clearance record used."""
-    joints = record["used"].get("joints") or {}
-    drives = inputs.data.get("drives") or {}
-    rows = []
-    for name in sorted((inputs.data["motions"][motion].get("drive") or {})):
-        joint = drives[name]["joint"]
-        found = joints.get(joint["group"])
-        if found:
-            rows.append((name, found["kind"], found["from"], found["to"]))
-    return rows
-
-
-def readout(inputs, case, record, power):
-    """(time per frame or None, readout per frame): the drives' joint values, peak currents and the bus, or the stated cause."""
+def readout(inputs, case, power):
+    """(time per frame or None, readout per frame): measured travel, peak currents and the bus, or the stated cause."""
     entry = inputs.data["motions"][case["id"]]
-    joints = joint_rows(inputs, case["id"], record)
-    if not joints:
+    drives = (power or {}).get("drives", [])
+    if not drives:
         line = ("By " + entry["by"] if entry.get("by") else "No stated cause") + ": no motor drives this motion"
         if power:
             line += " · bus %.2f–%.2f V with %s running" % (*power["busV"], ", ".join(r["drive"] for r in power["alsoRunning"]))
         return None, [line] * FRAMES
-    drives = {d["drive"]: d for d in (power or {}).get("drives", [])}
     lines = []
     for k in range(FRAMES):
         s = k / (FRAMES - 1)
         words = []
-        for name, kind, start, end in joints:
-            word = "%s %.1f%s of %g–%g%s" % (name, start + (end - start) * s, UNITS[kind], start, end, UNITS[kind])
-            if name in drives:
-                word += ", up to %.2f A" % drives[name]["currentA"][1]
-            words.append(word)
+        for drive in drives:
+            unit = UNITS[drive["kind"]]
+            words.append("%s %.1f%s of %g%s travel, up to %.2f A" %
+                         (drive["drive"], drive["change"] * s, unit, drive["change"], unit, drive["currentA"][1]))
         if power:
             words.append("bus %.2f–%.2f V" % tuple(power["busV"]))
         lines.append(" · ".join(words))

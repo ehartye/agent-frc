@@ -14,24 +14,29 @@ import {reviewConcepts} from '../../scripts/design-review.mjs';
 import {makeAllianceCompletion} from '../../examples/design-methods/make-alliance-completion.mjs';
 import {reviewAllianceCompletion} from '../../scripts/alliance-completion.mjs';
 import {buildAllianceReport,buildRoleReport} from '../../scripts/role-design-report.mjs';
-import {compareRoles} from '../../scripts/strategy-lab.mjs';
 import {createDesign,deriveGeometry} from '../../scripts/design-artifact.mjs';
 import {frameDxf} from '../../scripts/frame-dxf.mjs';
 import {buildHighlights} from '../../scripts/robot-highlights.mjs';
 import { mkdir, readFile, writeFile, copyFile, access, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildLab, rulesModel } from '../../scripts/kickoff.mjs';
-import { fieldGeometry } from '../../scripts/field-rehearsal-geometry.mjs';
 import { stages, purpose } from './guide.mjs';
 import { copyWorkflowTheme, framePage } from '../../scripts/workflow-frame.mjs';
 import { writeTraining } from '../../scripts/launch-training.mjs';
 import { reviewPower } from '../../scripts/power-review.mjs';
 import { review as reviewCamera } from '../../examples/sensor-study/camera-reference.mjs';
+import { parseArgs } from 'node:util';
+import { buildPractice } from './practice.mjs';
 
 const source=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(source,'../..');
-const output=path.resolve(process.argv[2] || path.join(root,'artifacts/workflow-guide'));
+const {positionals,values}=parseArgs({allowPositionals:true,options:{
+  'kernel-source':{type:'string'}, 'guide-only':{type:'boolean'}
+}});
+if (positionals.length>1 || Boolean(values['kernel-source'])===Boolean(values['guide-only'])) {
+  throw Error('Usage: node .github/pages/build.mjs OUTPUT (--kernel-source CHECKOUT | --guide-only)');
+}
+const output=path.resolve(positionals[0] || path.join(root,'artifacts/workflow-guide'));
 const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const repo='https://github.com/ehartye/agent-frc';
 const link=(label,pathname)=>'<a href="'+repo+'/blob/main/'+pathname+'">'+escape(label)+'</a>';
@@ -154,17 +159,6 @@ for(const stage of stages){
   for(const skill of stage.skills) if(!purpose[skill]) throw Error('Unknown workflow skill '+skill);
   for(const [,p] of stage.docs) await access(path.join(root,p.split('#')[0]));
 }
-const items=list=>'<ul>'+list.map(v=>'<li>'+escape(v)+'</li>').join('')+'</ul>';
-const steps=stages.map((s,i)=>`<li><a href="#${s.id}" data-phase="${s.id}"><span class="ordinal">${i+1}</span><span><b>${escape(s.name)}</b><span class="asks">${escape(s.question)}</span></span></a></li>`).join('');
-const phases=stages.map((s,i)=>`<article id="${s.id}" class="phase" aria-labelledby="${s.id}-name">
-<h3 id="${s.id}-name"><span class="ordinal">${i+1}</span>${escape(s.name)}</h3><p class="work">${escape(s.work)}</p>
-<div class="flow"><div><h4>What goes in</h4>${items(s.inputs)}</div>
-<div class="decision"><h4>The decision</h4><p class="question">${escape(s.question)}</p><p><b>Who decides.</b> ${escape(s.decides)}</p></div>
-<div><h4>What comes out</h4>${items(s.outputs)}</div></div>
-<dl><div><dt>It’s done when</dt><dd>${escape(s.done)}</dd></div><div><dt>What reopens it</dt><dd>${escape(s.back)}</dd></div></dl>
-<p class="tries">${s.tries.map(([to,label])=>'<a class="try" href="'+to+'">'+escape(label)+'</a>').join('')}<a href="reference.html#${s.id}">All guides for this phase (${s.docs.length})</a></p>
-<div class="chips" aria-label="Skills for this phase">${s.skills.map(k=>link(k,'skills/'+k+'/SKILL.md')).join('')}</div>
-<nav class="turn" aria-label="Previous and next phase">${i?'<a href="#'+stages[i-1].id+'" data-phase="'+stages[i-1].id+'">← '+escape(stages[i-1].name)+'</a>':'<span></span>'}${i<stages.length-1?'<a href="#'+stages[i+1].id+'" data-phase="'+stages[i+1].id+'">'+escape(stages[i+1].name)+' →</a>':''}</nav></article>`).join('\n');
 const directory=Object.keys(purpose).map(k=>{
   const uses=stages.filter(s=>s.skills.includes(k));
   if(!uses.length) throw Error('Skill lacks a phase: '+k);
@@ -173,11 +167,18 @@ const directory=Object.keys(purpose).map(k=>{
 const guides=stages.map(s=>`<section id="${s.id}"><h3>${escape(s.name)}</h3><ul>${s.docs.map(([label,p])=>'<li>'+link(label,p)+'</li>').join('')}</ul></section>`).join('\n');
 const labs=[['service',serviceComparison],['camera',cameraComparison],['frame',frameStudy],['suspension',suspensionStudy],['support',supportLab],['faults',faultLab],['duty',dutyLab],['throughput',throughputStudy],['capture',captureLab]]
   .map(([id,html])=>'<div id="lab-'+id+'" class="lab">'+html+'</div>').join('\n');
-const profile=JSON.parse(await readFile(path.join(root,'examples/kickoff/training-field.json'),'utf8'));
-const model=rulesModel(profile);
-const geo=fieldGeometry(profile);
-const diagram={field:model.field,boundary:geo.boundary,obstacles:geo.obstacles(),body:model.rehearsal.defaults,
-  route:model.routeHypotheses[0].routeIn};
+const teaching=path.join(root,'examples/native-practice');
+const authored=JSON.parse(await readFile(path.join(teaching,'field/authored.json'),'utf8'));
+const practice=JSON.parse(await readFile(path.join(teaching,'supported.json'),'utf8'));
+const offset=[0,1].map(i=>Math.min(...authored.boundary.map(point=>point[i])));
+const display=([x,y])=>[(x-offset[0])/.0254,(y-offset[1])/.0254];
+const boundary=authored.boundary.map(display);
+const carrier=practice.robots.find(robot=>robot.program.length);
+const diagram={field:{length:Math.max(...boundary.map(p=>p[0])),width:Math.max(...boundary.map(p=>p[1]))},
+  boundary,obstacles:authored.items.filter(item=>practice.targets.includes(item.of+' '+item.alliance+' '+item.copy))
+    .flatMap(item=>item.pieces.map(piece=>({poly:piece.plan.map(display),low:piece.band[0]/.0254,kind:'landmark'}))),
+  body:Object.fromEntries(['length','width','height','bumper'].map(k=>[k,practice.body[k]/.0254])),
+  route:[carrier.start,...carrier.program.map(step=>step.at)].map(display)};
 const read=name=>readFile(path.join(source,name),'utf8');
 
 // The standalone generators also serve project downloads. Only their Pages copies use this frame.
@@ -201,8 +202,9 @@ async function frameExample(filename, kind) {
   await writeFile(destination, framePage(filename, head, body, {classes}));
 }
 
-async function page(name, title, replacements) {
-  const head = '<title>' + escape(title) + '</title><link rel="stylesheet" href="guide.css"><script defer src="' + name + '.js"></script>';
+async function page(name, title, replacements = {}) {
+  let head = '<title>' + escape(title) + '</title><link rel="stylesheet" href="guide.css">';
+  if (name !== 'index') head += '<script defer src="' + name + '.js"></script>';
   const body = '<main id="main" tabindex="-1">' + await read(name + '.html') + '</main>';
   let html = framePage(name + '.html', head, body);
   for(const [mark,value] of Object.entries(replacements)){
@@ -212,7 +214,7 @@ async function page(name, title, replacements) {
   return html;
 }
 const pages={
-  index:await page('index','Agent FRC · From game rules to robot design',{'<!-- steps -->':steps,'<!-- phases -->':phases}),
+  index:await page('index','Agent FRC · From game rules to robot design'),
   exercises:await page('exercises','Exercises · Agent FRC',{'<!-- power options -->':powerOptions,'<!-- power results -->':powerResults,'<!-- regulator results -->':regulatorResults,'<!-- labs -->':labs,'/* field model */':JSON.stringify(diagram).replaceAll('<','\u003c')}),
   reference:await page('reference','Skills and guides · Agent FRC',{'<!-- skills -->':directory,'<!-- guides -->':guides,'<!-- stage options -->':stages.map(s=>'<option value="'+s.id+'">'+escape(s.name)+'</option>').join('')})
 };
@@ -221,20 +223,22 @@ if((await readdir(output)).length) throw Error('Choose an empty output folder fo
 for(const [name,html] of Object.entries(pages)) await writeFile(path.join(output,name+'.html'),html);
 await writeFile(path.join(output,'starter-frame.dxf'),frameDxf(rearPlan));
 await copyFile(path.join(root,'examples/swerve/assembly.png'),path.join(output,'module-preview.png'));
-for(const file of ['guide.css','index.js','exercises.js','reference.js']) await copyFile(path.join(source,file),path.join(output,file));
+for(const file of ['guide.css','exercises.js','reference.js']) await copyFile(path.join(source,file),path.join(output,file));
 // The theme fonts and their OFL licenses, so the guide renders the same on every reader's machine.
 await copyWorkflowTheme(output);
 await writeTraining(output);
-await writeFile(path.join(output,'rules.json'),JSON.stringify(model,null,2)+'\n');
 // The teaching fixture has no staged design, so its page shows the still and says that no review is published.
 await buildHighlights(path.join(root,'examples/highlights/project.json'),path.join(output,'robot'),{note(){}});
 await buildHighlights(path.join(root,'examples/highlights/stroke-chapter-page.json'),path.join(output,'stroke'));
-const roleStudy=JSON.parse(await readFile(path.join(root,'examples/design-methods/alliance.json'),'utf8'));
-const selection=JSON.parse(await readFile(path.join(studyFolder,'role-selection.json'),'utf8'));
 const architectureStudy=JSON.parse(await readFile(path.join(studyFolder,'role-architectures.json'),'utf8'));
 buildAllianceReport(completion,path.join(output,'alliance-completion.html'));
 buildRoleReport(reviewConcepts(architectureStudy,evidenceReader(root)),path.join(output,'role-design.html'));
-await buildLab(profile,path.join(output,'field-lab.html'),{...compareRoles(profile,roleStudy),files:{profile:selection.profile,study:selection.study}});
+const practicePage=(await readFile(path.join(root,'templates/kickoff/private.html'),'utf8'))
+  .replace('src="./private.js"','src="./field-lab/private.js"');
+if (values['guide-only']) await writeFile(path.join(output,'field-lab.html'),
+  '<!doctype html><html><head><title>Field Lab</title></head><body><header><h1>Field Lab</h1></header>'+
+  '<main><p>This is a guide-only preview. Build with the kernel source to include the practice referee.</p></main></body></html>');
+else await buildPractice(output,{source:path.resolve(values['kernel-source']),page:practicePage});
 for (const [filename, kind] of [
   ['field-lab.html', 'lab'],
   ['alliance-completion.html', 'report'],
@@ -242,4 +246,4 @@ for (const [filename, kind] of [
   ['robot/index.html', 'showcase'],
   ['stroke/index.html', 'showcase'],
 ]) await frameExample(filename, kind);
-console.log('Built '+stages.length+' phases, '+ownedSkills.length+' skills and the current kickoff lab.');
+console.log('Built the Process page and '+ownedSkills.length+' skills'+(values['guide-only']?' for guide-only preview.':' with native Field Lab practice.'));

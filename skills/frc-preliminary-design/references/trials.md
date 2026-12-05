@@ -81,7 +81,7 @@ The library's campaign does the method for every trial: the nominal run, the con
 | `not covered`, `failed`, `control not rejected`, `not converged`, `incomplete` | No. Read the findings: they name the input and the two values between which the outcome changed |
 | Any word with a qualifier, such as `passed, on a hulled surface` | No. The outcome may rest on a surface that is not there: model the touched solid so the 3D engine runs its true shape |
 
-The record must be current: `python -m frc_design_kernel status design.json records` says which records are stale and why. A `needs 3D` verdict needs a 3D record. A `configurable` verdict needs the trial to name an adjustment.
+Review the issued result from the trial you ran on the design. A `needs 3D` verdict needs a 3D record. A `configurable` verdict needs the trial to name an adjustment.
 
 Look at the sensitivity order before going to a fuller engine. The input at the top is the one an adjustment should reach first; a wider slot or a setpoint range is usually cheaper than a 3D trial.
 

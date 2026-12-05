@@ -1,7 +1,7 @@
 import {staticWrenchRanges} from './support-ranges.mjs';
 import {planarSupport} from './planar-support.mjs';
 import {atPointer,label} from './study-evidence.mjs';
-import {studyRows} from './strategy-lab.mjs';
+import {studyRows} from './strategy-comparison.mjs';
 
 const finite=Number.isFinite;
 const zero=[0,0,0];

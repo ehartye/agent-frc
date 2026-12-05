@@ -12,14 +12,12 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildLab } from '../scripts/kickoff.mjs';
 import { buildHighlights } from '../scripts/robot-highlights.mjs';
 import { browser, probePage } from './headless-browser.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const fonts = path.join(root, 'templates', 'preliminary-review-fonts');
 const woff2 = readdirSync(fonts).filter(n => n.endsWith('.woff2'));
-const profile = JSON.parse(readFileSync(path.join(root, 'examples/kickoff/training-field.json'), 'utf8'));
 
 // Read the computed families and the faces the page actually loaded; document.fonts.check() alone proves nothing.
 const fontProbe = selectors => `const out={loaded:[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family.replace(/"/g,'')+' '+f.weight),families:{}};
@@ -48,15 +46,13 @@ function assertEmbedded(html, families = ['Barlow Condensed', 'Source Sans 3']) 
   assert.match(html, /Copyright 2010-2020 Adobe/);
 }
 
-test('kickoff lab and robot highlights embed the bundled OFL theme fonts', async t => {
+test('robot highlights embed the bundled OFL theme fonts', async t => {
   const out = mkdtempSync(path.join(tmpdir(), 'theme-fonts-'));
   t.after(() => rmSync(out, { recursive: true, force: true }));
-  await buildLab(profile, path.join(out, 'lab.html'));
-  assertEmbedded(readFileSync(path.join(out, 'lab.html'), 'utf8'));
   await buildHighlights(path.join(root, 'examples/highlights/project.json'), path.join(out, 'robot'));
   assertEmbedded(readFileSync(path.join(out, 'robot', 'index.html'), 'utf8'), ['Source Sans 3']);
   const guide = path.join(out, 'guide');
-  const built = spawnSync(process.execPath, [path.join(root, '.github/pages/build.mjs'), guide], { encoding: 'utf8' });
+  const built = spawnSync(process.execPath, [path.join(root, '.github/pages/build.mjs'), guide, '--guide-only'], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
   for (const name of woff2) assert.ok(readFileSync(path.join(guide, 'fonts', name)).equals(readFileSync(path.join(fonts, name))));
   for (const name of ['OFL-BarlowCondensed.txt', 'OFL-SourceSans3.txt', 'NOTICE.md', 'fonts.css']) assert.ok(existsSync(path.join(guide, 'fonts', name)), name);
@@ -99,12 +95,10 @@ test('kickoff lab and robot highlights embed the bundled OFL theme fonts', async
 test('themed pages render Barlow Condensed and Source Sans 3 from loaded faces', {skip: !browser() && 'No Chrome or Edge found; set CHROME_PATH'}, async t => {
   const out = mkdtempSync(path.join(tmpdir(), 'theme-render-'));
   t.after(() => rmSync(out, { recursive: true, force: true, maxRetries: 3 }));
-  await buildLab(profile, path.join(out, 'lab.html'));
-  assertThemed(await renderedFonts(out, 'lab.html', ['h1', 'body']), 'h1', 'body');
   await buildHighlights(path.join(root, 'examples/highlights/project.json'), path.join(out, 'robot'));
   assertThemed(await renderedFonts(path.join(out, 'robot'), 'index.html', ['body']), null, 'body');
   const guide = path.join(out, 'guide');
-  const built = spawnSync(process.execPath, [path.join(root, '.github/pages/build.mjs'), guide], { encoding: 'utf8' });
+  const built = spawnSync(process.execPath, [path.join(root, '.github/pages/build.mjs'), guide, '--guide-only'], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
   assertThemed(await renderedFonts(guide, 'index.html', ['h1', 'body']), 'h1', 'body');
 });

@@ -2,9 +2,8 @@
 /**
  * Report whether a preliminary design meets the exit criteria for being marked effective.
  *
- * It reads the judgement file and the verdict the layout judgement gives on the library's records now
- * (layout_check.py --judge-only --json), and writes nothing. It always exits 0 once it can read the project folder.
- * The stage gate runs the same report and refuses to mark a design effective unless it meets every criterion.
+ * It reads the judgement file and the issued layout verdict without evaluating the design. The stage gate must
+ * also run a fresh full check before marking a design effective.
  */
 import {spawnSync} from 'node:child_process';
 import {existsSync,readFileSync,statSync} from 'node:fs';
@@ -31,11 +30,11 @@ function load(root,name){
   }catch{return {reason:name+' is not readable JSON'};}
 }
 
-/** The verdict of the layout judgement on the committed records, or {reason} when it cannot be judged. Measures nothing. */
+/** Read issued layout evidence, or {reason} when there is no usable result. */
 export function judgedVerdict(root,file){
   const python=process.env.PYTHON||(process.platform==='win32'?'python':'python3');
-  const run=spawnSync(python,['-B',fileURLToPath(new URL('./layout_check.py',import.meta.url)),root,path.relative(root,file).split(path.sep).join('/'),
-    '--judge-only','--json','--quiet'],{encoding:'utf8',maxBuffer:256*1024*1024});
+  const run=spawnSync(python,['-E','-s','-B',fileURLToPath(new URL('./layout_check.py',import.meta.url)),root,path.relative(root,file).split(path.sep).join('/'),
+    '--issued','--json','--quiet'],{encoding:'utf8',maxBuffer:256*1024*1024});
   if(run.error)return {reason:'The layout judgement could not run: '+run.error.message};
   if(run.status===0)try{return JSON.parse(run.stdout);}catch{/* reported below */}
   return {reason:'The layout judgement was refused: '+(run.stderr||run.stdout).trim()};
@@ -51,8 +50,9 @@ function wholeCycle(verdict){
   if(verdict.status!=='layout-checked')
     reasons.push('The layout judgement is '+String(verdict.status)+': '+(rows(verdict.unmet).map(r=>String(r.text)).join('; ')||'no reason given'));
   const limits=rows(verdict.weight?.limits);
-  if(!limits.length)reasons.push('No weight limit is judged: list the season\'s weight limits in its requirements file');
-  for(const row of limits)if(row.status!=='pass')reasons.push('Weight limit '+row.name+' is '+String(row.status));
+  if(!limits.length)reasons.push('No weight limit is judged. Select the native game in kickoff and run the layout check with its design-group accounting.');
+  for(const row of limits)if(!['pass','not applicable'].includes(row.status))
+    reasons.push('Weight limit '+(row.rule??row.name)+' is '+String(row.status)+(row.reason?' · '+row.reason:''));
   for(const [motion,row] of Object.entries(object(verdict.electrical?.motions)?verdict.electrical.motions:{}))
     if(row?.status!=='pass')reasons.push('The bus voltage of '+motion+' is '+String(row?.status));
   const motions=object(verdict.motions)?verdict.motions:{},cycle=rows(verdict.cycle);
@@ -91,7 +91,7 @@ function barReasons(row,adjustments){
 
 /**
  * Criterion 2: every interaction that decides the design meets the bar its screen verdict sets, and every mission case
- * names a trial whose record is current and passed and that backs no interaction missing its bar.
+ * names an issued passing trial that backs no interaction missing its bar.
  */
 function interactionsMeetBar(verdict){
   const refused=unjudged(verdict);
@@ -146,7 +146,7 @@ function risksResolved(plan){
 /**
  * Evaluate the three exit criteria for one project folder. Paths are relative to the folder.
  * `design` is how the release reads in the index, NAME MAJOR.MINOR; the report is titled with it. `verdict` stands in for
- * the layout judgement's verdict (a test supplies one); without it the committed records are judged now.
+ * the layout judgement's verdict (a test supplies one); without it the issued evidence is read.
  * Returns {issue, design, criteria:[{id,title,met,reasons,notes}], verificationItems, met, of}.
  */
 export function effectiveReadiness(root,{release='',plan:planName,design,verdict}={}){

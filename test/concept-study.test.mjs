@@ -2,18 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { readPinned } from '../scripts/release-height.mjs';
 import { validateConceptBot } from '../scripts/concept-bot.mjs';
 import { expandConceptStudy } from '../scripts/concept-study.mjs';
 
-const dir=path.join(path.dirname(fileURLToPath(import.meta.url)),'..','examples','concept-study');
-const study=JSON.parse(await readFile(path.join(dir,'study.json'),'utf8'));
-// The example pins must hold: the profile and each role's file hash to their sha256.
-await readPinned(dir,study.profile);
-const documents=Object.fromEntries(await Promise.all(study.roles.map(async role=>
-  [role.id,JSON.parse((await readPinned(dir,role.concept)).toString('utf8'))])));
+const names=['front-intake-placer','turret-shooter','fixed-shooter'];
+const documents=Object.fromEntries(await Promise.all(names.map(async name=>
+  [name,JSON.parse(await readFile(new URL('../examples/concept-bots/'+name+'.json',import.meta.url),'utf8'))])));
+const study={roles:names.map(id=>({id,basis:'Invented candidate',concept:{file:id+'.json'},program:[]}))};
 const edit=(x,change)=>{const copy=structuredClone(x);change(copy);return copy;};
 const sweeps=conceptSweeps=>edit(study,s=>{s.conceptSweeps=conceptSweeps;});
 const axisValues=(result,role)=>Object.fromEntries(result.axes.filter(a=>a.baseRole===role).map(a=>[a.pointer,a.values]));
@@ -53,25 +48,13 @@ test('defaults sweep each assumed quantity over its clipped multiples, one quant
     // Only the concept identity and the swept quantity differ from the base document.
     const restored=edit(v.document,d=>{d.id=base.id;d.name=base.name;Object.assign(get(d,v.pointer.replace(/\/value$/,'')),get(base,v.pointer.replace(/\/value$/,'')));});
     assert.deepEqual(restored,base);
-    assert.deepEqual([role.plans,role.endgame],[baseRole.plans,baseRole.endgame]);
+    assert.deepEqual(role.program,baseRole.program);
     assert.equal(role.concept.id,v.document.id);
     assert.ok(!conceptIds.has(v.document.id),v.document.id+' is unique');
     conceptIds.add(v.document.id);
   }
   // Deterministic: the same study expands to the same variant documents.
   assert.deepEqual(expandConceptStudy(sweeps({}),documents).variants,result.variants);
-});
-
-test('the example field holds only physical pieces: loose floor stock, no fixed racks and no returns',async ()=>{
-  const field=JSON.parse((await readPinned(dir,study.profile)).toString('utf8'));
-  const stations=field.rehearsal.stations;
-  assert.ok(stations.some(s=>s.kind==='retrieval'));
-  for(const s of stations){
-    if(s.kind==='retrieval')assert.ok(Array.isArray(s.floor?.positions) && s.floor.positions.length===s.stock && !s.service,s.id+' is loose floor stock');
-    assert.equal(s.returns,undefined,s.id+' returns no scored piece');
-  }
-  // Partners and opponents without a concept must be able to collect loose pieces, or "shared" contexts share nothing.
-  assert.ok(field.rehearsal.defaults.intake?.widthIn>0,'robots without a concept carry a front intake');
 });
 
 test('only quantities labelled assumed are swept by default',()=>{
@@ -122,14 +105,6 @@ test('a variant the validator rejects is recorded as invalid and is not playable
   assert.match(capacity.error,/storage\.capacity\.tile: must be a whole number/);
   assert.deepEqual([fraction.document,capacity.document],[null,null]);
   assert.deepEqual(result.roles.map(r=>r.id),[...study.roles.map(r=>r.id),'turret-shooter@/outputs/0/successFraction/value=0.9']);
-});
-
-test('the example sweeps explicit axes only, and plans few enough matches for the run budget',()=>{
-  const result=expandConceptStudy(study,documents);
-  assert.equal(study.conceptSweeps.defaults,false);
-  assert.ok(result.axes.every(a=>a.source==='explicit') && result.variants.every(v=>v.status==='ok'));
-  // About 1 s per match on the example field: 114 matches keep the run near 2 minutes, far from the 5-minute stop.
-  assert.ok(result.roles.length*study.contexts.length<=120,result.roles.length*study.contexts.length+' planned matches');
 });
 
 test('a concept study needs 2 to 8 base roles',()=>{

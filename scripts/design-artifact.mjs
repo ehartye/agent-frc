@@ -1,7 +1,7 @@
 import {framePlan,starterFrameProfile} from './frame-profile.mjs';
 
 // Browser-compatible editable geometry and planning evidence.
-export const SCHEMA = 'agent-frc/design-artifact@2';
+export const SCHEMA = 'agent-frc/design-artifact@3';
 export const LIMITATIONS = [
   'Robot and reference solids are reserved volumes. Confirm moving paths, interference and structural support separately.',
   'A route budget uses declared motion and action times. Measure a complete cycle to validate it.',
@@ -11,11 +11,14 @@ const labelText=v=>typeof v==='string'&&Boolean(v.trim());
 const defaultBumperConstruction=()=>({backing:{fraction:.25,material:'Unselected backing'},padding:{fraction:.73,material:'Unselected padding'},cover:{fraction:.02,material:'Unselected cover'}});
 const frameRuleTopics=['frame-perimeter','corner-coverage','backing-and-padding','attachment'];
 const pose = (x, y, z, headingDeg, basis) => ({ x, y, z, headingDeg, basis });
-const ruleIds = ['frame-perimeter', 'bumper-zone', 'height', 'stow'];
+const designLimitIds = ['frame-perimeter', 'bumper-zone', 'height', 'stow'];
 
 export function createDesign(project = {}) {
-  if (!record(project) || Object.keys(project).some(k => !['id','workspace','rules','sources','frameProfile','frameRuleReview','bumperConstruction'].includes(k))) {
-    throw Error('Project may define id, workspace, rules, sources and frameProfile');
+  if (record(project) && Object.hasOwn(project,'rules')) {
+    throw Error('Local game rules are retired. Use the active Kickoff game selection and native screening for official limits.');
+  }
+  if (!record(project) || Object.keys(project).some(k => !['id','workspace','designLimits','sources','frameProfile','frameRuleReview','bumperConstruction'].includes(k))) {
+    throw Error('Project may define id, workspace, designLimits, sources and frameProfile');
   }
   const requirement = (id, outcome, screen) => ({ id, narrativeIds: ['transfer'], outcome, screen, status: 'unknown' });
   const {frameProfile=starterFrameProfile(),frameRuleReview,bumperConstruction=defaultBumperConstruction(),...metadata}=project;
@@ -26,7 +29,7 @@ export function createDesign(project = {}) {
       targetSizeM: [.15,.5,.4], pieceSizeM: [.12,.10,.08],
       pieceCenterM: [1,.5,.04], basis: 'Illustrative workspace and reference boxes',
     },
-    rules: [], sources: [],
+    designLimits: [], sources: [],
     frames: {
       world: {axes: 'x downfield, y across field, z up', basis: 'Origin at the midpoint of the near field edge'},
       robot: pose(2,0,0,0,'Assumed starting pose'),
@@ -85,7 +88,8 @@ const bool=(v,p,e)=>{if(typeof v!=='boolean')e.push(p+' must be boolean')};
 const ids=(a,p,e)=>{const s=new Set();for(const v of a){if(!record(v))continue;string(v.id,p+'.id',e);if(!/^[a-zA-Z][a-zA-Z0-9_-]{0,79}$/.test(v.id))e.push(p+' invalid id');if(s.has(v.id))e.push(p+' duplicate id '+v.id);s.add(v.id)}return s};
 const links=(v,s,p,e)=>{for(const x of list(v,p,e)){if(typeof x!=='string'||!s.has(x))e.push(p+' unknown reference '+String(x))}};
 export function validateDesign(a){const e=[];
- if(!keys(a,['schema','id','revision','parentRevision','units','workspace','rules','frames','strategy','design','operations','rehearsal','sources','disciplinePlans','constraints','checks','provenance'],'artifact',e))return {valid:false,errors:e};
+ if(record(a)&&Object.hasOwn(a,'rules'))return {valid:false,errors:['Local game rules are retired. Use the active Kickoff game selection and native screening for official limits.']};
+ if(!keys(a,['schema','id','revision','parentRevision','units','workspace','designLimits','frames','strategy','design','operations','rehearsal','sources','disciplinePlans','constraints','checks','provenance'],'artifact',e))return {valid:false,errors:e};
  enumv(a.schema,[SCHEMA],'schema',e);string(a.id,'id',e);if(!/^[a-zA-Z][a-zA-Z0-9_-]{0,79}$/.test(a.id))e.push('invalid artifact id');
  if(!Number.isSafeInteger(a.revision)||a.revision<1)e.push('revision must be positive integer');if(a.parentRevision!==null&&(!Number.isSafeInteger(a.parentRevision)||a.parentRevision<1||a.parentRevision>=a.revision))e.push('parentRevision must precede revision');
  enumv(a.units,['m'],'units',e);validateWorkspace(a.workspace,e);
@@ -122,13 +126,13 @@ export function validateDesign(a){const e=[];
      }
    }
  }
- const rules = list(a.rules,'rules',e,ruleIds.length);
- ids(rules,'rule',e);
- for (const rule of rules) {
-   if (!keys(rule,['id','maximumM','sourceId'],'rule',e)) continue;
-   enumv(rule.id,ruleIds,'rule.id',e);
-   num(rule.maximumM,0,100,'rule.maximumM',e);
-   if (!si.has(rule.sourceId)) e.push('unknown rule sourceId');
+ const designLimits = list(a.designLimits,'designLimits',e,designLimitIds.length);
+ ids(designLimits,'designLimit',e);
+ for (const limit of designLimits) {
+   if (!keys(limit,['id','maximumM','sourceId'],'designLimit',e)) continue;
+   enumv(limit.id,designLimitIds,'designLimit.id',e);
+   num(limit.maximumM,0,100,'designLimit.maximumM',e);
+   if (!si.has(limit.sourceId)) e.push('unknown design limit sourceId');
  }
  if(keys(a.disciplinePlans,['programming','fabrication'],'disciplinePlans',e)){const pr=a.disciplinePlans.programming,fa=a.disciplinePlans.fabrication;if(keys(pr,['status','states','pseudocode'],'programming',e)){enumv(pr.status,['pseudocode'],'programming.status',e);string(pr.pseudocode,'pseudocode',e);const st=list(pr.states,'states',e);ids(st,'state',e);for(const x of st)if(keys(x,['id','entry','sensor','action','failure','requirementIds'],'state',e)){for(const k of ['entry','sensor','action','failure'])string(x[k],'state.'+k,e);links(x.requirementIds,rs,'state.requirementIds',e)}}if(keys(fa,['materials','processes','toolCapabilities','openQuestions'],'fabrication',e)){for(const k of ['materials','processes','toolCapabilities','openQuestions'])for(const x of list(fa[k],'fabrication.'+k,e))string(x,'fabrication entry',e)}}
  const cs=list(a.constraints,'constraints',e);ids(cs,'constraint',e);for(const c of cs)if(keys(c,['id','text','sourceIds'],'constraint',e)){string(c.text,'constraint.text',e);links(c.sourceIds,si,'sourceIds',e)}
@@ -229,7 +233,7 @@ export function frameReviewBasis(a) {
     bumperConstruction:a.design.bumperConstruction??defaultBumperConstruction(),openingM:p.opening,operations:structuredClone(a.operations),
     edition:review?.edition??null,cutoff:review?.cutoff??null,sourceId:review?.sourceId??null,
     sources:a.sources.filter(s=>sourceIds.includes(s.id)).map(s=>({...s})),
-    rules:a.rules.filter(r=>r.id==='frame-perimeter'||r.id==='bumper-zone').map(r=>({...r}))});
+    designLimits:a.designLimits.filter(r=>r.id==='frame-perimeter'||r.id==='bumper-zone').map(r=>({...r}))});
 }
 
 export function spatialChecks(a) {
@@ -237,7 +241,7 @@ export function spatialChecks(a) {
   const p = a.design.parameters;
   const reviewed=a.design.frameRuleReview;
   const bound=reviewed&&JSON.stringify(sort(reviewed.reviewedBasis??null))===JSON.stringify(sort(frameReviewBasis(a)));
-  const limits = new Map(a.rules.map(rule => [rule.id,rule]));
+  const limits = new Map(a.designLimits.map(rule => [rule.id,rule]));
   function screen(id, value, scope, applicable=true) {
     const rule = limits.get(id);
     const status = !applicable ? 'not-applicable' : !rule ? 'unknown' : value <= rule.maximumM ? 'pass' : 'fail';

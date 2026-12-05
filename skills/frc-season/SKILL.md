@@ -6,7 +6,7 @@ description: "Use when selecting or interpreting an FRC season, manual, update, 
 
 Read [grounding policy](../../docs/grounding.md). Start with the [learning brief](../../docs/briefs.md): npm run brief -- --workflow season --season YEAR --as-of YYYY-MM-DD. The brief is optional scaffolding, not a source-reading substitute. No vault is required; local catalog use must be explicitly configured.
 
-If the project keeps the season's rules as a dated folder, ask the folder first; if you are writing one, follow the rules for reading the documents. Both are in [season documents and the rules folder](references/season-documents.md).
+For a rules question, resolve the current prepared kernel and the project’s selected game. Read [native lookup and edition verification](references/season-documents.md).
 
 ## Establish context
 
@@ -32,4 +32,4 @@ Deliver a dated decision table with claim, authority, applicability and unresolv
 
 No hardware operation or deployment is authorized by this skill. Do not infer physical safety, CAD validity or model effectiveness from static review or passing software fixtures. Source/file/dependency licenses must be checked before copying.
 
-Use the [project rules register](../../docs/project-rules-model.md) before selecting components. Link each restriction to the governing edition, precise locator, applicability and open interpretation.
+Use the [native game selection](../../docs/project-rules-model.md) before selecting components. Link each restriction to its governing edition, locator, applicability and open interpretation.

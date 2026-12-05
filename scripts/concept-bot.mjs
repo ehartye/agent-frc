@@ -7,11 +7,8 @@
 // Every number lies inside its VALIDITY range; capacities are integers. Unknown fields are rejected.
 // compileConceptBot unwraps the document into the rehearsal robot record: the body fields the
 // engine already reads plus a `concept` block of plain numbers.
-// applyProfileDefaults lists each field it fills under `defaultsApplied`. The concept digest hashes the
-// source document, without those fields and that list, so one file has one digest under any profile.
 import { createHash } from 'node:crypto';
 import { framePlan } from './frame-profile.mjs';
-import { inspectionLimitLb } from './weight-limits.mjs';
 
 export const CONCEPT_SCHEMA='agent-frc/concept-bot@1';
 export const LABELS=Object.freeze(['required','assumed','observed']);
@@ -34,8 +31,6 @@ export const VALIDITY=Object.freeze({
   'outputs[].ranged.firesWhileMoving.maxRobotSpeedInS':[1,500],'outputs[].ranged.firesWhileMoving.successFraction':[0,1],
 });
 const INTEGER=new Set(['storage.capacity.*']);
-// Fields applyProfileDefaults may fill from the profile.
-const DEFAULTABLE=Object.freeze(['massLb']);
 
 const fail=(path,message)=>{throw Error(path+': '+message);};
 const text=s=>typeof s==='string'&&s.trim().length>0;
@@ -95,12 +90,8 @@ function face(v,path) {
 }
 
 function parse(doc) {
-  fields(doc,'',['schema','id','name','basis','body','drive','inputs','storage','outputs','concurrency'],['massLb','defaultsApplied']);
+  fields(doc,'',['schema','id','name','basis','body','drive','inputs','storage','outputs','concurrency'],['massLb']);
   if(doc.schema!==CONCEPT_SCHEMA)fail('schema','use '+CONCEPT_SCHEMA+'.');
-  const defaulted=doc.defaultsApplied ?? [];
-  if(!Array.isArray(defaulted)||new Set(defaulted).size!==defaulted.length||
-    !defaulted.every(k=>DEFAULTABLE.includes(k)&&doc[k]?.default===true))
-    fail('defaultsApplied','list only profile defaults the document carries: massLb with default true.');
   if(typeof doc.id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(doc.id))fail('id','use letters, digits, dot, dash or underscore.');
   for(const k of ['name','basis'])if(!text(doc[k]))fail(k,'supply a non-empty string.');
 
@@ -200,29 +191,33 @@ export function validateConceptBot(doc) {
   return doc;
 }
 
-// Returns a copy with profile-derived defaults: a missing mass becomes 75–95% of the inspection limit.
-export function applyProfileDefaults(doc,profile) {
-  const copy=structuredClone(doc), limit=inspectionLimitLb(profile);
-  if(copy?.massLb===undefined&&limit){
-    copy.massLb={min:0.75*limit.value,max:0.95*limit.value,label:'assumed',
-      basis:'Default 75–95% of the inspection limit ('+limit.factId+')',default:true};
-    copy.defaultsApplied=[...(copy.defaultsApplied ?? []),'massLb'];
-  }
-  return copy;
-}
-
-// The source document: the validated document without its profile defaults.
-function source(doc) {
-  const {defaultsApplied=[],...rest}=doc;
-  for(const k of defaultsApplied)delete rest[k];
-  return rest;
-}
-
 export function compileConceptBot(doc) {
   const {body,frameProfile,...c}=parse(doc);
   return {length:body.frameLengthIn,width:body.frameWidthIn,height:body.stowedHeightIn,bumper:body.bumperIn,speed:c.drive.topSpeedInS,
     ...(frameProfile===undefined?{}:{frameProfile:structuredClone(frameProfile)}),
-    concept:{id:doc.id,digest:createHash('sha256').update(canonical(source(doc))).digest('hex'),defaultsApplied:[...(doc.defaultsApplied ?? [])],drive:c.drive,
+    concept:{id:doc.id,digest:createHash('sha256').update(canonical(doc)).digest('hex'),drive:c.drive,
       body:{maxHeightIn:body.maxHeightIn,maxReachIn:body.maxReachIn},massLb:c.massLb,inputs:c.inputs,storage:c.storage,
       outputs:c.outputs,concurrency:c.concurrency}};
+}
+
+export function compileFieldLabConcept(document) {
+  const inch=.0254, inMetres=range=>({min:range.min*inch,max:range.max*inch});
+  const {length,width,height,bumper,speed,frameProfile,concept}=compileConceptBot(document);
+  return {
+    length:length*inch,width:width*inch,height:height*inch,bumper:bumper*inch,speed:speed*inch,
+    ...(frameProfile?{frameProfile}:{}),
+    concept:{
+      id:concept.id, digest:concept.digest,
+      drive:{...concept.drive,topSpeedInS:concept.drive.topSpeedInS*inch,accelInS2:concept.drive.accelInS2*inch},
+      inputs:concept.inputs.map(({widthIn,extensionIn,acquireHeightIn,...port})=>({...port,
+        widthM:widthIn*inch,extensionM:extensionIn*inch,heightM:inMetres(acquireHeightIn)})),
+      outputs:concept.outputs.map(({place,ranged,...port})=>place?{...port,
+        standOffM:inMetres(place.standOffIn),heightM:inMetres(place.releaseHeightIn),aimToleranceDeg:place.headingToleranceDeg}
+        :{...port,aimToleranceDeg:ranged.aimToleranceDeg,elevationDeg:ranged.elevationDeg,turret:ranged.turret,
+          heightM:ranged.releaseHeightIn*inch,speedMPerS:inMetres(ranged.launchSpeedInS),
+          moving:ranged.firesWhileMoving?{speedMPerS:ranged.firesWhileMoving.maxRobotSpeedInS*inch,
+            successFraction:ranged.firesWhileMoving.successFraction}:null}),
+      capacity:concept.storage.capacity,transferS:concept.storage.transferS,concurrency:concept.concurrency
+    }
+  };
 }

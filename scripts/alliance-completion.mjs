@@ -1,6 +1,6 @@
 import {isDeepStrictEqual as equal} from 'node:util';
 import {atPointer,label} from './study-evidence.mjs';
-import {studyRows} from './strategy-lab.mjs';
+import {studyRows} from './strategy-comparison.mjs';
 
 const finite=Number.isFinite;
 const assert=(ok,message)=>{if(!ok)throw Error(message);};

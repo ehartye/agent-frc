@@ -23,8 +23,8 @@ def time_lines(seconds, ran, skipped="", after=""):
         lines.append("[time] note: this run passed the guideline for a stage gate. Stop and tell the owner what is slow and why, and agree "
                      "a bounded budget before running it again. Do not repeat a run whose inputs have not changed.")
     elif seconds > EDIT_SECONDS:
-        lines.append("[time] note: past the guideline for a check while editing. A draft check measures only the jobs whose records are "
-                     "stale; merge solids that move together, and judge committed records with --judge-only.")
+        lines.append("[time] note: past the guideline for a check while editing. Simplify solids and use the same layout evidence "
+                     "for presentation edits.")
     return lines
 
 

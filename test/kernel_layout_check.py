@@ -9,13 +9,16 @@
 # @subject scripts/kernel_layout/attachment.py
 # @subject scripts/kernel_layout/stages.py
 # @subject scripts/kernel_layout/premises.py
+# @subject scripts/kernel_layout/source_capture.py
 # @subject examples/design-source/create.py
 """The layout check on the design library's records: it passes a clear invented layout and can fail in each way that matters.
 
-Failure caught: the check passes a layout that interferes, floats, is too heavy or sags the bus; judges a record that is
-stale; measures before it has read every input; or writes a file of its own for a draft. Each control below changes
-one input of the passing example and must be rejected or reported."""
+Failure caught: the check passes a layout that interferes, floats, is too heavy or sags the bus; reuses a prior
+measurement; measures before it has read every input; or writes during an evidence-only read."""
+import gzip
+from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -74,21 +77,25 @@ class KernelLayoutCheck(unittest.TestCase):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_bytes(data)
 
-    def check(self, *flags):
+    def check(self, *flags, env=None):
         """Run preliminary-check; returns (process, verdict or None)."""
         run = subprocess.run(["node", str(PLUGIN / "scripts/design.mjs"), "preliminary-check", str(self.root), RELEASE + "/judgement.json", "--json", *flags],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, env=env)
         return run, json.loads(run.stdout) if run.stdout.strip() else None
 
     def copy(self, data):
         return json.loads(json.dumps(data))
 
+    def result_folder(self):
+        records = self.root / RELEASE / "records"
+        return records / json.loads((records / "layout-issue.json").read_text(encoding="utf-8"))["latest"]
+
     def jobs(self):
-        folder = self.root / RELEASE / "records/measurements"
+        folder = self.result_folder() / "measurements"
         return {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))}
 
-    # Acceptance 4 and 8: measuring writes the library's job records; judging them again writes nothing and is fast.
-    def test_a_clear_layout_is_measured_as_library_jobs_and_judged_again_writing_nothing(self):
+    # Measuring writes the library's jobs and an issued verdict. Evidence lookup never measures or writes.
+    def test_a_clear_layout_is_measured_as_library_jobs_and_its_issued_verdict_can_be_read(self):
         run, verdict = self.check("--require-checked")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(verdict["status"], "layout-checked", verdict["unmet"])
@@ -107,51 +114,144 @@ class KernelLayoutCheck(unittest.TestCase):
         # A motion no motor drives states its cause and has no electrical job.
         self.assertNotIn("electrical.acquire", jobs)
         for name, record in jobs.items():
-            self.assertIn("rules", record["inputs"], name)
+            self.assertEqual(record["schema"], "frc-design-kernel/measurement-job@2", name)
+            self.assertNotIn("inputs", record, name)
             # No file holds a row for a pair the broad phase settled far apart.
             for row in (record["result"].get("pairs") or []) if record["job"]["kind"] == "clearance" else []:
                 self.assertTrue(row["closerThanMinGap"] or not row["proven"] or row["lowerBoundMm"] < record["job"]["minGapMm"] + record["job"].get("nearMm", 0), name)
-        self.assertEqual(verdict["records"]["folder"], RELEASE + "/records")
-        # Judging the committed records again measures nothing and writes nothing.
+        self.assertEqual(verdict["records"]["folder"], self.result_folder().relative_to(self.root).as_posix())
+        # Reading issued evidence measures nothing and writes nothing.
         before, began = snapshot(self.root), perf_counter()
-        again, judged = self.check("--judge-only")
+        again, judged = self.check("--issued")
         took = perf_counter() - began
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertLess(took, 10)
-        self.assertEqual(snapshot(self.root), before, "a draft judgement writes nothing")
+        self.assertEqual(snapshot(self.root), before, "an evidence read writes nothing")
         self.assertEqual((judged["status"], judged["firstUnmet"]), ("layout-checked", None))
-        self.assertEqual({row["action"] for row in judged["records"]["jobs"]}, {"current"})
+        self.assertEqual(judged, verdict)
         # Without --json it says the verdict and the first unmet requirement in words.
-        words = subprocess.run(["node", str(PLUGIN / "scripts/design.mjs"), "preliminary-check", str(self.root), RELEASE + "/judgement.json", "--judge-only"],
+        words = subprocess.run(["node", str(PLUGIN / "scripts/design.mjs"), "preliminary-check", str(self.root), RELEASE + "/judgement.json", "--issued"],
                                capture_output=True, text=True)
         self.assertEqual(words.returncode, 0, words.stderr)
         self.assertIn("verdict: layout-checked", words.stdout)
         self.assertIn("firstUnmet: none", words.stdout)
-        self.assertRegex(words.stderr, r"\[time\] judged \d+ record\(s\) in \d+ s, status \d+(\.\d+)? s of it")
-        # A draft check again carries every current job and measures none.
-        carried, _ = self.check()
-        self.assertIn("[records] 0 measured, " + str(len(jobs)) + " carried", carried.stderr)
+        self.assertRegex(words.stderr, r"\[time\] read issued layout evidence")
+        # Repeat the same layout check, with one earlier result deliberately forged.
+        forged = self.result_folder() / "measurements/mass.drawn.json"
+        forged.write_text("{}", encoding="utf-8")
+        repeated, result = self.check()
+        self.assertEqual(repeated.returncode, 0, repeated.stderr)
+        self.assertEqual(result["weight"], verdict["weight"])
+        self.assertIn(f"[records] {len(jobs)} measured", repeated.stderr)
+        self.assertEqual({row["action"] for row in result["records"]["jobs"]}, {"measured"})
 
-    # Acceptance 5: a stale record is refused, naming the record and what changed.
-    def test_judging_a_stale_record_is_refused_naming_it_and_the_moved_solid(self):
-        self.assertEqual(self.check()[0].returncode, 0)
-        source = self.copy(self.source)
-        next(s for s in source["solids"] if s["name"] == "rail")["shape"].update(fromMm=[19, 72, 18], toMm=[24, 77, 23])
-        self.put("design.json", source)
-        run, verdict = self.check("--judge-only")
-        self.assertEqual(run.returncode, 2)
-        self.assertIsNone(verdict)
-        self.assertIn("measurements/clearance.motion.loaded-turn.json is stale", run.stderr)
-        self.assertIn('solid "rail" changed', run.stderr)
-        # A record the judgement asks for that was never measured is refused too.
-        (self.root / RELEASE / "records/measurements/withdrawal.remove-carrier.json").unlink()
-        self.put("design.json", self.source)
-        missing, _ = self.check("--judge-only")
+    def test_issued_evidence_is_display_only(self):
+        missing, verdict = self.check("--issued")
         self.assertEqual(missing.returncode, 2)
-        self.assertIn("measurements/withdrawal.remove-carrier.json is missing", missing.stderr)
-        # Control: measuring again makes it current, carrying what is unchanged.
-        self.assertEqual(self.check()[0].returncode, 0)
-        self.assertEqual(self.check("--judge-only")[0].returncode, 0)
+        self.assertIsNone(verdict)
+        self.assertIn("No issued layout verdict", missing.stderr)
+        self.assertEqual(self.check("--require-checked")[0].returncode, 0)
+        self.assertEqual(self.check("--issued")[0].returncode, 0)
+        refused, _ = self.check("--issued", "--require-checked")
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("Run a fresh check for --require-checked", refused.stderr)
+
+    def test_interrupted_measurement_preserves_the_entire_issued_check(self):
+        from unittest.mock import patch
+        from kernel_layout import verdict
+
+        run, complete = self.check("--require-checked")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        held = snapshot(self.root / RELEASE / "records")
+        evidence_while_measuring = []
+
+        def interrupted(design, jobs, folder, **kwargs):
+            active = folder / "measurements" / "mass.drawn.json"
+            active.parent.mkdir(parents=True, exist_ok=True)
+            active.write_text("{}", encoding="utf-8")
+            evidence_while_measuring.append(self.check("--issued"))
+            raise OSError("Invented failure after the first job writes")
+
+        with patch("kernel_layout.measure.record", interrupted):
+            with self.assertRaisesRegex(OSError, "after the first job writes"):
+                verdict.judge(self.root, self.root / RELEASE / "judgement.json")
+        during, read_during = evidence_while_measuring[0]
+        self.assertEqual(during.returncode, 0, during.stderr)
+        self.assertEqual(read_during, complete)
+        self.assertEqual(snapshot(self.root / RELEASE / "records"), held)
+        after, read_after = self.check("--issued")
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assertEqual(read_after, complete)
+
+    def test_the_ordinary_layout_launch_cannot_import_a_kernel_from_pythonpath(self):
+        with TemporaryDirectory() as folder:
+            shadow = Path(folder)
+            for name in ("frc_design_kernel", "game_model"):
+                package = shadow / name
+                package.mkdir()
+                (package / "__init__.py").write_text("raise RuntimeError('Invented shadow package loaded')\n", encoding="utf-8")
+            run, result = self.check("--require-checked", "--workers", "2", env={**os.environ, "PYTHONPATH": str(shadow)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(result["status"], "layout-checked")
+
+    def test_issued_playback_uses_the_custom_shape_measured_in_that_attempt(self):
+        from unittest.mock import patch
+        from kernel_layout import issue, source_capture, verdict
+
+        document = self.copy(self.source)
+        document["custom"] = {"head": {"reason": "Invented alternate head shape", "limits": "The test head is drawn as a sharp-edged box."}}
+        next(s for s in document["solids"] if s["name"] == "head")["shape"] = {"kind": "custom", "use": "head"}
+        self.put("design.json", document)
+        hook = self.root / RELEASE / "custom/head.py"
+        hook.parent.mkdir()
+        source = """from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Pnt
+
+def build(parameters):
+    return BRepPrimAPI_MakeBox(gp_Pnt(28.0, -2.0, 18.0), %s, 4.0, 4.0).Shape()
+"""
+        hook.write_text(source % "4.0", encoding="utf-8")
+        top = self.root / RELEASE / "design.json"
+        original = top.read_bytes()
+        real_measured = verdict.measured
+        attempt_sources = []
+
+        def edit_after_measurement(*args):
+            attempt_sources.append(args[0].design.path)
+            result = real_measured(*args)
+            hook.write_text(source % "44.0", encoding="utf-8")
+            top.write_bytes(original + b"\n")
+            return result
+
+        judgement = self.root / RELEASE / "judgement.json"
+        with patch.object(verdict, "measured", edit_after_measurement):
+            checked = verdict.judge(self.root, judgement, workers=1)
+        self.assertEqual(checked["status"], "layout-checked")
+        self.assertFalse(attempt_sources[0].exists(), "the private captured sources are released")
+        with gzip.open(self.result_folder() / issue.CAPTURE, "rt", encoding="utf-8") as stream:
+            scene = json.load(stream)["scene"]
+        self.assertEqual(scene["bodies"]["head"]["volumeMm3"], 64.0)
+        self.assertEqual(scene["sources"]["design"], {"file": RELEASE + "/design.json", "sha256": sha256(original).hexdigest()})
+
+        records = self.result_folder().parent
+        held = snapshot(records)
+        real_copy = source_capture.copyfile
+
+        def remove_before_copy(path, target):
+            if path == hook:
+                path.unlink()
+            return real_copy(path, target)
+
+        with patch.object(source_capture, "copyfile", remove_before_copy), patch.object(verdict, "measured") as measured:
+            with self.assertRaisesRegex(ValueError, "head.py"):
+                verdict.judge(self.root, judgement, workers=1)
+            measured.assert_not_called()
+        self.assertEqual(snapshot(records), held)
+        hook.write_text(source % "44.0", encoding="utf-8")
+
+        run, changed = self.check("--workers", "2")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(changed["status"], "blocked", changed["unmet"])
 
     # Acceptance 6: a missing input stops the check in seconds, before anything is measured, with the whole list.
     def test_a_missing_input_is_refused_before_measuring_with_every_one_listed(self):
@@ -193,6 +293,47 @@ class KernelLayoutCheck(unittest.TestCase):
         self.assertIn("A file reference is {file}: source holds sha256", run.stderr)
         self.assertIn("The judgement file holds no geometry or motion. Move groups to the design source", run.stderr)
 
+    def test_native_inspection_margins_follow_group_accounting_in_the_real_layout(self):
+        from game_model import example_season, load_season_file
+        from game_model.snapshots import write_snapshot
+
+        selection = self.root / "kickoff/game-selection.json"
+        selection.parent.mkdir(exist_ok=True)
+        write_snapshot(load_season_file(Path(example_season.__file__)), selection.parent / "invented-snapshot.json")
+        self.put("kickoff/game-selection.json", {"snapshot": "invented-snapshot.json", "events": []})
+        criteria = {"schema": "agent-frc/design-criteria@1", "basis": "Invented minimum from the power brief", "minBusV": 9,
+                    "game": {"file": "kickoff/game-selection.json"},
+                    "massAccounting": {"BATTERY": {"groups": ["battery"], "basis": "The whole battery is in this group"}}}
+        self.put(REQUIREMENTS, criteria)
+
+        run, passing = self.check("--require-checked")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        row, = passing["weight"]["limits"]
+        self.assertEqual((row["rule"], row["nativeStatus"], row["status"]), ("limit.mass", "PASS", "pass"))
+        self.assertAlmostEqual(row["rangeKg"][1],
+                               self.jobs()["mass.drawn"]["result"]["rangeKg"][1] - 2.1 - 0.5)
+        self.assertAlmostEqual(row["margin"]["si"], 50 - row["rangeKg"][1])
+
+        # Hold the design fixed and withdraw the exact accounting witness.
+        self.put(REQUIREMENTS, {**criteria, "massAccounting": {}})
+        run, incomplete = self.check("--require-checked")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        row, = incomplete["weight"]["limits"]
+        self.assertEqual((row["nativeStatus"], row["status"], incomplete["status"]),
+                         ("CANNOT_TELL", "open", "provisional"))
+        self.assertEqual(incomplete["weight"]["claims"], [])
+
+        # Restore accounting and exceed the official bound through the design source alone.
+        self.put(REQUIREMENTS, criteria)
+        source = self.copy(self.source)
+        next(s for s in source["solids"] if s["name"] == "drive")["massKg"] = 60
+        self.put("design.json", source)
+        run, overweight = self.check("--require-checked")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        row, = overweight["weight"]["limits"]
+        self.assertEqual((row["nativeStatus"], row["status"], overweight["status"]), ("FAIL", "fail", "blocked"))
+        self.assertLess(row["margin"]["si"], 0)
+
     # Acceptance 10, the plugin half: weight from the source, against each named limit with its exclusions.
     def test_weight_comes_from_the_source_and_each_limit_leaves_out_its_groups(self):
         run, verdict = self.check()
@@ -213,21 +354,45 @@ class KernelLayoutCheck(unittest.TestCase):
         self.assertEqual(rows, {"inspection": "pass", "with bumpers and battery": "fail"})
         self.assertEqual((heavy["status"], heavy["firstUnmet"]["kind"]), ("blocked", "weight"))
         self.assertIn("with bumpers and battery", heavy["firstUnmet"]["text"])
-        # Control: the same inspection limit without its exclusion fails.
+        # Withhold the battery binding: the light rule remains open, and the other rule still fails.
         requirements = self.copy(self.requirements)
-        requirements["weightLimits"][0]["excludesGroups"] = []
+        del requirements["massAccounting"]["BATTERY"]
         self.put(REQUIREMENTS, requirements)
         _, unexcluded = self.check()
-        self.assertEqual(next(row["status"] for row in unexcluded["weight"]["limits"] if row["name"] == "inspection"), "fail")
+        self.assertEqual(next(row["status"] for row in unexcluded["weight"]["limits"] if row["name"] == "inspection"), "open")
         # A robot solid with no weight is refused before measuring, by name; an excluded group that is not in the design is refused.
         del next(s for s in source["solids"] if s["name"] == "gate")["massKg"]
         self.put("design.json", source)
-        requirements["weightLimits"][0]["excludesGroups"] = ["ballast"]
+        requirements["massAccounting"]["BATTERY"] = {"groups": ["ballast"], "basis": "Invented invalid group"}
         self.put(REQUIREMENTS, requirements)
         refused, _ = self.check()
         self.assertEqual(refused.returncode, 2)
         self.assertIn("Unweighed robot solid: gate", refused.stderr)
-        self.assertIn("Weight limit inspection excludes ballast, which is not a group of the design", refused.stderr)
+        self.assertIn("Mass accounting for BATTERY requires a robot group of the design; ballast is not one", refused.stderr)
+
+    def test_battery_and_bumper_exclusions_cannot_subtract_contradictory_groups(self):
+        source = self.copy(self.source)
+        next(s for s in source["solids"] if s["name"] == "drive")["massKg"] = 12.4
+        self.put("design.json", source)
+        _, honest = self.check("--require-checked")
+        expected = next(row for row in honest["weight"]["limits"] if row["rule"] == "limit.mass-equipped")
+        failing = next(row for row in honest["weight"]["limits"] if row["rule"] == "limit.mass")
+        self.assertEqual(failing["nativeStatus"], "FAIL")
+        for key, groups in (("BATTERY", ["battery", "drive"]), ("thing.battery", ["battery", "drive"]),
+                            ("thing.bumpers", [])):
+            with self.subTest(binding=key):
+                criteria = self.copy(self.requirements)
+                alias = "BUMPERS" if key == "thing.bumpers" else "BATTERY"
+                del criteria["massAccounting"][alias]
+                criteria["massAccounting"][key] = {"groups": groups, "basis": "Invented contradictory ledger"}
+                self.put(REQUIREMENTS, criteria)
+                denied, result = self.check("--require-checked")
+                self.assertEqual(denied.returncode, 1, denied.stderr)
+                judged = {row["rule"]: row for row in result["weight"]["limits"]}
+                self.assertEqual((judged["limit.mass"]["status"], judged["limit.mass"]["nativeStatus"]), ("open", "CANNOT_TELL"))
+                self.assertIn("massAccounting", judged["limit.mass"]["reason"])
+                self.assertEqual(judged["limit.mass-equipped"], expected)
+                self.assertTrue(all(claim["rule"] != "limit.mass" for claim in result["weight"]["claims"]))
 
     # Acceptance 11, the plugin half: the bus voltage of each motion, worked out from its running drives.
     def test_each_motion_is_judged_for_bus_voltage_and_current_from_its_running_drives(self):
@@ -296,7 +461,8 @@ class KernelLayoutCheck(unittest.TestCase):
         self.assertEqual({m: verdict["motions"][m]["allowanceMm"] for m in verdict["motions"]},
                          {"acquire": 1, "loaded-turn": 1, "release": 0.5, "park-loaded": 1, "remove-carrier": 1})
         measured = {row["id"] for row in verdict["records"]["jobs"] if row["action"] == "measured"}
-        self.assertEqual(measured, {"clearance.motion.release"})
+        self.assertEqual(measured, set(first))
+        self.assertEqual(self.jobs()["clearance.motion.release"]["job"]["minGapMm"], 0.5)
         self.assertEqual(self.jobs()["clearance.motion.acquire"], first["clearance.motion.acquire"])
         # An exception names a motion of the source and a rule the judgement knows.
         judgement["rules"]["exceptions"] = {"spin": {"minGapMm": 0.5}, "release": {"stroke": 3}}
@@ -477,7 +643,7 @@ class KernelLayoutCheck(unittest.TestCase):
         self.assertEqual(verdict["motions"]["loaded-turn"]["movingGroups"], ["carried article", "carrier", "neighbor"])
         self.assertEqual([r["fixture"] for r in verdict["attachment"]["suspendedFixtures"]], ["lane"])
 
-    def test_a_squeezed_game_piece_is_judged_by_its_depth_and_only_its_jobs_are_measured_again(self):
+    def test_a_squeezed_game_piece_is_judged_by_its_depth_and_the_layout_is_measured_again(self):
         source, judgement = self.copy(self.source), self.copy(self.judgement)
         # A ball in place of the box, and a pad under it that presses 0.5 mm into its bottom where it is drawn.
         next(s for s in source["solids"] if s["name"] == "sample")["shape"] = dict(kind="sphere", centerMm=[38, 0, 20], radiusMm=2)
@@ -498,12 +664,13 @@ class KernelLayoutCheck(unittest.TestCase):
         squeezes = sorted(name for name in self.jobs() if name.startswith("indentation."))
         self.assertEqual(squeezes, ["indentation.acquire.sample.pad", "indentation.loaded-turn.sample.pad", "indentation.park-loaded.sample.pad",
                                     "indentation.remove-carrier.sample.pad"])
-        # Only the squeeze rule's depth changed: only the squeeze jobs are measured again, and the tighter allowance blocks.
+        # The tighter allowance blocks when the whole layout is measured again.
         rule["maxDepthMm"] = 0.3
         self.put("judgement.json", judgement)
         tight, blocked = self.check("--require-checked")
         self.assertEqual(tight.returncode, 1)
-        self.assertEqual(sorted(r["id"] for r in blocked["records"]["jobs"] if r["action"] == "measured"), squeezes)
+        self.assertEqual({r["action"] for r in blocked["records"]["jobs"]}, {"measured"})
+        self.assertTrue(set(squeezes) <= {r["id"] for r in blocked["records"]["jobs"]})
         self.assertEqual((blocked["motions"]["acquire"]["status"], blocked["motions"]["acquire"]["compression"][0]["status"], blocked["status"]),
                          ("fail", "fail", "blocked"))
         # A squeezed pair the source does not declare as a contact stops the check with what to do.

@@ -504,8 +504,13 @@ function ledgerRow(body,cells,ids,label){
 function resourcePanel(){
  const total=$('resources');total.replaceChildren();const e=duty(),w=scene.weight;
  function meter(label,value,message,over,href){const block=document.createElement('section');block.className='budget-meter';block.append(text('span',label),text('b',value),text('small',message));if(href){const a=text('a',href[0]);a.href=href[1];block.append(a)}block.classList.toggle('over',over);total.append(block)}
- for(const l of w.limits)meter('Weight · '+l.name,range(l.rangeKg,2)+' kg','Limit '+fmt(l.limitKg)+' kg · headroom '+signed(l.marginKg,'kg',2)+' at the high end'+(l.excludesGroups.length?' · leaves out '+l.excludesGroups.join(', '):''),l.status==='fail',['Weight budget ↓','#weightCard']);
- if(!w.limits.length)meter('Weight',range(w.rangeKg,2)+' kg','The season\'s requirements name no weight limit.',false);
+ for(const l of w.limits){
+  const basis=l.status==='open'||l.status==='not applicable'?l.reason:l.detail;
+  const figures=l.marginKg==null?'':(' · headroom '+signed(l.marginKg,'kg',2)+' at the high end');
+  meter('Weight · '+l.name,l.rangeKg?range(l.rangeKg,2)+' kg':l.status,
+    l.status+(l.limitKg==null?'':' · limit '+fmt(l.limitKg)+' kg')+figures+(basis?' · '+basis:''),l.status==='fail',['Weight budget ↓','#weightCard']);
+ }
+ if(!w.limits.length)meter('Weight',range(w.rangeKg,2)+' kg','No official weight finding was issued.',false);
  if(e){meter('Bus voltage under load',fmt(e.busV[0],2)+' V minimum','Needs '+fmt(e.requiredV)+' V ('+e.governs+') · headroom '+signed(e.marginV,'V',2)+' in '+e.motion,e.marginV<0,['Power by drive ↓','#powerCard']);
   meter('Battery current',fmt(e.loadA[1],1)+' A peak','Weak pack '+fmt(e.openCircuitV[0],1)+' V open circuit, '+fmt(1000*e.resistanceOhm[1],1)+' mΩ'+(e.clamped.length?' · clamped: '+e.clamped.join(', '):''),e.clamped.length>0,['Power by drive ↓','#powerCard'])}
  else meter('Bus voltage under load','No powered motion','No motion of the design source runs a drive.',false);
@@ -514,8 +519,20 @@ function resourcePanel(){
 function weightLedger(){
  const root=$('weightBody');root.replaceChildren();const w=scene.weight;
  root.append(text('p','From the design source: '+fmt(w.totalKg)+' kg nominal, '+range(w.rangeKg)+' kg over the stated ranges.'+(w.unweighed.length?' Unweighed: '+w.unweighed.join(', ')+'.':'')));
- const [lim,lb]=table(['Weight limit','Low, kg','High, kg','Limit, kg','Headroom, kg']);
- for(const l of w.limits){const r=ledgerRow(lb,[l.name,fmt(l.rangeKg[0]),fmt(l.rangeKg[1]),fmt(l.limitKg),signed(l.marginKg,'',2).trim()]);if(l.status==='fail')r.className='unmet';r.title=(l.basis||'')+(l.excludesGroups.length?' · leaves out '+l.excludesGroups.join(', '):'')}
+ const authority=w.authority;
+ if(authority){
+  const editions=authority.edition.map(doc=>typeof doc.edition==='string'?doc.edition:'Edition open').join(', ');
+  root.append(text('p','Official screen of the issued model · '+(authority.season??'Invented game')+(editions?' · '+editions:'')+
+    (authority.kernelRevision?' · kernel '+authority.kernelRevision.slice(0,12):'')+
+    (authority.events.length?' · '+authority.events.join(', '):' · event unspecified')));
+ }
+ const [lim,lb]=table(['Weight limit','Low, kg','High, kg','Limit, kg','Headroom, kg','Result']);
+ for(const l of w.limits){
+  const row=ledgerRow(lb,[l.name+(l.rule?' · '+l.rule:''),l.rangeKg?fmt(l.rangeKg[0]):'—',l.rangeKg?fmt(l.rangeKg[1]):'—',
+    l.limitKg==null?'—':fmt(l.limitKg),l.marginKg==null?'—':signed(l.marginKg,'',2).trim(),l.status]);
+  if(l.status==='fail'||l.status==='open')row.className='unmet';
+  row.title=[l.basis,l.reason,l.reading,l.source?.sources.join(', '),l.excludesGroups.length?'Leaves out '+l.excludesGroups.join(', '):''].filter(Boolean).join(' · ');
+ }
  root.append(lim);
  const [tab,body]=table(['Group','Low, kg','High, kg']);
  for(const [name,g] of Object.entries(w.groups))ledgerRow(body,[name+(w.notRobotWeight.includes(name)?' (not robot weight)':''),fmt(g.rangeKg[0],3),fmt(g.rangeKg[1],3)],g.members,name);

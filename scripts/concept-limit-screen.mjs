@@ -1,0 +1,127 @@
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
+import {evidenceReader, label, readStudy} from './study-evidence.mjs';
+
+const posix = file => file.split(path.sep).join('/');
+const pointer = index => '/'+index;
+const indexList = (values, length) => Array.isArray(values) && values.every(index =>
+  Number.isSafeInteger(index) && index>=0 && index<length) && new Set(values).size===values.length;
+const strings = values => Array.isArray(values) && values.every(label) && new Set(values).size===values.length;
+const key = ({reading, rule}) => JSON.stringify([reading, rule]);
+
+function input(root, ref) {
+  if (ref === undefined) return {value:[]};
+  if (typeof ref !== 'string') return {file:ref.path, value:evidenceReader(root)(ref)};
+  const file=path.resolve(root, ref), saved=readStudy(file);
+  return {file:posix(path.relative(root,file)), value:saved.value};
+}
+
+function evidenceRows(value, count) {
+  if(!Array.isArray(value)) throw Error('Robot-limit coverage is an array of source-bound rule attestations.');
+  const seen=new Set();
+  return value.map((row,index)=>{
+    if(!row || !Object.keys(row).every(field=>['rule','reading','claims','basis','conditions','events','copies'].includes(field)) ||
+      !label(row.rule) || (row.reading!==null && !label(row.reading)) ||
+      !indexList(row.claims,count) || !row.claims.length || !label(row.basis) ||
+      !indexList(row.conditions??[],Number.MAX_SAFE_INTEGER) || !strings(row.events??[]) || !strings(row.copies??[]))
+      throw Error('Coverage '+pointer(index)+' needs an exact native rule and reading, claim indices and a source basis.');
+    const id=key(row);
+    if(seen.has(id)) throw Error('Use one coverage record for '+row.rule+' under each reading.');
+    seen.add(id);
+    return row;
+  });
+}
+
+function coverageFor(finding, scope, witness, claims, events, source) {
+  const reasons=[];
+  if(finding.status==='DOES_NOT_APPLY' && events.length && scope?.events.length && !scope.events.some(event=>events.includes(event)))
+    return {status:'not applicable',reasons:['The explicitly selected event context falls outside this rule.']};
+  if(!['PASS','FAIL','DOES_NOT_APPLY'].includes(finding.status))
+    return {status:'open',reasons:[finding.detail]};
+  if(!scope) return {status:'open',reasons:['The finding has no exact rule scope under this reading.']};
+
+  const limited=scope.events.filter(event=>events.includes(event));
+  if(scope.events.length && (!limited.length || !limited.every(event=>witness?.events?.includes(event))))
+    reasons.push('Supply event coverage for '+(limited.length?limited:scope.events).join(', ')+'.');
+  if(!witness) {
+    const times=scope.when.length?' covering '+scope.when.join(', '):'';
+    reasons.push('Supply source-bound observations'+times+' for this rule and reading.');
+  } else {
+    if(scope.missingTimes?.length) reasons.push('Missing matching observations for '+scope.missingTimes.join(', ')+'.');
+    const {status,margin,detail}=scope.scoped??{};
+    if(!isDeepStrictEqual({status,margin},{status:finding.status,margin:finding.margin}))
+      reasons.push('The kernel does not reproduce this verdict and margin from the cited claims.');
+    if(scope.perCopy && (!label(detail) || detail!==finding.detail))
+      reasons.push('The cited claims do not reproduce the full native copy-by-copy finding.');
+    const copies=new Set(witness.claims.map(index=>claims[index].copy).filter(Boolean));
+    if(((scope.perCopy || copies.size) && !witness.copies?.length) ||
+      witness.copies?.some(copy=>!copies.has(copy)) || [...copies].some(copy=>!witness.copies?.includes(copy)))
+      reasons.push('Identify every relevant copy and cite its matching claims.');
+  }
+  if(scope.conditions && !(witness?.conditions?.length===scope.conditions &&
+    witness.conditions.every(index=>index<scope.conditions)))
+    reasons.push('Supply source evidence for the native conditions, including any zone or state.');
+  return {status:reasons.length?'open':finding.status==='DOES_NOT_APPLY'?'not applicable':'source-bound',reasons,
+    ...(witness?{source, basis:witness.basis, claims:witness.claims.map(pointer)}:{})};
+}
+
+function assumedMass(document, scopes, reading) {
+  if(document.massLb) return document.massLb;
+  const budgets=scopes.filter(group=>reading===undefined || group.reading===reading)
+    .map(group=>group.inspectionBudget);
+  const [budget]=budgets;
+  if(!budget || !budgets.every(other=>isDeepStrictEqual(budget,other))) return null;
+  const lb=budget.limit.si/.45359237;
+  const rounding=value=>Number(value.toFixed(6));
+  return {
+    min:rounding(.75*lb),max:rounding(.95*lb),label:'assumed',default:true,
+    basis:'Default 75–95% project budget from the native inspection limit '+budget.rule+
+      ' in its stated counting and exclusion scope. Verify that accounting for inspection.',
+    authority:budget,
+  };
+}
+
+/** Keep native claim evaluation and evidence coverage side by side. Coverage never changes a kernel finding. */
+export function screenConceptLimits(document, {runtime, selection, edition, reading, root, claimInput, limitEvidence}) {
+  const claims=input(root,claimInput), evidence=input(root,limitEvidence);
+  if(!Array.isArray(claims.value) || claims.value.some(claim=>!claim || typeof claim!=='object' || Array.isArray(claim)))
+    throw Error('Robot claims must be a file containing an array of native kernel Claims.');
+  const attestations=evidenceRows(evidence.value,claims.value.length);
+  const temporary=mkdtempSync(path.join(tmpdir(),'native-robot-limit-'));
+  const claimsFile=path.join(temporary,'claims.json'), evidenceFile=path.join(temporary,'evidence.json');
+
+  let reply, scopes;
+  try {
+    writeFileSync(claimsFile,JSON.stringify(claims.value));
+    writeFileSync(evidenceFile,JSON.stringify(attestations));
+    reply=runtime.robot(selection,claimsFile);
+    scopes=runtime.robotScope(selection,claimsFile,evidenceFile);
+  } finally {
+    rmSync(temporary,{recursive:true,force:true});
+  }
+  if(reading!==undefined && !reply.readings.some(row=>row.reading===reading))
+    throw Error('Choose a modeled reading returned by the selected native game.');
+  const selectedReading=reading===undefined && reply.readings.length===1?reply.readings[0].reading:reading;
+  const coverage=reply.readings.map(group=>{
+    const scoped=new Map((scopes.find(row=>row.reading===group.reading)?.scopes??[]).map(row=>[row.rule,row]));
+    return {
+      reading:group.reading,
+      findings:group.findings.map(finding=>{
+        const index=attestations.findIndex(row=>key(row)===key({...finding,reading:group.reading}));
+        return {rule:finding.rule,...coverageFor(finding,scoped.get(finding.rule),attestations[index],claims.value,
+          selection.events,{file:evidence.file,pointer:pointer(index)})};
+      }),
+    };
+  });
+  return {
+    basis:{kernelRevision:runtime.provenance.revision,season:selection.season??null,edition,events:selection.events,
+      ...(selection.snapshot?{snapshot:{file:posix(path.relative(root,selection.snapshot)),sha256:readStudy(selection.snapshot).sha256}}:{}),
+      ...(selectedReading===undefined?{}:{reading:selectedReading})},
+    claims:claims.value.map((claim,index)=>({claim,source:{file:claims.file,pointer:pointer(index)}})),
+    reply,
+    coverage,
+    massBudget:assumedMass(document,scopes,selectedReading),
+  };
+}
