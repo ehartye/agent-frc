@@ -367,6 +367,18 @@ test('physical concept placement reports supported custody and distinguishes a m
   assert.equal(miss.score.blue,0);
   assert.equal(miss.status,'complete');
   assert.ok(miss.match.motion.events.some(row=>row.operation==='port-blocked'));
+  const late={...structuredClone(output),id:'late-output',secondsPerPiece:{...output.secondsPerPiece,value:1.2}};
+  compared.program[1]={...step,activeUntil:placed.t+.05};
+  demand.identity.matchWindowS=[0,placed.t+.05];
+  for(const [ports,expected] of [[[output],true],[[late,output],true],[[output,late],true],[[late],false]]){
+    base.outputs=ports;
+    const replay=playNativeComparison(compared,[prepare()],cappedReferee(),{full:true});
+    const match=replay.cells[0].trials[0].match;
+    assert.deepEqual(match.motion.events.filter(row=>row.operation==='place'),expected?[placed]:[]);
+  }
+  base.outputs=[output];
+  compared.program[1]=step;
+  demand.identity.matchWindowS=[0,2];
   fixture.input.bindings.items[target].supportingSolid=false;
   const withheld=playNativeComparison(compared,[prepare()],cappedReferee());
   assert.equal(withheld.cells[0].trials[0].score.blue,0);
@@ -524,12 +536,42 @@ test('a moving intake captures first and completes transfer later without exceed
   assert.ok(Math.abs(acquired[0].t-captured[0].t-.15)<1e-9);
   const custody=frames.find(frame=>frame.pieces?.[captured[0].piece]?.holder==='B1');
   assert.ok(custody.t<acquired[0].t,'the captured piece is already in robot custody during transfer');
+  const prompt=bot.inputs[0], late={...structuredClone(prompt),id:'late-intake',
+    secondsPerPiece:{...prompt.secondsPerPiece,value:.8}};
+  fixture.scenario.robots[0].program[0].activeUntil=acquired[0].t+.05;
+  for(const [ports,expected] of [[[prompt],true],[[late,prompt],true],[[prompt,late],true],[[late],false]]){
+    bot.inputs=ports;
+    fixture.concepts=[compileFieldLabConcept(bot)];
+    const replay=createFieldLab(fixture,cappedReferee().referee());
+    replay.advance(replay.horizon);
+    const observed=replay.result.motion.events.filter(row=>['capture','acquire'].includes(row.operation));
+    assert.deepEqual(observed,expected?[...captured,...acquired]:[]);
+  }
+  bot.inputs=[prompt];
+  fixture.concepts=[compileFieldLabConcept(bot)];
   for(const until of [acquired[0].t-.01,acquired[0].t]){
     fixture.scenario.robots[0].program[0].activeUntil=until;
     const bounded=createFieldLab(fixture,cappedReferee().referee());
     bounded.advance(bounded.horizon);
     assert.ok(!bounded.result.motion.events.some(row=>['capture','acquire'].includes(row.operation)));
     assert.ok(!bounded.result.frames.some(frame=>Object.values(frame.pieces??{}).some(piece=>piece?.holder==='B1')));
+  }
+
+  const staffed=[.48,0,.12];
+  fixture.bindings.items[stock]={kind:'POINT',at:staffed};
+  Object.assign(fixture.bindings.supplies[0],{count:1,transfer:{at:staffed,durationS:.05,windows:[[0,.35]],
+    recipient:'BLUE',route:'route.staffed',actor:'thing.handler'}});
+  fixture.scenario.robots[0].program=[{...acquire,requiredHeading:0,activeUntil:1}];
+  const stopped={...prompt,requiresStop:true};
+  for(const [ports,expected] of [[[late,prompt],true],[[late,stopped],true],[[late],false]]){
+    bot.inputs=ports;
+    fixture.concepts=[compileFieldLabConcept(bot)];
+    const replay=createFieldLab(fixture,cappedReferee().referee());
+    replay.advance(replay.horizon);
+    const transfers=replay.result.motion.events.filter(row=>['capture','acquire'].includes(row.operation));
+    assert.deepEqual(transfers.map(({operation,port})=>[operation,port]),expected?
+      [['capture',prompt.id],['acquire',prompt.id]]:[]);
+    if(expected)assert.ok(transfers[1].t<.35);
   }
 });
 

@@ -176,6 +176,24 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
     return [...sim.game.cargo[robot.id],...sim.game.incoming.filter(row=>row.event.robot===robot.id).map(row=>row.piece)];
   }
 
+  function acquisitionEnd(piece,leg,time,delay=0) {
+    const completed=toMoment(time+Math.max(delay,piece.transfer?.durationS??0));
+    if(completed>=(leg.activeUntil??Infinity) ||
+      (piece.transfer && !piece.transfer.windows.some(([start,end])=>start<=time && completed<end)))return;
+    return completed;
+  }
+
+  // The current tick charges the first unit of dwell.
+  function dwellEnd(time,dt,seconds,charged) {
+    const remaining=Math.max(0,Math.ceil((seconds-epsilon)/dt)-charged-1);
+    return toMoment(time+remaining*dt);
+  }
+
+  function firstReadyTick(time,dt,readyAt) {
+    const at=toMoment(time+Math.max(0,Math.ceil((readyAt-time-epsilon)/dt))*dt);
+    return at<readyAt?toMoment(at+dt):at;
+  }
+
   function acquire(sim, robot, leg, time, port, delay=0) {
     const bay=sim.game.cargo[robot.id], quantity=leg.quantity??1;
     const eligible=availableStock(sim,time,robot).filter(p => p.station===leg.station && (!leg.piece || p.id===leg.piece) &&
@@ -187,9 +205,8 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
     for (const piece of eligible) {
       if(count>=limit)break;
       if(port && itemCount(occupied,piece.type)>=(robot.concept.capacity[piece.type]??0))continue;
-      const duration=Math.max(delay,piece.transfer?.durationS??0), completed=toMoment(time+duration);
-      if(completed>=(leg.activeUntil??Infinity) ||
-        (piece.transfer && !piece.transfer.windows.some(([start,end])=>start<=time && completed<end)))continue;
+      const completed=acquisitionEnd(piece,leg,time,delay);
+      if(completed===undefined)continue;
       if(piece.transfer)sim.game.staffed=sim.game.staffed.filter(row=>row!==piece);
       else motion.take(sim.game.motion,piece.id);
       const event={t:completed,robot:robot.id,operation:'acquire',key:leg.station,piece:piece.id,at:[...piece.p,piece.height??piece.radiusIn],
@@ -425,9 +442,17 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
     const heading=leg.requiredHeading;
     const turning=heading!==undefined && Math.abs(angleBetween(heading,robot.heading))>epsilon;
     const busy=port=>sim.game.incoming.some(row=>row.event.robot===robot.id && row.event.port===port.id);
-    const reachable=turning?null:choices.find(({piece,port})=>!busy(port) &&
+    const contact=turning?[]:choices.filter(({piece,port})=>!busy(port) &&
       reaches(robot,piece,port) && (!moving || !port.requiresStop));
+    const usable=contact.filter(({piece,port})=>{
+      const charged=work.touch===piece.id+'\u0000'+port.id?robot.dwell:0;
+      return port.requiresStop
+        ?acquisitionEnd(piece,leg,dwellEnd(time,dt,port.secondsPerPiece,charged))!==undefined
+        :acquisitionEnd(piece,leg,time,port.secondsPerPiece)!==undefined;
+    });
+    const reachable=usable.find(({piece,port})=>robot.dwell>0 && work.touch===piece.id+'\u0000'+port.id)??usable[0];
     if(!reachable){
+      if(contact.length)return {goal:leg.point,heading};
       work.touch=null;
       robot.dwell=0;
       if(distance(robot.p,leg.point)>epsilon || turning || moving)return {goal:leg.point,heading};
@@ -500,8 +525,17 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
       return {done:true};
     }
     const cooldowns=robot.outputReady??={};
-    const {output,piece,heading,yawGoal}=buildable.find(row=>row.piece.readyAt<=time &&
-      (cooldowns[row.output.id]??0)<=time+epsilon)??buildable[0];
+    const usable=buildable.filter(({output,piece})=>{
+      if(leg.activeUntil===undefined)return true;
+      const charged=work.port===output.id?robot.dwell:0;
+      const dwell=dwellEnd(firstReadyTick(time,dt,piece.readyAt),dt,output.secondsPerPiece,charged);
+      const cooldown=firstReadyTick(time,dt,(cooldowns[output.id]??0)-epsilon);
+      return Math.max(dwell,cooldown)<leg.activeUntil;
+    });
+    const chosen=usable.find(row=>robot.dwell>0 && work.port===row.output.id && row.piece.readyAt<=time)??
+      usable.find(row=>row.piece.readyAt<=time && (cooldowns[row.output.id]??0)<=time+epsilon)??usable[0];
+    if(!chosen)return {goal:leg.point,heading:buildable[0].heading};
+    const {output,piece,heading,yawGoal}=chosen;
     const arrived=distance(robot.p,leg.point)<=epsilon;
     const canMove=ranged && !output.requiresStop && output.moving && moving && robot.currentSpeedInS<=output.moving.speedMPerS+epsilon;
     const goal={goal:leg.point,heading};
