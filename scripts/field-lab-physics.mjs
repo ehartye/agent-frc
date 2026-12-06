@@ -352,6 +352,7 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
 
   function observe(sim,t) {
     const game=sim.game, events=[];
+    let cutoff=false;
     game.passed=[];
     while (game.releases[0]?.time===t) {
       const flight=game.releases.shift(), {entry,piece}=flight;
@@ -401,12 +402,13 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
           airborne.push([piece.id,{kind:piece.type,alliance:piece.alliance,at:point}]);
           continue;
         }
-        game.departed.push(piece);
         record(sim,{t,robot:f.robot,operation:detectors?'entry':'passage',key:f.key,piece:piece.id,at:point,
           ...(f.port?{port:f.port,concept:f.concept,moving:f.moving}:{})});
         if (detectors) {
           missing(sim,{id:f.robot},{station:f.key},t,'Downstream detection and piece movement remain open at '+detectors.join(' or ')+'.');
+          cutoff=true;
         } else {
+          game.departed.push(piece);
           game.passed.push(piece.id);
           const route=(bindings.returns??[]).find(row=>row.from===f.key && row.pieces.includes(piece.type) &&
             row.windows.some(([start,end])=>start<=t && t+row.afterS<end));
@@ -433,7 +435,7 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
       touches:[{other:support,kind:'SUPPORT',at:[at[0],at[1],at[2]-piece.radiusIn]}]
     }]);
     const staged=game.staged.map(piece=>[piece.id,{kind:piece.type,alliance:piece.alliance,at:piece.at}]);
-    return {pieces:Object.fromEntries([...floor,...carried,...airborne,...placed,...staged]),events};
+    return {pieces:Object.fromEntries([...floor,...carried,...airborne,...placed,...staged]),events,cutoff};
   }
 
   function nextEvent(sim) {

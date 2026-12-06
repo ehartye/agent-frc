@@ -24,8 +24,8 @@ export function deriveNativeRoleDemand(selection,read) {
   assert(match.modeledReading===comparison.modeledReading&&match.selection?.level===comparison.selection?.level&&
     same(sorted(match.selection?.events??[]),sorted(comparison.selection?.events??[])),
     'The selected trial has a different modeled reading or event context from the comparison.');
-  const reading=match.referee.readings.find(row=>row.reading===match.modeledReading);
-  assert(reading,'The selected trial has no result for its modeled reading.');
+  const reading=match.referee?.readings.find(row=>row.reading===match.modeledReading);
+  assert(reading||match.referee===null,'The selected trial has no result for its modeled reading.');
 
   const phase=context.field.phases.find(row=>row.name===selection.phase);
   assert(phase,'Choose a named native control phase in the selected context.');
@@ -42,14 +42,15 @@ export function deriveNativeRoleDemand(selection,read) {
   const focalRobot=cell.focal.side[0].toUpperCase()+cell.focal.slot;
   const outcome=station?.outcome??null;
   const passage=outcome==='credited';
-  const events=outcome===null?[]:passage?reading.events:match.motion.events;
+  const events=outcome===null?[]:passage?(reading?.events??[]):match.motion.events;
   const placement=outcome==='placed';
   const witnessed=events.filter(row=>row.robot===focalRobot&&row.key===station?.key&&
     inWindow(passage?row.at:row.t)&&(passage?row.credited?.length:row.operation===(placement?'place':'acquire')));
   const witnesses=witnessed.filter(row=>label(row.piece)&&(!placement||
     (label(row.support)&&Array.isArray(row.at)&&row.at.length===3&&row.at.every(Number.isFinite))));
-  const observedPieces=station?witnesses.length:null;
-  const relevantUndecided=outcome==='credited'?reading.undecided.filter(row=>
+  const observedPieces=station&&(!passage||reading)?witnesses.length:null;
+  const completeWindow=reading||match.observationEnd>=matchWindowS[1];
+  const relevantUndecided=passage&&reading?reading.undecided.filter(row=>
     [station.key,focalRobot,cell.focal.side.toUpperCase()].includes(row.holder)&&
     row.first<matchWindowS[1]&&row.last>=matchWindowS[0]):[];
   const reason=!station?'This role has no compatible station for a focal rate.':
@@ -64,8 +65,8 @@ export function deriveNativeRoleDemand(selection,read) {
     rules:{kernelRevision:revision,...match.source,eventContext:match.selection,reading:match.modeledReading},
     source:selection,comparisonTrace:'/cells/'+cellIndex+'/trials/'+trialIndex,
     status:reason?'open':'observed-opportunity',...(reason?{reason}:{}),
-    observedPieces,observedPerSecond:station?observedPieces/(windowS[1]-windowS[0]):null,
-    distinctPieces:station?new Set(witnesses.map(row=>row.piece)).size:null,witnesses,
+    observedPieces,observedPerSecond:observedPieces!==null&&completeWindow?observedPieces/(windowS[1]-windowS[0]):null,
+    distinctPieces:observedPieces!==null?new Set(witnesses.map(row=>row.piece)).size:null,witnesses,
     scoringOpen:trial.scoringOpen,relevantUndecided,
     alliancePoints:{status:trial.status,score:trial.score,scope:'Whole sampled match under the modeled reading.'},
     focalPaidCredit:open('The referee reports paid match points by alliance.'),

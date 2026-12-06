@@ -76,11 +76,12 @@ export function createRefereeSession(referee, selection, modeledReading) {
     }
   }
 
-  function finish() {
+  function finish({partial=false}={}) {
     if (result) return result;
-    if (nextFixed !== times.length) throw Error('Continue observation through the native horizon before ending the match.');
+    if (!partial && nextFixed !== times.length) throw Error('Continue observation through the native horizon before ending the match.');
+    if (partial) release();
     result = {modeledReading: chosen, conditionalReadings: readings.filter(row => row.reading !== chosen).map(row => row.reading),
-      frames, replies, referee: match.end()};
+      frames, replies, referee: partial ? null : match.end()};
     return result;
   }
 

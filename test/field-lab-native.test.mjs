@@ -143,7 +143,8 @@ test('a compound scoring entry reports its actual crossing and leaves detection 
   assert.equal(physics.nextEvent(sim),.1);
   const observation=physics.observe(sim,.1);
   assert.deepEqual(observation.events,[{key,piece:id,at:.1,robot:'B1',direction:'FORWARD'}]);
-  assert.equal(observation.pieces[id].holder,undefined);
+  assert.equal(observation.cutoff,true);
+  assert.deepEqual(observation.pieces[id],{kind:piece,alliance:null,at:[0,0,1-9.80665*.1**2/2]});
   assert.equal(sim.game.events.at(-2).operation,'entry');
   assert.ok(sim.game.physicalOpen[0].reason.includes(detector));
   assert.deepEqual(sim.game.returns,[]);

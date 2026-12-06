@@ -138,7 +138,7 @@ function startFieldLab(input,referee) {
     for (const [id,observation] of Object.entries(witness?.robots??{})) {
       customRobots.set(id,observation);
     }
-    const {pieces,events}=effect.observe(sim,time);
+    const {pieces,events,cutoff}=effect.observe(sim,time);
     const robots=Object.fromEntries(sim.robots.map(r => [r.id,
       robotFacts(r,geom,customRobots.get(r.id),scenario.ground,sim.game.cargo[r.id])]));
     const reply=referee.report({t:time,robots,pieces,events,states:witness?.states,settings:witness?.settings});
@@ -147,22 +147,23 @@ function startFieldLab(input,referee) {
       violations.push(...reply.violations);
     }
     if (times[scheduleIndex]===time) scheduleIndex++;
+    return cutoff;
   }
 
-  function complete() {
+  function complete(partial=false) {
     const periods=sim.phaseHistory.map(({robots,...phase}) => ({...phase,
       robots:robots.map(({travelIn,...robot}) => ({...robot,travelM:travelIn}))}));
     outcome={provenance,selection,source:{season:scenario.season??null,game:input.gameName,documents:input.edition,gameInput:input.gameInput},
-      roleSelection:input.roleSelection,replay:scenario.id,motionEnd:clock,observationHorizon:horizon,
+      roleSelection:input.roleSelection,replay:scenario.id,motionEnd:Math.min(clock,time),observationHorizon:horizon,observationEnd:time,
       motion:{events:sim.game.events,periods,waitCycles:sim.waitCycleLog,physicalOpen:sim.game.physicalOpen,
         concepts:sim.robots.filter(robot=>robot.concept).map(({id,concept})=>({robot:id,id:concept.id,
           digest:concept.digest,concurrency:concept.concurrency,
           program:scenario.robots.find(robot=>robot.alliance[0]+robot.slot===id).program}))},
-      ...referee.finish()};
+      ...referee.finish({partial})};
   }
 
   if (moments.some(w => w.t>horizon)) throw Error('Project observations must occur within the native observation horizon.');
-  report();
+  if (report()) complete(true);
 
   function advance(elapsed) {
     if (!Number.isFinite(elapsed) || elapsed<0) throw Error('Use nonnegative playback time.');
@@ -179,7 +180,10 @@ function startFieldLab(input,referee) {
         motion.advance(sim,tick);
         motionTicks++;
       }
-      report();
+      if (report()) {
+        complete(true);
+        return;
+      }
       if (time===end) {
         phaseIndex++;
         motionTicks=0;

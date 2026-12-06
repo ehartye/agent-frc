@@ -115,26 +115,27 @@ try {
     if (!activity.length) row(events,'Waiting for a physical attempt or referee change.');
     draw();
     if (!lab.result) return;
-    const {modeledReading,conditionalReadings,referee,motion}=lab.result;
-    const reading=referee.readings.find(result => result.reading===modeledReading);
-    const score=reading.score.alliances;
+    const {modeledReading,conditionalReadings,referee,motion,observationEnd,observationHorizon}=lab.result;
+    const reading=referee?.readings.find(result => result.reading===modeledReading);
+    const score=reading?.score.alliances;
     byId('final').textContent=score?(motion.physicalOpen.length?'Observed points · ':'')+
-      'Blue '+score.BLUE.match_points.si+' / Red '+score.RED.match_points.si:reading.score.error;
+      'Blue '+score.BLUE.match_points.si+' / Red '+score.RED.match_points.si:reading?.score.error??'Match result open.';
     if (modeledReading!==null) row(byId('credits'),'Modeled reading '+modeledReading);
     for (const alternate of conditionalReadings) row(byId('credits'),'Conditional on this trajectory · '+alternate);
-    for (const c of reading.credits) {
+    for (const c of reading?.credits??[]) {
       row(byId('credits'),c.alliance+' · '+c.achievement+' × '+c.count+(c.checks?' at '+c.checks.join(', ')+' s':'')+
         (c.officials_call?' · officials’ call':c.asserted?' · asserted evidence':' · computed evidence'));
     }
-    for (const u of reading.undecided) row(byId('open'),u.holder+' · '+u.test+' · '+u.missing);
+    for (const u of reading?.undecided??[]) row(byId('open'),u.holder+' · '+u.test+' · '+u.missing);
     for (const u of motion.physicalOpen) row(byId('open'),u.robot+' · '+u.key+' · '+u.reason,u.t);
-    byId('assessment').querySelector('summary').textContent='Credits and assessments ('+reading.credits.length+')';
+    byId('assessment').querySelector('summary').textContent=reading?'Credits and assessments ('+reading.credits.length+')':'Assessment pending';
     byId('open-findings').querySelector('summary').textContent='Undecided observations ('+
-      (reading.undecided.length+motion.physicalOpen.length)+')';
+      ((reading?.undecided.length??0)+motion.physicalOpen.length)+')';
     byId('download').disabled=false;
     for (const id of ['step','finish','play']) byId(id).disabled=true;
-    status.textContent='Match assessed through '+fmt(lab.horizon)+'.'+
-      (motion.physicalOpen.length?' Physical observations remain open.':'');
+    status.textContent=referee===null
+      ?'Observed through '+fmt(observationEnd)+' of the '+fmt(observationHorizon)+' observation horizon. Downstream piece movement remains open.'
+      :'Match assessed through '+fmt(observationHorizon)+'.'+(motion.physicalOpen.length?' Physical observations remain open.':'');
   }
   function advance(elapsed) {
     try {
