@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +54,9 @@ test('robot highlights embed the bundled OFL theme fonts', async t => {
   const guide = path.join(out, 'guide');
   const built = spawnSync(process.execPath, [path.join(root, '.github/pages/build.mjs'), guide, '--guide-only'], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
+  const exercises=readFileSync(path.join(guide, 'exercises.html'), 'utf8');
+  assert.match(exercises,/href="field-lab.html".*Open Field Lab/);
+  assert.doesNotMatch(exercises,/id="fieldModel"|id="pitch"/);
   for (const name of woff2) assert.ok(readFileSync(path.join(guide, 'fonts', name)).equals(readFileSync(path.join(fonts, name))));
   for (const name of ['OFL-BarlowCondensed.txt', 'OFL-SourceSans3.txt', 'NOTICE.md', 'fonts.css']) assert.ok(existsSync(path.join(guide, 'fonts', name)), name);
   assert.match(readFileSync(path.join(guide, 'site.css'), 'utf8'), /^@import url\("fonts\/fonts.css"\);/);
@@ -90,6 +93,19 @@ test('robot highlights embed the bundled OFL theme fonts', async t => {
   for (const [, payload, name] of downloads) {
     assert.ok(Buffer.from(payload, 'base64').equals(readFileSync(path.join(root, 'templates/training/java', name))));
   }
+});
+
+test('the guide resolves the single practice manifest without a hardcoded season directory', async t => {
+  const {locatePracticeDirectory}=await import('../.github/pages/practice.mjs');
+  const source=mkdtempSync(path.join(tmpdir(),'practice-manifest-'));
+  t.after(()=>rmSync(source,{recursive:true,force:true}));
+  await assert.rejects(()=>locatePracticeDirectory(source),/exactly one scenarios\.json/);
+  const cases=path.join(source,'native-cases');
+  mkdirSync(cases);
+  writeFileSync(path.join(cases,'scenarios.json'),'[]');
+  assert.equal(await locatePracticeDirectory(source),cases);
+  writeFileSync(path.join(source,'scenarios.json'),'[]');
+  await assert.rejects(()=>locatePracticeDirectory(source),/exactly one scenarios\.json/);
 });
 
 test('themed pages render Barlow Condensed and Source Sans 3 from loaded faces', {skip: !browser() && 'No Chrome or Edge found; set CHROME_PATH'}, async t => {

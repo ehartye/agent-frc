@@ -50,4 +50,4 @@ For a terminal or partner-credit role without a compatible station, choose **No 
 
 ### Practice the distinction between motion and credit
 
-In the [public Field Lab](https://ehartye.github.io/agent-frc/field-lab.html), hold the task fixed and compare the two support observations. The browser runs the native referee on an invented game. In a team study, use the same evidence discipline for the motion, rule-visible occurrence, paid credit and partner effect.
+In the [public Field Lab](https://ehartye.github.io/agent-frc/field-lab.html), hold the robot programs fixed and compare the supplied match conditions. Find the forward entry and the downstream evidence still needed for an assessed result. In a team study, use the same evidence discipline for motion, rule-visible occurrences, paid credit and partner effects.

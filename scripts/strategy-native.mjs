@@ -49,6 +49,8 @@ function scoreTrial(input,scenario,sample,referee,full) {
   try {
     lab.advance(lab.horizon);
     const {frames,replies,...result}=lab.result;
+    const physicalOpen=result.motion.physicalOpen, match=full?{...result,frames,replies}:result;
+    if (result.referee===null) return {sample:sample.id,score:null,status:'open',scoringOpen:[],physicalOpen,match};
     const reading=result.referee.readings.find(row=>row.reading===result.modeledReading);
     const {tests}=input.bindings.matchPointTests.find(row=>row.reading===result.modeledReading);
     const scoringOpen=reading.undecided.filter(row=>tests.includes(row.test));
@@ -56,9 +58,8 @@ function scoreTrial(input,scenario,sample,referee,full) {
     const blue=native.alliances?.BLUE?.match_points?.si;
     const red=native.alliances?.RED?.match_points?.si;
     const score=Number.isFinite(blue) && Number.isFinite(red)?{blue,red}:null;
-    const physicalOpen=result.motion.physicalOpen;
     const status=score && native.complete && !scoringOpen.length && !physicalOpen.length?'complete':'open';
-    return {sample:sample.id,score,status,scoringOpen,physicalOpen,match:full?{...result,frames,replies}:result};
+    return {sample:sample.id,score,status,scoringOpen,physicalOpen,match};
   } finally {
     lab.close();
   }

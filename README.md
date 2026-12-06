@@ -20,7 +20,7 @@ When a layout breaks an accepted assumption or a detailed component exceeds its 
 
 ## Practice and develop robot code
 
-- **Field Lab** rehearses match strategy and robot concepts under the selected game rules. [Set up your team's Field Lab](docs/kickoff-field-lab.md) or [play an invented practice match](https://ehartye.github.io/agent-frc/field-lab.html).
+- **Field Lab** rehearses match strategy and robot concepts under the selected game rules. [Set up your team's Field Lab](docs/kickoff-field-lab.md) or [try the public rehearsal](https://ehartye.github.io/agent-frc/field-lab.html).
 - **Student Training** starts with a one-line Java fix and uses JUnit to verify it in a WPILib project. [Training skill](skills/frc-training/SKILL.md) · [Try the training demo](https://ehartye.github.io/agent-frc/training.html)
 - **Robot Code** helps you write, build, test, and simulate the WPILib program. Use the [setup check](skills/frc-setup/SKILL.md) for the required toolchain, then [run the robot code workflow](skills/frc-robot-code/SKILL.md).
 

@@ -42,7 +42,7 @@ function input(context) {
   return {
     context,
     input:{scenario,provenance:{revision},selection,game:{season:'invented'},gameName:'Invented opening',
-      bindings:{alliances:2,slots:1,phases:[{name:'period.play',start:0,end:2,control:'DRIVER'}],
+      bindings:{alliances:2,slots:1,phases:[{name:'period.play',start:0,end:2,control:'DRIVER'}],passages:{},
         matchPointTests:[{reading:null,tests:['ach.delivery']}],
         supplies:[{key:stock,piece:'piece.orb',count:1,alliance:null}],
         pieces:{'piece.orb':{radius:.1,mass:.2}},
@@ -158,6 +158,43 @@ test('an undecided match-point test keeps the decision open while other undecide
   const other=playNativeComparison(study,contexts.map(input),cappedReferee('limit.service'));
   assert.equal(other.status,'complete');
   assert.deepEqual(other.cells[0].trials[0].match.referee.readings[0].undecided,[{test:'limit.service',holder:'BLUE'}]);
+});
+
+test('a compound entry closes the qualified prefix without exporting a terminal score', async () => {
+  const {playNativeComparison}=await import('../scripts/strategy-native.mjs');
+  const {deriveNativeRoleDemand}=await import('../scripts/role-handoff.mjs');
+  const prepared=contexts.map(input);
+  for(const {input:{bindings}} of prepared) bindings.passages[target]=['thing.detector'];
+  const comparison=playNativeComparison(study,prepared,cappedReferee(),{full:true});
+  const cell=comparison.cells.find(row=>row.context==='near'&&row.role==='deliver');
+  const [prefix,miss]=cell.trials;
+  assert.equal(comparison.status,'open');
+  assert.equal(cell.score,null);
+  assert.equal(prefix.status,'open');
+  assert.equal(prefix.score,null);
+  const {match}=prefix, last=match.frames.at(-1);
+  assert.equal(match.observationHorizon,2);
+  assert.equal(match.observationEnd,last.t);
+  assert.equal(match.motionEnd,last.t);
+  assert.equal(match.referee,null);
+  assert.ok(last.t<match.observationHorizon);
+  assert.equal(last.events[0].key,target);
+  assert.equal(last.events[0].direction,'FORWARD');
+  const piece=last.events[0].piece;
+  assert.ok(Math.abs(last.pieces[piece].at[0]-.3)<1e-9);
+  assert.equal(last.pieces[piece].holder,undefined);
+  assert.ok(match.frames.every(frame=>frame.pieces?.[piece]!==null));
+  assert.match(prefix.physicalOpen[0].reason,/Downstream detection/);
+  assert.equal(miss.status,'complete');
+  assert.equal(miss.match.observationEnd,miss.match.observationHorizon);
+  assert.equal(miss.match.referee.readings[0].score.complete,true);
+
+  const demand=deriveNativeRoleDemand({schema:'agent-frc/role-selection@2',context:'near',role:'deliver',sample:'low',
+    phase:'period.play',station:target},()=>comparison);
+  assert.equal(demand.status,'open');
+  assert.equal(demand.observedPieces,null);
+  assert.equal(demand.observedPerSecond,null);
+  assert.equal(demand.alliancePoints.score,null);
 });
 
 test('native role handoff keeps focal occurrences, complete-trial alliance points and open decisions distinct', async () => {

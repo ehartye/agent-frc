@@ -153,21 +153,27 @@ export async function readFieldLabScenario(source, root, replay, trial, evaluato
     throw Error('The replay and the scenario name different kernel revisions.');
   }
   if(evaluator){
-    require(scenario.snapshot && !scenario.season && scenario.kernelRevision===undefined,
-      'Public practice requires an invented native snapshot and field.');
+    require(/^20\d{2}$/.test(scenario.season) && !scenario.snapshot &&
+      (scenario.kernelRevision===undefined || scenario.kernelRevision===evaluator.provenance.revision),
+      'Public practice needs a native season at the Pages kernel revision.');
   }
   const runtime=evaluator??trial?.runtime??resolveGameRuntime({root,expectedRevision:revision??scenario.kernelRevision});
   const selection={events:scenario.events??[],level:scenario.level??'QUALIFICATION'};
   let answers, geometryDocument, game, gameInput, paths={};
-  if (scenario.season) {
+  if (scenario.season && !evaluator) {
     runtime.select({season:scenario.season,...selection});
     answers=runtime.answers(scenario.season);
     geometryDocument=runtime.geometry(scenario.season);
     game={season:scenario.season};
     gameInput={season:scenario.season};
   } else {
-    const directory=path.dirname(path.resolve(source));
-    paths={snapshot:path.resolve(directory,scenario.snapshot),field:path.resolve(directory,scenario.field)};
+    if (evaluator) {
+      const directory=path.join(evaluator.seasonRoot,scenario.season);
+      paths={snapshot:path.join(directory,'snapshot.json'),field:path.join(directory,'field')};
+    } else {
+      const directory=path.dirname(path.resolve(source));
+      paths={snapshot:path.resolve(directory,scenario.snapshot),field:path.resolve(directory,scenario.field)};
+    }
     answers=python(runtime,['-m','game_model','answers',paths.snapshot,'--json']);
     geometryDocument=python(runtime,['-m','game_model','geometry',paths.snapshot,'--field',paths.field,'--json']);
     game={snapshot:await readFile(paths.snapshot,'utf8'),field:{
@@ -177,7 +183,8 @@ export async function readFieldLabScenario(source, root, replay, trial, evaluato
     gameInput={snapshotSha256:digest(game.snapshot),
       extractedSha256:digest(game.field.extracted),authoredSha256:digest(game.field.authored)};
   }
-  const req={season:scenario.season,...selection,...paths,supplies:scenario.supplies,preloads:scenario.preloads,returns:scenario.returns,fieldKeys:keys,states:[...new Set(states)],
+  const req={season:paths.snapshot ? undefined : scenario.season,...selection,...paths,
+    supplies:scenario.supplies,preloads:scenario.preloads,returns:scenario.returns,fieldKeys:keys,states:[...new Set(states)],
     matchPointTests:Boolean(trial)};
   const bindings=python(runtime,[script('./field-lab-bindings.py')],JSON.stringify(req));
   require(scenario.robots.length===bindings.alliances*bindings.slots,'Supply every starting robot in the native match roster.');

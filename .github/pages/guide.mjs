@@ -24,7 +24,7 @@ export const stages = [
       ['Follow stored pieces through a loaded gate', 'docs/storage-to-service.md'],
       ['Impact-load example', 'docs/impact-load-envelope.md'],
       ['Investigate robot wait cycles in a replay', 'docs/match-series.md#find-and-resolve-robot-wait-cycles'],
-      ['Score a piece across a period boundary', 'docs/score-assessment.md'],
+      ['Check entry, detection and scoring time', 'docs/score-assessment.md'],
       ['Terminal objectives and shared capacity', 'docs/terminal-objectives.md'],
       ['Play a series of complete matches', 'docs/match-series.md'],
       ['Resume a design investigation', 'docs/strategy-first-continuation.md']

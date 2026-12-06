@@ -32,9 +32,9 @@ button:focus-visible,summary:focus-visible,select:focus-visible{outline:3px soli
 #robot-cards select{min-width:5rem;max-width:13rem;padding:.2rem .35rem;background:var(--panel);font:inherit}
 .side{border-top:2px solid var(--ink);min-width:0}
 .side>section,details{border-bottom:1px solid var(--line);padding:.7rem 0}
-#events,#credits,#open{margin:.5rem 0 0;padding:0;list-style:none;max-height:18rem;overflow:auto}
-#events li,#credits li,#open li{padding:.35rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;border-bottom-style:dotted}
-#events li:last-child,#credits li:last-child,#open li:last-child{border-bottom:0}
+#events,#crossings,#credits,#open{margin:.5rem 0 0;padding:0;list-style:none;max-height:18rem;overflow:auto}
+#events li,#crossings li,#credits li,#open li{padding:.35rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;border-bottom-style:dotted}
+#events li:last-child,#crossings li:last-child,#credits li:last-child,#open li:last-child{border-bottom:0}
 .timestamp{margin-right:.55rem;font-size:.84rem;color:var(--data)}
 details summary{cursor:pointer;font-weight:bold}
 .provenance{margin-top:1rem;overflow-wrap:anywhere}
@@ -48,10 +48,11 @@ textarea{width:100%;min-height:5rem;font:inherit;display:block;margin:.45rem 0;b
 <header><div><h1>Field Lab</h1><p id="game"></p></div><small id="context"></small></header>
 <main>
 <p id="status" role="status">Loading the prepared referee…</p>
-<noscript><p>Enable JavaScript to play the offline referee and see the assessed match.</p></noscript>
+<noscript><p>Enable JavaScript to run the field rehearsal and review its observations.</p></noscript>
 <fieldset id="practice" hidden><legend>Practice scenario</legend>
-<label>Placement evidence <select id="practice-scenario"></select></label>
-<p>Run both cases and compare awarded credit and open observations.</p></fieldset>
+<label>Match conditions <select id="practice-scenario"></select></label>
+<p>Watch the six robots, find the observed rim entry and see which evidence the referee still needs. Switch scenarios to compare the supplied match conditions.</p>
+<p><a id="practice-rules">Browse the scoring rules</a></p></fieldset>
 <div class="layout" id="workbench" hidden>
 <section class="board" aria-label="Match playback">
 <fieldset id="robot-cards" hidden><legend>Assign concepts to robot slots</legend><div id="concept-choices"></div></fieldset>
@@ -68,6 +69,7 @@ textarea{width:100%;min-height:5rem;font:inherit;display:block;margin:.45rem 0;b
 </section>
 <aside class="side" aria-label="Referee evidence">
 <section><h2>Referee result</h2><p id="final">Pending through the observation horizon.</p></section>
+<details id="observed-entries" open hidden><summary>Observed entries</summary><ol id="crossings"></ol></details>
 <section><h2>Match events</h2><ol id="events"></ol></section>
 <details id="assessment"><summary>Credits and assessments</summary><ol id="credits"></ol></details>
 <details id="open-findings"><summary>Undecided observations</summary><ol id="open"></ol></details>
