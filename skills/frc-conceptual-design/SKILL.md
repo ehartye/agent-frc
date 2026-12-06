@@ -9,6 +9,8 @@ Conceptual design decides what the robot does in a match and roughly what shape 
 
 This skill designs one robot. Alliance-wide role selection belongs to `frc-season-meta`. Start from the game's prepared native rules and the team's accepted Strategy evidence. For an existing design, recover the selected cycle and candidate through [design continuation](../../docs/strategy-first-continuation.md).
 
+When a route blocks a candidate, [test alternate routes and configurations](../../docs/field-rehearsal.md#test-routes-around-under-and-over-obstacles) before ruling it out. Identify the first blocked pose. Hold the task, field, starts, stock, match clock, traffic programs and referee reading fixed while changing the approach or a single relevant body premise. Check distinct travel configurations as separate body assignments or candidate concepts. When driving over a feature matters, carry a scoped 3D traversal check or physical test into the design decision.
+
 ## Settle the role before the robot
 
 - **Read the team's Strategy decision.** Follow its [role evidence](../../docs/season-meta-lab.md#carry-native-strategy-evidence-into-conceptual-design) to the selected trial. Verify the active Kickoff revision, edition, event and modeled reading against the saved basis. If the role is missing or the basis differs, return to Strategy for a current comparison and explicit role choice. Carry the observed witnesses and open claims into the concept of operations. Use the capability record for targets the team adopted. If the role has no compatible station, read the actor and recipient of the observed contribution in the comparison trace and retain the unsupported demand as an open test.
@@ -22,17 +24,21 @@ This skill designs one robot. Alliance-wide role selection belongs to `frc-seaso
 
 1. Author each candidate under `kickoff/concepts/`. Label every nominal value or range with its basis. Use the invented [concept examples](../../examples/concept-bots/front-intake-placer.json) to see the format.
 2. Run the native limits screen, then launch the team Field Lab with a `--concept` for each candidate. Compare its actual action, the native paid credit and open findings. Keep case conditions matched.
-3. Run the native concept study, inspect the rankings and sensitivity, then record the team's explicit reason with `concept:select`. Reuse accepted premises only while the current game basis applies. Rerun a comparison and obtain fresh acceptance when the basis changes.
+3. Run the native concept study for the actions it supports and inspect the ranking, scope and sensitivity. Keep a selection open if it depends on untested capabilities. Once the deciding evidence is ready, record the team's explicit reason with `concept:select`. Reuse accepted premises only while the current game basis applies. Rerun a comparison and obtain fresh acceptance when the basis changes.
 4. Hand Preliminary Design the distinct concept selection, its premise files, the accepted role and open observations. Use `--interface PART=GROUP` where the receiving design groups are known. Leave unsupported timing or performance open for a separate trial.
 
 In the handoff, the **field prism** is the concept bot's body: frame, bumpers, stowed and maximum height and reach. The **interaction faces** are its declared input and output ports.
 
 ## Rehearse whole matches
 
-Use [complete match rehearsals](../../docs/match-series.md) to test likely per-period behaviours for both alliances with finite piece stock, occupied robot footprints and explicit target activity. Compare the assessed native matches and carry observed queues and unresolved scoring conditions into the project strategy. Concept robots and robots without a concept can share one match. A robot without a concept keeps a fixed heading, a constant speed and the front intake. [Match rehearsal](../../docs/field-rehearsal.md)
+For a whole-match conceptual design comparison, use one continuous 3D physics world with both alliances and finite stock. Follow the installed kernel's native AUTO and TELEOP timing, any endgame eligibility and the final assessment window. Use the native referee's paid result. Keep the field, task, routes, starts, stock, traffic and referee context matched while varying a capability. Use paired cases when a design change requires a different route or role. Save the matched case inputs, continuous 3D replay and native observations through assessment with the concept choice.
+
+Measure or label assumptions for usable piece capacity, realized intake rate, output speed at the intended range or placement rate, and endgame capability wherever they could change the decision. Compare completed cycles, time lost to travel, queues and transitions, and credited outcomes by phase. Under the same role task, roster and match clock, compare attempting the endgame action with skipping it and continuing legal play, then report the time and credited outcomes each choice trades. Carry the deciding requirements and unresolved capabilities into the Preliminary Design handoff.
+
+Use [native Field Lab rehearsals](../../docs/match-series.md) for the route, custody, release and referee evidence they actually produce. Use local 3D or physical tests for scoped questions such as whether a loaded chassis traverses a feature. Keep the whole-match 3D comparison open until a supported 3D run covers the deciding capabilities and native assessment on the same match clock. [Match rehearsal](../../docs/field-rehearsal.md)
 
 In each scoring opportunity, state where the supply is, which pieces are already aboard and when loaded travel can begin. Keep the timing assumption in the student narrative.
 
-Use the project's [frame profile](../../docs/frame-profile.md) for the concept's outline to compare rear-corner clearance at actual headings. A concept robot that rotates occupies its circumscribed circle for that tick. Confirm close corridor estimates in the occupied rehearsal or in CAD.
+Use the project's [frame profile](../../docs/frame-profile.md) for the concept's outline to compare rear-corner clearance at actual headings. In native Field Lab a concept robot that rotates occupies its circumscribed circle for that tick. Confirm close corridor estimates in the occupied rehearsal or in CAD.
 
 Every number in a concept bot is a premise. A candidate that wins only on assumed numbers shows which of them to measure first.
