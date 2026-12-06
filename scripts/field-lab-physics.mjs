@@ -129,12 +129,44 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
   const toClock = (sim,t) => Number((bindings.phases[sim.phaseIndex].start+t).toFixed(9));
   const toMoment = t => Number(t.toFixed(9));
 
+  function stageEntry(row,piece,project) {
+    const entry=row.entry, opening=item(entry.opening), field=item(entry.field);
+    if (opening?.kind!=='OPENING' || !field?.pieces?.length) {
+      throw Error('Choose the finite native opening and its planar field destination for '+entry.route+'.');
+    }
+    const stock=entry.stagedAt.map((at,i)=>({
+      id:row.key.replaceAll(' ','/')+'/'+(i+1),type:row.piece,alliance:row.alliance,
+      station:row.key,radiusIn:piece.radius,massKg:project.massKg??piece.mass,dragInS2:project.dragMPerS2??.4572,at,
+    }));
+    const releases=entry.releases.map(({t,at,velocityMPerS},i)=>{
+      const piece=stock[i], flight={piece,key:entry.opening,time:toMoment(t),start:at,velocity:velocityMPerS,entry};
+      const cross=passage(flight,opening,piece.radiusIn), land=floorArrival(flight,piece.radiusIn);
+      if (at[2]<=piece.radiusIn || cross===null || cross>=land ||
+          !entry.windows.some(([start,end])=>start<=t && toMoment(t+cross)<end)) {
+        throw Error('Staffed release must cross its native opening in the permitted window: '+entry.route+' at '+t+' s.');
+      }
+      const p=flightPoint(flight,land).slice(0,2);
+      if (!inConvex(geometry.boundary,p,piece.radiusIn) ||
+          !field.pieces.some(shape=>inConvex(shape.plan,p,piece.radiusIn))) {
+        throw Error('Staffed release must land inside its native field destination: '+entry.route+' at '+t+' s.');
+      }
+      return {...flight,crossAt:toMoment(t+cross),landAt:toMoment(t+land)};
+    });
+    return {stock,releases};
+  }
+
   function start(robots) {
-    const floor=[], staffed=[];
+    const floor=[], staffed=[], staged=[], releases=[];
     for (const [key,row] of sources) {
       const piece = bindings.pieces[row.piece];
       if (!piece?.radius || !piece.mass) throw Error('Native size or mass is missing for '+row.piece+'.');
       const project = sourceBindings.get(key);
+      if(row.entry){
+        const entry=stageEntry(row,piece,project);
+        staged.push(...entry.stock);
+        releases.push(...entry.releases);
+        continue;
+      }
       if(row.transfer){
         const {at}=row.transfer;
         const position=row.item.kind==='POINT' || row.item.kind==='POSE'?row.item.at.every((v,i)=>Math.abs(v-at[i])<=epsilon):
@@ -165,7 +197,7 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
       }
     }
     return {motion:motion.start(floor),opening:{},cargo,staffed,incoming:[],
-      flights:[],placed:[],returns:[],passed:[],departed:[],events,physicalOpen:[]};
+      staged,releases:releases.sort((a,b)=>a.time-b.time),flights:[],placed:[],returns:[],passed:[],departed:[],events,physicalOpen:[]};
   }
 
   function record(sim, row) {
@@ -321,6 +353,13 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
   function observe(sim,t) {
     const game=sim.game, events=[];
     game.passed=[];
+    while (game.releases[0]?.time===t) {
+      const flight=game.releases.shift(), {entry,piece}=flight;
+      game.staged.splice(game.staged.indexOf(piece),1);
+      game.flights.push(flight);
+      record(sim,{t,operation:'staff-release',key:flight.key,piece:piece.id,route:entry.route,
+        actor:entry.actor,alliance:entry.actorAlliance,basis:entry.basis,at:flight.start});
+    }
     const arrived=game.incoming.filter(row=>row.event.t===t);
     game.incoming=game.incoming.filter(row=>row.event.t>t);
     for(const {event,piece} of arrived){
@@ -352,7 +391,14 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
     for (const f of game.flights) {
       const {piece}=f, point=flightPoint(f,t-f.time);
       if (f.crossAt===t) {
-        events.push({key:f.key,piece:piece.id,robot:f.robot,at:t});
+        events.push({key:f.key,piece:piece.id,at:t,...(f.robot ? {robot:f.robot} : {})});
+        if (f.entry) {
+          record(sim,{t,operation:'staff-passage',key:f.key,piece:piece.id,at:point,route:f.entry.route,
+            actor:f.entry.actor,alliance:f.entry.actorAlliance});
+          pending.push({...f,crossAt:undefined});
+          airborne.push([piece.id,{kind:piece.type,alliance:piece.alliance,at:point}]);
+          continue;
+        }
         game.passed.push(piece.id);
         game.departed.push(piece);
         const route=(bindings.returns??[]).find(row=>row.from===f.key && row.pieces.includes(piece.type) &&
@@ -363,10 +409,12 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
       } else if (f.landAt===t) {
         const p=point.slice(0,2);
         if (inConvex(geometry.boundary,p,piece.radiusIn)) {
-          const station=[...sources].find(([,row]) => row.item.pieces?.some(shape => inConvex(shape.plan,p)))?.[0];
+          const station=f.entry ? piece.station :
+            [...sources].find(([,row]) => !row.entry && row.item.pieces?.some(shape => inConvex(shape.plan,p)))?.[0];
           motion.put(game.motion,{...piece,p,station,v:f.velocity.slice(0,2)});
         } else game.departed.push(piece);
-        record(sim,{t,robot:f.robot,operation:'landed',key:f.key,piece:piece.id,at:point});
+        record(sim,{t,robot:f.robot,operation:'landed',key:f.key,piece:piece.id,at:point,
+          ...(f.entry ? {route:f.entry.route,alliance:f.entry.actorAlliance} : {})});
         continue;
       } else pending.push(f);
       airborne.push([piece.id,{kind:piece.type,alliance:piece.alliance,at:point}]);
@@ -378,11 +426,13 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
       kind:piece.type,alliance:piece.alliance,at,borne_by:support,
       touches:[{other:support,kind:'SUPPORT',at:[at[0],at[1],at[2]-piece.radiusIn]}]
     }]);
-    return {pieces:Object.fromEntries([...floor,...carried,...airborne,...placed]),events};
+    const staged=game.staged.map(piece=>[piece.id,{kind:piece.type,alliance:piece.alliance,at:piece.at}]);
+    return {pieces:Object.fromEntries([...floor,...carried,...airborne,...placed,...staged]),events};
   }
 
   function nextEvent(sim) {
-    return Math.min(Infinity,...sim.game.flights.map(f => f.crossAt??f.landAt),...sim.game.returns.map(row=>row.at),
+    return Math.min(sim.game.releases[0]?.time??Infinity,
+      ...sim.game.flights.map(f => f.crossAt??f.landAt),...sim.game.returns.map(row=>row.at),
       ...sim.game.incoming.map(row=>row.event.t));
   }
 

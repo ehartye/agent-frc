@@ -70,11 +70,16 @@ try {
       for(const outline of target.outline?[target.outline]:(target.pieces??[]).map(piece=>piece.plan))
         polygon(outline,'#52796b','#d7edce');
     }
-    for (const p of [...lab.sim.game.motion.pieces,...lab.sim.game.placed.map(({piece,at})=>({...piece,p:at}))]) {
+    for (const p of [...lab.sim.game.motion.pieces,...lab.sim.game.staged.map(piece=>({...piece,p:piece.at,staged:true})),...lab.sim.game.placed.map(({piece,at})=>({...piece,p:at}))]) {
       context.beginPath();
       context.arc(...map(p.p),Math.max(2,p.radiusIn*scale),0,2*Math.PI);
-      context.fillStyle='#f3d895';
-      context.fill();
+      if (p.staged) {
+        context.strokeStyle='#f3d895';
+        context.stroke();
+      } else {
+        context.fillStyle='#f3d895';
+        context.fill();
+      }
     }
     for (const r of lab.sim.robots) {
       polygon(lab.geom.footprint(r.p,r),r.side==='blue'?'#73c4ff':'#ff9382','#142b28');
@@ -101,7 +106,7 @@ try {
     const events=byId('events');
     events.replaceChildren();
     const activity=[
-      ...lab.sim.game.events.map(e => [e.t,e.robot+' '+e.operation+(e.piece?' '+e.piece:'')+
+      ...lab.sim.game.events.map(e => [e.t,(e.robot??e.alliance??'Field')+' '+e.operation+(e.piece?' '+e.piece:'')+
         (e.port?' via '+e.port:'')+(e.reason?' · '+e.reason:'')]),
       ...lab.timeline.map(e => [e.at,e.holder+' '+e.change.toLowerCase()+' '+e.state]),
       ...lab.violations.map(e => [e.begin,e.robot+' violates '+e.rule])
@@ -186,7 +191,7 @@ try {
     '# '+input.scenario.id,byId('narrative').value,'Kernel '+input.provenance.revision,
     input.selection.level+' '+input.selection.events.join(', '),
     lab?.result?'Referee result: '+byId('final').textContent:'Referee result pending.',
-    ...(lab?.sim.game.events??[]).map(e => '- '+fmt(e.t)+' '+e.robot+' '+e.operation+' '+(e.piece??''))
+    ...(lab?.sim.game.events??[]).map(e => '- '+fmt(e.t)+' '+(e.robot??e.alliance??'Field')+' '+e.operation+' '+(e.piece??''))
   ].join('\n\n'),input.scenario.id+'-narrative.md','text/markdown');
   if(input.concepts?.length){
     for(const robot of input.scenario.robots){
