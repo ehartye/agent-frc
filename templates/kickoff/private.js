@@ -25,22 +25,43 @@ const save=(value,name,type) => {
   setTimeout(() => URL.revokeObjectURL(url),1000);
 };
 
+async function loadPracticeGame(source, hashes) {
+  async function read(name, expected) {
+    const response=await fetch(new URL(name,source));
+    if (!response.ok) throw Error('The kernel could not provide '+name+' for this practice match.');
+    const bytes=await response.arrayBuffer();
+    const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+    const actual=Array.from(digest,byte=>byte.toString(16).padStart(2,'0')).join('');
+    if (actual!==expected) throw Error('The practice match needs its exact native kernel data.');
+    return new TextDecoder().decode(bytes);
+  }
+  const [snapshot,extracted,authored]=await Promise.all([
+    read('snapshot.json',hashes.snapshotSha256),
+    read('field/extracted.json',hashes.extractedSha256),
+    read('field/authored.json',hashes.authoredSha256)
+  ]);
+  return {snapshot,field:{extracted,authored}};
+}
+
 try {
   const response=await fetch(new URL('./config.json',import.meta.url));
   if (!response.ok) throw Error('The Field Lab scenario could not be loaded.');
-  const {input: initial, wheel, practice}=await response.json();
+  const {input: initial, wheel, practice, gameSource}=await response.json();
   let input=initial;
   const pyodide=new URL('./runtime/pyodide/',import.meta.url);
-  const game=await loadGameModel({wheel:new URL(wheel,import.meta.url),pyodide:new URL('pyodide.mjs',pyodide).href,indexURL:pyodide.href});
+  const [game,nativeGame]=await Promise.all([
+    loadGameModel({wheel:new URL(wheel,import.meta.url),pyodide:new URL('pyodide.mjs',pyodide).href,indexURL:pyodide.href}),
+    practice?loadPracticeGame(gameSource,input.gameInput):input.game
+  ]);
   if (!/^3\.14(?:\.|$)/.test(game.python) || game.pyodide!==input.provenance.pyodideVersion) {
     throw Error('The browser did not load the prepared kernel runtime. Run game-model setup with --prepare-game-runtime.');
   }
   let lab, playing=false, requested=0, previous=0;
   const assignment={...input.conceptSelection};
   const launched=performance.now(), status=byId('status');
-  const referee=game.referee(input.game);
+  const referee=game.referee(nativeGame);
   function identify() {
-    const title=practice?'Invented practice game':typeof input.gameName==='string'?input.gameName:'Kernel game';
+    const title=typeof input.gameName==='string'?input.gameName:'Kernel game';
     byId('game').textContent=title+' · '+input.scenario.id;
     byId('context').textContent=input.selection.level+' · kernel '+input.provenance.revision.slice(0,8);
     byId('basis').textContent=input.scenario.basis??'Prescribed team behavior. Ballistic passage is modeled without drag or contact in flight.';
@@ -54,6 +75,9 @@ try {
   const bounds=[0,1].map(i => [Math.min(...input.geometry.boundary.map(p => p[i])),Math.max(...input.geometry.boundary.map(p => p[i]))]);
   const scale=Math.min((canvas.width-38)/(bounds[0][1]-bounds[0][0]),(canvas.height-38)/(bounds[1][1]-bounds[1][0]));
   const map=([x,y]) => [canvas.width/2+scale*(x-(bounds[0][0]+bounds[0][1])/2),canvas.height/2-scale*(y-(bounds[1][0]+bounds[1][1])/2)];
+  const fieldDetails=practice?JSON.parse(nativeGame.field.extracted).items
+    .filter(item=>input.scenario.ground!==item.of+' '+item.alliance+' '+item.copy)
+    .flatMap(item=>(item.pieces??[]).map(piece=>({...piece,alliance:item.alliance}))) : [];
   function polygon(points,fill,stroke) {
     context.beginPath();
     for (const [i,p] of points.entries()) i?context.lineTo(...map(p)):context.moveTo(...map(p));
@@ -64,6 +88,14 @@ try {
   function draw() {
     context.clearRect(0,0,canvas.width,canvas.height);
     polygon(lab.geom.boundary,'#23443b','#a1b9a9');
+    context.save();
+    context.clip();
+    for (const {plan,band,alliance} of fieldDetails) {
+      const floorMark=Number.isFinite(band[1]) && band[1]<=.003;
+      const color=alliance==='blue'?'#547d9f':alliance==='red'?'#96645b':'#6f8a7e';
+      polygon(plan,floorMark?color:'#36574e',floorMark?null:color);
+    }
+    context.restore();
     for (const solid of lab.geom.obstacles()) polygon(solid.poly,'#3e6054','#8aa99a');
     for (const key of input.scenario.targets) {
       const target=input.bindings.items[key];
@@ -81,10 +113,11 @@ try {
         context.fill();
       }
     }
+    const labelPixels=Math.max(15,Math.ceil(9*canvas.width/(canvas.clientWidth || canvas.width)));
     for (const r of lab.sim.robots) {
       polygon(lab.geom.footprint(r.p,r),r.side==='blue'?'#73c4ff':'#ff9382','#142b28');
       context.fillStyle='#142b28';
-      context.font='bold 15px Consolas, monospace';
+      context.font='bold '+labelPixels+'px Consolas, monospace';
       context.textAlign='center';
       context.textBaseline='middle';
       context.fillText(r.id,...map(r.p));
@@ -120,6 +153,11 @@ try {
     const score=reading?.score.alliances;
     byId('final').textContent=score?(motion.physicalOpen.length?'Observed points · ':'')+
       'Blue '+score.BLUE.match_points.si+' / Red '+score.RED.match_points.si:reading?.score.error??'Match result open.';
+    if (practice) {
+      const entries=motion.events.filter(event=>event.operation==='entry');
+      byId('observed-entries').hidden=!entries.length;
+      for (const event of entries) row(byId('crossings'),event.robot+' · '+event.key+' · rim entry observed',event.t);
+    }
     if (modeledReading!==null) row(byId('credits'),'Modeled reading '+modeledReading);
     for (const alternate of conditionalReadings) row(byId('credits'),'Conditional on this trajectory · '+alternate);
     for (const c of reading?.credits??[]) {
@@ -162,6 +200,8 @@ try {
     previous=0;
     byId('play').textContent='Play at 5×';
     byId('final').textContent='Pending through the observation horizon.';
+    byId('observed-entries').hidden=true;
+    byId('crossings').replaceChildren();
     byId('credits').replaceChildren();
     byId('open').replaceChildren();
     byId('download').disabled=true;
@@ -214,10 +254,13 @@ try {
     byId('robot-cards').hidden=false;
   }
   if (practice) {
+    const rules=new URL('https://ehartye.github.io/frc-design-kernel/rules-browser.html');
+    rules.search=new URLSearchParams({year:input.scenario.season,section:'scoring'});
+    byId('practice-rules').href=rules.href;
     const select=byId('practice-scenario');
-    for (const {id} of practice) select.append(new Option(id==='supported'?'Support observed':'Support unobserved',id));
+    for (const {id,label} of practice) select.append(new Option(label,id));
     select.onchange=()=>{
-      input={...practice.find(example=>example.id===select.value).input,game:initial.game};
+      input=practice.find(example=>example.id===select.value).input;
       identify();
       reset();
     };

@@ -120,13 +120,19 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ehartye/frc-design-kernel
-          ref: 8f616019e5d189ba1d3036b6bf2dde248942622b
+          ref: eb9a4a12d9c62ac1575ceec2ed383e0875e4076c
           path: .kernel-practice-source
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ehartye/frc-field-lab-examples
+          ref: aac17000a9b0d13101eb70199d2d392fec56addc
+          path: .field-lab-example-source
           persist-credentials: false
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
         with:
           python-version: '3.14'
-      - run: node .github/pages/build.mjs artifacts/workflow-guide --kernel-source .kernel-practice-source
+      - run: node .github/pages/build.mjs artifacts/workflow-guide --kernel-source .kernel-practice-source --practice-source .field-lab-example-source
       - if: github.event_name == 'push'
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - if: github.event_name == 'push'

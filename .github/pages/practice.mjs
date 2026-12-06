@@ -4,13 +4,13 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {fieldLabAssets, readFieldLabScenario} from '../../scripts/launch-field-lab.mjs';
-import {sha256File, validGameNode, validGamePython} from '../../scripts/game-runtime.mjs';
+import {kernelRepository, sha256File, validGameNode, validGamePython} from '../../scripts/game-runtime.mjs';
 
-const drills = ['supported', 'unobserved'];
 const webFiles = ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'pyodide-lock.json', 'python_stdlib.zip', 'README.md'];
-const exercise = fileURLToPath(new URL('../../examples/native-practice/', import.meta.url));
 const assetFolder = 'field-lab';
-const kernelRevision = '8f616019e5d189ba1d3036b6bf2dde248942622b';
+const kernelRevision = 'eb9a4a12d9c62ac1575ceec2ed383e0875e4076c';
+const practiceRevision = 'aac17000a9b0d13101eb70199d2d392fec56addc';
+const practiceRepository = 'https://github.com/ehartye/frc-field-lab-examples';
 
 function run(command, args, cwd) {
   return execFileSync(command,args,{cwd,encoding:'utf8',windowsHide:true,timeout:180000,maxBuffer:4*1024*1024}).trim();
@@ -26,12 +26,37 @@ export function assertEvaluatorWheel(python, wheel) {
   }
 }
 
-export async function buildPractice(output, {source, python=process.env.PYTHON??'python', page}) {
-  if (!source) throw Error('Supply --kernel-source with the checkout used to build the public Field Lab evaluator.');
+export async function locatePracticeDirectory(source) {
+  const entries=await readdir(source,{withFileTypes:true});
+  const directories=[source,...entries.filter(entry=>entry.isDirectory() && !entry.name.startsWith('.'))
+    .map(entry=>path.join(source,entry.name))];
+  const manifests=await Promise.all(directories.map(async directory=>
+    (await readdir(directory,{withFileTypes:true})).some(entry=>entry.name==='scenarios.json' && entry.isFile())));
+  const matches=directories.filter((_,index)=>manifests[index]);
+  if (matches.length!==1) throw Error('The practice checkout needs exactly one scenarios.json in its root or an immediate child.');
+  return matches[0];
+}
+
+function checkedRevision(checkout, expected, label) {
+  const revision=run('git',['rev-parse','HEAD'],checkout);
+  if (revision!==expected || run('git',['status','--short'],checkout)) {
+    throw Error('Use a clean '+label+' checkout at '+expected+' for the public Field Lab.');
+  }
+  return revision;
+}
+
+export async function buildPractice(output, {source, practiceSource, python=process.env.PYTHON??'python', page}) {
+  if (!source || !practiceSource) throw Error('Supply --kernel-source and --practice-source for the public Field Lab.');
   if (!validGameNode()) throw Error('The public Field Lab build needs Node 22+.');
-  const revision=run('git',['rev-parse','HEAD'],source);
-  if (revision!==kernelRevision || run('git',['status','--short','--untracked-files=no'],source)) {
-    throw Error('Use a clean kernel checkout at '+kernelRevision+' for the public Field Lab.');
+  const revision=checkedRevision(source,kernelRevision,'kernel');
+  const practiceCommit=checkedRevision(practiceSource,practiceRevision,'practice source');
+  const directory=await locatePracticeDirectory(practiceSource);
+  const drills=JSON.parse(await readFile(path.join(directory,'scenarios.json'),'utf8'));
+  if (!Array.isArray(drills) || !drills.length ||
+      !drills.every(row=>typeof row?.id==='string' && /^[a-z][a-z0-9-]*$/.test(row.id) &&
+        typeof row.label==='string' && row.label.trim()) ||
+      new Set(drills.map(({id})=>id)).size!==drills.length) {
+    throw Error('Practice scenarios need unique file IDs and display labels.');
   }
   const version=run(python,['-I','-B','-c','import sys; print(sys.version.split()[0])']);
   if (!validGamePython(version)) throw Error('The public Field Lab build needs Python 3.14 or later.');
@@ -57,15 +82,24 @@ export async function buildPractice(output, {source, python=process.env.PYTHON??
     const pyodideFolder=path.join(scratch,'node_modules','pyodide');
     const pyodideVersion=JSON.parse(await readFile(path.join(pyodideFolder,'package.json'),'utf8')).version;
     const pythonVersion=JSON.parse(await readFile(path.join(pyodideFolder,'pyodide-lock.json'),'utf8')).info.python;
-    if (!/^\d+\.\d+\.\d+$/.test(pyodideVersion) || !/^3\.14\.\d+$/.test(pythonVersion)) {
+    if (!/^\d+\.\d+\.\d+$/.test(pyodideVersion) || !validGamePython(pythonVersion)) {
       throw Error('The locked browser runtime has no usable source version.');
     }
-    const runtime={python:isolated,provenance:{revision,pyodideVersion,evaluatorSha256:sha256File(evaluator)}};
-    const examples=[];
-    for (const id of drills) {
-      const {input}=await readFieldLabScenario(path.join(exercise,id+'.json'),undefined,undefined,undefined,runtime);
-      examples.push({id,input});
+    const runtime={python:isolated,seasonRoot:path.join(source,'seasons'),
+      provenance:{revision,pyodideVersion,evaluatorSha256:sha256File(evaluator),practiceRevision:practiceCommit}};
+    const practice=[];
+    for (const {id,label} of drills) {
+      const {input:{game,...input}}=await readFieldLabScenario(path.join(directory,id+'.json'),undefined,undefined,undefined,runtime);
+      if (input.scenario.id!==id) throw Error('Each practice file must match its scenario ID.');
+      practice.push({id,label,input});
     }
+    const first=practice[0].input;
+    if (practice.some(({input})=>input.scenario.season!==first.scenario.season ||
+        JSON.stringify(input.gameInput)!==JSON.stringify(first.gameInput))) {
+      throw Error('Choose one native season and kernel revision for the public Field Lab.');
+    }
+    const kernelPath=new URL(kernelRepository).pathname.replace(/\.git$/,'');
+    const gameSource='https://raw.githubusercontent.com'+kernelPath+'/'+revision+'/seasons/'+first.scenario.season+'/';
     const assignments=new Map([...fieldLabAssets].filter(([name])=>name!=='/').map(([name,file])=>[name.slice(1),file]));
     assignments.set('runtime/KERNEL-LICENSE.txt',path.join(source,'LICENSE'));
     for (const name of ['PYODIDE-LICENSE.txt','CPYTHON-LICENSE.txt']) {
@@ -79,15 +113,11 @@ export async function buildPractice(output, {source, python=process.env.PYTHON??
       await mkdir(path.dirname(to),{recursive:true});
       await copyFile(from,to);
     }));
-    const first=examples[0].input;
-    const practice=examples.map(({id,input:{game,...input}})=>{
-      if(JSON.stringify(game)!==JSON.stringify(first.game)) throw Error('Practice scenarios must share one invented native game.');
-      return {id,input};
-    });
     await writeFile(path.join(release,'config.json'),JSON.stringify({
-      practice,input:first,wheel:'./runtime/'+wheel
+      practice,input:first,gameSource,wheel:'./runtime/'+wheel
     }));
     const notices='<p class="provenance">Runtime sources and licenses · '+
+      '<a href="'+practiceRepository+'/tree/'+practiceCommit+'">Scenario inputs</a> · '+
       '<a href="./field-lab/runtime/KERNEL-LICENSE.txt">Kernel MIT notice</a> · '+
       '<a href="https://github.com/ehartye/frc-design-kernel/tree/'+revision+'/js/referee">Kernel source</a> · '+
       '<a href="https://github.com/pyodide/pyodide/tree/'+pyodideVersion+'">Pyodide source</a> · '+

@@ -1,8 +1,7 @@
 <section class="site-intro"><div class="wrap"><h1>Exercises</h1><p>Short what-ifs from along the way, on invented data. Each one takes a few minutes.</p></div></section>
-<section id="route" class="wrap section route"><div><h2>Where does the robot go?</h2><p>Follow one trip from a piece to a target on the practice field.</p></div><figure class="board"><div class="board-title"><b>Field notebook</b><span>Classroom exercise</span></div>
-<canvas id="pitch" width="730" height="375" role="img" aria-label="An illustrative robot route between a pickup pose, a transit pose and a scoring approach on an invented training field."></canvas>
-<div class="pose-controls" aria-label="Example robot pose"><button type="button" data-pose="0" aria-pressed="true">Pickup</button><button type="button" data-pose="1" aria-pressed="false">Transit</button><button type="button" data-pose="2" aria-pressed="false">Approach</button></div>
-<figcaption id="poseText" aria-live="polite">Pickup · Start with a trial pose near a piece source.</figcaption></figure></section>
+<section id="route" class="wrap section"><h2>What did the field observe?</h2>
+<p>Run a Field Lab scenario and find the robot and time in <strong>Observed entries</strong>. Use the scoring rules and the open finding to identify the downstream evidence a scored result needs. Switch scenarios and compare the supplied conditions and the observed cutoff.</p>
+<a class="secondary" href="field-lab.html">Open Field Lab</a></section>
 <section id="exercise" class="rate-section"><div class="wrap rate"><div><p class="overline">Scoring opportunity</p><h2>Can the loader <br>keep up?</h2><p>Try a hypothetical burst with the pieces already available. Adjust the scoring window and the loader’s measured or assumed time per piece.</p></div>
 <form id="rateForm"><div class="rate-inputs"><label>Pieces to score<input id="pieces" type="number" min="1" max="1000" step="1" value="20" required></label>
 <label>Usable seconds<input id="seconds" type="number" min="0.01" max="999" step="any" value="4" required></label>
@@ -14,4 +13,3 @@
 <div aria-live="polite"><!-- power results --></div>
 <details><summary>Compare two regulator settings</summary><p>Both settings power a sensor under load. Its input rating allows up to 5.30 V. At the settled, unplugged connector, the model gives these limits.</p><ul><!-- regulator results --></ul><a href="https://github.com/ehartye/agent-frc/blob/main/examples/power/regulator/comparison.json">Open the regulator study</a></details></div></section>
 <section id="labs" class="wrap section"><h2>More to try</h2><div class="labs"><!-- labs --></div></section>
-<script type="application/json" id="fieldModel">/* field model */</script>

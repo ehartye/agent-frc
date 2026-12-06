@@ -31,10 +31,11 @@ import { buildPractice } from './practice.mjs';
 const source=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(source,'../..');
 const {positionals,values}=parseArgs({allowPositionals:true,options:{
-  'kernel-source':{type:'string'}, 'guide-only':{type:'boolean'}
+  'kernel-source':{type:'string'}, 'practice-source':{type:'string'}, 'guide-only':{type:'boolean'}
 }});
-if (positionals.length>1 || Boolean(values['kernel-source'])===Boolean(values['guide-only'])) {
-  throw Error('Usage: node .github/pages/build.mjs OUTPUT (--kernel-source CHECKOUT | --guide-only)');
+const kernelSource=values['kernel-source'], practiceSource=values['practice-source'];
+if (positionals.length>1 || (values['guide-only'] ? kernelSource || practiceSource : !kernelSource || !practiceSource)) {
+  throw Error('Usage: node .github/pages/build.mjs OUTPUT (--kernel-source CHECKOUT --practice-source CHECKOUT | --guide-only)');
 }
 const output=path.resolve(positionals[0] || path.join(root,'artifacts/workflow-guide'));
 const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -167,18 +168,6 @@ const directory=Object.keys(purpose).map(k=>{
 const guides=stages.map(s=>`<section id="${s.id}"><h3>${escape(s.name)}</h3><ul>${s.docs.map(([label,p])=>'<li>'+link(label,p)+'</li>').join('')}</ul></section>`).join('\n');
 const labs=[['service',serviceComparison],['camera',cameraComparison],['frame',frameStudy],['suspension',suspensionStudy],['support',supportLab],['faults',faultLab],['duty',dutyLab],['throughput',throughputStudy],['capture',captureLab]]
   .map(([id,html])=>'<div id="lab-'+id+'" class="lab">'+html+'</div>').join('\n');
-const teaching=path.join(root,'examples/native-practice');
-const authored=JSON.parse(await readFile(path.join(teaching,'field/authored.json'),'utf8'));
-const practice=JSON.parse(await readFile(path.join(teaching,'supported.json'),'utf8'));
-const offset=[0,1].map(i=>Math.min(...authored.boundary.map(point=>point[i])));
-const display=([x,y])=>[(x-offset[0])/.0254,(y-offset[1])/.0254];
-const boundary=authored.boundary.map(display);
-const carrier=practice.robots.find(robot=>robot.program.length);
-const diagram={field:{length:Math.max(...boundary.map(p=>p[0])),width:Math.max(...boundary.map(p=>p[1]))},
-  boundary,obstacles:authored.items.filter(item=>practice.targets.includes(item.of+' '+item.alliance+' '+item.copy))
-    .flatMap(item=>item.pieces.map(piece=>({poly:piece.plan.map(display),low:piece.band[0]/.0254,kind:'landmark'}))),
-  body:Object.fromEntries(['length','width','height','bumper'].map(k=>[k,practice.body[k]/.0254])),
-  route:[carrier.start,...carrier.program.map(step=>step.at)].map(display)};
 const read=name=>readFile(path.join(source,name),'utf8');
 
 // The standalone generators also serve project downloads. Only their Pages copies use this frame.
@@ -215,7 +204,7 @@ async function page(name, title, replacements = {}) {
 }
 const pages={
   index:await page('index','Agent FRC · From game rules to robot design'),
-  exercises:await page('exercises','Exercises · Agent FRC',{'<!-- power options -->':powerOptions,'<!-- power results -->':powerResults,'<!-- regulator results -->':regulatorResults,'<!-- labs -->':labs,'/* field model */':JSON.stringify(diagram).replaceAll('<','\u003c')}),
+  exercises:await page('exercises','Exercises · Agent FRC',{'<!-- power options -->':powerOptions,'<!-- power results -->':powerResults,'<!-- regulator results -->':regulatorResults,'<!-- labs -->':labs}),
   reference:await page('reference','Skills and guides · Agent FRC',{'<!-- skills -->':directory,'<!-- guides -->':guides,'<!-- stage options -->':stages.map(s=>'<option value="'+s.id+'">'+escape(s.name)+'</option>').join('')})
 };
 await mkdir(output,{recursive:true});
@@ -238,7 +227,7 @@ const practicePage=(await readFile(path.join(root,'templates/kickoff/private.htm
 if (values['guide-only']) await writeFile(path.join(output,'field-lab.html'),
   '<!doctype html><html><head><title>Field Lab</title></head><body><header><h1>Field Lab</h1></header>'+
   '<main><p>This is a guide-only preview. Build with the kernel source to include the practice referee.</p></main></body></html>');
-else await buildPractice(output,{source:path.resolve(values['kernel-source']),page:practicePage});
+else await buildPractice(output,{source:path.resolve(kernelSource),practiceSource:path.resolve(practiceSource),page:practicePage});
 for (const [filename, kind] of [
   ['field-lab.html', 'lab'],
   ['alliance-completion.html', 'report'],

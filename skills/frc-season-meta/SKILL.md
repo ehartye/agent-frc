@@ -23,7 +23,7 @@ Hand the student-selected role, scope, demand window, unresolved rule questions 
 
 When the team chooses a role from a native Strategy comparison, record the decision and use **Save role selection** in the comparison report to [carry that trial into conceptual design](../../docs/season-meta-lab.md#carry-native-strategy-evidence-into-conceptual-design). Keep the actors, piece IDs, conditions and open evidence. A supported placement carries its exact target copy, timestamp and support to the candidate `place` action. Paid credit stays at alliance scope. An observed rate describes the selected sample. Name the team's capability target and its basis separately. A terminal or partner-dependent role without a compatible station uses the trial trace in the strategy narrative and capability record.
 
-Use the [public Field Lab practice](../../docs/season-meta-lab.md#practice-the-distinction-between-motion-and-credit) to compare motion, observation and referee credit on the same invented task.
+Use the [public Field Lab practice](../../docs/season-meta-lab.md#practice-the-distinction-between-motion-and-credit) to trace observed movement to a native entry and identify the evidence still needed for assessment.
 
 When a role relies on a partner, [compare the complete alliance service chain](../../docs/alliance-completion.md) before selecting the robot architecture. Track the same game piece from finite supply through delivery, partner acquisition, credited outcome and reset on the match clock. Change partner availability and inspect which design completes more cycles.
 

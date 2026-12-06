@@ -31,15 +31,9 @@ For a staffed release onto the floor, bind the native supply and give it an `ent
 
 To share a private replay, send the scenario and permitted project evidence along with the exact `kernelRevision` from the capture. Create a replay JSON with the relative `scenario` path, `kernelRevision` and any `roleSelection` the team needs to carry forward. The recipient prepares the required build and opens it with `node "<plugin>/scripts/strategy-lab.mjs" --replay replay.json --no-open`.
 
-## Explore an invented exercise
+## Explore a public field rehearsal
 
-Open the [public practice Field Lab](https://ehartye.github.io/agent-frc/field-lab.html). Play the supported placement and the same placement with its support observation withheld. Compare final credit and the undecided observations. Reset to review the trial from time zero. The download records practice evidence for the invented game. Record a real team decision in its own Strategy comparison and brief.
-
-For a local run with the prescribed runtime, use the native input in [examples/native-practice](../examples/native-practice/supported.json).
-
-```sh
-node scripts/kickoff.mjs --scenario examples/native-practice/supported.json --trace invented-match.json
-```
+Open the [public practice Field Lab](https://ehartye.github.io/agent-frc/field-lab.html). Run either six-robot rehearsal and inspect **Observed entries** and **Undecided observations**. Compare the supplied match conditions and find where the piece's path becomes unknown. The download preserves the entry and the scheduled assessment horizon, with an open match result. Follow **Scenario inputs** and **Browse the scoring rules** for the pinned sources. Record team decisions in your own Strategy comparison and brief.
 
 ## From the field to a design decision
 

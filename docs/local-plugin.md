@@ -50,7 +50,7 @@ The guides write commands such as `npm run kickoff` and `node scripts/design.mjs
 
 ## Try the commands
 
-From a project with a prepared installation, use the installed kernel to choose the game and start the [team Field Lab](kickoff-field-lab.md). The [public practice Field Lab](https://ehartye.github.io/agent-frc/field-lab.html) has an invented match. The [coding lesson](robot-code.md) uses its own launcher.
+From a project with a prepared installation, use the installed kernel to choose the game and start the [team Field Lab](kickoff-field-lab.md). Try the [public six-robot rehearsal](https://ehartye.github.io/agent-frc/field-lab.html) to see how entry and downstream scoring evidence differ. The [coding lesson](robot-code.md) uses its own launcher.
 
 ## Develop from a checkout
 
@@ -93,4 +93,4 @@ See the [Claude Code plugin marketplace documentation](https://code.claude.com/d
 
 ## Build the Process guide locally
 
-Run `node .github/pages/build.mjs OUTPUT --kernel-source CHECKOUT` with Python 3.14 or later, Node 22 or later and a clean checkout of the [kernel revision pinned by the Pages workflow](../.github/workflows/workflow-guide.yml). The build compiles the season-free practice evaluator and stages its browser runtime. For a quick documentation preview, run `node .github/pages/build.mjs OUTPUT --guide-only`. The preview shows a notice in place of the practice exercise.
+Run `node .github/pages/build.mjs OUTPUT --kernel-source KERNEL --practice-source SCENARIOS` with Python 3.14 or later, Node 22 or later and clean checkouts of the [kernel and scenario revisions pinned by the Pages workflow](../.github/workflows/workflow-guide.yml). Supply the root of the scenario checkout. The build finds its manifest and compiles the code-only evaluator. The browser reads the matching native kernel rules and geometry from their pinned revision. For a quick documentation preview, run `node .github/pages/build.mjs OUTPUT --guide-only`. The preview shows a notice in place of the practice exercise.
