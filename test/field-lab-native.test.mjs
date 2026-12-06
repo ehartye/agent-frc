@@ -88,3 +88,39 @@ test('an event at an exact scheduled instant is reported once with the native fi
     {t: .1, pieces: {p1: null}}
   ]);
 });
+
+test('a staffed floor entry keeps its identity through staging, passage and landing', async () => {
+  const {createFieldLabGame} = await import('../scripts/field-lab-physics.mjs');
+  const key = 'thing.rack blue 1', opening = 'thing.slot blue 1', field = 'zone.floor none 1';
+  const boundary = [[0,-2], [4,-2], [4,2], [0,2]];
+  const piece = 'piece.ball', id = 'thing.rack/blue/1/1';
+  const entry = {route:'route.rack-to-floor', actor:'thing.operator', actorAlliance:'BLUE', opening, field,
+    basis:'Test input', windows:[[0,5]], stagedAt:[[-.5,0,1]], releases:[{t:1, at:[-.1,0,1], velocityMPerS:[1,0,0]}]};
+  const scenario = {ground:'thing.carpet none 1', targets:[], supplies:[{key}]};
+  const bindings = {supplies:[{key,piece,alliance:null,entry}], phases:[{start:0}],
+    pieces:{[piece]:{radius:.05,mass:.2}}, items:{
+      [key]:{kind:'SHAPE'},
+      [opening]:{kind:'OPENING', outline:[[0,-.5,.8],[0,.5,.8],[0,.5,1.2],[0,-.5,1.2]], through:[1,0,0]},
+      [field]:{kind:'SHAPE',pieces:[{plan:boundary}]},
+    }};
+  const physics = createFieldLabGame({scenario, geometry:{boundary}, geom:{boundary}, bindings}, {});
+  const sim = {robots:[],game:physics.start([])};
+  assert.deepEqual(physics.observe(sim,0).pieces[id].at,[-.5,0,1]);
+  assert.equal(sim.game.motion.pieces.length,0);
+  assert.equal(physics.nextEvent(sim),1);
+  assert.deepEqual(physics.observe(sim,1).pieces[id].at,[-.1,0,1]);
+  assert.equal(sim.game.staged.length,0);
+  assert.deepEqual(physics.observe(sim,1.1).events,[{key:opening,piece:id,at:1.1}]);
+  const landing = physics.nextEvent(sim);
+  assert.ok(landing>1.1 && landing<1.5);
+  assert.equal(physics.observe(sim,landing).pieces[id].borne_by,scenario.ground);
+  assert.deepEqual(sim.game.motion.pieces.map(row=>[row.id,row.station,row.v]),[[id,key,[1,0]]]);
+  assert.deepEqual(sim.game.events.map(event=>event.operation),['staff-release','staff-passage','landed']);
+  assert.equal(physics.nextEvent(sim),Infinity);
+
+  entry.releases[0].velocityMPerS = [-1,0,0];
+  assert.throws(()=>physics.start([]),/cross its native opening/);
+  entry.releases[0].velocityMPerS = [1,0,0];
+  entry.windows = [[0,1.05]];
+  assert.throws(()=>physics.start([]),/permitted window/);
+});

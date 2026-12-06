@@ -20,6 +20,15 @@ const alliance=value => ['BLUE','RED'].includes(value);
 const require=(test,message) => { if (!test) throw Error(message); };
 const script = name => fileURLToPath(new URL(name,import.meta.url));
 
+function floorEntry(entry) {
+  return entry && string(entry.route) && copyKey(entry.opening) && copyKey(entry.field) &&
+    alliance(entry.actorAlliance) && string(entry.basis) &&
+    Array.isArray(entry.stagedAt) && entry.stagedAt.every(at => point(at,3)) &&
+    Array.isArray(entry.releases) && entry.releases.every((release,i) =>
+      number(release?.t) && release.t>=0 && (i===0 || release.t>=entry.releases[i-1].t) &&
+      point(release.at,3) && positive(release.at[2]) && point(release.velocityMPerS,3));
+}
+
 function teamScenario(value, study=false) {
   require(value && typeof value==='object' &&
     (string(value.season)!==string(value.snapshot)) && (!value.snapshot || string(value.field)),
@@ -35,6 +44,7 @@ function teamScenario(value, study=false) {
   require(Array.isArray(targets) && targets.every(copyKey) && Array.isArray(obstacles) && obstacles.every(copyKey) &&
     Array.isArray(supplies) && supplies.every(s => copyKey(s?.key) && string(s?.piece) && string(s?.supply) &&
       (s.positions===undefined || Array.isArray(s.positions) && s.positions.every(p => point(p,2))) &&
+      (s.entry===undefined || s.transfer===undefined && s.positions===undefined && floorEntry(s.entry)) &&
       (s.transfer===undefined || string(s.transfer?.route) && point(s.transfer.at,3) && s.transfer.at[2]>0 &&
         string(s.transfer.basis) && s.positions===undefined &&
         (s.transfer.actorAlliance===undefined || alliance(s.transfer.actorAlliance)) &&
@@ -42,6 +52,10 @@ function teamScenario(value, study=false) {
     'Bind each supply, opening and obstruction to its exact native field copy.');
   require(new Set(supplies.map(s => s.key)).size===supplies.length,'Bind a given floor copy only once per scenario.');
   const states=new Set(), keys=new Set([value.ground,...targets,...obstacles]);
+  for (const source of supplies) if (source.entry) {
+    keys.add(source.entry.opening);
+    keys.add(source.entry.field);
+  }
   require(value.sample===undefined || (!study && string(value.sample?.id) && value.sample.draws &&
     typeof value.sample.draws==='object' && !Array.isArray(value.sample.draws) &&
     Object.values(value.sample.draws).every(draw=>number(draw) && draw>=0 && draw<1)),

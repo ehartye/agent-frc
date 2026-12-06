@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from game_model import Achievement, Award, EventKind, Game, MatchLevel, Period, Piece, Points, Route, Supply, Thing
+from game_model import Achievement, Award, EventKind, Game, MatchLevel, Period, Piece, Points, Route, Supply, Thing, Zone
 from game_model.answer_geometry import item_entry, stated
 from game_model.answer_values import naming
 from game_model.batch import variants
@@ -138,7 +138,31 @@ def bind(request):
         elif (hasattr(low, "si") and duration < low.si) or (hasattr(high, "si") and duration > high.si):
             raise ValueError(f"Transfer time is outside the native duration of {route.id}")
 
+    def person_actor(actor):
+        return isinstance(actor, Thing) and (actor.kind is ThingKind.PERSON or
+                actor.kind is ThingKind.GROUPING and bool(actor.members) and all(person_actor(member) for member in actor.members))
+
     for binding, supply in zip(request["supplies"], supplies):
+        entry = binding.get("entry")
+        if entry is not None:
+            route = row(entry["route"], Route)
+            actor_alliance = entry["actorAlliance"]
+            destination = route.to_place.of if isinstance(route.to_place, Copy) else route.to_place
+            if (not person_actor(route.moved_by) or
+                    not isinstance(destination, Zone) or len(route.through) != 1 or
+                    not route_copy(route.from_place, supply["key"], actor_alliance) or
+                    not route_copy(route.through[0], entry["opening"], actor_alliance) or
+                    not route_copy(route.to_place, entry["field"], actor_alliance) or
+                    row(supply["piece"], Piece) not in route.pieces or
+                    binding.get("alliance", actor_alliance) != actor_alliance):
+                raise ValueError(f"Provide the native actor, source, opening and field destination for {route.id}")
+            windows = route_windows(route)
+            if len(entry["stagedAt"]) != supply["count"] or len(entry["releases"]) > supply["count"]:
+                raise ValueError(f"Stage the exact native allocation and release only existing stock for {route.id}")
+            if any(not any(start <= release["t"] < end for start, end in windows) for release in entry["releases"]):
+                raise ValueError(f"Schedule staffed releases in the native windows for {route.id}")
+            supply["entry"] = {**entry, "windows": windows, "actor": route.moved_by.id}
+            continue
         transfer = binding.get("transfer")
         if transfer is None:
             continue

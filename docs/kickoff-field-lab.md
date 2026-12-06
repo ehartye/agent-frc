@@ -23,6 +23,12 @@ Keep concept steps physical. An acquisition names its supply copy. A delivery th
 
 Bind `preloads` using an allocated native per-robot Supply, piece, holder and count. Bind a staffed or fixed handoff under its supply's `transfer` with a native Route, physical handoff position and basis. Use `durationS` for a stated handoff duration. A modeled return names a native Route, its exact opening and supply copies, transit delay, witnessed floor position and basis. Set `actorAlliance` for a Route whose location or recipient is relative to the actor. An evidenced return carries the released piece's ID back to the named source.
 
+## Check the field and piece flow
+
+Start with the whole native field and roster. Check the boundary, fixed and moving obstacles, preloads, all shared and alliance stock, and which inbound and return routes can change traffic, access or scoring during the trial. Use source-backed placement when available. Record any omitted stock, route or field interaction in the scenario evidence with the decision it could affect. Keep geometry and stock fixed when testing one design variable. Use a smaller fixture when the experiment explicitly isolates an interaction and its result is reported at that scope.
+
+For a staffed release onto the floor, bind the native supply and give it an `entry`. Name the native `route`, `opening` and destination `field` copy, the `actorAlliance`, and a `basis` for the team's timing and physics. Supply a three-coordinate centre for every stored piece in `stagedAt`. Each item in `releases` takes the next staged piece and gives its match time `t`, release centre `at` and `velocityMPerS`. Use seconds, metres and the native field frame. The lab checks the allocation, the native route and time window, the opening clearance and the landing region. The trace tracks the same piece from staged stock through the opening to the floor. A robot can then acquire it using that supply's copy key. Match release inputs across candidates and inspect the recorded release, passage and landing counts.
+
 To share a private replay, send the scenario and permitted project evidence along with the exact `kernelRevision` from the capture. Create a replay JSON with the relative `scenario` path, `kernelRevision` and any `roleSelection` the team needs to carry forward. The recipient prepares the required build and opens it with `node "<plugin>/scripts/strategy-lab.mjs" --replay replay.json --no-open`.
 
 ## Explore an invented exercise
