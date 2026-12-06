@@ -7,15 +7,30 @@ from pathlib import Path
 from game_model import Achievement, Award, EventKind, Game, MatchLevel, Period, Piece, Points, Route, Supply, Thing, Zone
 from game_model.answer_geometry import item_entry, stated
 from game_model.answer_values import naming
+from game_model.applies import wholes
 from game_model.batch import variants
 from game_model.geometry import read_geometry, season_geometry
 from game_model.installed import load_installed
 from game_model.needed import piece_sizes, reading
-from game_model.scoring import Copy
+from game_model.scoring import Copy, PiecePassage, unwrap
 from game_model.referee import Match
 from game_model.referee_world import key_text
 from game_model.snapshots import read_snapshot
 from game_model.vocab import Measure, Side, Stage, ThingKind
+
+
+def passage_detectors(season, selected):
+    """Name the native detectors whose entry can be observed at a selected opening."""
+    paths = [a.test.passage for _, variant in variants(season) for a in variant.of_type(Achievement)
+             if isinstance(getattr(a.test, "passage", None), PiecePassage)]
+    result = {}
+    for key, item in selected.items():
+        places = {item.of, *wholes(season, season.rows[item.of])}
+        detectors = {unwrap(path.detector).id for path in paths
+                     if unwrap(path.entry).id in places and path.within.id in places}
+        if detectors:
+            result[key] = sorted(detectors)
+    return result
 
 
 def bind(request):
@@ -246,8 +261,10 @@ def bind(request):
         if getattr(getattr(state.test, "nature", None), "name", None) != "STATE":
             raise ValueError(f"{id_!r} is not a native state")
 
+    openings = {key: item(key) for key, value in bound_items.items() if value["kind"] == "OPENING"}
     bound = {"alliances": int(game.alliances.si), "slots": int(game.robots_per_alliance.si),
-             "supplies": supplies, "preloads": preloads, "returns": returns, "pieces": pieces, "items": bound_items, "phases": [
+             "supplies": supplies, "preloads": preloads, "returns": returns, "pieces": pieces, "items": bound_items,
+             "passages": passage_detectors(season, openings), "phases": [
                  {"name": p.id, "start": float(p.start.si), "end": float(p.end.si), "control": p.control.name}
                  for p in phases]}
     if request.get("matchPointTests"):

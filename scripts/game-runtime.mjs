@@ -17,7 +17,7 @@ const pyodideDirectory = 'node_modules/pyodide';
 const webFiles = ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'pyodide-lock.json', 'python_stdlib.zip'];
 const versionFile = `${pyodideDirectory}/package.json`;
 // These are the native formats this client understands, independent of the kernel's release and revision.
-const supported = {model: 27, answers: 2};
+const supported = {model: 28, answers: 3};
 
 export function gameRuntimeRoot(root = process.env.FRC_GAME_RUNTIME || path.join(homedir(), '.agent-frc', 'game-runtime')) {
   if (typeof root !== 'string' || !root.trim()) throw Error('Choose a game runtime directory');

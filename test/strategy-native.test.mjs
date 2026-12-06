@@ -42,7 +42,7 @@ function input(context) {
   return {
     context,
     input:{scenario,provenance:{revision},selection,game:{season:'invented'},gameName:'Invented opening',
-      bindings:{alliances:2,slots:1,phases:[{name:'period.play',start:0,end:2,control:'DRIVER'}],
+      bindings:{alliances:2,slots:1,phases:[{name:'period.play',start:0,end:2,control:'DRIVER'}],passages:{},
         matchPointTests:[{reading:null,tests:['ach.delivery']}],
         supplies:[{key:stock,piece:'piece.orb',count:1,alliance:null}],
         pieces:{'piece.orb':{radius:.1,mass:.2}},

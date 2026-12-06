@@ -44,7 +44,7 @@ def game_runtime_probe(wheel, digest):
                        basePrefix=sys.base_prefix, virtualEnvironment=sys.prefix != sys.base_prefix,
                        baseExecutable=os.path.normcase(os.path.realpath(sys._base_executable)))
     kernel = None
-    if sys.version_info[:2] == (3, 14):
+    if sys.version_info[:2] >= (3, 14):
         try:
             kernel = game_kernel(wheel, digest)
         except (OSError, ValueError, ImportError, LookupError) as error:

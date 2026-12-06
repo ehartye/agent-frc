@@ -97,7 +97,7 @@ test('a staffed floor entry keeps its identity through staging, passage and land
   const entry = {route:'route.rack-to-floor', actor:'thing.operator', actorAlliance:'BLUE', opening, field,
     basis:'Test input', windows:[[0,5]], stagedAt:[[-.5,0,1]], releases:[{t:1, at:[-.1,0,1], velocityMPerS:[1,0,0]}]};
   const scenario = {ground:'thing.carpet none 1', targets:[], supplies:[{key}]};
-  const bindings = {supplies:[{key,piece,alliance:null,entry}], phases:[{start:0}],
+  const bindings = {supplies:[{key,piece,alliance:null,entry}], phases:[{start:0}], passages:{},
     pieces:{[piece]:{radius:.05,mass:.2}}, items:{
       [key]:{kind:'SHAPE'},
       [opening]:{kind:'OPENING', outline:[[0,-.5,.8],[0,.5,.8],[0,.5,1.2],[0,-.5,1.2]], through:[1,0,0]},
@@ -123,4 +123,30 @@ test('a staffed floor entry keeps its identity through staging, passage and land
   entry.releases[0].velocityMPerS = [1,0,0];
   entry.windows = [[0,1.05]];
   assert.throws(()=>physics.start([]),/permitted window/);
+});
+
+test('a compound scoring entry reports its actual crossing and leaves detection and return open', async () => {
+  const {createFieldLabGame} = await import('../scripts/field-lab-physics.mjs');
+  const key = 'thing.opening blue 1', detector = 'thing.detector';
+  const boundary = [[-2,-2], [4,-2], [4,2], [-2,2]];
+  const piece = 'piece.ball', id = 'supply.preload/B1/1';
+  const scenario = {ground:'thing.carpet none 1', targets:[key], supplies:[]};
+  const bindings = {supplies:[], phases:[{start:0}], pieces:{[piece]:{radius:.05,mass:.2}},
+    preloads:[{supply:'supply.preload', robot:'B1', count:1, piece, alliance:null}],
+    returns:[{from:key, to:'zone.stock blue 1', pieces:[piece], afterS:1, windows:[[0,5]]}],
+    passages:{[key]:[detector]},
+    items:{[key]:{kind:'OPENING', outline:[[0,-1,0],[0,1,0],[0,1,2],[0,-1,2]], through:[1,0,0]}}};
+  const physics = createFieldLabGame({scenario, geometry:{boundary}, geom:{boundary}, bindings}, {});
+  const robot={id:'B1',p:[-.1,0],capacity:1};
+  const sim = {robots:[robot],phaseIndex:0,game:physics.start([robot])};
+  physics.apply(sim,robot,{operation:'attempt',station:key,launch:{heightM:1,velocityMPerS:[1,0,0]}},0);
+  assert.equal(physics.nextEvent(sim),.1);
+  const observation=physics.observe(sim,.1);
+  assert.deepEqual(observation.events,[{key,piece:id,at:.1,robot:'B1',direction:'FORWARD'}]);
+  assert.equal(observation.pieces[id].holder,undefined);
+  assert.equal(sim.game.events.at(-2).operation,'entry');
+  assert.ok(sim.game.physicalOpen[0].reason.includes(detector));
+  assert.deepEqual(sim.game.returns,[]);
+  assert.equal(physics.nextEvent(sim),Infinity);
+  assert.deepEqual(physics.observe(sim,.2).events,[]);
 });

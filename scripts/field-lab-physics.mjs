@@ -391,7 +391,9 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
     for (const f of game.flights) {
       const {piece}=f, point=flightPoint(f,t-f.time);
       if (f.crossAt===t) {
-        events.push({key:f.key,piece:piece.id,at:t,...(f.robot ? {robot:f.robot} : {})});
+        const detectors = Object.hasOwn(bindings.passages,f.key) ? bindings.passages[f.key] : null;
+        events.push({key:f.key,piece:piece.id,at:t,...(f.robot ? {robot:f.robot} : {}),
+          ...(detectors ? {direction:'FORWARD'} : {})});
         if (f.entry) {
           record(sim,{t,operation:'staff-passage',key:f.key,piece:piece.id,at:point,route:f.entry.route,
             actor:f.entry.actor,alliance:f.entry.actorAlliance});
@@ -399,13 +401,17 @@ export function createFieldLabGame({scenario, geometry, geom, bindings}, referee
           airborne.push([piece.id,{kind:piece.type,alliance:piece.alliance,at:point}]);
           continue;
         }
-        game.passed.push(piece.id);
         game.departed.push(piece);
-        const route=(bindings.returns??[]).find(row=>row.from===f.key && row.pieces.includes(piece.type) &&
-          row.windows.some(([start,end])=>start<=t && t+row.afterS<end));
-        if(route)game.returns.push({route,piece,robot:f.robot,at:toMoment(t+route.afterS)});
-        record(sim,{t,robot:f.robot,operation:'passage',key:f.key,piece:piece.id,at:point,
+        record(sim,{t,robot:f.robot,operation:detectors?'entry':'passage',key:f.key,piece:piece.id,at:point,
           ...(f.port?{port:f.port,concept:f.concept,moving:f.moving}:{})});
+        if (detectors) {
+          missing(sim,{id:f.robot},{station:f.key},t,'Downstream detection and piece movement remain open at '+detectors.join(' or ')+'.');
+        } else {
+          game.passed.push(piece.id);
+          const route=(bindings.returns??[]).find(row=>row.from===f.key && row.pieces.includes(piece.type) &&
+            row.windows.some(([start,end])=>start<=t && t+row.afterS<end));
+          if(route)game.returns.push({route,piece,robot:f.robot,at:toMoment(t+route.afterS)});
+        }
       } else if (f.landAt===t) {
         const p=point.slice(0,2);
         if (inConvex(geometry.boundary,p,piece.radiusIn)) {

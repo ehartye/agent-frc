@@ -46,19 +46,19 @@ function prepared(t) {
 
 const output = data => ({status: 0, stdout: JSON.stringify(data)});
 
-function installed(python, {interpreterVersion = '3.14.10', modelVersion = 27, issue} = {}) {
+function installed(python, {interpreterVersion = '3.14.10', modelVersion = 28, answersVersion = 3, issue} = {}) {
   return (exe, args) => {
     assert.equal(exe, python);
     assert.deepEqual(args.slice(0, 2), ['-I', '-B']);
     if (args[2]?.endsWith('python-health.py')) return output({
       interpreter: {executable: python, version: interpreterVersion, virtualEnvironment: true},
-      kernel: issue ? {error: issue} : {modelVersion, answersVersion: 2, distributionVersion: '0.1.0'}
+      kernel: issue ? {error: issue} : {modelVersion, answersVersion, distributionVersion: '0.1.0'}
     });
     assert.deepEqual(args.slice(2, 4), ['-m', 'game_model']);
     const [request, ...options] = args.slice(4);
     if (request === 'seasons') return {status: 0, stdout: 'practice\n'};
     assert.deepEqual(options, ['--season', 'practice', '--json']);
-    if (request === 'answers') return output({format: 'game_model answers', model_version: 27, answers_version: 2,
+    if (request === 'answers') return output({format: 'game_model answers', model_version: 28, answers_version: 3,
       identity: {season: 'practice'}, unsettled: ['DISPUTE']});
     assert.equal(request, 'geometry');
     return {status: 2, stderr: 'no field geometry for this season yet'};
@@ -93,7 +93,8 @@ test('setup accepts the resolved build and diagnoses version, installation and a
   }
   for (const [options, status] of [
     [{interpreterVersion: '3.13.12'}, 'wrong-python'],
-    [{modelVersion: 26}, 'incompatible-kernel'],
+    [{modelVersion: 27, answersVersion: 2}, 'incompatible-kernel'],
+    [{answersVersion: 2}, 'incompatible-kernel'],
     [{issue: 'Installed kernel is from another wheel'}, 'mixed-runtime']
   ]) {
     const refused = inspect(options);

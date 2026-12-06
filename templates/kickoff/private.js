@@ -118,7 +118,8 @@ try {
     const {modeledReading,conditionalReadings,referee,motion}=lab.result;
     const reading=referee.readings.find(result => result.reading===modeledReading);
     const score=reading.score.alliances;
-    byId('final').textContent=score?'Blue '+score.BLUE.match_points.si+' / Red '+score.RED.match_points.si:reading.score.error;
+    byId('final').textContent=score?(motion.physicalOpen.length?'Observed points · ':'')+
+      'Blue '+score.BLUE.match_points.si+' / Red '+score.RED.match_points.si:reading.score.error;
     if (modeledReading!==null) row(byId('credits'),'Modeled reading '+modeledReading);
     for (const alternate of conditionalReadings) row(byId('credits'),'Conditional on this trajectory · '+alternate);
     for (const c of reading.credits) {
@@ -132,7 +133,8 @@ try {
       (reading.undecided.length+motion.physicalOpen.length)+')';
     byId('download').disabled=false;
     for (const id of ['step','finish','play']) byId(id).disabled=true;
-    status.textContent='Match assessed through '+fmt(lab.horizon)+'.';
+    status.textContent='Match assessed through '+fmt(lab.horizon)+'.'+
+      (motion.physicalOpen.length?' Physical observations remain open.':'');
   }
   function advance(elapsed) {
     try {
