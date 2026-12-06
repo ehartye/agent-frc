@@ -53,7 +53,8 @@ try {
     loadGameModel({wheel:new URL(wheel,import.meta.url),pyodide:new URL('pyodide.mjs',pyodide).href,indexURL:pyodide.href}),
     practice?loadPracticeGame(gameSource,input.gameInput):input.game
   ]);
-  if (!/^3\.14(?:\.|$)/.test(game.python) || game.pyodide!==input.provenance.pyodideVersion) {
+  const [major,minor]=String(game.python).split('.').map(Number);
+  if (!(major>3 || major===3 && minor>=14) || game.pyodide!==input.provenance.pyodideVersion) {
     throw Error('The browser did not load the prepared kernel runtime. Run game-model setup with --prepare-game-runtime.');
   }
   let lab, playing=false, requested=0, previous=0;
