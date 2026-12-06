@@ -1,6 +1,6 @@
 ---
 name: frc-season-meta
-description: "Discover and compare FRC match roles before CAD. Use when asked to turn our game rules into a Field Lab rehearsal to compare match strategies, what roles the game allows, what our robot should do, how a robot could help its partners, or which role changes the alliance result. Use frc-conceptual-design to compare robot concepts for a role the team has chosen."
+description: "Discover and compare FRC match roles before CAD. Use when asked for a solo scoring baseline or theoretical solo score, to turn game rules into a Field Lab rehearsal, to compare match strategies, to find what roles the game allows, or to decide how a robot could help its partners. Use frc-conceptual-design to compare robot concepts for a role the team has chosen."
 ---
 
 # Discover and compare match roles
@@ -8,6 +8,8 @@ description: "Discover and compare FRC match roles before CAD. Use when asked to
 Read the installed game’s native answers and geometry from the project’s selected kernel revision. Separate ordinary points, terminal capacity, ranking incentives, penalties and legality. Leave an incentive unevaluated until its native rule and project witness exist. Count reachable game pieces by period, scoring station and return time. Subtract travel, queues and time reserved for terminal actions from the available handling time. Carry unknown windows and rates forward as questions.
 
 Before comparing roles, [check the field and piece flow](../../docs/kickoff-field-lab.md#check-the-field-and-piece-flow). Use the full native field by default, including both alliances' allocated stock and replenishment routes. Record project timing and physics assumptions separately from kernel facts.
+
+When the team asks how much one robot could do on its own, build a [solo scoring baseline](references/solo-scoring-baseline.md). Use project-owned drive and cycle assumptions, estimate whole-robot speed and usable piece capacity, and compare the timed solo score with its physical evidence. Use the native full roster when carrying that baseline into a match-role comparison.
 
 When a field feature blocks a role, [test an alternate route](../../docs/field-rehearsal.md#test-routes-around-under-and-over-obstacles) before dropping or downranking the role. In native Strategy, change the programmed waypoints for the same robot body and task. Hold the field, clock, starts, stock, other robot programs and referee reading fixed. Carry the time cost, lost opportunities, and whether the route has clearance evidence, a demonstrated traversal or an unresolved constraint into the role evidence.
 
