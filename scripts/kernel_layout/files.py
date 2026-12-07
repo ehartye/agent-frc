@@ -1,12 +1,14 @@
 """Small helpers the preliminary path shares: read a project file, check an input and resolve a file reference.
 
 They hold no geometry and import nothing of the plugin, so the check, its review page and the staging commands can use
-them without loading the detailed-design path. The layout judgement names its files by path alone (reference); the
-digest helpers below serve the detailed-design review, which pins its own evidence."""
+them without loading the detailed-design path. A premise is named by its path alone (reference); the digest helpers below
+serve the detailed-design review, which pins its own evidence."""
 from hashlib import file_digest
 import json
 import math
+import os
 from pathlib import Path
+import time
 
 
 def read(path):
@@ -38,26 +40,36 @@ def project_path(root, name):
     return result
 
 
-def reference(root, ref, where, problems, kind="file"):
-    """The project file (or folder) a {file} or {folder} reference names, or None with the problem appended.
-
-    A reference holds its path and nothing else: no digest is typed or checked, because judging reads what a file says
-    now, and the one record of what was judged is gate.json."""
-    if not (isinstance(ref, dict) and named(ref.get(kind))):
-        problems.append("Name " + where + " as {" + kind + ": PATH}, a project-relative path")
+def reference(root, ref, where, problems):
+    """The project file a {file} reference names, or None with the problem appended. A reference holds its path and nothing else."""
+    if not (isinstance(ref, dict) and named(ref.get("file"))):
+        problems.append("Name " + where + " as {file: PATH}, a project-relative path")
         return None
-    extra = sorted(set(ref) - {kind})
+    extra = sorted(set(ref) - {"file"})
     if extra:
-        problems.append("A " + kind + " reference is {" + kind + "}: " + where + " holds " + ", ".join(extra))
+        problems.append("A file reference is {file}: " + where + " holds " + ", ".join(extra))
         return None
-    name = ref[kind]
+    name = ref["file"]
     found = (root / name).resolve() if not Path(name).is_absolute() else None
-    if found is None or not found.is_relative_to(root) or not (found.is_dir() if kind == "folder" else found.is_file()):
-        if kind == "folder" and found is not None and found.is_relative_to(root) and not found.exists():
-            return found
-        problems.append("Unresolved project " + kind + ": " + name)
+    if found is None or not found.is_relative_to(root) or not found.is_file():
+        problems.append("Unresolved project file: " + name)
         return None
     return found
+
+
+def replace_json(path, data, patience_s=5.0):
+    """Write JSON whole or not at all: beside its place, then moved into it. A reader that holds the file is waited for."""
+    temporary = path.with_name("." + path.name + ".part")
+    temporary.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
+    deadline = time.monotonic() + patience_s
+    while True:
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.01)
 
 
 def pinned(root, ref):

@@ -1,16 +1,18 @@
-"""Start a preliminary design from an invented example: a design source and a judgement file, as data.
+"""Start a preliminary design from an invented example: a design source and a judgement file, as data, in a project.
 
-    python PLUGIN/examples/design-source/create.py . --project-review --release 1.0 --design-name "Turning carrier"
+    node PLUGIN/scripts/project-layout.mjs init .
+    python PLUGIN/examples/design-source/create.py . --release 1.0 --design-name "Turning carrier"
+    node PLUGIN/scripts/design.mjs judge 1.0
 
-writes the example into cad/preliminary-design/releases/1.0/, builds its solids with the design library, measures and
-judges it, builds its review page from the records, and stages it. Without --project-review it writes the folder cad/preliminary-design/releases/ID under a new
-directory and stops there. Every name and number is invented: replace them with the project's own.
+writes the example into cad/preliminary-design/releases/1.0/ of a project checkout, then judges it there. What the steps
+before preliminary design would have written is written too, each file only when the project has none: the rules folder
+with the weight limits, the strategic narrative and the design criteria. With --project-review it also writes the
+project's published index, its fonts and its own CI. Every name and number is invented: replace them with the project's own.
 
 This file draws nothing. The design source it writes is the library's input: every solid with its weight, the motors
 placed as solids, the battery, and each motion as the motor commands that make it or the cause that moves it. The
-judgement file is the plugin's: the rules stated once, the cycle, the control and the pointers to the season's
-requirements, the narrative, the accepted premises and the page file. The library's records go in records/. The page
-file, page.json, holds the review page's words; it never reaches the verdict.
+judgement file is the plugin's: the rules stated once, the cycle and the control. It names no file. The page file,
+page.json, holds the review page's words; it never reaches the verdict.
 """
 import argparse
 import json
@@ -18,7 +20,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 
 PLUGIN = Path(__file__).resolve().parents[2]
 RELEASES = "cad/preliminary-design/releases"
@@ -115,51 +116,54 @@ def page(name):
             "solids": {"head": {"description": "Invented carrier head that holds the sample through the turn."}}}
 
 
-def requirements():
-    """The season's requirements, shared by every release: the weight limits, each with what it leaves out, and the bus floor."""
-    return {"schema": "agent-frc/season-requirements@1", "basis": "Invented design brief for teaching", "minBusV": 9,
-            "weightLimits": [dict(name="inspection", limitKg=15, excludesGroups=["bumper", "battery"], basis="Invented rule: weighed without bumpers and battery"),
-                             dict(name="with bumpers and battery", limitKg=20, excludesGroups=[], basis="Invented field estimate")]}
+def rules():
+    """The manual's facts. Case study writes the real file; the judge reads only its weight limits."""
+    return {"note": "Invented rules for teaching. A real project's case study writes this file from the game's manual.",
+            "weightLimits": [dict(name="inspection", limit={"value": 15, "unit": "kg"}, excludesRoles=["bumper", "battery"], factId="invented-robot-mass"),
+                             dict(name="with bumpers and battery", limit={"value": 20, "unit": "kg"}, excludesRoles=[], factId="invented-field-mass")]}
 
 
-def requirements_file(root, project):
-    """Where the season's requirements sit: beside the releases folder, shared by every release of the season."""
-    return (root.parent.parent if root.parent.name == "releases" else root.parent) / "requirements.json"
+NARRATIVE = ("Acquire a sample from the front and turn it past the gate for release. At the finish, park the carrier. "
+             "If the gate stays closed, stop before the turn.\n")
 
 
-def create(root, release_id="1.0", project=None, name="Turning carrier"):
-    """Write the example into the release folder `root`, naming every file by its path from `project`. Returns the judgement."""
-    root = Path(root).resolve()
-    project = root.parent if project is None else Path(project).resolve()
-    if root == project:
-        raise ValueError("Keep the release folder inside the project, not at its root")
-    prefix = root.relative_to(project).as_posix() + "/"
-    root.mkdir(parents=True, exist_ok=False)
-    (root / "premises").mkdir()
+def upstream(project):
+    """What the steps before preliminary design write, each file only when the project has none of its own."""
+    dated = project / "kickoff/rules"
+    if not (dated.is_dir() and any(p.is_dir() for p in dated.iterdir())):
+        write(dated / "2001-01-06/rules.json", rules())
+    if not (project / "kickoff/strategic-narrative.md").exists():
+        text(project / "kickoff/strategic-narrative.md", NARRATIVE)
+    if not (project / "cad/design-criteria.json").exists():
+        write(project / "cad/design-criteria.json", {"schema": "agent-frc/design-criteria@1", "minBusV": 9, "basis": "Invented design brief for teaching"})
 
-    def write(file, data):
-        (root / file).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
-        return {"file": prefix + file}
 
-    issue = "invented-design-" + release_id
-    source = write("design.json", design_source(name + " " + release_id))
-    season = requirements_file(root, project)
-    if not season.exists():
-        season.write_text(json.dumps(requirements(), indent=2) + "\n", encoding="utf-8", newline="\n")
-    (root / "narrative.md").write_text("Acquire a sample from the front and turn it past the gate for release. At the finish, park the carrier. "
-                                       "If the gate stays closed, stop before the turn.\n", encoding="utf-8", newline="\n")
-    shown = write("page.json", page(name + " " + release_id))
-    premise = write("premises/robot-mass.json", dict(
+def text(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(data, encoding="utf-8", newline="\n")
+
+
+def write(path, data):
+    text(path, json.dumps(data, indent=2) + "\n")
+
+
+def create(project, release_id="1.0", name="Turning carrier"):
+    """Write the example into release `release_id` of a project. Returns the release folder."""
+    project = Path(project).resolve()
+    folder = project / RELEASES / release_id
+    folder.mkdir(parents=True, exist_ok=False)
+    upstream(project)
+    write(folder / "design.json", design_source(name + " " + release_id))
+    write(folder / "page.json", page(name + " " + release_id))
+    write(folder / "premises/robot-mass.json", dict(
         id="robot-mass", phase="conceptual-design", scenario="selected cycle", unit="kg", interfaces=["robot"], criterion={"range": [0, 14]},
         observes="mass.rangeKg", betterDirection="lower", base=14, basis="Invented concept study: the drive and cycle assumptions hold for a robot of at most 14 kg"))
-    judgement = {
-        "schema": "agent-frc/layout-judgement@2", "issue": issue, "source": source, "records": {"folder": prefix + "records"},
-        "requirements": {"file": season.relative_to(project).as_posix()},
-        "narrative": dict(file=prefix + "narrative.md", objectives=[
+    write(folder / "judgement.json", {
+        "schema": "agent-frc/layout-judgement@3", "issue": "invented-design-" + release_id,
+        "narrative": dict(objectives=[
             dict(objective="Acquire, turn and release", disposition="represented", basis="The acquire, loaded-turn and release motions follow the sample."),
             dict(objective="Park at the finish", disposition="represented", basis="The park-loaded motion returns the carrier."),
             dict(objective="Stop for a closed gate", disposition="represented", basis="The parked head clears the closed gate before the turn.")]),
-        "premises": [premise],
         "rules": dict(minGapMm=1, depth=9, allowanceBasis="Invented 1 mm packaging reserve", pathToleranceMm=40),
         "purposes": {"park": ["park-loaded"], "service": {"remove-carrier": {"extract": True}}},
         "cycle": cycle(),
@@ -168,36 +172,23 @@ def create(root, release_id="1.0", project=None, name="Turning carrier"):
         "control": dict(motion="loaded-turn", displaced="rail", moving="head", offsetMm=[0, -50, 0],
                         basis="Move the fixed rail into the arc between the same clear endpoints"),
         "risks": [dict(id="gate-closes-mid-turn", risk="Invented: the gate closes while the loaded head is turning",
-                       closedBy="Invented: the narrative stops before the turn when the gate is closed")],
-        "page": shown}
-    write("judgement.json", judgement)
-    return judgement
+                       closedBy="Invented: the narrative stops before the turn when the gate is closed")]})
+    return folder
 
 
-def run(command, cwd):
-    done = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
-    if done.returncode:
-        raise RuntimeError(" ".join(str(part) for part in command[:3]) + " failed:\n" + done.stderr + done.stdout)
-    return done
+def checkout(project):
+    """The top of the Git checkout the project is in, or None."""
+    done = subprocess.run(["git", "-C", str(project), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return Path(done.stdout.strip()).resolve() if done.returncode == 0 else None
 
 
-def build_and_check(project, folder):
-    """Generate the solids with the design library, measure and judge the design (the library writes its records), then build
-    the review page from those records."""
-    rel = folder.relative_to(project).as_posix()
-    run([sys.executable, "-m", "frc_design_kernel", "build", rel + "/design.json", "--out", rel + "/generated"], project)
-    run(["node", str(PLUGIN / "scripts/design.mjs"), "preliminary-check", ".", rel + "/judgement.json", "--require-checked"], project)
-    run(["node", str(PLUGIN / "scripts/design.mjs"), "preliminary-page", ".", rel + "/judgement.json", "--quiet"], project)
-
-
-def site(project, author):
+def site(project):
     """The project's own published index, fonts and CI, copied from the references. They name no plugin."""
     templates, pages = PLUGIN / "templates", project / "docs/preliminary-design"
     pages.mkdir(parents=True, exist_ok=True)
-    author.mkdir(parents=True, exist_ok=True)
     if not (pages / "fonts").exists():
         shutil.copytree(templates / "preliminary-review-fonts", pages / "fonts")
-    for source, dest in [("preliminary-review-gitignore", author / ".gitignore"), ("preliminary-review-index.html", pages / "index.html"),
+    for source, dest in [("preliminary-review-index.html", pages / "index.html"),
                          ("project-ci/ci.yml", project / ".github/workflows/ci.yml"), ("project-ci/scan.mjs", project / "scripts/ci/scan.mjs"),
                          ("project-ci/site-check.mjs", project / "scripts/ci/site-check.mjs")]:
         if not dest.exists():
@@ -207,23 +198,17 @@ def site(project, author):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("directory", type=Path, help="The project root with --project-review; otherwise a new directory that stands for one")
-    parser.add_argument("--project-review", action="store_true", help="Also write the published index, fonts and CI, then build, check and stage the example")
+    parser.add_argument("project", type=Path, help="The project: a Git checkout whose structure project-layout.mjs init made")
+    parser.add_argument("--project-review", action="store_true", help="Also write the published index, fonts and CI")
     parser.add_argument("--release", default="1.0", help="The version, MAJOR.MINOR: the design's folder is " + RELEASES + "/ID")
     parser.add_argument("--design-name", default="Turning carrier", help="The architecture's name in words")
-    parser.add_argument("--no-check", action="store_true", help="Write the files only: build nothing and check nothing")
     args = parser.parse_args()
     if not re.fullmatch(r"[1-9][0-9]{0,3}\.(0|[1-9][0-9]{0,3})", args.release):
         parser.error("Use a version as the release ID: MAJOR.MINOR, such as 1.0")
-    project = args.directory.resolve()
-    folder = project / RELEASES / args.release
+    project = args.project.resolve()
+    if checkout(project) != project:
+        parser.error("Name the top of the project's Git checkout. A design is judged where it lives, so it is never written to a scratch folder")
     if args.project_review:
-        site(project, project / "cad/preliminary-design")
-    create(folder, args.release, project, args.design_name)
-    if not args.no_check:
-        build_and_check(project, folder)
-        if args.project_review:
-            run([sys.executable, str(PLUGIN / "scripts/stage_preliminary_review.py"), "--base", str(project / "cad/preliminary-design"), args.release,
-                 "--design-name", args.design_name], project)
-    print("Wrote " + folder.relative_to(project).as_posix() + ": design.json is the design source, judgement.json is the judgement file."
-          + ("" if args.no_check else " Its solids are built, measured and judged layout-checked, and its review page is built" + (", and it is staged as a draft." if args.project_review else ".")))
+        site(project)
+    folder = create(project, args.release, args.design_name)
+    print("Wrote " + folder.relative_to(project).as_posix() + ": design.json is the design source, judgement.json is the judgement file. Judge it with design judge " + args.release + ".")

@@ -7,18 +7,48 @@ description: "Initialize, adopt and enforce the student robot project layout acr
 
 Start at the project checkout. Inventory active branches, worktrees, untracked evidence, existing entry points and inputs with pinned paths. Coordinate a cutover with active authors before moving studies.
 
+The structure is prescribed in one file, `<plugin>/templates/project-structure.json`. Initializing creates it, the layout check and the judge read it, and these two tables are generated from it.
+
+<!-- project-structure:start -->
 | Folder | What students find there |
 | --- | --- |
-| `kickoff/` | The supplied rules register, field model, student pre-sim and strategic narrative |
-| `cad/` | Current Fusion design or authorized project link, editable archives, purchased-part register and reopen receipts |
-| `controls/` | Promoted control implementation, calibration definitions and coordinate conventions |
+| `kickoff/` | The rules as data, the field model, the student pre-sim and the strategic narrative |
+| `cad/` | The design criteria, the field models, the preliminary design releases, the current Fusion design or authorized project link, editable archives, the purchased-part register and reopen receipts |
+| `controls/` | The promoted control implementation, calibration definitions and coordinate conventions |
 | `sim/` | Shared field and robot simulation entry points |
-| `experiments/<study>/` | One design question or tightly coupled historical campaign, with its inputs, results and boundaries |
-| `tests/` and `scripts/` | Regression entry points and project maintenance commands |
+| `experiments/` | One folder for each design question or tightly coupled historical campaign, with its inputs, results and boundaries |
+| `tests/` | Regression entry points |
+| `scripts/` | Project maintenance commands |
 | `docs/` | Student-facing guidance and the robot showcase; put the published CAD view in `docs/robot/cad/` |
 | `artifacts/` | Ignored local runs and restricted supplier material, with durable evidence captured before cleanup |
 
-Run `node <plugin>/scripts/project-layout.mjs init <project>` to create the folders in an existing Git checkout. Store new artifacts only where they are used. Keep required build-system roots in place. Use `project-layout.json` with a `toolchainFiles` array for additional exact tool paths. List a top-level folder of recorded evidence that a design is checked from, such as trial inputs, traces or field models, in its `evidenceFolders` array, so the files stay at the paths their records pin. Run `node <plugin>/scripts/project-layout.mjs check <project>` yourself on each change. Nothing in the project calls it: do not copy the checker into the project, and do not pin, check out or call the plugin from the project's CI.
+| Path | Holds | Written by | Must be there |
+| --- | --- | --- | --- |
+| `kickoff/rules/<yyyy-mm-dd>/rules.json` | The manual's facts, every weight limit included. The newest folder by name is current | Case study | Always |
+| `kickoff/rules/<yyyy-mm-dd>/geometry.json` | The pieces' geometry, made beside the rules. The judge does not need it | Case study | Optional |
+| `kickoff/rules/<yyyy-mm-dd>/envelope.json` | The delivery envelope, made beside the rules. The judge does not need it | Case study | Optional |
+| `kickoff/rehearsal.json` | The field rehearsal, if the project has one. The judge does not need it | Case study | Optional |
+| `kickoff/strategic-narrative.md` | The strategic narrative. Never copied | Strategic narrative | Always |
+| `cad/design-criteria.json` | What the team decides: the minimum bus voltage and its basis | The team | Always |
+| `cad/field/` | Official field models, shared by every release. A part names one as `field` | The team | If the design uses it |
+| `cad/preliminary-design/releases/<version>/design.json` | The design source. It names its own files relative to itself | The author | Always |
+| `cad/preliminary-design/releases/<version>/subsystems/` | The subsystem files `design.json` lists | The author | If the design uses it |
+| `cad/preliminary-design/releases/<version>/parts/` | The supplier STEP files the design places | The author | If the design uses it |
+| `cad/preliminary-design/releases/<version>/custom/` | The code of registered custom shapes, force laws and criteria | The author | If the design uses it |
+| `cad/preliminary-design/releases/<version>/trials/` | The trial files `design.json` names | The author | If the design uses it |
+| `cad/preliminary-design/releases/<version>/judgement.json` | The rules, the cycle, the control, what each interaction decides, mission cases and risks. No file paths | The author | Always |
+| `cad/preliminary-design/releases/<version>/premises/*.json` | The accepted premises, one file each | Conceptual design | For a full judgement |
+| `cad/preliminary-design/releases/<version>/page.json` | The review page's words. They never reach the verdict | The author | Optional |
+| `cad/preliminary-design/releases/<version>/results/` | The measurements, the trial records and the review page. Committed, except `progress.json` | The judge | Written by the judge |
+| `cad/preliminary-design/releases/<version>/judge-log.json` | What ran, when and with what result: one row for each check and subject, the latest run only | The judge | Written by the judge |
+| `cad/preliminary-design/releases/<version>/gate.json` | The record of the full judgement | The full judgement | Written by the judge |
+<!-- project-structure:end -->
+
+The newest rules folder by name is the current one. A rules update is a new folder. Each fact has one home, chosen by who decides it: the manual's facts, every weight limit included, are in `rules.json`; what the team decides is in `cad/design-criteria.json`; which group is the bumper, the battery and so on is in `design.json`. Computed results are never stored as a second copy. A design judged with anything prescribed missing, misplaced or unreadable is refused with all of it listed. Nothing is searched for, and a file the structure does not know is a note that stops nothing.
+
+Work on a design where it lives, in the project's Git checkout. A separate workspace is a Git worktree, which holds every tracked file. Never copy a design to a scratch folder: scratch is for logs and one-off scripts.
+
+Run `node <plugin>/scripts/project-layout.mjs init <project>` to create the folders in an existing Git checkout. The steps that own the files write them: case study writes the rules folder and comes before conceptual design. Store new artifacts only where they are used. Keep required build-system roots in place. Use `project-layout.json` with a `toolchainFiles` array for additional exact tool paths. List a top-level folder of recorded evidence that a design is checked from, such as trial inputs, traces or field models, in its `evidenceFolders` array, so the files stay at the paths their records pin. Run `node <plugin>/scripts/project-layout.mjs check <project>` yourself on each change. Nothing in the project calls it: do not copy the checker into the project, and do not pin, check out or call the plugin from the project's CI.
 
 During adoption, move independent studies into their own directories. Move a historically interdependent campaign together when its receipts and loaders rely on relative paths. Keep its original runnable entry point and distinguish frozen inputs from current authoring files. Re-run a representative historical replay and test discovery from the new layout. Link the current Fusion design, strategic narrative, trials and showcase from the project README. Follow the [CAD and supplier handoff](../frc-detailed-design/SKILL.md) and [README still and highlights workflow](../frc-robot-highlights/SKILL.md).
 
@@ -27,7 +57,7 @@ Use the [component palette](../../docs/cad-color-convention.md) during CAD setup
 
 ## Write the Design checks block
 
-`project-layout.mjs init` writes a short **Design checks** block into the project's `AGENTS.md`, between two marker lines. It tells any agent in the project what to run for which change, before a skill loads: the layout check for geometry, motion and budgets; the publication check alone for a page, a name or a status; the stage gate, run by the command that marks a design effective; no edit in place to the physics of an effective design; and the time guidelines. It is instruction only: its text and its two marker lines name no plugin, repository or path. Refresh it with `node <plugin>/scripts/project-layout.mjs agents <project>`: it replaces the block in place, including a block between the earlier marker lines that named the plugin, and leaves the rest of the file alone.
+`project-layout.mjs init` writes a short **Design checks** block into the project's `AGENTS.md`, between two marker lines. It tells any agent in the project what to run for which change, before a skill loads: the judge with the one motion, solid, subsystem, check, adjustment or trial being worked on named; the publication check alone for a page, a name or a status; the whole judgement, run by the command that marks a design effective; no edit in place to the physics of an effective design; no design copied to a scratch folder; and the time guidelines. It is instruction only: its text and its two marker lines name no plugin, repository or path. Refresh it with `node <plugin>/scripts/project-layout.mjs agents <project>`: it replaces the block in place, including a block between the earlier marker lines that named the plugin, and leaves the rest of the file alone.
 
 ## Write the project's own CI
 

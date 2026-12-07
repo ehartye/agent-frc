@@ -1,39 +1,42 @@
-"""Read every input of a judgement before anything is measured, and refuse with the whole list of what is missing.
+"""Read every input of a release and list everything wrong with it, each problem with the part of the design it belongs to.
 
 The design source is the library's and holds everything physical: solids and their weight, groups, mounts, contacts,
-motors and drives, the battery, poses and motions. The judgement file is the plugin's and holds none of those:
+motors and drives, the battery, poses and motions. The judgement file is the plugin's and holds none of those, and it names
+no file: every file is where the structure says it is.
 
-    {"schema": "agent-frc/layout-judgement@2", "issue": "...",
-     "source": {"file"}, "records": {"folder"}, "requirements": {"file"},
-     "narrative": {"file", "objectives": [{"objective", "disposition", "basis"}]},
-     "premises": [{"file"}], "rules": {...}, "purposes": {...}, "motions": {...},
+    {"schema": "agent-frc/layout-judgement@3", "issue": "...",
+     "narrative": {"objectives": [{"objective", "disposition", "basis"}]},
+     "rules": {...}, "purposes": {...}, "motions": {...},
      "cycle": [{"phase", "motions": [...]} | {"phase", "notApplicable"}],
      "control": {"motion", "displaced", "moving", "offsetMm", "basis"},
-     "attachment": {...}, "interactions": {...}, "missionCases": [...], "risks": [...], "scopeGuidelines": {...},
-     "page": {"file"}}
+     "attachment": {...}, "interactions": {...}, "missionCases": [...], "risks": [...], "scopeGuidelines": {...}}
 
-A file is named by its path alone. The page file holds the review page's words and display choices; only the page
-reads it (package_view.py), so it never reaches the verdict. The season's requirements file is shared by every release of the season:
-
-    {"schema": "agent-frc/season-requirements@1", "basis": "...", "minBusV": 9,
-     "weightLimits": [{"name", "limitKg", "excludesGroups": [...], "basis"}]}
+The weight limits are the manual's, in the newest rules folder (limits.weight_limits); what the team decides, the minimum bus
+voltage, is in cad/design-criteria.json. Judging one thing is stopped only by the problems of the parts it needs.
 """
+from contextlib import redirect_stdout
 from dataclasses import dataclass, field
-from pathlib import Path
+import io
+from types import SimpleNamespace
 
-from . import missions, premises, rules, stages
-from .files import named, number, read, reference
+from . import limits, missions, premises, rules, stages
+from .files import named, read
+from .project import Project
 
-SCHEMA = "agent-frc/layout-judgement@2"
-REQUIREMENTS = "agent-frc/season-requirements@1"
+SCHEMA = "agent-frc/layout-judgement@3"
 INSTALL = "pip install --upgrade git+https://github.com/ehartye/frc-design-kernel"
 ROLES = ("structure", "bumper", "drive", "battery", "mechanism", "payload", "service", "other", "fixture")
 # Group roles that are not physical robot parts: game pieces, and service gauges or clearance envelopes.
 NOT_ROBOT = ("payload", "service")
+REQUIRED_ROLES = ("structure", "bumper", "drive", "battery", "mechanism", "payload")
 # What belongs to the design source. A judgement file that carries one of these is refused, naming it.
 SOURCE_KEYS = ("groups", "mounts", "contacts", "solids", "fixtures", "poses", "stages", "datum", "step", "design", "drives", "battery")
-KEYS = ("schema", "issue", "source", "records", "requirements", "narrative", "premises", "rules", "purposes", "motions", "cycle", "control",
-        "attachment", "interactions", "missionCases", "risks", "scopeGuidelines", "page")
+# Fields that named a file. Every file is where the structure says, so a judgement that names one is refused.
+PATH_KEYS = ("source", "records", "requirements", "premises", "page")
+KEYS = ("schema", "issue", "narrative", "rules", "purposes", "motions", "cycle", "control", "attachment", "interactions", "missionCases", "risks", "scopeGuidelines")
+# The part of a design each entry of the structure belongs to.
+PARTS = {"design": "source", "subsystems": "source", "parts": "source", "custom": "source", "trials": "source", "field": "source", "git": "all", "release": "all",
+         "judgement": "judgement", "rules": "weight", "criteria": "criteria", "narrative": "narrative", "premises": "premises"}
 
 
 def library():
@@ -45,27 +48,48 @@ def library():
     return frc_design_kernel
 
 
-def refused(problems, before="before measuring"):
-    """One error that lists every problem."""
-    return ValueError("Refused " + before + ": " + str(len(problems)) + " missing or invalid input" + ("" if len(problems) == 1 else "s")
-                      + ":\n" + "\n".join("- " + p for p in problems))
+class Problems:
+    """Everything wrong with a release, each problem under the part of the design it belongs to."""
+
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+
+    def part(self, name):
+        return Part(self, name)
+
+    def of(self, needs=None):
+        """The problems of the parts named (all of them when none is named), each once. A problem of all stops everything."""
+        return list(dict.fromkeys(text for part, text in self.rows if needs is None or part == "all" or part in needs))
+
+
+class Part:
+    """The problems of one part, as the list a check appends to."""
+
+    def __init__(self, problems, name):
+        self.problems, self.name = problems, name
+
+    def append(self, text):
+        self.problems.rows.append((self.name, text))
+
+    def extend(self, texts):
+        for text in texts:
+            self.append(text)
 
 
 @dataclass
 class Inputs:
-    """One design as the judgement reads it."""
-    root: Path          # the project
-    file: Path          # the judgement file
-    judgement: dict     # the judgement file as written
-    design: object      # the library's loaded design source
-    records: Path       # the folder of the library's records
-    requirements: dict  # the season's requirements
-    premises: list      # the accepted premises
-    narrative: dict     # the narrative's file and the objectives it was reviewed for
-    cases: list         # one record per motion: its purpose, rules and bindings, and the groups it moves
-    groups: dict        # {group: {role, members}}
-    fixtures: set       # the names of the fixture solids
-    roster: set         # every solid and fixture name
+    """One release as the judge reads it."""
+    project: Project
+    judgement: dict         # the judgement file as written
+    design: object          # the library's loaded design source, or None
+    floor: float | None     # minBusV of the design criteria
+    limits: list | None     # the weight limits of the newest rules; None when they give none
+    premises: list          # the accepted premises
+    problems: Problems
+    cases: list = field(default_factory=list)       # one record per motion: its purpose, rules and bindings, and the groups it moves
+    groups: dict = field(default_factory=dict)      # {group: {role, members}}
+    fixtures: set = field(default_factory=set)      # the names of the fixture solids
+    roster: set = field(default_factory=set)        # every solid and fixture name
     mounts: list = field(default_factory=list)
 
     @property
@@ -73,8 +97,17 @@ class Inputs:
         return self.design.data
 
     @property
-    def source(self):
-        return self.design.path
+    def objectives(self):
+        own = self.judgement.get("narrative")
+        rows = own.get("objectives") if isinstance(own, dict) else None
+        return rows if isinstance(rows, list) else []
+
+    @property
+    def rules_folder(self):
+        return self.project.files.get("rulesFolder")
+
+    def case(self, motion):
+        return next(c for c in self.cases if c["id"] == motion)
 
     def members(self, roles):
         return {m for g in self.groups.values() if g["role"] in roles for m in g["members"]}
@@ -88,7 +121,7 @@ def source_groups(data, fixtures, problems):
         if not members:
             continue
         if entry.get("role") not in ROLES:
-            problems.append("Group " + name + " in the design source has the role " + repr(entry.get("role")) + ". The judgement reads one of: " + ", ".join(ROLES))
+            problems.append("Group " + name + " in the design source has the role " + repr(entry.get("role")) + ". The judge reads one of: " + ", ".join(ROLES))
         elif entry["role"] == "fixture" and not set(members) <= fixtures:
             problems.append("Group " + name + " has the role fixture and holds a robot solid. List field parts under fixtures in the design source")
         groups[name] = dict(role=entry.get("role"), members=members)
@@ -102,88 +135,73 @@ def unweighed(data, groups):
                   and "massKg" not in s and "densityKgM3" not in s and s["group"] not in lumps)
 
 
-def season(root, judgement, groups, problems):
-    """The season's requirements, read and checked: the bus floor and each weight limit with the groups it leaves out."""
-    path = reference(root, judgement.get("requirements"), "requirements", problems)
+def judgement_file(project, problems):
+    """The judgement file, read and checked at its top level: {} when it cannot be read."""
+    path, part = project.path("judgement"), problems.part("judgement")
     if path is None:
         return {}
-    found = read(path)
-    if not (isinstance(found, dict) and found.get("schema") == REQUIREMENTS and named(found.get("basis")) and number(found.get("minBusV"))
-            and found["minBusV"] > 0 and isinstance(found.get("weightLimits"), list) and set(found) <= {"schema", "basis", "minBusV", "weightLimits"}):
-        problems.append("A requirements file has schema " + REQUIREMENTS + ", a basis, minBusV above zero and a list of weightLimits")
-        return {}
-    for row in found["weightLimits"]:
-        if not (isinstance(row, dict) and set(row) == {"name", "limitKg", "excludesGroups", "basis"} and named(row["name"]) and number(row["limitKg"])
-                and row["limitKg"] > 0 and isinstance(row["excludesGroups"], list) and named(row["basis"])):
-            problems.append("A weight limit names itself, its limitKg above zero, the groups it excludes and its basis")
-            continue
-        for group in row["excludesGroups"] if groups is not None else []:
-            if group not in groups:
-                problems.append("Weight limit " + row["name"] + " excludes " + str(group) + ", which is not a group of the design")
-    return found
-
-
-def top_level(raw, problems):
-    """Refuse what the judgement file must not hold: geometry and motion, and anything it does not know."""
+    raw = read(path)
+    if not (isinstance(raw, dict) and raw.get("schema") == SCHEMA and named(raw.get("issue"))):
+        part.append("A judgement file has schema " + SCHEMA + " and an issue name")
+        return raw if isinstance(raw, dict) else {}
+    paths = [key for key in PATH_KEYS if key in raw] + (["narrative.file"] if isinstance(raw.get("narrative"), dict) and "file" in raw["narrative"] else [])
+    if paths:
+        part.append("The judgement file holds no paths: remove " + ", ".join(paths) + ". Every file is where the project structure says")
     stray = sorted(set(raw) & set(SOURCE_KEYS))
     if stray:
-        problems.append("The judgement file holds no geometry or motion. Move " + ", ".join(stray) + " to the design source, or remove "
-                        + ("it" if len(stray) == 1 else "them") + ": the judgement reads groups, mounts, poses and motions from the source")
-    unknown = sorted(set(raw) - set(KEYS) - set(SOURCE_KEYS))
+        part.append("The judgement file holds no geometry or motion. Move " + ", ".join(stray) + " to the design source, or remove "
+                    + ("it" if len(stray) == 1 else "them") + ": the judge reads groups, mounts, poses and motions from the source")
+    unknown = sorted(set(raw) - set(KEYS) - set(SOURCE_KEYS) - set(PATH_KEYS))
     if unknown:
-        problems.append("The judgement file has no field " + ", ".join(unknown) + "; it holds " + ", ".join(KEYS))
+        part.append("The judgement file has no field " + ", ".join(unknown) + "; it holds " + ", ".join(KEYS))
+    return raw
 
 
-def design_of(root, judgement, problems):
-    path = reference(root, judgement.get("source"), "source", problems)
+def design_of(project, problems):
+    """The library's design, loaded and its motions checked against their joints' travel; None when it does not load."""
+    path, part = project.path("design"), problems.part("source")
     if path is None:
         return None
+    kernel = library()
+    from frc_design_kernel import cli
     try:
-        return library().load(path)
+        design = kernel.load(path, field=project.field)
+        with redirect_stdout(io.StringIO()):
+            cli.validate(SimpleNamespace(source=path, field=project.field))     # joint travel and stated end poses; nothing is built
+        return design
     except (ValueError, OSError) as problem:
-        problems.append("The design source does not load: " + str(problem))
+        part.append("The design source does not load: " + str(problem))
         return None
 
 
-def physical(design, groups, cases, problems):
-    """What the source must state for the judgement to be made: every robot solid weighed, and a battery for every powered motion."""
-    problems.extend("Unweighed robot solid: " + name for name in unweighed(design.data, groups))
+def battery(design, cases, problems):
+    """A battery for every powered motion."""
     powered = sorted(c["id"] for c in cases if c["powered"])
     if powered and not design.data.get("battery"):
         problems.append("Give the design source a battery: " + (", ".join(powered[:-1]) + " and " + powered[-1] if len(powered) > 1 else powered[0])
                         + " draw" + ("" if len(powered) > 1 else "s") + " from it")
 
 
-def load(root, file):
-    """Read the judgement file, the season's requirements, the premises and the design source. Raises ValueError listing every problem."""
-    root, problems = Path(root).resolve(), []
-    raw = read(Path(file))
-    if not (isinstance(raw, dict) and raw.get("schema") == SCHEMA and named(raw.get("issue"))):
-        raise refused(["A judgement file has schema " + SCHEMA + " and an issue name"])
-    top_level(raw, problems)
-    folder = reference(root, raw.get("records"), "records", problems, kind="folder")
-    narrative = premises.narrative(root, raw, problems)
-    design = design_of(root, raw, problems)
+def load(project):
+    """Read everything. Nothing is refused here: what is wrong is listed under the part of the design it belongs to."""
+    problems = Problems((PARTS[entry], text) for entry, text in project.problems)
+    raw = judgement_file(project, problems)
+    floor = limits.criteria(project.path("criteria"), problems.part("criteria"))
+    listed = limits.weight_limits(read(project.path("rules")), problems.part("weight")) if project.path("rules") else None
+    premises.objectives(raw, problems.part("narrative"))
+    design = design_of(project, problems)
+    inputs = Inputs(project=project, judgement=raw, design=design, floor=floor, limits=listed, premises=[], problems=problems)
     if design is None:
-        season(root, raw, None, problems)
-        premises.read_all(root, raw, None, problems)
-        raise refused(problems)
+        return inputs
     data = design.data
-    fixtures = {s["name"] for s in data["fixtures"]}
-    groups = source_groups(data, fixtures, problems)
-    roster = {m for g in groups.values() for m in g["members"]}
-    requirements = season(root, raw, groups, problems)
-    payloads = {m for g in groups.values() if g["role"] == "payload" for m in g["members"]}
-    cases = rules.cases(raw, data, roster, payloads, problems)
-    physical(design, groups, cases, problems)
-    accepted = premises.read_all(root, raw, groups, problems)
-    inputs = Inputs(root=root, file=Path(file), judgement=raw, design=design, records=folder, requirements=requirements, premises=accepted, narrative=narrative,
-                    cases=cases, groups=groups, fixtures=fixtures, roster=roster,
-                    mounts=[dict(group=m["group"], on=m["on"], pointMm=m["atMm"], basis=m.get("note"), **({"member": m["member"]} if "member" in m else {}))
-                            for m in data["mounts"]])
+    inputs.fixtures = {s["name"] for s in data["fixtures"]}
+    inputs.groups = source_groups(data, inputs.fixtures, problems.part("source"))
+    inputs.roster = {m for g in inputs.groups.values() for m in g["members"]}
+    inputs.mounts = [dict(group=m["group"], on=m["on"], pointMm=m["atMm"], basis=m.get("note"), **({"member": m["member"]} if "member" in m else {})) for m in data["mounts"]]
+    inputs.premises = premises.read_all(project, inputs.groups, problems.part("premises"))
+    inputs.cases = rules.cases(raw, data, inputs.roster, inputs.members(("payload",)), problems)
+    battery(design, inputs.cases, problems.part("electrical"))
     stages.moving(inputs)
     stages.checked(inputs, problems)
     missions.checked(inputs, problems)
-    if problems:
-        raise refused(problems)
     return inputs

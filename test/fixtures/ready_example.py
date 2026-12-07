@@ -1,16 +1,13 @@
 """The invented starter, made ready to be marked effective: a tray, a wall and a ball with one deciding interaction and
 its planar trial backing the mission case. The starter already holds the cycle and a closed risk register.
 
-    python test/fixtures/ready_example.py PROJECT RELEASE NAME
+    python test/fixtures/ready_example.py PROJECT RELEASE
 
-builds the solids, runs the trial and the adjustment extremes with the design library, measures and judges the layout, and
-stages the release as a draft under the architecture NAME. Synthetic teaching fixture: invented parts with no relation to any game."""
+edits the design and the judgement of a release. Synthetic teaching fixture: invented parts with no relation to any game."""
 import json
 from pathlib import Path
-import subprocess
 import sys
 
-PLUGIN = Path(__file__).resolve().parents[2]
 TRIAL = "ball stays at the wall"
 
 
@@ -49,27 +46,13 @@ def judged(judgement):
     return judgement
 
 
-def ready(project, release, name):
-    """Add the tray interaction and its trial to the starter at RELEASE, run the library's records, judge it and stage it."""
-    project = Path(project).resolve()
-    rel = "cad/preliminary-design/releases/" + release
-    folder = project / rel
-
-    def edit(name, change):
+def ready(project, release):
+    """Add the tray, its interaction and its trial to the starter at a release."""
+    folder = Path(project).resolve() / "cad/preliminary-design/releases" / release
+    for name, change in (("design.json", tray), ("judgement.json", judged)):
         data = change(json.loads((folder / name).read_text(encoding="utf-8")))
         (folder / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-    edit("design.json", tray)
-    edit("judgement.json", judged)
-    for args in (["build", rel + "/design.json", "--out", rel + "/generated"], ["try", rel + "/design.json", "--out", rel + "/records"],
-                 ["measure", rel + "/design.json", "--out", rel + "/records", "--extremes", "--min-gap", "1"]):
-        subprocess.run([sys.executable, "-m", "frc_design_kernel", *args], cwd=project, check=True, capture_output=True)
-    for command in (["node", str(PLUGIN / "scripts/design.mjs"), "preliminary-check", ".", rel + "/judgement.json", "--require-checked", "--quiet"],
-                    [sys.executable, "-B", str(PLUGIN / "scripts/stage_preliminary_review.py"), release, "--design-name", name]):
-        done = subprocess.run(command, cwd=project, capture_output=True, text=True)
-        if done.returncode:
-            raise SystemExit(" ".join(command[:3]) + " failed:\n" + done.stdout + done.stderr)
-
 
 if __name__ == "__main__":
-    ready(*sys.argv[1:4])
+    ready(*sys.argv[1:3])

@@ -1,0 +1,35 @@
+{
+  "schema": "agent-frc/project-structure@1",
+  "note": "The one definition of where a robot project keeps things. Initializing a project creates the folders. The layout check and the judge read this file, and fail a project or a design on structure only for what it prescribes. A path in <angle brackets> stands for a name: <yyyy-mm-dd> is a date, of which the newest by name is current, and <version> is a release such as 1.0. when is always, used (if the design uses it), full (for a full judgement), optional or written (the judge writes it).",
+  "folders": [
+    {"path": "kickoff/", "holds": "The rules as data, the field model, the student pre-sim and the strategic narrative"},
+    {"path": "cad/", "holds": "The design criteria, the field models, the preliminary design releases, the current Fusion design or authorized project link, editable archives, the purchased-part register and reopen receipts"},
+    {"path": "controls/", "holds": "The promoted control implementation, calibration definitions and coordinate conventions"},
+    {"path": "sim/", "holds": "Shared field and robot simulation entry points"},
+    {"path": "experiments/", "holds": "One folder for each design question or tightly coupled historical campaign, with its inputs, results and boundaries"},
+    {"path": "tests/", "holds": "Regression entry points"},
+    {"path": "scripts/", "holds": "Project maintenance commands"},
+    {"path": "docs/", "holds": "Student-facing guidance and the robot showcase; put the published CAD view in `docs/robot/cad/`"},
+    {"path": "artifacts/", "holds": "Ignored local runs and restricted supplier material, with durable evidence captured before cleanup"}
+  ],
+  "entries": [
+    {"id": "rules", "path": "kickoff/rules/<yyyy-mm-dd>/rules.json", "holds": "The manual's facts, every weight limit included. The newest folder by name is current", "by": "case study", "when": "always"},
+    {"id": "rulesGeometry", "path": "kickoff/rules/<yyyy-mm-dd>/geometry.json", "holds": "The pieces' geometry, made beside the rules. The judge does not need it", "by": "case study", "when": "optional"},
+    {"id": "rulesEnvelope", "path": "kickoff/rules/<yyyy-mm-dd>/envelope.json", "holds": "The delivery envelope, made beside the rules. The judge does not need it", "by": "case study", "when": "optional"},
+    {"id": "rehearsal", "path": "kickoff/rehearsal.json", "holds": "The field rehearsal, if the project has one. The judge does not need it", "by": "case study", "when": "optional"},
+    {"id": "narrative", "path": "kickoff/strategic-narrative.md", "holds": "The strategic narrative. Never copied", "by": "strategic narrative", "when": "always"},
+    {"id": "criteria", "path": "cad/design-criteria.json", "holds": "What the team decides: the minimum bus voltage and its basis", "by": "the team", "when": "always"},
+    {"id": "field", "path": "cad/field/", "holds": "Official field models, shared by every release. A part names one as `field`", "by": "the team", "when": "used"},
+    {"id": "design", "path": "cad/preliminary-design/releases/<version>/design.json", "holds": "The design source. It names its own files relative to itself", "by": "the author", "when": "always"},
+    {"id": "subsystems", "path": "cad/preliminary-design/releases/<version>/subsystems/", "holds": "The subsystem files `design.json` lists", "by": "the author", "when": "used"},
+    {"id": "parts", "path": "cad/preliminary-design/releases/<version>/parts/", "holds": "The supplier STEP files the design places", "by": "the author", "when": "used"},
+    {"id": "custom", "path": "cad/preliminary-design/releases/<version>/custom/", "holds": "The code of registered custom shapes, force laws and criteria", "by": "the author", "when": "used"},
+    {"id": "trials", "path": "cad/preliminary-design/releases/<version>/trials/", "holds": "The trial files `design.json` names", "by": "the author", "when": "used"},
+    {"id": "judgement", "path": "cad/preliminary-design/releases/<version>/judgement.json", "holds": "The rules, the cycle, the control, what each interaction decides, mission cases and risks. No file paths", "by": "the author", "when": "always"},
+    {"id": "premises", "path": "cad/preliminary-design/releases/<version>/premises/*.json", "holds": "The accepted premises, one file each", "by": "conceptual design", "when": "full"},
+    {"id": "page", "path": "cad/preliminary-design/releases/<version>/page.json", "holds": "The review page's words. They never reach the verdict", "by": "the author", "when": "optional"},
+    {"id": "results", "path": "cad/preliminary-design/releases/<version>/results/", "holds": "The measurements, the trial records and the review page. Committed, except `progress.json`", "by": "the judge", "when": "written"},
+    {"id": "log", "path": "cad/preliminary-design/releases/<version>/judge-log.json", "holds": "What ran, when and with what result: one row for each check and subject, the latest run only", "by": "the judge", "when": "written"},
+    {"id": "gate", "path": "cad/preliminary-design/releases/<version>/gate.json", "holds": "The record of the full judgement", "by": "the full judgement", "when": "written"}
+  ]
+}
