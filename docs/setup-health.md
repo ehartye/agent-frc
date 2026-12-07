@@ -44,7 +44,7 @@ When the runtime is missing or needs to be refreshed, explicitly prepare it from
 node scripts/check-environment.mjs --task game-model --prepare-game-runtime
 ```
 
-Preparation builds the kernel wheel, installs it and its Python dependencies in an isolated environment and prepares the kernel's JavaScript referee with the Pyodide version it declares. A refresh reuses a verified environment for the same main revision and Python bootstrap. Each new build takes additional disk space. Earlier generations stay available to runs that already selected them. Keep this private runtime outside the team project and use its reported Python executable for kernel-backed design checks.
+Preparation builds the kernel wheel and installs it with its Python dependencies in an isolated environment. A refresh reuses a verified environment for the same main revision and Python bootstrap. Each new build takes additional disk space. Earlier generations stay available to runs that already selected them. Keep this private runtime outside the team project and use its reported Python executable for kernel-backed design checks.
 
 ### Resume a game with a saved kernel revision
 

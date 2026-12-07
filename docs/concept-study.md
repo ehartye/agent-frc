@@ -17,7 +17,7 @@ The plugin ships an invented [front-intake placer](../examples/concept-bots/fron
 
 Start with the team's Strategy decision and its pinned [native role evidence](season-meta-lab.md#carry-native-strategy-evidence-into-conceptual-design). Keep the decision and any capability target in the narrative. The tool verifies the selected observation and uses the same native game, event context, reading and phase window. For a role without a compatible station, follow its comparison trace and use the task the team accepted in the narrative and capability record.
 
-In an `agent-frc/alliance-study@1` study, give the study `id`, `side`, and `kernelRevision`. Pin `roleDemand` with `{path, sha256}` relative to the project root. The role-demand record must still match its pinned Strategy comparison. Give each candidate in `roles` an `id`, `basis` and `concept` pin as `{file, sha256}`. Give the study a shared focal `program`, including the observed action at the selected field copy when the role names one. Use `place` for a supported placement, `attempt` for a credited passage through an opening and `acquire` for a pickup. Use native Field Lab steps and explicit match-clock `notBefore` values inside the role window. A step can set the robot's body heading in degrees as `requiredHeading`. When a candidate needs a different approach or release, give its role an explicit `program` with the same ordered tasks, field copies and `maxPieces` caps. Tasks run at the candidate's rates until stock, capacity, time or the shared cap ends the action. Use `contexts` to name native team scenarios as `{id, scenario, slot, basis}`. Concept and scenario paths resolve from the study file. Starts, stock and peer behavior stay fixed within a context. Refer to the kernel game directly through the scenarios.
+In an `agent-frc/concept-study@2` study, give the study `id`, `side` (`blue` or `red`), `mode` (`kinematic` or `physics3d`, default `kinematic`), optional `seconds`, `seeds` (default `[1]`), and optional `kernelRevision`. Give each candidate in `roles` an `id`, `basis`, `concept` pin as `{file, sha256}`, and optional `behavior` pin as `{file, sha256}`. Use `contexts` to name `concept-rehearsal` scenarios as `{id, scenario, slot, basis}` with optional `ecosystem: {file, sha256}` (such as casts exported by `meta:discover --export-ecosystems`) and `mirrorSlot` (for example `"B1=R1"`). Concept, behavior, ecosystem, and scenario paths resolve from the study file. Starts, stock, and peer behavior stay fixed within a context. Refer to the kernel game directly through the scenarios.
 
 Candidate dimensions, drive and compatible ports determine which actions execute. Compare floor or staffed acquisition, capacity by piece type, transfer timing, placement at an exact native support and releases through a finite opening. A moving ranged release uses the candidate's speed cap and adds measured chassis velocity. For uncertain actions, supply the same named draws and a physical miss for the paired candidates. Use the custody and port trace alongside the kernel's paid score. Missing required physical evidence keeps the affected case and selection open. The rehearsal serializes port actions and records the authored concurrency premise.
 
@@ -42,14 +42,14 @@ These quantities can be swept. Each is a JSON Pointer to a quantity's `value`. R
 
 | Pointer | Quantity |
 | --- | --- |
-| `/drive/topSpeedInS/value`, `/drive/accelInS2/value`, `/drive/rotationDegS/value` | Drive speed, acceleration and rotation |
+| `/drive/topSpeed/value`, `/drive/accel/value`, `/drive/rotation/value` | Drive speed, acceleration and rotation |
 | `/inputs/<i>/secondsPerPiece/value` | An input's time per piece |
 | `/storage/capacity/<type>/value` | The capacity for one piece type |
-| `/storage/transferS/value` | The transfer time |
+| `/storage/transferTime/value` | The transfer time |
 | `/outputs/<i>/secondsPerPiece/value` | An output's time per piece |
 | `/outputs/<i>/successFraction/value` | An output's success fraction |
 | `/outputs/<i>/ranged/firesWhileMoving/successFraction/value` | The success fraction while moving, when the output fires while moving |
-| `/endgame/climbS/value` | Endgame climb or latch duration, when `endgame.enabled` is `true` |
+| `/endgame/climbTime/value` | Endgame climb or latch duration, when `endgame.enabled` is `true` |
 
 For interactive what-if sweeps during student design discussions, run `node "<plugin-root>/scripts/concept-rehearsal.mjs" study --scenario <file> --sweep <bot>:<dot.path>=v1,v2,...` with optional `--set` and `--swap-bot` overrides to test ideas in memory and inspect each robot's `bottleneckHint` before editing the checked-in concept JSON.
 

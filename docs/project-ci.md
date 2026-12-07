@@ -180,7 +180,7 @@ npm run test:changed
 | --- | --- | --- |
 | Changed files | `npm run test:changed` | After each change, with `npm run validate` |
 | Quick | `npm run test:quick` | A broad check in seconds: every test that needs no CAD kernel, browser or guide build |
-| Named files | `npm test -- role-handoff kickoff` | One or more test files, by any part of the name |
+| Named files | `npm test -- concept-study kickoff` | One or more test files, by any part of the name |
 | One Python class | `npm test -- mechanical-readiness --name FreePath` | One class of the mechanical-review controls |
 | Full portable | `npm run test:portable` | Everything that runs without the CAD kernel or a renderer |
 | Full station | `npm test` | Before a release tag, or when asked. It adds the native STEP render and the full mechanical-review controls at the qualified desktop station |

@@ -1,19 +1,9 @@
 /** @lane merge
- * @subject scripts/kickoff.mjs
  * @subject scripts/kickoff-window.mjs
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
 import {analyzeWindow} from '../scripts/kickoff-window.mjs';
-
-const kickoff = fileURLToPath(new URL('../scripts/kickoff.mjs', import.meta.url));
-test('the real Kickoff command refuses a retired rules profile before any input is opened', () => {
-  const run=spawnSync(process.execPath,[kickoff,'--profile','retired.json','--model-output','retired-copy.json'],{encoding:'utf8'});
-  assert.equal(run.status,2);
-  assert.match(run.stderr,/kernel season at Kickoff.*--scenario/);
-});
 
 test('screen rate, deadline, supply, points and limited slots independently',()=>{
   const trial={stock:25,opening:25,incoming:0,goal:25,window:5,cycle:.25,arrival:0,setup:0,travel:0,points:3,cap:null};

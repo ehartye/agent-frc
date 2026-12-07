@@ -2,7 +2,7 @@
 // Pattern 1 mixed units: every physical quantity or range carries its own authored `unit` (`in`, `mm`, `m`, `ft`,
 // `lb`, `kg`, `ft/s`, `in/s`, `m/s`, `in/s2`, `m/s2`, `ft/s2`, `deg`, `deg/s`, `s`, `pieces`, `1`), `label`
 // (`required` | `assumed` | `observed`) and `basis`. All values normalize immediately to exact SI on load.
-// compileConceptBot unwraps the document into SI numbers; compileFieldLabConcept adapts it for the planar field lab.
+// compileConceptBot unwraps the document into SI numbers for conceptual design checks and handoffs.
 import { createHash } from 'node:crypto';
 import { framePlan } from './frame-profile.mjs';
 
@@ -285,30 +285,6 @@ export function compileConceptBot(doc) {
         stowedHeight:body.stowedHeight,maxHeight:body.maxHeight,maxReach:body.maxReach},
       mass:c.mass,inputs:c.inputs,storage:c.storage,outputs:c.outputs,concurrency:c.concurrency,
       ...(c.endgame===undefined?{}:{endgame:c.endgame}),
-    },
-  };
-}
-
-export function compileFieldLabConcept(document) {
-  const {length,width,height,bumper,speed,frameProfile,concept}=compileConceptBot(document);
-  return {
-    length,width,height,bumper,speed,
-    ...(frameProfile?{frameProfile}:{}),
-    concept:{
-      id:concept.id,digest:concept.digest,
-      drive:{type:concept.drive.type,topSpeedInS:concept.drive.topSpeed,accelInS2:concept.drive.accel,rotationDegS:concept.drive.rotation},
-      inputs:concept.inputs.map(({width:w,extension,acquireHeight,headingTolerance,...port})=>({
-        ...port,widthM:w,extensionM:extension,heightM:acquireHeight,headingToleranceDeg:headingTolerance,
-      })),
-      outputs:concept.outputs.map(({place,ranged,...port})=>place
-        ? {...port,standOffM:place.standOff,heightM:place.releaseHeight,aimToleranceDeg:place.headingTolerance}
-        : {...port,aimToleranceDeg:ranged.aimTolerance,elevationDeg:ranged.elevation,turret:ranged.turret,
-            heightM:ranged.releaseHeight,speedMPerS:ranged.launchSpeed,
-            moving:ranged.firesWhileMoving?{speedMPerS:ranged.firesWhileMoving.maxRobotSpeed,
-              successFraction:ranged.firesWhileMoving.successFraction}:null}),
-      capacity:concept.storage.capacity,transferS:concept.storage.transferTime,concurrency:concept.concurrency,
-      ...(concept.endgame===undefined?{}:{endgame:{enabled:true,target:concept.endgame.target,
-        climbS:concept.endgame.climbTime,reachHeightM:concept.endgame.reachHeight}}),
     },
   };
 }
