@@ -4,7 +4,7 @@
 // expandConceptStudy(study, documentsByRole) -> {baseRoles, axes, variants, roles}
 //   study            an agent-frc/alliance-study@1 study. A role may pin a concept with `concept: {file, sha256}`.
 //                    `conceptSweeps` is optional: {defaults: true|false (default true), axes: {<roleId>: [{pointer, values[]}]}}.
-//   documentsByRole  {<roleId>: <concept-bot@1 document>} (an object or a Map) for every role that pins a concept,
+//   documentsByRole  {<roleId>: <frc-design-kernel/concept@1 document>} (an object or a Map) for every role that pins a concept,
 //                    already read and pin-checked by the caller. Each base document must be valid.
 //   baseRoles        the study's roles, unchanged, in study order. A study needs 2 to 8 of them.
 //   axes             [{baseRole, pointer, label, base, values, source: 'default'|'explicit'}]: each swept quantity,
@@ -15,10 +15,10 @@
 //                    id `<role>@<pointer>=<value>`, a basis that names the sweep and `concept: {id: <variant concept id>}`.
 //                    Plans and endgame are the base role's.
 //
-// Sweepable quantities are JSON Pointers to a quantity's value: /drive/topSpeedInS/value, /drive/accelInS2/value,
-// /drive/rotationDegS/value, /inputs/<i>/secondsPerPiece/value, /storage/capacity/<type>/value,
-// /storage/transferS/value, /outputs/<i>/secondsPerPiece/value, /outputs/<i>/successFraction/value and
-// /outputs/<i>/ranged/firesWhileMoving/successFraction/value. Ranges ({min, max}) are never swept.
+// Sweepable quantities are JSON Pointers to a quantity's value: /drive/topSpeed/value, /drive/accel/value,
+// /drive/rotation/value, /inputs/<i>/secondsPerPiece/value, /storage/capacity/<type>/value,
+// /storage/transferTime/value, /outputs/<i>/secondsPerPiece/value, /outputs/<i>/successFraction/value,
+// /outputs/<i>/ranged/firesWhileMoving/successFraction/value and /endgame/climbTime/value. Ranges ({min, max}) are never swept.
 // Defaults sweep each sweepable quantity labelled `assumed` over base × {0.5, 0.75, 1, 1.25, 1.5}, clipped to its
 // VALIDITY range; capacities are rounded to whole pieces; duplicates are removed. An explicit axis replaces the
 // default for its pointer, may name a sweepable quantity of any label and takes 2 to 9 distinct values including
@@ -27,11 +27,11 @@
 //
 // A variant document is the base document with one quantity changed: its `value`, and its `basis`, which names the
 // sweep. Its concept `id` is `<base id>.<pointer without the leading / and trailing /value, / as .>.<value>`, with
-// any character a concept ID does not allow replaced by `_`, for example `turret-shooter.drive.topSpeedInS.90`.
+// any character a concept ID does not allow replaced by `_`, for example `turret-shooter.drive.topspeed.90`.
 // Its `name` gets the same suffix in parentheses. Two roles that pin the same concept derive the same document for
 // the same pointer and value, so an embedder keeps one copy per ID. A derived ID that would name two different
 // documents is an error.
-import { VALIDITY, validateConceptBot } from './concept-bot.mjs';
+import { VALIDITY, fromSI, validateConceptBot } from './concept-bot.mjs';
 
 export const SWEEP_MULTIPLIERS=Object.freeze([0.5,0.75,1,1.25,1.5]);
 const MIN_ROLES=2, MAX_ROLES=8, MIN_VALUES=2, MAX_VALUES=9;
@@ -44,25 +44,27 @@ const unescape=key=>key.replace(/~1/g,'/').replace(/~0/g,'~');
 const canonical=x=>x===null||typeof x!=='object'?JSON.stringify(x):Array.isArray(x)?'['+x.map(canonical).join(',')+']':
   '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}';
 
-// Every sweepable quantity of a document, in document order: [{pointer, validity, integer, label, base}].
+// Every sweepable quantity of a document, in document order: [{pointer, field, unit, validity, siValidity, integer, label, base}].
 export function sweepableQuantities(doc) {
   const found=[];
   const add=(segments,field,q)=>{
-    if(!quantity(q))return;
-    found.push({pointer:'/'+[...segments.map(escape),'value'].join('/'),validity:VALIDITY[field],
+    if(!quantity(q)||typeof q.unit!=='string')return;
+    const siValidity=VALIDITY[field];
+    const validity=[fromSI(siValidity[0],field,q.unit),fromSI(siValidity[1],field,q.unit)];
+    found.push({pointer:'/'+[...segments.map(escape),'value'].join('/'),field,unit:q.unit,validity,siValidity,
       integer:field==='storage.capacity.*',label:q.label,base:q.value});
   };
-  for(const k of ['topSpeedInS','accelInS2','rotationDegS'])add(['drive',k],'drive.'+k,doc.drive?.[k]);
+  for(const k of ['topSpeed','accel','rotation'])add(['drive',k],'drive.'+k,doc.drive?.[k]);
   (doc.inputs??[]).forEach((p,i)=>add(['inputs',i,'secondsPerPiece'],'inputs[].secondsPerPiece',p?.secondsPerPiece));
   for(const [type,q] of Object.entries(doc.storage?.capacity??{}))add(['storage','capacity',type],'storage.capacity.*',q);
-  add(['storage','transferS'],'storage.transferS',doc.storage?.transferS);
+  add(['storage','transferTime'],'storage.transferTime',doc.storage?.transferTime);
   (doc.outputs??[]).forEach((p,i)=>{
     add(['outputs',i,'secondsPerPiece'],'outputs[].secondsPerPiece',p?.secondsPerPiece);
     add(['outputs',i,'successFraction'],'outputs[].successFraction',p?.successFraction);
     if(object(p?.ranged?.firesWhileMoving))add(['outputs',i,'ranged','firesWhileMoving','successFraction'],
       'outputs[].ranged.firesWhileMoving.successFraction',p.ranged.firesWhileMoving.successFraction);
   });
-  if(doc.endgame?.enabled===true)add(['endgame','climbS'],'endgame.climbS',doc.endgame.climbS);
+  if(object(doc.endgame))add(['endgame','climbTime'],'endgame.climbTime',doc.endgame.climbTime);
   return found;
 }
 
@@ -90,7 +92,7 @@ function quantityAt(doc,pointer) {
 
 // The sweep tag of a variant: the pointer without its leading / and trailing /value, / as ., then the value.
 const sweepTag=(pointer,value)=>pointer.replace(/^\//,'').replace(/\/value$/,'').split('/').map(unescape).join('.')+'.'+value;
-export const variantConceptId=(baseId,pointer,value)=>(baseId+'.'+sweepTag(pointer,value)).replace(/[^A-Za-z0-9._-]/g,'_');
+export const variantConceptId=(baseId,pointer,value)=>(baseId+'.'+sweepTag(pointer,value)).toLowerCase().replace(/[^a-z0-9._-]/g,'_');
 
 function readSweeps(study) {
   const s=study.conceptSweeps??{};

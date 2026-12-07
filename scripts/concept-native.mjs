@@ -8,7 +8,7 @@ import {studyRows} from './strategy-comparison.mjs';
 import {playNativeComparison} from './strategy-native.mjs';
 import {evidenceReader, label} from './study-evidence.mjs';
 
-const supportedSweeps = /^\/(drive\/(topSpeedInS|accelInS2|rotationDegS)|inputs\/\d+\/secondsPerPiece|storage\/(capacity\/[^/]+|transferS)|outputs\/\d+\/(secondsPerPiece|successFraction|ranged\/firesWhileMoving\/successFraction))\/value$/;
+const supportedSweeps = /^\/(drive\/(topSpeed|accel|rotation)|inputs\/\d+\/secondsPerPiece|storage\/(capacity\/[^/]+|transferTime)|outputs\/\d+\/(secondsPerPiece|successFraction|ranged\/firesWhileMoving\/successFraction)|endgame\/climbTime)\/value$/;
 export const NATIVE_CONCEPT_SCOPE =
   'The planar comparison models serialized candidate port actions and retains native referee results. '+
   'Project release, transfer and return observations retain their basis. Simultaneous actions remain open. '+

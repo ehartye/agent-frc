@@ -49,7 +49,7 @@
     <aside class="milestone-handoff" aria-labelledby="concept-handoff">
       <p class="handoff-label">Handoff to Preliminary</p>
       <h3 id="concept-handoff">Selected robot concept</h3>
-      <p>Carry forward the role evidence, <code>concept-selection.json</code>, its <code>premises/</code> records, and open checks.</p>
+      <p>Promote <code>concept-selection.json</code> (its <code>frc-design-kernel/concept@1</code> file and immutable SI <code>premises/</code>) with <code>concept:promote</code> to generate a starter <code>design@1</code> blockout bound to the conceptual North Star.</p>
       <p>Keep whole-match capability comparisons open until the deciding actions are supported on one 3D match clock, including endgame and native assessment.</p>
       <a class="milestone-next" href="#preliminary">Use the selection in Preliminary <span aria-hidden="true">↓</span></a>
     </aside>
@@ -60,8 +60,8 @@
       <h2 id="preliminary-heading">Conceptual to Preliminary</h2>
       <p>Check the active Kickoff selection against the saved role and concept basis. Use the selection and premises when revision, edition, event and modeled reading still apply.</p>
       <p class="process-prompt">“Block out the whole robot from our selected concept and check it through the mission.”</p>
-      <p>Use <a href="https://github.com/ehartye/agent-frc/blob/main/skills/frc-preliminary-design/SKILL.md">Preliminary Design</a> to check clearance, mass, and loaded voltage across the mission. Run the trials whose results could change the layout. <a href="exercises.html#power">Try a shared-power check</a> or <a href="exercises.html#lab-frame">explore the frame corners</a> in practice.</p>
-      <p>Your team marks the release effective after the layout and readiness checks. Return to <a href="#concept">Conceptual Design</a> if a measurement breaks a premise the team accepted when it selected the concept.</p>
+      <p>Use <a href="https://github.com/ehartye/agent-frc/blob/main/skills/frc-preliminary-design/SKILL.md">Preliminary Design</a> to check clearance, 3D envelope, mass, and loaded voltage across the mission, with the Conceptual North Star scorecard and 3D Conceptual Box overlay in the review page. Run the trials whose results could change the layout. <a href="exercises.html#power">Try a shared-power check</a> or <a href="exercises.html#lab-frame">explore the frame corners</a> in practice.</p>
+      <p>Your team marks the release effective after the layout and readiness checks. When Preliminary outgrows the Conceptual Box, re-run conceptual with the measured bounds (<code>concept:retest</code>) or record an audited student waiver (<code>concept:waive</code>).</p>
     </div>
     <aside class="milestone-handoff" aria-labelledby="preliminary-handoff">
       <p class="handoff-label">Handoff to Detailed</p>

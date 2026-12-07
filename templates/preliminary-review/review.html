@@ -51,7 +51,7 @@ aside{padding:16px;align-self:start}aside label{display:block;margin-bottom:5px}
 </dl></details>
 <div class="grid">
 <section class="viewer" aria-label="Model and controls">
- <div class="bar"><b>Assembly layout</b><label><input id="labels" type="checkbox"> Labels</label><span id="labelPages" hidden><button id="labelPrev" aria-label="Previous callouts">‹</button><output id="labelPageCount"></output><button id="labelNext" aria-label="Next callouts">›</button></span><label><input id="floor" type="checkbox" checked> Floor</label><label id="hideFieldToggle" hidden><input id="hideField" type="checkbox"> Hide field parts</label><label id="cutawayToggle" hidden><input type="checkbox" id="cutaway"> <span id="cutawayLabel"></span></label><button id="reset">Fit robot</button><button id="field" aria-describedby="fieldWhy">Fit field interaction</button><button id="expand" aria-label="Expand model viewer">Expand</button></div>
+ <div class="bar"><b>Assembly layout</b><label><input id="labels" type="checkbox"> Labels</label><span id="labelPages" hidden><button id="labelPrev" aria-label="Previous callouts">‹</button><output id="labelPageCount"></output><button id="labelNext" aria-label="Next callouts">›</button></span><label><input id="floor" type="checkbox" checked> Floor</label><label id="hideFieldToggle" hidden><input id="hideField" type="checkbox"> Hide field parts</label><label id="cutawayToggle" hidden><input type="checkbox" id="cutaway"> <span id="cutawayLabel"></span></label><label id="conceptBoxToggle" hidden><input type="checkbox" id="conceptBox" checked> Conceptual box</label><button id="reset">Fit robot</button><button id="field" aria-describedby="fieldWhy">Fit field interaction</button><button id="expand" aria-label="Expand model viewer">Expand</button></div>
  <div id="stage"><canvas id="canvas" tabindex="0" aria-label="Solid model. Drag to orbit, Shift-drag to pan. Arrow keys rotate, Shift and arrow keys pan."></canvas><div id="names"></div><div id="sceneStatus" role="status">Loading geometry…</div></div>
  <small>Drag to orbit · Shift-drag or right-drag to pan · Scroll to zoom · Arrows rotate · Home fits robot</small>
  <div class="bar playback"><select aria-label="Mission animation" id="motion"></select><button id="play">Play</button><select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".25">¼×</option><option value="4">4×</option><option value="10">10×</option></select><input id="time" aria-label="Position on path" type="range" min="0" max="24" value="0"><output id="fraction">0%</output></div>
@@ -69,6 +69,7 @@ aside{padding:16px;align-self:start}aside label{display:block;margin-bottom:5px}
  <label>Electrical motion<select id="duty"></select></label><div id="summary"></div><details><summary>Allocation detail</summary><div id="lines"></div></details>
 </aside>
 </div>
+<section id="northStarCard" class="north-star" hidden aria-label="Conceptual North Star"></section>
 <section id="resources" aria-label="Weight and power budgets"></section>
 <section class="lower power-ledger"><div id="weightCard"><h2>Weight budget</h2><div id="weightBody"></div></div><div id="powerCard"><h2>Power by drive</h2><p>Each running drive's peak current drawn from the battery in the selected motion, from its electrical record. Choose a bar to inspect its motor.</p><div id="powerBars"></div><div id="loads"></div></div></section>
 <section class="checks"><details><summary>Strategic narrative review</summary><div id="narrative"></div></details><h2>Required roles</h2><p id="warningText"></p><div id="required"></div><h2 id="attachmentHeading">Attachment: nothing floats</h2><p id="attachmentText"></p><div id="attachment"></div></section>
@@ -345,8 +346,13 @@ function initGL(){
  const x0=Math.round(c0[0]/step)*step,y0=Math.round(c0[1]/step)*step;
  for(let k=-span;k<=span+1e-9;k+=step){lines.push(x0+k,y0-span,0,0,0,1,x0+k,y0+span,0,0,0,1,x0-span,y0+k,0,0,0,1,x0+span,y0+k,0,0,0,1)}
  const outline=[];if(scene.cutaway?.outline){const o=scene.cutaway.outline;o.forEach((p,i)=>outline.push(...p,0,0,1,...o[(i+1)%o.length],0,0,1))}
+ const boxLines=[];if(scene.northStar?.envelopeBoxMm){const b=scene.northStar.envelopeBoxMm,hx=(b.frameLengthMm||0)/2,hy=(b.frameWidthMm||0)/2,hz=b.stowedHeightMm||0,mz=b.maxHeightMm||0;
+  const seg=(p,q)=>boxLines.push(...p,0,0,1,...q,0,0,1);
+  if(hx>0&&hy>0&&hz>0){const r=z=>[[-hx,-hy,z],[hx,-hy,z],[hx,hy,z],[-hx,hy,z]],lo=r(0),hi=r(hz);
+   for(let i=0;i<4;i++){seg(lo[i],lo[(i+1)%4]);seg(hi[i],hi[(i+1)%4]);seg(lo[i],hi[i])}
+   if(mz>hz){const top=r(mz);for(let i=0;i<4;i++){seg(top[i],top[(i+1)%4]);seg(hi[i],top[i])}}}}
  // A mesh is uploaded when a case first draws it, so field parts that only some replays show cost nothing until then.
- gpu={meshes:[],mesh:k=>gpu.meshes[k]||(gpu.meshes[k]=triangles(scene.meshes[k])),grid:upload(lines,gl.LINES),gridStep:step,outline:outline.length?upload(outline,gl.LINES):null,tube:{buffer:gl.createBuffer(),count:0,mode:gl.TRIANGLES}};
+ gpu={meshes:[],mesh:k=>gpu.meshes[k]||(gpu.meshes[k]=triangles(scene.meshes[k])),grid:upload(lines,gl.LINES),gridStep:step,outline:outline.length?upload(outline,gl.LINES):null,conceptBox:boxLines.length?upload(boxLines,gl.LINES):null,tube:{buffer:gl.createBuffer(),count:0,mode:gl.TRIANGLES}};
 }
 function niceStep(x){const p=10**Math.floor(Math.log10(x)),m=x/p;return (m<1.5?1:m<3.5?2.5:m<7.5?5:10)*p}
 function robotCenter(){const c=scene.cases.find(x=>x.id===scene.openingCase)||scene.cases[0],lo=[1/0,1/0,1/0],hi=[-1/0,-1/0,-1/0];
@@ -412,6 +418,7 @@ function render(){
  const field=[1,0,0,0,0,1,0,0,0,0,1,0];
  if($('floor').checked){const g=gpu.gridStep,off=at?at.map(x=>-Math.round(x/g)*g):[0,0];paint(gpu.grid,[1,0,0,-off[0],0,1,0,-off[1],0,0,1,0],[.16,.25,.34])}
  if(gpu.outline&&$('cutaway').checked)paint(gpu.outline,field,[.36,.94,1]);
+ if(gpu.conceptBox&&$('conceptBox').checked)paint(gpu.conceptBox,field,scene.northStar?.reopenCount||scene.northStar?.waivedCount?[1,.48,.18]:[.2,.88,.76]);
  const labels=[];
  for(const id of visibleBodies(presentIds(cs),isolated)){
   const b=scene.bodies[id],m=poseAt(cs,id,t);let col=b.tint;
@@ -596,6 +603,25 @@ function evidence(){
   r.onclick=go;r.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}}}
  $('findings').replaceChildren(tab);
 }
+function northStarPanel(){
+ const ns=scene.northStar,el=$('northStarCard');if(!ns||!ns.rows?.length){el.hidden=true;return}
+ el.hidden=false;
+ const kids=[text('h2','Conceptual North Star')];
+ if(ns.waivedCount>0){const b=text('p','WAIVED PREMISE ('+ns.waivedCount+') — Preliminary design exceeds '+ns.waivedCount+' conceptual bound(s) under an audited student waiver.');b.className='bad';kids.push(b)}
+ if(ns.reopenCount>0){const r=text('p','OUTGROWN CONCEPTUAL BOX ('+ns.reopenCount+') — Re-run conceptual with measured bounds (npm run concept:retest) or record a deliberate waiver (npm run concept:waive).');r.className='bad';kids.push(r)}
+ const tbl=document.createElement('table');
+ tbl.innerHTML='<thead><tr><th>Premise</th><th>Category</th><th>Observed</th><th>Bound</th><th>Status</th></tr></thead><tbody></tbody>';
+ const tb=tbl.querySelector('tbody');
+ for(const r of ns.rows){
+  const tr=document.createElement('tr');
+  const obs=r.value==null?'not observed':Array.isArray(r.value)?range(r.value,2)+' '+r.unit:fmt(r.value,2)+' '+r.unit;
+  const bnd=r.criterion?.range?range(r.criterion.range,2)+' '+r.unit:String(r.criterion?.equals??'');
+  const st=r.status==='waived'?'WAIVED ('+(r.waiver?.basis||'')+')':r.status;
+  [r.id,r.category||'premise',obs,bnd,st].forEach(v=>tr.append(text('td',v)));
+  tb.append(tr);
+ }
+ kids.push(tbl);el.replaceChildren(...kids);
+}
 function validationText(){
  const all=entries.map(([,b])=>b);$('validation').textContent=all.filter(b=>b.closed).length+'/'+all.length+' closed meshes · '+scene.parked.screenedPairs+' parked pairs screened, '+scene.parked.positive.length+' positive, '+scene.parked.unresolved.length+' unresolved. Motion evidence is scoped to each motion.';
 }
@@ -717,6 +743,7 @@ async function init(){
  const powered=scene.power.motions;$('duty').replaceChildren(...powered.map(e=>new Option(e.motion,e.motion)));$('duty').disabled=!powered.length;
  if(powered.length)$('duty').selectedIndex=powered.reduce((w,e,i,a)=>e.marginV<a[w].marginV?i:w,0);
  if(scene.cutaway){$('cutawayToggle').hidden=false;$('cutawayLabel').textContent=scene.cutaway.label}
+ if(scene.northStar?.envelopeBoxMm){$('conceptBoxToggle').hidden=false}
  for(const [id,b] of entries)$('componentNames').append(new Option(b.name===id?id:b.name+' ('+id+')',id));
  for(const cat of new Set(entries.map(([,b])=>b.category))){const span=document.createElement('span'),i=document.createElement('i');i.className='swatch';i.style.background=entries.find(([,b])=>b.category===cat)[1].color;span.append(i,cat);$('legend').append(span)}
  const n=scene.narrativeReview;$('narrative').replaceChildren(...(n?.source?[text('p',n.source.file+' · '+short(n.source.sha256))]:[notSupplied('narrativeReview')]),...(n?.objectives||[]).map(o=>{const p=text('p',o.objective+' — '+o.disposition+'. '+o.basis);
@@ -725,14 +752,14 @@ async function init(){
  allowanceIds=new Set((scene.attachment?.unmountedAllowances||[]).map(r=>r.solid));
  if(allowanceIds.size){const span=document.createElement('span'),i=document.createElement('i');i.className='swatch hatched';span.append(i,'unmounted allowance');$('legend').append(span)}
  $('hideFieldToggle').hidden=!entries.some(([,b])=>b.fixture);
- validationText();motionEvidence();attachmentPanel();initGL();group();
+ validationText();northStarPanel();motionEvidence();attachmentPanel();initGL();group();
  activate(true);$('time').value=clipSeek(motions[opening[0]],opening[1]);reset();
  $('sceneStatus').textContent='Scene loaded';
  $('duty').onchange=budget;$('group').onchange=group;$('subset').onchange=()=>{if($('group').value==='Custom subsystem')picked=new Set(custom[$('subset').value]||[]);select()};
  $('save').onclick=()=>{const name=$('subname').value.trim();if(!name||!picked.size){$('inventoryScope').textContent='Enter a subsystem name and select at least one component.';return}custom[name]=[...picked];writeGroups();group();$('subset').value=name;$('subset').onchange()};
  $('motion').onchange=()=>activate();$('time').oninput=()=>{stop();draw()};$('play').onclick=()=>timer?stop():start();$('speed').onchange=stop;
  $('labelPrev').onclick=()=>{labelPage=Math.max(0,labelPage-1);draw()};$('labelNext').onclick=()=>{labelPage+=1;draw()};
- for(const id of ['labels','floor','cutaway','hideField'])$(id).onchange=draw;
+ for(const id of ['labels','floor','cutaway','conceptBox','hideField'])$(id).onchange=draw;
  $('expand').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.querySelector('.viewer').requestFullscreen()}catch{}};
  document.addEventListener('fullscreenchange',()=>{$('expand').textContent=document.fullscreenElement?'Restore':'Expand';draw()});
  $('set').onchange=$('filter').onchange=evidence;$('reset').onclick=reset;$('field').onclick=fieldFit;

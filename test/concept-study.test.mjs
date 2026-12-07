@@ -18,12 +18,12 @@ const get=(doc,pointer)=>pointer.split('/').slice(1).reduce((o,k)=>o[k],doc);
 // Hand-computed from the turret shooter's assumed values: base × {0.5, 0.75, 1, 1.25, 1.5}, clipped to VALIDITY,
 // capacity rounded to whole pieces, duplicates removed.
 const turretDefaults={
-  '/drive/topSpeedInS/value':[90,135,180,225,270],
-  '/drive/accelInS2/value':[125,187.5,250,312.5,375],
-  '/drive/rotationDegS/value':[180,270,360,450,540],
+  '/drive/topSpeed/value':[90,135,180,225,270],
+  '/drive/accel/value':[125,187.5,250,312.5,375],
+  '/drive/rotation/value':[180,270,360,450,540],
   '/inputs/0/secondsPerPiece/value':[0.25,0.375,0.5,0.625,0.75],
   '/storage/capacity/tile/value':[2,3,4,5],
-  '/storage/transferS/value':[0.375,0.5625,0.75,0.9375,1.125],
+  '/storage/transferTime/value':[0.375,0.5625,0.75,0.9375,1.125],
   '/outputs/0/secondsPerPiece/value':[0.2,0.3,0.4,0.5,0.6],
   '/outputs/0/successFraction/value':[0.4,0.6,0.8,1],
   '/outputs/0/ranged/firesWhileMoving/successFraction/value':[0.3,0.45,0.6,0.75,0.9],
@@ -34,7 +34,7 @@ test('defaults sweep each assumed quantity over its clipped multiples, one quant
   assert.deepEqual(axisValues(result,'fixed-shooter'),turretDefaults);
   assert.deepEqual(axisValues(result,'front-intake-placer')['/storage/capacity/tile/value'],[1,2]);
   assert.deepEqual(axisValues(result,'front-intake-placer')['/outputs/0/successFraction/value'],[0.45,0.675,0.9,1]);
-  assert.deepEqual(variantValues(result,'fixed-shooter','/drive/topSpeedInS/value'),[90,135,225,270]);
+  assert.deepEqual(variantValues(result,'fixed-shooter','/drive/topSpeed/value'),[90,135,225,270]);
   assert.equal(result.variants.length,96);
   assert.deepEqual(result.baseRoles.map(r=>r.id),['front-intake-placer','turret-shooter','fixed-shooter']);
   assert.deepEqual(result.roles.map(r=>r.id),[...result.baseRoles.map(r=>r.id),...result.variants.map(v=>v.id)]);
@@ -58,10 +58,10 @@ test('defaults sweep each assumed quantity over its clipped multiples, one quant
 });
 
 test('only quantities labelled assumed are swept by default',()=>{
-  const observed=edit(documents,d=>{d['fixed-shooter'].drive.accelInS2.label='observed';});
+  const observed=edit(documents,d=>{d['fixed-shooter'].drive.accel.label='observed';});
   const result=expandConceptStudy(sweeps({}),observed);
-  assert.equal(axisValues(result,'fixed-shooter')['/drive/accelInS2/value'],undefined);
-  assert.deepEqual(axisValues(result,'turret-shooter')['/drive/accelInS2/value'],turretDefaults['/drive/accelInS2/value']);
+  assert.equal(axisValues(result,'fixed-shooter')['/drive/accel/value'],undefined);
+  assert.deepEqual(axisValues(result,'turret-shooter')['/drive/accel/value'],turretDefaults['/drive/accel/value']);
 });
 
 test('defaults: false yields no variants and leaves the base roles to play alone',()=>{
@@ -73,22 +73,22 @@ test('defaults: false yields no variants and leaves the base roles to play alone
 });
 
 test('an explicit axis replaces the default for its pointer and nothing else',()=>{
-  const topSpeed={'turret-shooter':[{pointer:'/drive/topSpeedInS/value',values:[120,150,180,210,240]}]};
+  const topSpeed={'turret-shooter':[{pointer:'/drive/topSpeed/value',values:[120,150,180,210,240]}]};
   const result=expandConceptStudy(sweeps({defaults:true,axes:topSpeed}),documents);
-  assert.deepEqual(axisValues(result,'turret-shooter'),{...turretDefaults,'/drive/topSpeedInS/value':[120,150,180,210,240]});
-  assert.deepEqual(axisValues(result,'fixed-shooter')['/drive/topSpeedInS/value'],turretDefaults['/drive/topSpeedInS/value']);
+  assert.deepEqual(axisValues(result,'turret-shooter'),{...turretDefaults,'/drive/topSpeed/value':[120,150,180,210,240]});
+  assert.deepEqual(axisValues(result,'fixed-shooter')['/drive/topSpeed/value'],turretDefaults['/drive/topSpeed/value']);
   const only=expandConceptStudy(sweeps({defaults:false,axes:topSpeed}),documents);
-  assert.deepEqual(only.variants.map(v=>v.id),[120,150,210,240].map(n=>'turret-shooter@/drive/topSpeedInS/value='+n));
+  assert.deepEqual(only.variants.map(v=>v.id),[120,150,210,240].map(n=>'turret-shooter@/drive/topSpeed/value='+n));
 });
 
 test('an explicit axis needs 2 to 9 values that include the base value',()=>{
-  const axis=values=>sweeps({axes:{'turret-shooter':[{pointer:'/drive/topSpeedInS/value',values}]}});
-  assert.throws(()=>expandConceptStudy(axis([120,150,210]),documents),/turret-shooter.*\/drive\/topSpeedInS\/value.*base value 180/);
+  const axis=values=>sweeps({axes:{'turret-shooter':[{pointer:'/drive/topSpeed/value',values}]}});
+  assert.throws(()=>expandConceptStudy(axis([120,150,210]),documents),/turret-shooter.*\/drive\/topSpeed\/value.*base value 180/);
   assert.throws(()=>expandConceptStudy(axis([180]),documents),/2.9 values/);
   assert.throws(()=>expandConceptStudy(axis([100,120,140,160,180,200,220,240,260,280]),documents),/2.9 values/);
-  assert.throws(()=>expandConceptStudy(sweeps({axes:{'turret-shooter':[{pointer:'/body/frameLengthIn/value',values:[28,30]}]}}),documents),
+  assert.throws(()=>expandConceptStudy(sweeps({axes:{'turret-shooter':[{pointer:'/body/frameLength/value',values:[28,30]}]}}),documents),
     /not a sweepable quantity/);
-  assert.throws(()=>expandConceptStudy(sweeps({axes:{'no-such-role':[{pointer:'/drive/topSpeedInS/value',values:[180,200]}]}}),documents),
+  assert.throws(()=>expandConceptStudy(sweeps({axes:{'no-such-role':[{pointer:'/drive/topSpeed/value',values:[180,200]}]}}),documents),
     /no-such-role/);
 });
 
@@ -115,13 +115,13 @@ test('a concept study needs 2 to 8 base roles',()=>{
   assert.equal(expandConceptStudy(edit(nine,s=>{s.roles=s.roles.slice(0,8);}),docs).baseRoles.length,8);
 });
 
-test('enabled endgame.climbS is discovered as a sweepable quantity',()=>{
+test('endgame.climbTime is discovered as a sweepable quantity',()=>{
   const withClimb=edit(documents,d=>{
-    d['turret-shooter'].endgame={enabled:true,target:'thing.support-bar',
-      climbS:{value:4,label:'assumed',basis:'Climb estimate.'},
-      reachHeightIn:{value:29,label:'assumed',basis:'Hook height.'}};
+    d['turret-shooter'].endgame={targetKey:'thing.support-bar',
+      climbTime:{value:4,unit:'s',label:'assumed',basis:'Climb estimate.'},
+      reachHeight:{value:29,unit:'in',label:'assumed',basis:'Hook height.'}};
   });
   const result=expandConceptStudy(sweeps({}),withClimb);
-  assert.deepEqual(axisValues(result,'turret-shooter')['/endgame/climbS/value'],[2,3,4,5,6]);
-  assert.equal(axisValues(result,'fixed-shooter')['/endgame/climbS/value'],undefined);
+  assert.deepEqual(axisValues(result,'turret-shooter')['/endgame/climbTime/value'],[2,3,4,5,6]);
+  assert.equal(axisValues(result,'fixed-shooter')['/endgame/climbTime/value'],undefined);
 });

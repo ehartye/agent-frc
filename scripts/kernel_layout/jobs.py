@@ -46,4 +46,5 @@ def asked(inputs, spec):
         found.append((control(inputs, spec), ("control",)))
     found.append((attachment.job(inputs), ("attachment",)))
     found.append((dict(kind="mass", pose=None), ("mass",)))
+    found.append((dict(kind="envelope", pose=None), ("envelope",)))
     return found

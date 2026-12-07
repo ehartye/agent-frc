@@ -2,7 +2,7 @@ import path from 'node:path';
 import {readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
-import {LABELS} from './concept-bot.mjs';
+import {LABELS, toSI} from './concept-bot.mjs';
 import {expandConceptStudy} from './concept-study.mjs';
 import {compareNativeConcepts,NATIVE_CONCEPT_SCOPE} from './concept-native.mjs';
 
@@ -30,10 +30,15 @@ export function costSignals(doc) {
     Object.values(x).forEach(walk);
   };
   walk(doc);
-  return {massLbMax:Number.isFinite(doc.massLb?.max)?doc.massLb.max:null,inputPorts:(doc.inputs??[]).length,outputPorts:outputs.length,
+  let massLbMax=null;
+  if(doc.mass && typeof doc.mass==='object'){
+    const rawMax=Number.isFinite(doc.mass.max)?doc.mass.max:doc.mass.value;
+    if(Number.isFinite(rawMax)&&typeof doc.mass.unit==='string')massLbMax=tidy(toSI(rawMax,'mass',doc.mass.unit)/0.45359237);
+  }
+  return {massLbMax,inputPorts:(doc.inputs??[]).length,outputPorts:outputs.length,
     ranged:ranged.length>0,turret:ranged.some(r=>r.turret!=null),
-    adjustableElevation:ranged.some(r=>Number.isFinite(r.elevationDeg?.min) && r.elevationDeg.max>r.elevationDeg.min),
-    firesWhileMoving:ranged.some(r=>r.firesWhileMoving!==null && typeof r.firesWhileMoving==='object'),
+    adjustableElevation:ranged.some(r=>Number.isFinite(r.elevation?.min) && r.elevation.max>r.elevation.min),
+    firesWhileMoving:ranged.some(r=>r.firesWhileMoving!==null && r.firesWhileMoving!==false && typeof r.firesWhileMoving==='object'),
     assumedShare:labelled?assumed/labelled:null};
 }
 
@@ -132,7 +137,7 @@ function readPin(dir,ref,what) {
 // The better direction of each sweepable quantity: faster, quicker to accelerate and turn, more accurate and holding
 // more pieces is better; a shorter time per piece or transfer is better. concept-select bounds a premise only on the
 // worse side of this direction, and leaves the better side at the validity limit.
-const HIGHER=new Set(['topSpeedInS','accelInS2','rotationDegS','successFraction']), LOWER=new Set(['secondsPerPiece','transferS']);
+const HIGHER=new Set(['topSpeed','accel','rotation','successFraction']), LOWER=new Set(['secondsPerPiece','transferTime','climbTime']);
 export function betterDirection(pointer) {
   const fields=pointer.split('/').slice(1,-1), field=fields.at(-1);
   if(fields[0]==='storage' && fields[1]==='capacity')return 'higher';

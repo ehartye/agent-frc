@@ -26,6 +26,7 @@
       "concept-arc.test.mjs",
       "concept-bot.test.mjs",
       "concept-check.test.mjs",
+      "concept-promote.test.mjs",
       "concept-rehearsal.test.mjs",
       "concept-select.test.mjs",
       "concept-study.test.mjs",
@@ -107,6 +108,7 @@
     ],
     "kernel": [
       "cad-appearance-render.test.mjs",
+      "concept-north-star-kernel.test.mjs",
       "design-audit-library.test.mjs",
       "design-publication.test.mjs",
       "detailed-design-release.test.mjs",

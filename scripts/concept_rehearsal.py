@@ -1,6 +1,6 @@
 """Thin coding-agent runner for two-tier concept match rehearsals and conversational sweeps.
 
-Converts ``agent-frc/concept-bot@1`` JSON (in, lb, deg) to SI ``ConceptRobotSpec``,
+Converts ``frc-design-kernel/concept@1`` JSON (Pattern 1 per-quantity units) to SI ``ConceptRobotSpec``,
 calls ``frc_design_kernel.trials.{concept_kinematic,concept_mujoco}``, attaches
 student-facing ``bottleneckHint`` coaching strings from numeric ``timeBuckets``,
 and optionally packs a self-contained WebGL2 3D replay viewer from ``templates/concept-replay/``.
@@ -66,7 +66,7 @@ def parse_scalar(text: str) -> Any:
 
 
 def apply_dot_override(doc: dict[str, Any], dot_path: str, raw_val: Any) -> dict[str, Any]:
-    """Return a copy of a concept-bot@1 document with one dot-path overridden in memory."""
+    """Return a copy of a concept@1 document with one dot-path overridden in memory."""
     out = copy.deepcopy(doc)
     parts = [p for p in dot_path.split(".") if p]
     if not parts:
@@ -104,7 +104,7 @@ def bottleneck_hint_from_buckets(buckets: dict[str, Any], latched_s: float | Non
     if w_wait >= 18.0:
         return f"Window-wait bound ({w_wait:.0f}s sitting full): test larger capacity or ferry_stock"
     if t_empty > t_loaded + 18.0 and t_empty >= 30.0:
-        return f"Empty-travel bound ({t_empty:.0f}s): test dual-face intake or higher topSpeedInS"
+        return f"Empty-travel bound ({t_empty:.0f}s): test dual-face intake or higher drive.topSpeed"
     if t_loaded >= 32.0:
         return f"Loaded-return bound ({t_loaded:.0f}s): test low-clearance corridor envelope or shoot-on-the-move"
     if t_acq >= 24.0:
@@ -127,88 +127,13 @@ def attach_coaching_hints(summary: dict[str, Any]) -> dict[str, Any]:
 
 
 def concept_bot_to_si_spec(raw: dict[str, Any], source: str = "<dict>"):
-    """Convert an ``agent-frc/concept-bot@1`` JSON dict into a kernel SI ``ConceptRobotSpec``."""
-    from frc_design_kernel.trials.concept_spec import (
-        ConceptRobotSpec,
-        EndgamePortSpec,
-        IntakePortSpec,
-        OutputPortSpec,
-    )
+    """Convert a ``frc-design-kernel/concept@1`` JSON dict into a kernel SI ``ConceptRobotSpec``."""
+    from frc_design_kernel.source.concept import parse_concept
+    from frc_design_kernel.trials.concept_spec import concept_to_robot_spec
 
-    if raw.get("schema") != "agent-frc/concept-bot@1":
-        raise ValueError(f"{source}: expected schema agent-frc/concept-bot@1")
-    body, drive, storage = raw["body"], raw["drive"], raw["storage"]
-    cap = int(round(_val(next(iter(storage["capacity"].values())))))
-
-    inputs = []
-    for inp in raw["inputs"]:
-        acq_min, acq_max = _range(inp.get("acquireHeightIn"), (0.0, 8.0))
-        inputs.append(IntakePortSpec(
-            id=str(inp["id"]), face=str(inp["face"]),
-            width_m=_val(inp["widthIn"]) * IN_TO_M, extension_m=_val(inp["extensionIn"]) * IN_TO_M,
-            heading_tol_rad=radians(_val(inp["headingToleranceDeg"])),
-            seconds_per_piece=_val(inp["secondsPerPiece"]),
-            requires_stop=bool(inp.get("requiresStop", False)),
-            acquire_min_m=acq_min * IN_TO_M, acquire_max_m=acq_max * IN_TO_M,
-        ))
-
-    outputs = []
-    for out in raw["outputs"]:
-        ranged, place = out.get("ranged") or {}, out.get("place") or {}
-        spd_min, spd_max = _range(ranged.get("launchSpeedInS"), (220.0, 340.0))
-        el_min, el_max = _range(ranged.get("elevationDeg"), (48.0, 68.0))
-        el_slew = _val((ranged.get("elevationDeg") or {}).get("slewDegS"), 90.0) if isinstance(ranged.get("elevationDeg"), dict) else 90.0
-        turret = ranged.get("turret")
-        if isinstance(turret, dict):
-            t_min, t_max = _range(turret)
-            t_slew = _val(turret.get("slewDegS"), 360.0)
-        else:
-            t_min, t_max, t_slew = 0.0, 0.0, 360.0
-        fwm = ranged.get("firesWhileMoving", False)
-        if isinstance(fwm, dict):
-            fires_moving, mov_spd, mov_acc = True, _val(fwm.get("maxRobotSpeedInS"), 60.0) * IN_TO_M, _val(fwm.get("successFraction"), 0.75)
-        elif fwm is True:
-            fires_moving, mov_spd, mov_acc = True, 72.0 * IN_TO_M, 0.78
-        else:
-            fires_moving, mov_spd, mov_acc = False, 0.0, 0.0
-        so_min, so_max = _range(place.get("standOffIn"), (2.0, 10.0))
-        ph_min, ph_max = _range(place.get("releaseHeightIn"), (10.0, 40.0))
-        rel_h = _val(ranged.get("releaseHeightIn"), 20.0) * IN_TO_M if out.get("kind") == "ranged" else 0.5 * (ph_min + ph_max) * IN_TO_M
-        outputs.append(OutputPortSpec(
-            id=str(out["id"]), face=str(out["face"]), kind=str(out["kind"]),
-            seconds_per_piece=_val(out["secondsPerPiece"]),
-            requires_stop=bool(out.get("requiresStop", not fires_moving)),
-            success_fraction=_val(out.get("successFraction"), 0.92),
-            release_height_m=rel_h, launch_speed_min_mps=spd_min * IN_TO_M, launch_speed_max_mps=spd_max * IN_TO_M,
-            elev_min_rad=radians(el_min), elev_max_rad=radians(el_max), elev_slew_rad_s=radians(el_slew),
-            aim_tol_rad=radians(_val(ranged.get("aimToleranceDeg"), 6.0)),
-            has_turret=isinstance(turret, dict), turret_min_rad=radians(t_min), turret_max_rad=radians(t_max),
-            turret_slew_rad_s=radians(t_slew), fires_while_moving=fires_moving,
-            moving_max_speed_mps=mov_spd, moving_success_fraction=mov_acc,
-            stand_off_min_m=so_min * IN_TO_M, stand_off_max_m=so_max * IN_TO_M,
-            place_heading_tol_rad=radians(_val(place.get("headingToleranceDeg"), 12.0)),
-            place_height_min_m=ph_min * IN_TO_M, place_height_max_m=ph_max * IN_TO_M,
-        ))
-
-    eg_raw = raw.get("endgame") or {}
-    endgame = EndgamePortSpec(
-        enabled=bool(eg_raw.get("enabled", False)),
-        target_key=str(eg_raw.get("target", "")),
-        climb_s=_val(eg_raw.get("climbS"), 3.0),
-        reach_height_m=_val(eg_raw.get("reachHeightIn"), 29.0) * IN_TO_M,
-    )
-    conc = raw.get("concurrency") or {}
-    return ConceptRobotSpec(
-        id=str(raw["id"]), name=str(raw["name"]),
-        frame_x_m=_val(body["frameLengthIn"]) * IN_TO_M, frame_y_m=_val(body["frameWidthIn"]) * IN_TO_M,
-        bumper_m=_val(body["bumperIn"]) * IN_TO_M, stowed_height_m=_val(body["stowedHeightIn"]) * IN_TO_M,
-        max_height_m=_val(body["maxHeightIn"]) * IN_TO_M, max_reach_m=_val(body["maxReachIn"]) * IN_TO_M,
-        mass_kg=_val(raw.get("massLb"), 120.0) * LB_TO_KG,
-        top_speed_mps=_val(drive["topSpeedInS"]) * IN_TO_M, accel_mps2=_val(drive["accelInS2"]) * IN_TO_M,
-        rot_rad_s=radians(_val(drive["rotationDegS"])), capacity=cap, transfer_s=_val(storage["transferS"]),
-        inputs=tuple(inputs), outputs=tuple(outputs), endgame=endgame,
-        intake_while_scoring=bool(conc.get("intakeWhileScoring", False)),
-    )
+    if raw.get("schema") != "frc-design-kernel/concept@1":
+        raise ValueError(f"{source}: expected schema frc-design-kernel/concept@1")
+    return concept_to_robot_spec(parse_concept(raw))
 
 
 def pack_replay_viewer(output_dir: Path, traces: list[dict[str, Any]], season_label: str = "Season rehearsal") -> Path:

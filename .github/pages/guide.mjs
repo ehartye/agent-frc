@@ -38,6 +38,7 @@ export const stages = [
       ['Describe and rehearse a concept bot', 'docs/concept-bots.md'],
       ['Screen a concept against official robot limits', 'docs/concept-bots.md#screen-a-concept-against-native-robot-limits'],
       ['Rank concept bots in a concept study', 'docs/concept-study.md'],
+      ['Promote a concept to Preliminary Design, or retest/waive an outgrown bound', 'docs/concept-study.md#hand-off-to-preliminary-design'],
       ['Trace partner custody through the final reset', 'docs/alliance-completion.md']
     ]
   },

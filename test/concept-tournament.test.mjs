@@ -12,7 +12,7 @@ const read=rel=>JSON.parse(readFileSync(new URL(rel,import.meta.url),'utf8'));
 
 // A hand-built tournament with known margins: three base candidates over two contexts, and one-at-a-time variants.
 // A: 8, 6 (mean 7, worst 6). B: 10, 4 (mean 7, worst 4), heavier and with more features. C: 2, 0 (mean 1), lightest.
-const transfer='/storage/transferS/value',speed='/drive/topSpeedInS/value';
+const transfer='/storage/transferTime/value',speed='/drive/topSpeed/value';
 function fixture(label='assumed'){
   const margins={A:[8,6],B:[10,4],C:[2,0],
     ['A@'+transfer+'=0.5']:[9,9],['A@'+transfer+'=0.75']:[8,8],['A@'+transfer+'=1.25']:[6.5,6.5],['A@'+transfer+'=1.5']:[5,5],
@@ -71,13 +71,14 @@ test('a competitive range ends at a found break-even on one side and the sweep e
 });
 
 test('every sweepable quantity has a fixed better direction',()=>{
-  const higher=['topSpeedInS','accelInS2','rotationDegS','successFraction','capacity'],lower=['secondsPerPiece','transferS'];
+  const higher=['topSpeed','accel','rotation','successFraction','capacity'],lower=['secondsPerPiece','transferTime','climbTime'];
   for(const id of ['turret-shooter','fixed-shooter','front-intake-placer'])
     for(const {pointer} of sweepableQuantities(read('../examples/concept-bots/'+id+'.json'))){
       const field=pointer.includes('/capacity/')?'capacity':pointer.split('/').at(-2);
       assert.equal(tournament.betterDirection(pointer),higher.includes(field)?'higher':lower.includes(field)?'lower':'unlisted',pointer);
     }
-  assert.throws(()=>tournament.betterDirection('/body/frameLengthIn/value'),/frameLengthIn/);
+  assert.equal(tournament.betterDirection('/endgame/climbTime/value'),'lower');
+  assert.throws(()=>tournament.betterDirection('/body/frameLength/value'),/frameLength/);
 });
 
 test('the tournament refuses a legacy profile study before writing results', async t=>{

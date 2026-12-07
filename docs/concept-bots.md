@@ -6,34 +6,34 @@ The project owns each document. The plugin ships only invented examples: [a turr
 
 ## Format and units
 
-The schema is `agent-frc/concept-bot@1`. Units are inches, seconds and degrees, as in the field rehearsal. Plan angles are measured counterclockwise from +x. A face is `front`, `back`, `left` or `right`. Each face turns its normal 0°, 180°, +90° or −90° from the robot heading. The validator rejects any field the format does not define.
+The schema is `frc-design-kernel/concept@1`. Every dimensioned quantity carries its own authored `unit` (Pattern 1, matching the kernel's game model): rules and field dimensions can be written in `in`, `ft`, `lb`, or `ft/s`, while mechanism dimensions can use `mm`, `kg`, or `m/s`. All quantities normalize immediately to exact SI (`m`, `kg`, `m/s`, `m/s2`, `deg`, `deg/s`, `s`, `pieces`, `1`) on load while preserving authored units for reports. Plan angles are measured counterclockwise from +x. A face is `front`, `back`, `left` or `right`. Each face turns its normal 0°, 180°, +90° or −90° from the robot heading. The validator rejects any field the format does not define.
 
 Every physical number is one of two shapes:
 
 | Shape | JSON | Use |
 | --- | --- | --- |
-| Quantity | `{"value": 180, "label": "assumed", "basis": "…"}` | One value |
-| Range | `{"min": 200, "max": 400, "label": "assumed", "basis": "…"}` | A band. `min` must not exceed `max`. A fixed value is `min == max` |
+| Quantity | `{"value": 15, "unit": "ft/s", "label": "assumed", "basis": "…"}` | One value with its authored unit |
+| Range | `{"min": 5.5, "max": 10.0, "unit": "m/s", "label": "assumed", "basis": "…"}` | A band. `min` must not exceed `max`. A fixed value is `min == max` |
 
-`label` is `required` (a rule or a team decision), `assumed` (a placeholder or an estimate) or `observed` (measured on hardware or in a test). `basis` states where the number came from. An elevation or turret range also carries `slewDegS`, a quantity. An adjustable range needs `slewDegS`. A fixed one can give `null` or omit it.
+`label` is `required` (a rule or a team decision), `assumed` (a placeholder or an estimate) or `observed` (measured on hardware or in a test). `basis` states where the number came from. Adjustable elevation and turret ranges pair with sibling `elevationSlew` and `turretSlew` quantities in `deg/s`.
 
 ## Fields
 
 | Field | Contents |
 | --- | --- |
-| `schema`, `id`, `name`, `basis` | The schema string. An ID of letters, digits, dot, dash or underscore. A name. Where the concept came from |
-| `body` | `frameLengthIn`, `frameWidthIn`, `bumperIn`, `stowedHeightIn`, `maxHeightIn` (not below the stowed height) and `maxReachIn`, the greatest extension beyond the frame perimeter. An optional `frameProfile` uses the [frame profile](frame-profile.md) kinds |
-| `massLb` | An optional range in pounds. See [Mass is a range](#mass-is-a-range) |
-| `drive` | `type: "swerve"` plus `topSpeedInS`, `accelInS2` and `rotationDegS`. Version 1 admits only swerve |
-| `inputs[]` | Each has `id`, `face`, `widthIn` (it must fit the bumpered face), `extensionIn` beyond the bumper, `pieces[]`, `headingToleranceDeg`, `acquireHeightIn {min,max}`, `secondsPerPiece` and `requiresStop` |
-| `storage` | `capacity`, a quantity for each piece type, and `transferS`, the time from acquisition until the piece is ready at an output. Every piece type a port handles needs a capacity |
-| `outputs[]` | Each has `id`, `face`, `kind` (`place` or `ranged`), `pieces[]`, `secondsPerPiece`, `requiresStop` and `successFraction`, the share of releases that score |
-| `outputs[].place` | `standOffIn {min,max}` from the face to the target, `headingToleranceDeg` and `releaseHeightIn {min,max}` |
-| `outputs[].ranged` | `releaseHeightIn` and `launchSpeedInS {min,max}`. `elevationDeg {min,max,slewDegS}`. `turret`: `null`, or `{min,max,slewDegS}` in degrees from the face normal, with travel that includes 0. `aimToleranceDeg`. `firesWhileMoving`: `false`, or `{maxRobotSpeedInS, successFraction}`, whose fraction replaces the port's own while the robot moves. An output with `requiresStop: true` must set `firesWhileMoving` to `false` |
-| `concurrency` | `intakeWhileScoring`, true or false. It is recorded for preliminary design; the version 1 rehearsal does not use it (see [What the model leaves out](#what-the-model-leaves-out)) |
-| `endgame` | Optional endgame capability: `enabled` (`true` or `false`), `target` (native field target key), `climbS` (quantity, seconds), and `reachHeightIn` (quantity, inches) |
+| `schema`, `id`, `name`, `basis` | `frc-design-kernel/concept@1`. A lower-case slug ID, display name, and concept basis |
+| `body` | `frameLength`, `frameWidth`, `bumper`, `stowedHeight`, `maxHeight` (not below stowed height), `maxReach` beyond the frame perimeter, optional `groundClearance`, and optional `frameProfile` ([frame profile](frame-profile.md)) |
+| `mass` | An optional range or scalar (`lb` or `kg`). See [Mass is a range](#mass-is-a-range) |
+| `drive` | `type` (`swerve`, `tank`, or `other`) plus `topSpeed`, `accel`, and `rotation` |
+| `inputs[]` | Each has `id`, `face`, `width` (must fit the bumpered face), `extension` beyond the bumper, `pieces[]`, `headingTolerance`, `acquireHeight`, `secondsPerPiece`, and `requiresStop` |
+| `storage` | `capacity` (a `pieces` quantity per piece type) and `transferTime` (`s`). Every piece type a port handles needs a capacity |
+| `outputs[]` | Each has `id`, `face`, `kind` (`place` or `ranged`), `pieces[]`, `secondsPerPiece`, `requiresStop`, and `successFraction` (`unit: "1"`) |
+| `outputs[].place` | `standOff`, `headingTolerance`, and `releaseHeight` |
+| `outputs[].ranged` | `releaseHeight`, `launchSpeed`, `elevation`, optional `elevationSlew`, optional `turret` (including 0) + `turretSlew`, `aimTolerance`, and optional `firesWhileMoving` (`{maxRobotSpeed, successFraction}`) |
+| `concurrency` | Optional `{intakeWhileScoring: true|false}` |
+| `endgame` | Optional `{climbTime, reachHeight?, targetKey?}` |
 
-Port IDs are unique across inputs and outputs. The validator stops at the first problem and names its field path, for example `drive.topSpeedInS: is required.`
+Port IDs are unique across inputs and outputs. The validator stops at the first problem and names its field path, for example `drive.topSpeed: is required.`
 
 ## Validity ranges
 

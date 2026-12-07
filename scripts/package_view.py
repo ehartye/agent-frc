@@ -339,6 +339,30 @@ def trial_replays(found, meshes, bodies, placed, palette):
     return rows
 
 
+def north_star_of(verdict):
+    """Build the optional Conceptual North Star scorecard & 3D envelope box from the verdict."""
+    rows = [p for p in (verdict.get("premises") or []) if p.get("phase") == "conceptual-design"]
+    env = verdict.get("envelope")
+    if not rows and not env:
+        return None
+    box = {}
+    for row in rows:
+        obs = row.get("observes") or ""
+        hi = (row.get("criterion") or {}).get("range", [None, None])[1] if isinstance((row.get("criterion") or {}).get("range"), list) else None
+        if obs.startswith("envelope.") and hi is not None:
+            box[obs.split(".", 1)[1]] = hi
+    if not box and env:
+        box = {k: env[k] for k in ("frameLengthMm", "frameWidthMm", "stowedHeightMm", "maxHeightMm", "maxReachMm") if k in env}
+    return dict(
+        waivedCount=sum(1 for r in rows if r.get("status") == "waived"),
+        reopenCount=sum(1 for r in rows if r.get("status") == "reopen"),
+        withinCount=sum(1 for r in rows if r.get("status") == "within"),
+        envelopeBoxMm=box or None,
+        measuredEnvelopeMm=env,
+        rows=rows,
+    )
+
+
 def capture_layout(inputs, verdict):
     """Capture physical playback from the same loaded design and new records as the verdict."""
     from component_palette import resolve_palette
@@ -348,8 +372,9 @@ def capture_layout(inputs, verdict):
     by_id, cycle = {c["id"]: c for c in inputs.cases}, [m for e in verdict["cycle"] for m in e.get("motions", [])]
     order = list(dict.fromkeys([m for m in cycle if m in by_id] + [c["id"] for c in inputs.cases]))
     record = lambda name: measure.read(inputs.records, name)
-    clearances = {m: record("clearance.motion." + m) for m in order}
-    electrical = {m: record(row["id"])["result"] for m in order for row in verdict["records"]["jobs"] if row["id"] == "electrical." + m}
+    slug = lambda s: re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-") or "x"
+    clearances = {m: record("clearance.motion." + slug(m)) for m in order}
+    electrical = {m: record(row["id"])["result"] for m in order for row in verdict["records"]["jobs"] if row["id"] == "electrical." + slug(m)}
     assembly, volumes = view.built(inputs)
     captured, volumes = view.scenes(inputs, assembly, volumes, order, verdict["control"])
     meshes, placed_cases = scene_payload(captured)
@@ -366,7 +391,7 @@ def capture_layout(inputs, verdict):
         shown = dict(id=placed["id"], label="Displaced control" if control else m + " (" + case["purpose"] + ")", kind="displaced control" if control else "nominal",
                      purpose=case["purpose"], cause=case["cause"], basis=verdict["control"]["basis"] if control else basis_of(inputs.data["motions"][m]),
                      status=("fail" if verdict["control"]["rejected"] else "pass") if control else row["status"], allowanceMm=case["minGapMm"],
-                     bodies=placed["bodies"], removed=[], results=results_of(record("clearance.motion." + m + ".displaced." + verdict["control"]["displaced"])["result"]["pairs"]
+                     bodies=placed["bodies"], removed=[], results=results_of(record("clearance.motion." + slug(m) + ".displaced." + slug(verdict["control"]["displaced"]))["result"]["pairs"]
                                                                              if control else clearances[m]["result"]["pairs"]), measure=lines)
         if time:
             shown["time"] = time
@@ -396,6 +421,9 @@ def capture_layout(inputs, verdict):
     rows = trial_replays(replays.build(inputs), scene["meshes"], scene["bodies"], first, palette)
     if rows:
         scene["replays"] = rows
+    ns = north_star_of(verdict)
+    if ns is not None:
+        scene["northStar"] = ns
     return dict(scene=scene, solids=sorted(inputs.roster), fixtures=sorted(inputs.fixtures))
 
 

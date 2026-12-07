@@ -46,7 +46,7 @@ export function bottleneckHintFromBuckets(buckets = {}, latchedAtS = null) {
   const tEnd = Number(buckets.endgameS ?? 0);
   if (wWait >= 18) return `Window-wait bound (${wWait.toFixed(0)}s sitting full): test larger capacity or ferry_stock`;
   if (tEmpty > tLoaded + 18 && tEmpty >= 30)
-    return `Empty-travel bound (${tEmpty.toFixed(0)}s): test dual-face intake or higher topSpeedInS`;
+    return `Empty-travel bound (${tEmpty.toFixed(0)}s): test dual-face intake or higher drive.topSpeed`;
   if (tLoaded >= 32)
     return `Loaded-return bound (${tLoaded.toFixed(0)}s): test low-clearance corridor envelope or shoot-on-the-move`;
   if (tAcq >= 24) return `Acquisition bound (${tAcq.toFixed(0)}s): test wider intake or faster secondsPerPiece`;
