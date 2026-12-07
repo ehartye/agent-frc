@@ -68,15 +68,29 @@ function coverageFor(finding, scope, witness, claims, events, source) {
 }
 
 function assumedMass(document, scopes, reading) {
-  if(document.massLb) return document.massLb;
+  if(document.mass && typeof document.mass==='object') {
+    const factor=document.mass.unit==='kg'?1/0.45359237:1;
+    const rawMin=Number.isFinite(document.mass.min)?document.mass.min:document.mass.value;
+    const rawMax=Number.isFinite(document.mass.max)?document.mass.max:document.mass.value;
+    const rounding=value=>Number(value.toFixed(6));
+    return {
+      min:rounding(rawMin*factor),max:rounding(rawMax*factor),
+      minKg:rounding(document.mass.unit==='kg'?rawMin:rawMin*0.45359237),
+      maxKg:rounding(document.mass.unit==='kg'?rawMax:rawMax*0.45359237),
+      authoredUnit:document.mass.unit,authoredMin:rawMin,authoredMax:rawMax,
+      label:document.mass.label,basis:document.mass.basis,default:false,
+    };
+  }
   const budgets=scopes.filter(group=>reading===undefined || group.reading===reading)
     .map(group=>group.inspectionBudget);
   const [budget]=budgets;
   if(!budget || !budgets.every(other=>isDeepStrictEqual(budget,other))) return null;
-  const lb=budget.limit.si/.45359237;
+  const kg=budget.limit.si, lb=kg/0.45359237;
   const rounding=value=>Number(value.toFixed(6));
   return {
-    min:rounding(.75*lb),max:rounding(.95*lb),label:'assumed',default:true,
+    min:rounding(.75*lb),max:rounding(.95*lb),minKg:rounding(.75*kg),maxKg:rounding(.95*kg),
+    authoredUnit:'kg',authoredMin:rounding(.75*kg),authoredMax:rounding(.95*kg),
+    label:'assumed',default:true,
     basis:'Default 75–95% project budget from the native inspection limit '+budget.rule+
       ' in its stated counting and exclusion scope. Verify that accounting for inspection.',
     authority:budget,

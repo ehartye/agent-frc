@@ -43,17 +43,17 @@ class ConceptPremises(unittest.TestCase):
             self.assertEqual(set(found["criterion"]), {"range"})
 
     def test_the_mass_premise_observes_the_library_mass_in_its_own_unit(self):
-        name = next(n for n in self.names if n.endswith("massLb.json"))
+        name = next(n for n in self.names if n.endswith("massKg.json"))
         found, _ = self.read(name)
         bound = self.records[name]["criterion"]["range"][1]
-        light = dict(rangeKg=[20.0, bound * 0.45359237 - 0.5], totalKg=21.0)
-        heavy = dict(rangeKg=[20.0, bound * 0.45359237 + 0.5], totalKg=21.0)
+        light = dict(rangeKg=[20.0, bound - 0.5], totalKg=21.0)
+        heavy = dict(rangeKg=[20.0, bound + 0.5], totalKg=21.0)
         self.assertEqual(judged(found, light)["status"], "within")
         row = judged(found, heavy)
         self.assertEqual(row["status"], "reopen")
-        self.assertAlmostEqual(row["value"][1], heavy["rangeKg"][1] / 0.45359237)
+        self.assertAlmostEqual(row["value"][1], heavy["rangeKg"][1])
         # A rate premise states no fact to observe: it is not observed yet.
-        rate = next(n for n in self.names if not n.endswith("massLb.json"))
+        rate = next(n for n in self.names if self.records[n].get("observes") is None)
         self.assertEqual(judged(self.read(rate)[0], light)["status"], "not observed")
 
     def test_a_better_value_is_within_and_a_worse_one_reopens(self):

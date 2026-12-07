@@ -33,7 +33,8 @@ ROLES = ("structure", "bumper", "drive", "battery", "mechanism", "payload", "ser
 NOT_ROBOT = ("payload", "service")
 # What belongs to the design source. A judgement file that carries one of these is refused, naming it.
 SOURCE_KEYS = ("groups", "mounts", "contacts", "solids", "fixtures", "poses", "stages", "datum", "step", "design", "drives", "battery")
-KEYS = ("schema", "issue", "source", "records", "requirements", "narrative", "premises", "rules", "purposes", "motions", "cycle", "control",
+KEYS = ("schema", "issue", "source", "records", "requirements", "narrative", "premises", "premiseBindings", "premiseWaivers",
+        "rules", "purposes", "motions", "cycle", "control",
         "attachment", "interactions", "missionCases", "risks", "scopeGuidelines", "page")
 
 
@@ -71,6 +72,7 @@ class Inputs:
     fixtures: set       # the names of the fixture solids
     roster: set         # every solid and fixture name
     mounts: list = field(default_factory=list)
+    premise_waivers: dict = field(default_factory=dict)
 
     @property
     def data(self):
@@ -181,11 +183,13 @@ def load(root, file, *, source_folder=None):
     cases = rules.cases(raw, data, roster, payloads, problems)
     physical(design, groups, cases, problems)
     accepted = premises.read_all(root, raw, groups, problems)
+    waivers = premises.read_waivers(raw, {p["id"] for p in accepted}, problems)
     inputs = Inputs(root=root, file=Path(file), judgement=raw, source=source, design=design, records=folder, requirements=requirements,
                     criteria_file=criteria_file, game_file=game_file, premises=accepted, narrative=narrative,
                     cases=cases, groups=groups, fixtures=fixtures, roster=roster,
                     mounts=[dict(group=m["group"], on=m["on"], pointMm=m["atMm"], basis=m.get("note"), **({"member": m["member"]} if "member" in m else {}))
-                            for m in data["mounts"]])
+                            for m in data["mounts"]],
+                    premise_waivers=waivers)
     stages.moving(inputs)
     stages.checked(inputs, problems)
     missions.checked(inputs, problems)

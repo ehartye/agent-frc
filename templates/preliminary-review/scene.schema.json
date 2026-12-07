@@ -277,6 +277,14 @@
         ]
       }
     },
+    "northStar": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "x-supplier": "optional",
+      "description": "Conceptual North Star scorecard and 3D envelope wireframe bounds derived from accepted conceptual premises and the 3D envelope job."
+    },
     "palette": {
       "type": "object",
       "x-supplier": "plugin",

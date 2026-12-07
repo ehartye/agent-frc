@@ -12,7 +12,7 @@ import * as page from '../scripts/concept-results-page.mjs';
 import {deriveNativeRoleDemand} from '../scripts/role-handoff.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-const speed='/drive/topSpeedInS/value',success='/outputs/0/successFraction/value',intake='/inputs/0/secondsPerPiece/value',transfer='/storage/transferS/value',
+const speed='/drive/topSpeed/value',success='/outputs/0/successFraction/value',intake='/inputs/0/secondsPerPiece/value',transfer='/storage/transferTime/value',
   release='/outputs/0/secondsPerPiece/value';
 const curve=(values,base,cut)=>values.map(value=>({value,meanMargin:value===base?5:4,worstMargin:3,competitive:cut(value)}));
 
@@ -131,16 +131,18 @@ test('a selection writes its record and one-sided premises only for pointers wit
   assert.deepEqual(selection.ranking.map(r=>r.id),['turret','placer']);
   assert.equal(selection.ratePremises,'written');
   assert.deepEqual(readdirSync(path.join(root,'sel/premises')).sort(),
-    ['drive.topSpeedInS','inputs.0.secondsPerPiece','massLb','outputs.0.successFraction'].map(n=>'invented-study.turret-shooter.'+n+'.json'));
+    ['drive.topSpeed','envelope.frameLength','envelope.frameWidth','envelope.maxHeight','envelope.maxReach','envelope.stowedHeight',
+      'inputs.0.secondsPerPiece','massKg','outputs.0.successFraction'].map(n=>'invented-study.turret-shooter.'+n+'.json'));
   const premise=name=>readJson(root,'sel/premises/invented-study.turret-shooter.'+name+'.json');
   const common={scenarioId:'invented-study',phase:'conceptual-design',source:{file:'sel/concept-selection.json'}};
-  // Higher top speed is better and it breaks even below: the lower bound is the last competitive value, and the
-  // upper bound is the validity limit.
-  const top=premise('drive.topSpeedInS');
+  // Higher top speed is better and it breaks even below: the lower bound is the last competitive value in SI m/s,
+  // and the upper bound is the validity limit.
+  const top=premise('drive.topSpeed');
   assert.deepEqual({scenarioId:top.scenarioId,phase:top.phase,source:top.source},common);
-  assert.deepEqual([top.id,top.unit,top.interfaces,top.criterion],['invented-study.turret-shooter.drive.topSpeedInS','in/s',['drive'],{range:[135,500]}]);
-  assert.deepEqual([top.betterDirection,top.base],['higher',180]);
-  assert.match(top.basis,/higher is better/);assert.match(top.basis,/90/);assert.match(top.basis,/placer/);assert.match(top.basis,/held at base/);
+  assert.deepEqual([top.id,top.unit,top.interfaces,top.criterion],['invented-study.turret-shooter.drive.topSpeed','m/s',['drive'],{range:[135*0.0254,12.7]}]);
+  assert.deepEqual([top.betterDirection,top.base],['higher',180*0.0254]);
+  assert.deepEqual(top.authored,{value:180,bound:135,breakEven:90,unit:'in/s'});
+  assert.match(top.basis,/higher is better/);assert.match(top.basis,/placer/);assert.match(top.basis,/held at base/);
   assert.ok(typeof top.scenario==='string' && top.scenario.length>0);
   const fraction=premise('outputs.0.successFraction');
   assert.deepEqual([fraction.unit,fraction.interfaces,fraction.criterion],['1',['shooter'],{range:[0.6,1]}]);
@@ -151,11 +153,13 @@ test('a selection writes its record and one-sided premises only for pointers wit
   // A break-even only on the better side is sweep noise: no premise, and the selection says why.
   assert.deepEqual(selection.notBounded,[{pointer:release,betterDirection:'lower',breakEven:{low:0.2,high:null},
     reason:'break-even only on the better side (non-monotonic sweep)'}]);
-  const mass=premise('massLb');
-  assert.deepEqual([mass.unit,mass.interfaces,mass.criterion,mass.observes],['lb',['robot'],{range:[0,95]},'mass.rangeKg']);
+  const mass=premise('massKg');
+  assert.deepEqual([mass.unit,mass.interfaces,mass.criterion,mass.observes],['kg',['robot'],{range:[0,Number((95*0.45359237).toFixed(3))]},'mass.rangeKg']);
+  const stowed=premise('envelope.stowedHeight');
+  assert.deepEqual([stowed.unit,stowed.interfaces,stowed.criterion,stowed.observes],['mm',['robot'],{range:[0,Number((24*25.4).toFixed(3))]},'envelope.stowedHeightMm']);
   // A rate premise names no library fact: the author adds observes once a record states it.
   assert.equal(handling.observes,undefined);
-  assert.match(mass.basis,/75–95 lb/);assert.match(mass.basis,/assumed/);assert.match(mass.basis,/kernel-sourced project budget/);assert.match(mass.basis,/at most 95 lb/);
+  assert.match(mass.basis,/75–95 lb/);assert.match(mass.basis,/assumed/);assert.match(mass.basis,/kernel-sourced project budget/);
   assert.deepEqual(selection.premises.map(p=>p.file).sort(),readdirSync(path.join(root,'sel/premises')).map(f=>'sel/premises/'+f).sort());
 });
 
@@ -168,10 +172,10 @@ test('selection input errors exit 2, and --interface renames one interface group
   const renamed=await cli(root,['--candidate','turret','--basis','Why.','--out','sel','--interface','shooter=launcher']);
   assert.equal(renamed.code,0,renamed.out);
   assert.deepEqual(readJson(root,'sel/premises/invented-study.turret-shooter.outputs.0.successFraction.json').interfaces,['launcher']);
-  assert.deepEqual(readJson(root,'sel/premises/invented-study.turret-shooter.drive.topSpeedInS.json').interfaces,['drive']);
+  assert.deepEqual(readJson(root,'sel/premises/invented-study.turret-shooter.drive.topSpeed.json').interfaces,['drive']);
 });
 
-test('a candidate that is not competitive at base hands off only its mass premise, with a warning and its overtake values',async t=>{
+test('a candidate that is not competitive at base hands off only its geometry and mass premises, with a warning and its overtake values',async t=>{
   const root=project(t);
   const run=await cli(root,['--candidate','placer','--basis','The student prefers the simpler placer.','--out','sel']);
   assert.equal(run.code,0,run.out);
@@ -180,23 +184,25 @@ test('a candidate that is not competitive at base hands off only its mass premis
   assert.equal(selection.wasFirst,false);
   assert.equal(selection.ratePremises,'none — not competitive at base');
   assert.deepEqual(selection.overtakes,[{pointer:speed,low:null,high:300}]);
-  assert.deepEqual(readdirSync(path.join(root,'sel/premises')),['invented-study.front-intake-placer.massLb.json']);
-  assert.deepEqual(readJson(root,'sel/premises/invented-study.front-intake-placer.massLb.json').criterion,{range:[0,110]});
+  assert.deepEqual(readdirSync(path.join(root,'sel/premises')).sort(),
+    ['envelope.frameLength','envelope.frameWidth','envelope.maxHeight','envelope.maxReach','envelope.stowedHeight','massKg']
+      .map(n=>'invented-study.front-intake-placer.'+n+'.json'));
+  assert.deepEqual(readJson(root,'sel/premises/invented-study.front-intake-placer.massKg.json').criterion,{range:[0,Number((110*0.45359237).toFixed(3))]});
 });
 
 test('a rerun removes the conceptual-design premises of this selection it did not write, and nothing else',async t=>{
   const root=project(t),args=['--candidate','turret','--basis','Why.','--out','sel'];
   assert.equal((await cli(root,args)).code,0);
   const folder=path.join(root,'sel/premises'),written=readdirSync(folder).sort();
-  const stale={...readJson(root,'sel/premises/invented-study.turret-shooter.drive.topSpeedInS.json'),id:'invented-study.turret-shooter.drive.accelInS2'};
-  writeFileSync(path.join(folder,'invented-study.turret-shooter.drive.accelInS2.json'),JSON.stringify(stale));
+  const stale={...readJson(root,'sel/premises/invented-study.turret-shooter.drive.topSpeed.json'),id:'invented-study.turret-shooter.drive.accel'};
+  writeFileSync(path.join(folder,'invented-study.turret-shooter.drive.accel.json'),JSON.stringify(stale));
   // Controls: an upstream preliminary-design premise, an unrelated JSON file and an unreadable one stay.
   writeFileSync(path.join(folder,'upstream.json'),JSON.stringify({...stale,id:'upstream',phase:'preliminary-design'}));
   writeFileSync(path.join(folder,'notes.json'),JSON.stringify({note:'kept'}));
   writeFileSync(path.join(folder,'broken.json'),'{');
   const rerun=await cli(root,args);
   assert.equal(rerun.code,0,rerun.out);
-  assert.match(rerun.out,/Removed stale premise sel\/premises\/invented-study\.turret-shooter\.drive\.accelInS2\.json/);
+  assert.match(rerun.out,/Removed stale premise sel\/premises\/invented-study\.turret-shooter\.drive\.accel\.json/);
   assert.deepEqual(readdirSync(folder).sort(),[...written,'broken.json','notes.json','upstream.json'].sort());
 });
 
@@ -229,7 +235,7 @@ test('selection refuses changed Strategy evidence or native context and preserve
   const result=await cli(root,args);
   assert.equal(result.code,0,result.out);
   const selection=path.join(root,'sel/concept-selection.json');
-  const premise=path.join(root,'sel/premises/invented-study.turret-shooter.massLb.json');
+  const premise=path.join(root,'sel/premises/invented-study.turret-shooter.massKg.json');
   const original=[readFileSync(selection),readFileSync(premise)];
   const strategy=path.join(root,'strategy.json'), bytes=readFileSync(strategy);
   writeFileSync(strategy,Buffer.concat([bytes,Buffer.from(' ')]));

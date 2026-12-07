@@ -42,10 +42,14 @@ def structure(inputs, found):
     return unmet
 
 
-def upstream(inputs, mass, campaign):
+def upstream(inputs, mass, campaign, envelope=None, say=None):
     """(premise rows, reopen rows, unmet rows): each premise against what the records state, and the narrative's open objectives."""
-    rows, reopen, unmet = [premises.judged(p, mass, campaign) for p in inputs.premises], [], []
+    rows = [premises.judged(p, mass, campaign, envelope=envelope, design_data=inputs.data, waivers=inputs.premise_waivers)
+            for p in inputs.premises]
+    reopen, unmet = [], []
     for row in rows:
+        if say and row.get("observes"):
+            say(f"[north-star] {row['id']}: {row['status']} (observed {row['value']} {row['unit']} vs {row['criterion']})")
         if row["status"] == "reopen":
             affected = sorted(inputs.groups) if "robot" in row["interfaces"] else row["interfaces"]
             reopen.append(dict(phase=row["phase"], reason=row["id"], affected=affected))
@@ -83,11 +87,11 @@ def judged(inputs, results, campaign, adjustments, paths, path_unmet, native, sa
             (f" ({row['marginKg']:+.2f} kg)" if row["marginKg"] is not None else f" ({row['reason']})"))
     power, extra = limits.electrical(inputs, results)
     cycle, gaps = stages.continuity(inputs)
-    rows, reopen, upper = upstream(inputs, results[("mass",)], campaign)
+    rows, reopen, upper = upstream(inputs, results[("mass",)], campaign, envelope=results.get(("envelope",)), say=say)
     screened, unexplained = interactions.judge(inputs, measure.Screened(inputs), campaign, say)
     unmet += [*structure(inputs, found), *more, *extra, *stages.coverage(inputs, paths), *gaps, *upper, *unexplained]
     verdict = dict(schema=issue.VERDICT_SCHEMA, issue=inputs.judgement["issue"], design=inputs.data["name"], library=library().generator(), motions=motions,
-                   control=control, attachment=found, weight=weight, electrical=power, cycle=cycle, premises=rows, reopen=reopen,
+                   control=control, attachment=found, weight=weight, envelope=results.get(("envelope",)), electrical=power, cycle=cycle, premises=rows, reopen=reopen,
                    narrative=inputs.narrative, interactions=screened, adjustments=interactions.extremes(inputs, adjustments, results),
                    missionCases=interactions.mission_cases(inputs, campaign), risks=inputs.judgement.get("risks", []),
                    groups=inputs.groups)

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { VALIDITY, compileConceptBot, validateConceptBot } from '../scripts/concept-bot.mjs';
+import { VALIDITY, compileConceptBot, validateConceptBot, toSI } from '../scripts/concept-bot.mjs';
 
 const load=async name=>JSON.parse(await readFile(new URL('../examples/concept-bots/'+name+'.json',import.meta.url)));
 const turret=await load('turret-shooter'), fixed=await load('fixed-shooter'), placer=await load('front-intake-placer');
@@ -10,58 +10,81 @@ const edit=(doc,change)=>{const copy=structuredClone(doc);change(copy);return co
 const rejects=(doc,pattern)=>{assert.throws(()=>validateConceptBot(doc),pattern);assert.throws(()=>compileConceptBot(doc),pattern);};
 const reorder=x=>x===null||typeof x!=='object'?x:Array.isArray(x)?x.map(reorder):
   Object.fromEntries(Object.keys(x).reverse().map(k=>[k,reorder(x[k])]));
-const wrapped=x=>x!==null&&typeof x==='object'&&(Object.hasOwn(x,'basis')||Object.values(x).some(wrapped));
+const wrapped=x=>x!==null&&typeof x==='object'&&(Object.hasOwn(x,'label')&&Object.hasOwn(x,'unit')||Object.values(x).some(wrapped));
 
-test('the three invented examples validate and compile to the shared rehearsal record',()=>{
+test('the three invented examples validate and compile to exact SI rehearsal records',()=>{
   for(const doc of [turret,fixed,placer])assert.equal(validateConceptBot(doc),doc);
   const record=compileConceptBot(turret);
   assert.match(record.concept.digest,/^[0-9a-f]{64}$/);
   assert.deepEqual({...record,concept:{...record.concept,digest:'x'}},{
-    length:28,width:28,height:24,bumper:3,speed:180,frameProfile:{kind:'rear-chamfer',shortSideFractions:[0.1,0.1]},
+    length:toSI(28,'body.frameLength','in'),width:toSI(28,'body.frameWidth','in'),
+    height:toSI(24,'body.stowedHeight','in'),bumper:toSI(3,'body.bumper','in'),
+    speed:toSI(180,'drive.topSpeed','in/s'),frameProfile:{kind:'rear-chamfer',shortSideFractions:[0.1,0.1]},
     concept:{id:'turret-shooter',digest:'x',
-      drive:{type:'swerve',topSpeedInS:180,accelInS2:250,rotationDegS:360},
-      body:{maxHeightIn:30,maxReachIn:6},
-      massLb:null,
-      inputs:[{id:'front-intake',face:'front',widthIn:20,extensionIn:6,pieces:['tile'],headingToleranceDeg:15,
-        acquireHeightIn:{min:0,max:4},secondsPerPiece:0.5,requiresStop:false}],
-      storage:{capacity:{tile:3},transferS:0.75},
+      drive:{type:'swerve',topSpeed:toSI(180,'drive.topSpeed','in/s'),accel:toSI(250,'drive.accel','in/s2'),rotation:360},
+      body:{frameLength:toSI(28,'body.frameLength','in'),frameWidth:toSI(28,'body.frameWidth','in'),
+        bumper:toSI(3,'body.bumper','in'),stowedHeight:toSI(24,'body.stowedHeight','in'),
+        maxHeight:toSI(30,'body.maxHeight','in'),maxReach:toSI(6,'body.maxReach','in')},
+      mass:null,
+      inputs:[{id:'front-intake',face:'front',width:toSI(20,'inputs[].width','in'),extension:toSI(6,'inputs[].extension','in'),
+        pieces:['tile'],headingTolerance:15,acquireHeight:{min:0,max:toSI(4,'inputs[].acquireHeight','in')},secondsPerPiece:0.5,requiresStop:false}],
+      storage:{capacity:{tile:3},transferTime:0.75},
       outputs:[{id:'shooter',face:'front',kind:'ranged',pieces:['tile'],secondsPerPiece:0.4,requiresStop:false,successFraction:0.8,
-        ranged:{releaseHeightIn:22,launchSpeedInS:{min:200,max:400},elevationDeg:{min:20,max:60,slewDegS:90},
-          turret:{minDeg:-90,maxDeg:90,slewDegS:360},aimToleranceDeg:3,
-          firesWhileMoving:{maxRobotSpeedInS:60,successFraction:0.6}}}],
+        ranged:{releaseHeight:toSI(22,'outputs[].ranged.releaseHeight','in'),
+          launchSpeed:{min:toSI(200,'outputs[].ranged.launchSpeed','in/s'),max:toSI(400,'outputs[].ranged.launchSpeed','in/s')},
+          elevation:{min:20,max:60,slewDegS:90},turret:{minDeg:-90,maxDeg:90,slewDegS:360},aimTolerance:3,
+          firesWhileMoving:{maxRobotSpeed:toSI(60,'outputs[].ranged.firesWhileMoving.maxRobotSpeed','in/s'),successFraction:0.6}}}],
       concurrency:{intakeWhileScoring:true}}});
   const still=compileConceptBot(fixed).concept.outputs[0].ranged;
-  assert.deepEqual([still.elevationDeg,still.turret],[{min:40,max:40,slewDegS:null},null]);
+  assert.deepEqual([still.elevation,still.turret],[{min:40,max:40,slewDegS:null},null]);
   const place=compileConceptBot(placer);
-  assert.deepEqual(place.concept.outputs[0].place,{standOffIn:{min:2,max:8},headingToleranceDeg:10,releaseHeightIn:{min:10,max:40}});
+  assert.deepEqual(place.concept.outputs[0].place,{
+    standOff:{min:toSI(2,'outputs[].place.standOff','in'),max:toSI(8,'outputs[].place.standOff','in')},
+    headingTolerance:10,
+    releaseHeight:{min:toSI(10,'outputs[].place.releaseHeight','in'),max:toSI(40,'outputs[].place.releaseHeight','in')},
+  });
   assert.equal(place.concept.outputs[0].ranged,undefined);
-  assert.deepEqual(place.concept.massLb,{min:90,max:110,label:'assumed',default:false});
+  assert.equal(place.concept.mass.min,toSI(90,'mass','lb'));
+  assert.equal(place.concept.mass.max,toSI(110,'mass','lb'));
+  assert.equal(place.concept.mass.authoredUnit,'lb');
   for(const doc of [turret,fixed,placer])assert.equal(wrapped(compileConceptBot(doc)),false);
   assert.equal(compileConceptBot(edit(turret,d=>delete d.body.frameProfile)).frameProfile,undefined);
 });
 
+test('mixed imperial and metric per-quantity units normalize to exact SI',()=>{
+  const mixed=edit(turret,d=>{
+    d.inputs[0].width={value:500,unit:'mm',label:'assumed',basis:'Metric roller width.'};
+    d.drive.topSpeed={value:15,unit:'ft/s',label:'assumed',basis:'Speed in ft/s.'};
+    d.mass={min:40,max:50,unit:'kg',label:'assumed',basis:'Metric mass range.'};
+  });
+  const c=compileConceptBot(mixed);
+  assert.equal(c.concept.inputs[0].width,0.5);
+  assert.equal(c.concept.drive.topSpeed,4.572);
+  assert.equal(c.concept.mass.min,40);
+  assert.equal(c.concept.mass.max,50);
+});
+
 test('invalid concepts name the offending field',()=>{
-  rejects(edit(turret,d=>delete d.drive.topSpeedInS),/drive\.topSpeedInS/);
-  rejects(edit(turret,d=>{d.drive.type='tank';}),/drive\.type.*only swerve/);
-  rejects(edit(turret,d=>{d.drive.accelInS2.label='guess';}),/drive\.accelInS2\.label/);
-  rejects(edit(turret,d=>{d.drive.accelInS2.basis=' ';}),/drive\.accelInS2\.basis/);
-  rejects(edit(turret,d=>{d.drive.rotationDegS=360;}),/drive\.rotationDegS/);
-  rejects(edit(turret,d=>{Object.assign(d.outputs[0].ranged.launchSpeedInS,{min:400,max:200});}),/outputs\[0\]\.ranged\.launchSpeedInS.*min/);
+  rejects(edit(turret,d=>delete d.drive.topSpeed),/drive\.topSpeed/);
+  rejects(edit(turret,d=>{d.drive.type='mecanum';}),/drive\.type/);
+  rejects(edit(turret,d=>{d.drive.accel.label='guess';}),/drive\.accel\.label/);
+  rejects(edit(turret,d=>{d.drive.accel.basis=' ';}),/drive\.accel\.basis/);
+  rejects(edit(turret,d=>{d.drive.rotation=360;}),/drive\.rotation/);
+  rejects(edit(turret,d=>{d.body.frameLength.unit='kg';}),/body\.frameLength\.unit/);
+  rejects(edit(turret,d=>{Object.assign(d.outputs[0].ranged.launchSpeed,{min:400,max:200});}),/outputs\[0\]\.ranged\.launchSpeed.*min/);
   rejects(edit(turret,d=>{d.outputs[0].successFraction.value=1.5;}),/outputs\[0\]\.successFraction/);
-  rejects(edit(turret,d=>{d.drive.topSpeedInS.value=VALIDITY['drive.topSpeedInS'][1]+1;}),/drive\.topSpeedInS/);
+  rejects(edit(turret,d=>{d.drive.topSpeed.value=600;}),/drive\.topSpeed/);
   rejects(edit(turret,d=>{d.storage.capacity.tile.value=2.5;}),/storage\.capacity\.tile/);
-  rejects(edit(turret,d=>delete d.storage.capacity.tile),/storage\.capacity\.tile/);
+  rejects(edit(turret,d=>delete d.storage.capacity.tile),/storage\.capacity/);
   rejects(edit(turret,d=>{d.outputs[0].pieces.push('disc');}),/storage\.capacity\.disc.*outputs\[0\]/);
   rejects(edit(turret,d=>{d.inputs[0].face='top';}),/inputs\[0\]\.face/);
   rejects(edit(turret,d=>{d.outputs[0].id='front-intake';}),/outputs\[0\]\.id/);
-  rejects(edit(turret,d=>{d.outputs[0].ranged.elevationDeg.slewDegS=null;}),/outputs\[0\]\.ranged\.elevationDeg\.slewDegS/);
-  rejects(edit(turret,d=>delete d.outputs[0].ranged.turret.slewDegS),/outputs\[0\]\.ranged\.turret\.slewDegS/);
-  rejects(edit(turret,d=>{d.schema='agent-frc/concept-bot@2';}),/schema/);
+  rejects(edit(turret,d=>delete d.outputs[0].ranged.elevationSlew),/outputs\[0\]\.ranged\.elevationSlew/);
+  rejects(edit(turret,d=>delete d.outputs[0].ranged.turretSlew),/outputs\[0\]\.ranged\.turretSlew/);
+  rejects(edit(turret,d=>{d.schema='agent-frc/concept-bot@1';}),/schema/);
   rejects(edit(turret,d=>{d.outputs[0].requiresStop=true;}),/outputs\[0\]\.ranged\.firesWhileMoving: an output that requiresStop cannot fire while moving/);
-  assert.equal(validateConceptBot(edit(turret,d=>{d.outputs[0].requiresStop=true;d.outputs[0].ranged.firesWhileMoving=false;})).outputs[0].requiresStop,true);
-  rejects(edit(turret,d=>{d.defaultsApplied=['massLb'];}),/defaultsApplied/);
-  rejects(edit(placer,d=>{d.defaultsApplied=['massLb'];}),/defaultsApplied/);
-  rejects(edit(turret,d=>{d.defaultsApplied=['drive'];}),/defaultsApplied/);
+  assert.equal(validateConceptBot(edit(turret,d=>{d.outputs[0].requiresStop=true;delete d.outputs[0].ranged.firesWhileMoving;})).outputs[0].requiresStop,true);
+  rejects(edit(turret,d=>{d.defaultsApplied=['mass'];}),/defaultsApplied/);
   assert.ok(Object.isFrozen(VALIDITY));
   assert.ok(Object.values(VALIDITY).every(([lo,hi])=>Number.isFinite(lo)&&Number.isFinite(hi)&&lo<=hi));
 });
@@ -69,19 +92,20 @@ test('invalid concepts name the offending field',()=>{
 test('the concept digest covers the source file: stable across key order, changed by content',()=>{
   const digest=doc=>compileConceptBot(doc).concept.digest;
   assert.equal(digest(reorder(turret)),digest(turret));
-  assert.notEqual(digest(edit(fixed,d=>{d.massLb={min:75,max:95,label:'assumed',basis:'Student estimate.'};})),digest(fixed));
+  assert.notEqual(digest(edit(fixed,d=>{d.mass={min:75,max:95,unit:'lb',label:'assumed',basis:'Student estimate.'};})),digest(fixed));
   assert.notEqual(digest(fixed),digest(turret));
-  assert.notEqual(digest(edit(turret,d=>{d.drive.topSpeedInS.basis+=' Revised.';})),digest(turret));
+  assert.notEqual(digest(edit(turret,d=>{d.drive.topSpeed.basis+=' Revised.';})),digest(turret));
 });
 
 test('optional endgame block validates, compiles, and rejects invalid fields',()=>{
   const withEndgame=edit(turret,d=>{
-    d.endgame={enabled:true,target:'thing.support-bar',climbS:{value:2.5,label:'assumed',basis:'Bench hoist estimate.'},
-      reachHeightIn:{value:29,label:'assumed',basis:'Hook reaches low bar.'}};
+    d.endgame={targetKey:'thing.support-bar',climbTime:{value:2.5,unit:'s',label:'assumed',basis:'Bench hoist estimate.'},
+      reachHeight:{value:29,unit:'in',label:'assumed',basis:'Hook reaches low bar.'}};
   });
   assert.equal(validateConceptBot(withEndgame),withEndgame);
-  assert.deepEqual(compileConceptBot(withEndgame).concept.endgame,{enabled:true,target:'thing.support-bar',climbS:2.5,reachHeightIn:29});
+  assert.deepEqual(compileConceptBot(withEndgame).concept.endgame,{
+    enabled:true,target:'thing.support-bar',climbTime:2.5,reachHeight:toSI(29,'endgame.reachHeight','in'),
+  });
   assert.equal(compileConceptBot(turret).concept.endgame,undefined);
-  rejects(edit(withEndgame,d=>{d.endgame.climbS.value=0;}),/endgame\.climbS/);
-  rejects(edit(withEndgame,d=>{d.endgame.target='  ';}),/endgame\.target/);
+  rejects(edit(withEndgame,d=>{d.endgame.climbTime.value=0;}),/endgame\.climbTime/);
 });

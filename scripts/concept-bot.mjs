@@ -1,38 +1,71 @@
-// Concept bot: one season-neutral JSON document per candidate robot, schema agent-frc/concept-bot@1.
-// Units are inches, seconds and degrees. Two shapes carry every physical number:
-//   quantity  {"value": n, "label": "required"|"assumed"|"observed", "basis": "<text>"}
-//   range     {"min": n, "max": n, "label": ..., "basis": ...} with min <= max; a fixed value is min == max.
-// An elevation or turret range also carries "slewDegS": a quantity, or null when nothing moves.
-// A turret range is measured from the face normal and must include 0, where every match starts.
-// Every number lies inside its VALIDITY range; capacities are integers. Unknown fields are rejected.
-// compileConceptBot unwraps the document into the rehearsal robot record: the body fields the
-// engine already reads plus a `concept` block of plain numbers.
+// Concept bot: one season-neutral JSON document per candidate robot, schema frc-design-kernel/concept@1.
+// Pattern 1 mixed units: every physical quantity or range carries its own authored `unit` (`in`, `mm`, `m`, `ft`,
+// `lb`, `kg`, `ft/s`, `in/s`, `m/s`, `in/s2`, `m/s2`, `ft/s2`, `deg`, `deg/s`, `s`, `pieces`, `1`), `label`
+// (`required` | `assumed` | `observed`) and `basis`. All values normalize immediately to exact SI on load.
+// compileConceptBot unwraps the document into SI numbers; compileFieldLabConcept adapts it for the planar field lab.
 import { createHash } from 'node:crypto';
 import { framePlan } from './frame-profile.mjs';
 
-export const CONCEPT_SCHEMA='agent-frc/concept-bot@1';
+export const CONCEPT_SCHEMA='frc-design-kernel/concept@1';
 export const LABELS=Object.freeze(['required','assumed','observed']);
 export const FACES=Object.freeze(['front','back','left','right']);
-// Field path (array index as [], capacity key as *) -> [lo, hi], inclusive.
-export const VALIDITY=Object.freeze({
-  'body.frameLengthIn':[1,300],'body.frameWidthIn':[1,300],'body.bumperIn':[0,12],
-  'body.stowedHeightIn':[1,300],'body.maxHeightIn':[1,300],'body.maxReachIn':[0,300],
-  'massLb':[0,500],
-  'drive.topSpeedInS':[1,500],'drive.accelInS2':[1,2000],'drive.rotationDegS':[1,2000],
-  'inputs[].widthIn':[1,300],'inputs[].extensionIn':[0,300],'inputs[].headingToleranceDeg':[0,180],
-  'inputs[].acquireHeightIn':[0,300],'inputs[].secondsPerPiece':[0.01,60],
-  'storage.capacity.*':[1,50],'storage.transferS':[0,60],
-  'outputs[].secondsPerPiece':[0.01,60],'outputs[].successFraction':[0,1],
-  'outputs[].place.standOffIn':[0,300],'outputs[].place.headingToleranceDeg':[0,180],'outputs[].place.releaseHeightIn':[0,300],
-  'outputs[].ranged.releaseHeightIn':[0,300],'outputs[].ranged.launchSpeedInS':[1,2000],
-  'outputs[].ranged.elevationDeg':[-90,90],'outputs[].ranged.elevationDeg.slewDegS':[1,5000],
-  'outputs[].ranged.turret':[-180,180],'outputs[].ranged.turret.slewDegS':[1,5000],
-  'outputs[].ranged.aimToleranceDeg':[0,180],
-  'outputs[].ranged.firesWhileMoving.maxRobotSpeedInS':[1,500],'outputs[].ranged.firesWhileMoving.successFraction':[0,1],
-  'endgame.climbS':[0.1,60],'endgame.reachHeightIn':[0,300],
+export const UNIT_FACTORS=Object.freeze({
+  length: Object.freeze({ m: 1, mm: 0.001, in: 0.0254, ft: 0.3048 }),
+  mass: Object.freeze({ kg: 1, lb: 0.45359237 }),
+  speed: Object.freeze({ 'm/s': 1, 'ft/s': 0.3048, 'in/s': 0.0254 }),
+  accel: Object.freeze({ 'm/s2': 1, 'in/s2': 0.0254, 'ft/s2': 0.3048 }),
+  angle: Object.freeze({ deg: 1 }),
+  angular_speed: Object.freeze({ 'deg/s': 1 }),
+  time: Object.freeze({ s: 1 }),
+  count: Object.freeze({ pieces: 1 }),
+  fraction: Object.freeze({ '1': 1 }),
 });
-const INTEGER=new Set(['storage.capacity.*']);
+export const SI_UNIT=Object.freeze({
+  length: 'm', mass: 'kg', speed: 'm/s', accel: 'm/s2', angle: 'deg',
+  angular_speed: 'deg/s', time: 's', count: 'pieces', fraction: '1',
+});
 
+// Field path (array index as [], capacity key as *) -> [lo, hi] in SI units, inclusive.
+export const VALIDITY=Object.freeze({
+  'body.frameLength':[0.0254,7.62],'body.frameWidth':[0.0254,7.62],'body.bumper':[0,0.3048],
+  'body.stowedHeight':[0.0254,7.62],'body.maxHeight':[0.0254,7.62],'body.maxReach':[0,7.62],
+  'body.groundClearance':[0,1.0],
+  'mass':[0,226.796185],
+  'drive.topSpeed':[0.0254,12.7],'drive.accel':[0.0254,50.8],'drive.rotation':[1,2000],
+  'inputs[].width':[0.0254,7.62],'inputs[].extension':[0,7.62],'inputs[].headingTolerance':[0,180],
+  'inputs[].acquireHeight':[0,7.62],'inputs[].secondsPerPiece':[0.01,60],
+  'storage.capacity.*':[1,50],'storage.transferTime':[0,60],
+  'outputs[].secondsPerPiece':[0.01,60],'outputs[].successFraction':[0,1],
+  'outputs[].place.standOff':[0,7.62],'outputs[].place.headingTolerance':[0,180],'outputs[].place.releaseHeight':[0,7.62],
+  'outputs[].ranged.releaseHeight':[0,7.62],'outputs[].ranged.launchSpeed':[0.0254,50.8],
+  'outputs[].ranged.elevation':[-90,90],'outputs[].ranged.elevationSlew':[1,5000],
+  'outputs[].ranged.turret':[-180,180],'outputs[].ranged.turretSlew':[1,5000],
+  'outputs[].ranged.aimTolerance':[0,180],
+  'outputs[].ranged.firesWhileMoving.maxRobotSpeed':[0.0254,12.7],
+  'outputs[].ranged.firesWhileMoving.successFraction':[0,1],
+  'endgame.climbTime':[0.1,60],'endgame.reachHeight':[0,7.62],
+});
+
+export const FIELD_KIND=Object.freeze({
+  'body.frameLength':'length','body.frameWidth':'length','body.bumper':'length',
+  'body.stowedHeight':'length','body.maxHeight':'length','body.maxReach':'length','body.groundClearance':'length',
+  'mass':'mass',
+  'drive.topSpeed':'speed','drive.accel':'accel','drive.rotation':'angular_speed',
+  'inputs[].width':'length','inputs[].extension':'length','inputs[].headingTolerance':'angle',
+  'inputs[].acquireHeight':'length','inputs[].secondsPerPiece':'time',
+  'storage.capacity.*':'count','storage.transferTime':'time',
+  'outputs[].secondsPerPiece':'time','outputs[].successFraction':'fraction',
+  'outputs[].place.standOff':'length','outputs[].place.headingTolerance':'angle','outputs[].place.releaseHeight':'length',
+  'outputs[].ranged.releaseHeight':'length','outputs[].ranged.launchSpeed':'speed',
+  'outputs[].ranged.elevation':'angle','outputs[].ranged.elevationSlew':'angular_speed',
+  'outputs[].ranged.turret':'angle','outputs[].ranged.turretSlew':'angular_speed',
+  'outputs[].ranged.aimTolerance':'angle',
+  'outputs[].ranged.firesWhileMoving.maxRobotSpeed':'speed',
+  'outputs[].ranged.firesWhileMoving.successFraction':'fraction',
+  'endgame.climbTime':'time','endgame.reachHeight':'length',
+});
+
+const INTEGER=new Set(['storage.capacity.*']);
 const fail=(path,message)=>{throw Error(path+': '+message);};
 const text=s=>typeof s==='string'&&s.trim().length>0;
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
@@ -40,41 +73,69 @@ const at=(path,key)=>path?path+'.'+key:key;
 const generic=path=>path.replace(/\[\d+\]/g,'[]').replace(/^storage\.capacity\..+$/,'storage.capacity.*');
 const canonical=x=>x===null||typeof x!=='object'?JSON.stringify(x):Array.isArray(x)?'['+x.map(canonical).join(',')+']':
   '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}';
+const tidy=n=>Number(n.toPrecision(12));
+
+export function factorFor(field,unit) {
+  const kind=FIELD_KIND[generic(field)];
+  if(!kind)fail(field,'unknown concept quantity field.');
+  const factors=UNIT_FACTORS[kind];
+  if(!Object.hasOwn(factors,unit))fail(field+'.unit','"'+unit+'" is not a '+kind+' unit; use '+Object.keys(factors).join(', ')+'.');
+  return {kind,factor:factors[unit],siUnit:SI_UNIT[kind]};
+}
+
+export function toSI(value,field,unit) {
+  return tidy(value*factorFor(field,unit).factor);
+}
+
+export function fromSI(siValue,field,unit) {
+  return tidy(siValue/factorFor(field,unit).factor);
+}
 
 function fields(o,path,required,optional=[]) {
   if(!object(o))fail(path||'concept','supply an object.');
   for(const k of required)if(o[k]===undefined)fail(at(path,k),'is required.');
-  for(const k of Object.keys(o))if(!required.includes(k)&&!optional.includes(k))fail(at(path,k),'is not a concept-bot field.');
+  for(const k of Object.keys(o))if(!required.includes(k)&&!optional.includes(k))fail(at(path,k),'is not a concept field.');
   return o;
 }
 function provenance(o,path) {
   if(!LABELS.includes(o.label))fail(path+'.label','use required, assumed or observed.');
   if(!text(o.basis))fail(path+'.basis','state the basis for this value.');
 }
-function number(n,path,where=path) {
+function checkBounds(si,path,where=path) {
   const [lo,hi]=VALIDITY[generic(path)];
-  if(!Number.isFinite(n)||n<lo||n>hi)fail(where,'must lie within '+lo+' to '+hi+'.');
-  if(INTEGER.has(generic(path))&&!Number.isInteger(n))fail(where,'must be a whole number.');
-  return n;
+  if(!Number.isFinite(si)||si<lo-1e-9||si>hi+1e-9)fail(where,'must lie within '+lo+' to '+hi+' '+SI_UNIT[FIELD_KIND[generic(path)]]+'.');
+  if(INTEGER.has(generic(path))&&!Number.isInteger(si))fail(where,'must be a whole number.');
+  return si;
 }
 function quantity(o,path) {
-  if(!object(o))fail(path,'supply a {value, label, basis} quantity.');
-  fields(o,path,['value','label','basis']);provenance(o,path);
-  return number(o.value,path);
+  if(!object(o))fail(path,'supply a {value, unit, label, basis} quantity.');
+  fields(o,path,['value','unit','label','basis'],['min','max','note']);provenance(o,path);
+  const {factor}=factorFor(path,o.unit);
+  if(!Number.isFinite(o.value))fail(path+'.value','must be a finite number.');
+  const si=checkBounds(tidy(o.value*factor),path);
+  if((o.min!==undefined)!==(o.max!==undefined))fail(path,'give both min and max when specifying bounds.');
+  if(o.min!==undefined){
+    const lo=checkBounds(tidy(o.min*factor),path,path+'.min'), hi=checkBounds(tidy(o.max*factor),path,path+'.max');
+    if(lo>hi)fail(path,'min '+o.min+' exceeds max '+o.max+'.');
+    if(si<lo-1e-9||si>hi+1e-9)fail(path,'value '+o.value+' must lie within ['+o.min+', '+o.max+'].');
+  }
+  return si;
 }
 function range(o,path,optional=[]) {
-  if(!object(o))fail(path,'supply a {min, max, label, basis} range.');
-  fields(o,path,['min','max','label','basis'],optional);provenance(o,path);
-  const min=number(o.min,path,path+'.min'),max=number(o.max,path,path+'.max');
-  if(min>max)fail(path,'min '+min+' exceeds max '+max+'.');
-  return {min,max};
-}
-// An adjustable range (min < max) needs a slew rate; a fixed one may give null or omit it.
-function slewing(o,path) {
-  const {min,max}=range(o,path,['slewDegS']);
-  const slew=o.slewDegS??null;
-  if(slew===null&&min<max)fail(path+'.slewDegS','an adjustable range needs a slew rate.');
-  return {min,max,slewDegS:slew===null?null:quantity(slew,path+'.slewDegS')};
+  if(!object(o))fail(path,'supply a {min, max, unit, label, basis} range.');
+  fields(o,path,['unit','label','basis'],['value','min','max','note',...optional]);provenance(o,path);
+  const {factor}=factorFor(path,o.unit);
+  const hasRange=o.min!==undefined||o.max!==undefined;
+  if(hasRange&&(o.min===undefined||o.max===undefined))fail(path,'give both min and max.');
+  if(!hasRange&&o.value===undefined)fail(path,'give value or both min and max.');
+  const aMin=hasRange?o.min:o.value, aMax=hasRange?o.max:o.value;
+  if(!Number.isFinite(aMin)||!Number.isFinite(aMax))fail(path,'bounds must be finite numbers.');
+  const min=checkBounds(tidy(aMin*factor),path,path+'.min');
+  const max=checkBounds(tidy(aMax*factor),path,path+'.max');
+  if(min>max)fail(path,'min '+aMin+' exceeds max '+aMax+'.');
+  const value=o.value!==undefined?checkBounds(tidy(o.value*factor),path,path+'.value'):tidy(0.5*(min+max));
+  if(value<min-1e-9||value>max+1e-9)fail(path,'value must lie within [min, max].');
+  return {min,max,value,unit:o.unit};
 }
 function flag(v,path) {
   if(typeof v!=='boolean')fail(path,'use true or false.');
@@ -91,59 +152,63 @@ function face(v,path) {
 }
 
 function parse(doc) {
-  fields(doc,'',['schema','id','name','basis','body','drive','inputs','storage','outputs','concurrency'],['massLb','endgame']);
+  fields(doc,'',['schema','id','name','basis','body','drive','inputs','storage','outputs'],
+    ['$schema','mass','endgame','concurrency','note']);
   if(doc.schema!==CONCEPT_SCHEMA)fail('schema','use '+CONCEPT_SCHEMA+'.');
-  if(typeof doc.id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(doc.id))fail('id','use letters, digits, dot, dash or underscore.');
+  if(typeof doc.id!=='string'||!/^[a-z0-9][a-z0-9._-]*$/.test(doc.id))fail('id','use lower-case letters, digits, dot, dash or underscore.');
   for(const k of ['name','basis'])if(!text(doc[k]))fail(k,'supply a non-empty string.');
 
-  const b=fields(doc.body,'body',['frameLengthIn','frameWidthIn','bumperIn','stowedHeightIn','maxHeightIn','maxReachIn'],['frameProfile']);
-  const body=Object.fromEntries(['frameLengthIn','frameWidthIn','bumperIn','stowedHeightIn','maxHeightIn','maxReachIn']
+  const b=fields(doc.body,'body',['frameLength','frameWidth','bumper','stowedHeight','maxHeight','maxReach'],['groundClearance','frameProfile']);
+  const body=Object.fromEntries(['frameLength','frameWidth','bumper','stowedHeight','maxHeight','maxReach']
     .map(k=>[k,quantity(b[k],'body.'+k)]));
-  if(body.maxHeightIn<body.stowedHeightIn)fail('body.maxHeightIn','must not be below body.stowedHeightIn.');
+  if(b.groundClearance!==undefined)body.groundClearance=quantity(b.groundClearance,'body.groundClearance');
+  if(body.maxHeight<body.stowedHeight-1e-9)fail('body.maxHeight','must not be below body.stowedHeight.');
   if(b.frameProfile!==undefined){
-    try{framePlan(body.frameLengthIn,body.frameWidthIn,b.frameProfile,body.bumperIn,25.4);}
+    try{framePlan(body.frameLength,body.frameWidth,b.frameProfile,body.bumper,1000);}
     catch(e){fail('body.frameProfile',e.message);}
   }
 
-  let massLb=null;
-  if(doc.massLb!==undefined){
-    massLb={...range(doc.massLb,'massLb',['default']),label:doc.massLb.label,default:false};
-    if(doc.massLb.default!==undefined)massLb.default=flag(doc.massLb.default,'massLb.default');
+  let mass=null;
+  if(doc.mass!==undefined){
+    const r=range(doc.mass,'mass');
+    mass={min:r.min,max:r.max,value:r.value,label:doc.mass.label,basis:doc.mass.basis,authoredUnit:doc.mass.unit,
+      authoredMin:doc.mass.min??doc.mass.value,authoredMax:doc.mass.max??doc.mass.value};
   }
 
-  const d=fields(doc.drive,'drive',['type','topSpeedInS','accelInS2','rotationDegS']);
-  if(d.type!=='swerve')fail('drive.type','v1 admits only swerve.');
-  const drive={type:'swerve',topSpeedInS:quantity(d.topSpeedInS,'drive.topSpeedInS'),
-    accelInS2:quantity(d.accelInS2,'drive.accelInS2'),rotationDegS:quantity(d.rotationDegS,'drive.rotationDegS')};
+  const d=fields(doc.drive,'drive',['type','topSpeed','accel','rotation']);
+  if(!['swerve','tank','other'].includes(d.type))fail('drive.type','use swerve, tank or other.');
+  const drive={type:d.type,topSpeed:quantity(d.topSpeed,'drive.topSpeed'),
+    accel:quantity(d.accel,'drive.accel'),rotation:quantity(d.rotation,'drive.rotation')};
 
-  const span=f=>(f==='front'||f==='back'?body.frameWidthIn:body.frameLengthIn)+2*body.bumperIn;
+  const span=f=>(f==='front'||f==='back'?body.frameWidth:body.frameLength)+2*body.bumper;
   const ids=new Set();
   const port=(p,path)=>{
     if(typeof p?.id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p.id))fail(path+'.id','use letters, digits, dot, dash or underscore.');
     if(ids.has(p.id))fail(path+'.id','"'+p.id+'" is already used by another port.');
     ids.add(p.id);
   };
-  if(!Array.isArray(doc.inputs))fail('inputs','supply an array of input ports.');
+  if(!Array.isArray(doc.inputs)||!doc.inputs.length)fail('inputs','supply a non-empty array of input ports.');
   const inputs=doc.inputs.map((p,i)=>{
     const path='inputs['+i+']';
-    fields(p,path,['id','face','widthIn','extensionIn','pieces','headingToleranceDeg','acquireHeightIn','secondsPerPiece','requiresStop']);
+    fields(p,path,['id','face','width','extension','pieces','headingTolerance','acquireHeight','secondsPerPiece','requiresStop']);
     port(p,path);
-    const side=face(p.face,path+'.face'),widthIn=quantity(p.widthIn,path+'.widthIn');
-    if(widthIn>span(side))fail(path+'.widthIn','must fit the bumpered '+side+' face ('+span(side)+' in).');
-    return {id:p.id,face:side,widthIn,extensionIn:quantity(p.extensionIn,path+'.extensionIn'),pieces:pieces(p.pieces,path+'.pieces'),
-      headingToleranceDeg:quantity(p.headingToleranceDeg,path+'.headingToleranceDeg'),
-      acquireHeightIn:range(p.acquireHeightIn,path+'.acquireHeightIn'),
+    const side=face(p.face,path+'.face'), width=quantity(p.width,path+'.width');
+    if(width>span(side)+1e-6)fail(path+'.width','must fit the bumpered '+side+' face ('+span(side)+' m).');
+    const acq=range(p.acquireHeight,path+'.acquireHeight');
+    return {id:p.id,face:side,width,extension:quantity(p.extension,path+'.extension'),pieces:pieces(p.pieces,path+'.pieces'),
+      headingTolerance:quantity(p.headingTolerance,path+'.headingTolerance'),
+      acquireHeight:{min:acq.min,max:acq.max},
       secondsPerPiece:quantity(p.secondsPerPiece,path+'.secondsPerPiece'),requiresStop:flag(p.requiresStop,path+'.requiresStop')};
   });
 
-  const s=fields(doc.storage,'storage',['capacity','transferS']);
-  if(!object(s.capacity))fail('storage.capacity','map each piece type to a capacity quantity.');
+  const s=fields(doc.storage,'storage',['capacity','transferTime']);
+  if(!object(s.capacity)||!Object.keys(s.capacity).length)fail('storage.capacity','map each piece type to a capacity quantity.');
   const storage={capacity:Object.fromEntries(Object.entries(s.capacity).map(([k,q])=>[k,quantity(q,'storage.capacity.'+k)])),
-    transferS:quantity(s.transferS,'storage.transferS')};
+    transferTime:quantity(s.transferTime,'storage.transferTime')};
 
-  if(!Array.isArray(doc.outputs))fail('outputs','supply an array of output ports.');
+  if(!Array.isArray(doc.outputs)||!doc.outputs.length)fail('outputs','supply a non-empty array of output ports.');
   const outputs=doc.outputs.map((p,i)=>{
-    const path='outputs['+i+']',kind=p?.kind;
+    const path='outputs['+i+']', kind=p?.kind;
     if(kind!=='place'&&kind!=='ranged')fail(path+'.kind','use place or ranged.');
     fields(p,path,['id','face','kind','pieces','secondsPerPiece','requiresStop','successFraction',kind]);
     port(p,path);
@@ -152,28 +217,35 @@ function parse(doc) {
       successFraction:quantity(p.successFraction,path+'.successFraction')};
     const sub=path+'.'+kind;
     if(kind==='place'){
-      const q=fields(p.place,sub,['standOffIn','headingToleranceDeg','releaseHeightIn']);
-      out.place={standOffIn:range(q.standOffIn,sub+'.standOffIn'),headingToleranceDeg:quantity(q.headingToleranceDeg,sub+'.headingToleranceDeg'),
-        releaseHeightIn:range(q.releaseHeightIn,sub+'.releaseHeightIn')};
-    }else{
-      const q=fields(p.ranged,sub,['releaseHeightIn','launchSpeedInS','elevationDeg','turret','aimToleranceDeg','firesWhileMoving']);
+      const q=fields(p.place,sub,['standOff','headingTolerance','releaseHeight']);
+      const so=range(q.standOff,sub+'.standOff'), rh=range(q.releaseHeight,sub+'.releaseHeight');
+      out.place={standOff:{min:so.min,max:so.max},headingTolerance:quantity(q.headingTolerance,sub+'.headingTolerance'),
+        releaseHeight:{min:rh.min,max:rh.max}};
+    } else {
+      const q=fields(p.ranged,sub,['releaseHeight','launchSpeed','elevation','aimTolerance'],
+        ['elevationSlew','turret','turretSlew','firesWhileMoving']);
+      const el=range(q.elevation,sub+'.elevation');
+      const elSlew=q.elevationSlew!==undefined?quantity(q.elevationSlew,sub+'.elevationSlew'):null;
+      if(el.min<el.max&&elSlew===null)fail(sub+'.elevationSlew','an adjustable elevation range needs elevationSlew.');
       let turret=null;
-      if(q.turret!==null){
-        const t=slewing(q.turret,sub+'.turret');
-        if(t.min===t.max)fail(sub+'.turret','a turret needs travel (min < max); use null for none.');
+      if(q.turret!==undefined&&q.turret!==null){
+        const t=range(q.turret,sub+'.turret');
+        if(t.min===t.max)fail(sub+'.turret','a turret needs travel (min < max); omit turret for none.');
         if(t.min>0||t.max<0)fail(sub+'.turret','must include 0, the face normal where each match starts.');
-        turret={minDeg:t.min,maxDeg:t.max,slewDegS:t.slewDegS};
+        if(q.turretSlew===undefined)fail(sub+'.turretSlew','a turret needs turretSlew.');
+        turret={minDeg:t.min,maxDeg:t.max,slewDegS:quantity(q.turretSlew,sub+'.turretSlew')};
       }
       let moving=false;
-      if(q.firesWhileMoving!==false){
-        if(out.requiresStop)fail(sub+'.firesWhileMoving','an output that requiresStop cannot fire while moving; set it to false.');
-        const m=fields(q.firesWhileMoving,sub+'.firesWhileMoving',['maxRobotSpeedInS','successFraction']);
-        moving={maxRobotSpeedInS:quantity(m.maxRobotSpeedInS,sub+'.firesWhileMoving.maxRobotSpeedInS'),
+      if(q.firesWhileMoving!==undefined&&q.firesWhileMoving!==false){
+        if(out.requiresStop)fail(sub+'.firesWhileMoving','an output that requiresStop cannot fire while moving.');
+        const m=fields(q.firesWhileMoving,sub+'.firesWhileMoving',['maxRobotSpeed','successFraction']);
+        moving={maxRobotSpeed:quantity(m.maxRobotSpeed,sub+'.firesWhileMoving.maxRobotSpeed'),
           successFraction:quantity(m.successFraction,sub+'.firesWhileMoving.successFraction')};
       }
-      out.ranged={releaseHeightIn:quantity(q.releaseHeightIn,sub+'.releaseHeightIn'),launchSpeedInS:range(q.launchSpeedInS,sub+'.launchSpeedInS'),
-        elevationDeg:slewing(q.elevationDeg,sub+'.elevationDeg'),turret,
-        aimToleranceDeg:quantity(q.aimToleranceDeg,sub+'.aimToleranceDeg'),firesWhileMoving:moving};
+      const ls=range(q.launchSpeed,sub+'.launchSpeed');
+      out.ranged={releaseHeight:quantity(q.releaseHeight,sub+'.releaseHeight'),launchSpeed:{min:ls.min,max:ls.max},
+        elevation:{min:el.min,max:el.max,slewDegS:elSlew},turret,
+        aimTolerance:quantity(q.aimTolerance,sub+'.aimTolerance'),firesWhileMoving:moving};
     }
     return out;
   });
@@ -181,19 +253,21 @@ function parse(doc) {
     if(!Object.hasOwn(storage.capacity,piece))fail('storage.capacity.'+piece,'is required: '+name+'['+i+'] handles '+piece+'.');
   }));
 
-  const c=fields(doc.concurrency,'concurrency',['intakeWhileScoring']);
+  const c=doc.concurrency!==undefined?fields(doc.concurrency,'concurrency',['intakeWhileScoring']):{intakeWhileScoring:false};
   const concurrency={intakeWhileScoring:flag(c.intakeWhileScoring,'concurrency.intakeWhileScoring')};
   let endgame;
   if(doc.endgame!==undefined){
-    const eg=fields(doc.endgame,'endgame',['enabled','target','climbS','reachHeightIn']);
-    if(!text(eg.target))fail('endgame.target','supply a non-empty target key.');
-    endgame={enabled:flag(eg.enabled,'endgame.enabled'),target:eg.target.trim(),
-      climbS:quantity(eg.climbS,'endgame.climbS'),reachHeightIn:quantity(eg.reachHeightIn,'endgame.reachHeightIn')};
+    const eg=fields(doc.endgame,'endgame',['climbTime'],['reachHeight','targetKey']);
+    endgame={
+      enabled:true,
+      target:eg.targetKey??'',
+      climbTime:quantity(eg.climbTime,'endgame.climbTime'),
+      reachHeight:eg.reachHeight!==undefined?quantity(eg.reachHeight,'endgame.reachHeight'):0.74,
+    };
   }
-  return {body,frameProfile:b.frameProfile,massLb,drive,inputs,storage,outputs,concurrency,...(endgame===undefined?{}:{endgame})};
+  return {body,frameProfile:b.frameProfile,mass,drive,inputs,storage,outputs,concurrency,...(endgame===undefined?{}:{endgame})};
 }
 
-// Throws an Error that names the offending field path; returns the document when it is valid.
 export function validateConceptBot(doc) {
   parse(doc);
   return doc;
@@ -201,33 +275,40 @@ export function validateConceptBot(doc) {
 
 export function compileConceptBot(doc) {
   const {body,frameProfile,...c}=parse(doc);
-  return {length:body.frameLengthIn,width:body.frameWidthIn,height:body.stowedHeightIn,bumper:body.bumperIn,speed:c.drive.topSpeedInS,
+  return {
+    length:body.frameLength,width:body.frameWidth,height:body.stowedHeight,bumper:body.bumper,speed:c.drive.topSpeed,
     ...(frameProfile===undefined?{}:{frameProfile:structuredClone(frameProfile)}),
-    concept:{id:doc.id,digest:createHash('sha256').update(canonical(doc)).digest('hex'),drive:c.drive,
-      body:{maxHeightIn:body.maxHeightIn,maxReachIn:body.maxReachIn},massLb:c.massLb,inputs:c.inputs,storage:c.storage,
-      outputs:c.outputs,concurrency:c.concurrency,...(c.endgame===undefined?{}:{endgame:c.endgame})}};
+    concept:{
+      id:doc.id,digest:createHash('sha256').update(canonical(doc)).digest('hex'),
+      drive:c.drive,
+      body:{frameLength:body.frameLength,frameWidth:body.frameWidth,bumper:body.bumper,
+        stowedHeight:body.stowedHeight,maxHeight:body.maxHeight,maxReach:body.maxReach},
+      mass:c.mass,inputs:c.inputs,storage:c.storage,outputs:c.outputs,concurrency:c.concurrency,
+      ...(c.endgame===undefined?{}:{endgame:c.endgame}),
+    },
+  };
 }
 
 export function compileFieldLabConcept(document) {
-  const inch=.0254, inMetres=range=>({min:range.min*inch,max:range.max*inch});
   const {length,width,height,bumper,speed,frameProfile,concept}=compileConceptBot(document);
   return {
-    length:length*inch,width:width*inch,height:height*inch,bumper:bumper*inch,speed:speed*inch,
+    length,width,height,bumper,speed,
     ...(frameProfile?{frameProfile}:{}),
     concept:{
-      id:concept.id, digest:concept.digest,
-      drive:{...concept.drive,topSpeedInS:concept.drive.topSpeedInS*inch,accelInS2:concept.drive.accelInS2*inch},
-      inputs:concept.inputs.map(({widthIn,extensionIn,acquireHeightIn,...port})=>({...port,
-        widthM:widthIn*inch,extensionM:extensionIn*inch,heightM:inMetres(acquireHeightIn)})),
-      outputs:concept.outputs.map(({place,ranged,...port})=>place?{...port,
-        standOffM:inMetres(place.standOffIn),heightM:inMetres(place.releaseHeightIn),aimToleranceDeg:place.headingToleranceDeg}
-        :{...port,aimToleranceDeg:ranged.aimToleranceDeg,elevationDeg:ranged.elevationDeg,turret:ranged.turret,
-          heightM:ranged.releaseHeightIn*inch,speedMPerS:inMetres(ranged.launchSpeedInS),
-          moving:ranged.firesWhileMoving?{speedMPerS:ranged.firesWhileMoving.maxRobotSpeedInS*inch,
-            successFraction:ranged.firesWhileMoving.successFraction}:null}),
-      capacity:concept.storage.capacity,transferS:concept.storage.transferS,concurrency:concept.concurrency,
-      ...(concept.endgame===undefined?{}:{endgame:{enabled:concept.endgame.enabled,target:concept.endgame.target,
-        climbS:concept.endgame.climbS,reachHeightM:concept.endgame.reachHeightIn*inch}})
-    }
+      id:concept.id,digest:concept.digest,
+      drive:{type:concept.drive.type,topSpeedInS:concept.drive.topSpeed,accelInS2:concept.drive.accel,rotationDegS:concept.drive.rotation},
+      inputs:concept.inputs.map(({width:w,extension,acquireHeight,headingTolerance,...port})=>({
+        ...port,widthM:w,extensionM:extension,heightM:acquireHeight,headingToleranceDeg:headingTolerance,
+      })),
+      outputs:concept.outputs.map(({place,ranged,...port})=>place
+        ? {...port,standOffM:place.standOff,heightM:place.releaseHeight,aimToleranceDeg:place.headingTolerance}
+        : {...port,aimToleranceDeg:ranged.aimTolerance,elevationDeg:ranged.elevation,turret:ranged.turret,
+            heightM:ranged.releaseHeight,speedMPerS:ranged.launchSpeed,
+            moving:ranged.firesWhileMoving?{speedMPerS:ranged.firesWhileMoving.maxRobotSpeed,
+              successFraction:ranged.firesWhileMoving.successFraction}:null}),
+      capacity:concept.storage.capacity,transferS:concept.storage.transferTime,concurrency:concept.concurrency,
+      ...(concept.endgame===undefined?{}:{endgame:{enabled:true,target:concept.endgame.target,
+        climbS:concept.endgame.climbTime,reachHeightM:concept.endgame.reachHeight}}),
+    },
   };
 }

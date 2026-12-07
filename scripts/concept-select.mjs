@@ -26,6 +26,7 @@ import {readFileSync,writeFileSync,mkdirSync,readdirSync,rmSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
+import {compileConceptBot, toSI, SI_UNIT, FIELD_KIND} from './concept-bot.mjs';
 import {sweepableQuantities} from './concept-study.mjs';
 import {betterDirection} from './concept-tournament.mjs';
 import {resolveGameRuntime} from './game-runtime.mjs';
@@ -43,22 +44,22 @@ const posix=file=>file.split(path.sep).join('/');
 const within=(root,file)=>{const rel=path.relative(root,file);return rel!=='' && !rel.startsWith('..') && !path.isAbsolute(rel);};
 const segments=pointer=>pointer.split('/').slice(1,-1).map(s=>s.replace(/~1/g,'/').replace(/~0/g,'~'));
 
-// The unit of a swept quantity, from its field name.
+// The SI unit of a swept quantity, from its field name.
 export function unitOf(pointer) {
   const parts=segments(pointer), name=parts.at(-1);
   if(parts[0]==='storage' && parts[1]==='capacity')return 'pieces';
-  if(/InS2$/.test(name))return 'in/s²';
-  if(/InS$/.test(name))return 'in/s';
-  if(/DegS$/.test(name))return 'deg/s';
-  if(name==='secondsPerPiece' || /S$/.test(name))return 's';
+  if(name==='topSpeed')return 'm/s';
+  if(name==='accel')return 'm/s2';
+  if(name==='rotation')return 'deg/s';
+  if(name==='secondsPerPiece' || name==='transferTime' || name==='climbTime')return 's';
   if(/Fraction$/.test(name))return '1';
   throw Error('No unit is known for '+pointer+'.');
 }
 
-// The default interface group of a swept quantity: drive, the port id, or storage.
+// The default interface group of a swept quantity: drive, the port id, storage, or endgame.
 export function interfaceOf(pointer,doc) {
   const [part,index]=segments(pointer);
-  if(part==='drive' || part==='storage')return part;
+  if(part==='drive' || part==='storage' || part==='endgame')return part;
   const port=(part==='inputs'?doc.inputs:part==='outputs'?doc.outputs:undefined)?.[Number(index)];
   if(!label(port?.id))throw Error('No port is named by '+pointer+'.');
   return port.id;
@@ -94,25 +95,52 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
       notBounded.push({pointer:row.pointer,betterDirection:direction,breakEven:{low,high},reason:'break-even only on the better side (non-monotonic sweep)'});
       continue;
     }
-    const unit=unitOf(row.pointer),[limitLow,limitHigh]=q.validity,last=higher?row.range[0]:row.range[1];
+    const unit=unitOf(row.pointer),[limitLow,limitHigh]=q.siValidity;
+    const conv=v=>toSI(v,q.field,q.unit);
+    const lastAuth=higher?row.range[0]:row.range[1];
+    const last=conv(lastAuth), baseSI=conv(row.base), worseSI=conv(worse);
     const at=v=>Number(v.toFixed(3))+(unit==='1'?'':' '+unit);
     premises.push({id:premiseId(scenarioId+'.'+document.id,segments(row.pointer).join('.')),...shared,
+      category:'capability',
       basis:'Concept study '+scenarioId+': '+candidate+' stays competitive with runner-up '+row.runnerUp+' (mean margin at least '+
         Number(row.runnerUpMeanMargin.toFixed(3))+' paid match points) for '+row.pointer+(higher?' down to ':' up to ')+at(last)+
-        ', base '+at(row.base)+'; it stops being competitive at '+at(worse)+'; '+(higher?'higher':'lower')+' is better for this quantity, so '+
+        ', base '+at(baseSI)+'; it stops being competitive at '+at(worseSI)+'; '+(higher?'higher':'lower')+' is better for this quantity, so '+
         'the premise bounds only the '+(higher?'lower':'upper')+' side; the '+(higher?'upper':'lower')+' bound is the validity limit '+
         at(higher?limitHigh:limitLow)+'. Other quantities held at base.',
       unit,interfaces:[interfaceOf(row.pointer,document)],criterion:{range:higher?[last,limitHigh]:[limitLow,last]},
-      pointer:row.pointer,betterDirection:direction,base:row.base});
+      pointer:row.pointer,betterDirection:direction,base:baseSI,breakEven:worseSI,
+      runnerUp:row.runnerUp,studyMeanMargin:row.runnerUpMeanMargin,
+      authored:{value:row.base,bound:lastAuth,breakEven:worse,unit:q.unit}});
+  }
+  const rates=premises.length;
+  const compiled=compileConceptBot(document);
+  const envChecks=[
+    ['stowedHeight','envelope.stowedHeightMm','stowed height'],
+    ['maxHeight','envelope.maxHeightMm','max height'],
+    ['frameLength','envelope.frameLengthMm','frame length'],
+    ['frameWidth','envelope.frameWidthMm','frame width'],
+    ['maxReach','envelope.maxReachMm','max horizontal reach'],
+  ];
+  for(const [field,observes,desc] of envChecks){
+    const rawQ=document.body[field], mm=Number((compiled.concept.body[field]*1000).toFixed(3));
+    premises.push({id:premiseId(scenarioId+'.'+document.id,'envelope.'+field),...shared,
+      category:'geometry',
+      basis:'Conceptual envelope '+desc+' '+rawQ.value+' '+rawQ.unit+' ('+mm+' mm), labelled '+rawQ.label+': '+rawQ.basis.replace(/\.$/,'')+'.',
+      unit:'mm',interfaces:['robot'],criterion:{range:[0,mm]},observes,betterDirection:'lower',base:mm,
+      authored:{value:rawQ.value,unit:rawQ.unit}});
   }
   const mass=entry.massLb;
-  if(!mass || !Number.isFinite(mass.max))throw Error('Candidate '+candidate+' has no mass range: give the concept massLb.');
-  const rates=premises.length;
+  if(!mass || !Number.isFinite(mass.max))throw Error('Candidate '+candidate+' has no mass range: give the concept mass.');
+  const maxKg=Number((Number.isFinite(mass.maxKg)?mass.maxKg:mass.max*0.45359237).toFixed(3));
+  const minKg=Number((Number.isFinite(mass.minKg)?mass.minKg:mass.min*0.45359237).toFixed(3));
   const massSource=mass.authority?'the kernel-sourced project budget':'the concept document';
-  premises.push({id:premiseId(scenarioId+'.'+document.id,'massLb'),...shared,
-    basis:'Mass range '+mass.min+'–'+mass.max+' lb, labelled '+mass.label+', from '+massSource+': '+mass.basis.replace(/\.$/,'')+'. The drive and rate assumptions of '+document.id+
-      ' were made for a robot at most '+mass.max+' lb.',
-    unit:'lb',interfaces:['robot'],criterion:{range:[0,mass.max]},observes:'mass.rangeKg',betterDirection:'lower',base:mass.max});
+  const authUnit=mass.authoredUnit??'lb', authMin=mass.authoredMin??mass.min, authMax=mass.authoredMax??mass.max;
+  premises.push({id:premiseId(scenarioId+'.'+document.id,'massKg'),...shared,
+    category:'mass',
+    basis:'Mass range '+authMin+'–'+authMax+' '+authUnit+' ('+minKg+'–'+maxKg+' kg), labelled '+mass.label+', from '+massSource+': '+mass.basis.replace(/\.$/,'')+'. The drive and rate assumptions of '+document.id+
+      ' were made for a robot at most '+maxKg+' kg.',
+    unit:'kg',interfaces:['robot'],criterion:{range:[0,maxKg]},observes:'mass.rangeKg',betterDirection:'lower',base:maxKg,
+    authored:{min:authMin,max:authMax,unit:authUnit}});
   const used=new Set(premises.flatMap(p=>p.interfaces));
   for(const [part,group] of renames){
     if(!used.has(part))throw Error('--interface '+part+': no premise uses that interface; use one of '+[...used].join(', ')+'.');

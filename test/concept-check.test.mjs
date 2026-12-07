@@ -70,8 +70,8 @@ test('reject a legacy rule profile and keep concept validation before runtime se
   assert.equal(legacy.status,2);
   assert.match(legacy.stderr,/installed kernel season and native Claims/);
   const invalid=structuredClone(turret);
-  delete invalid.drive.topSpeedInS;
+  delete invalid.drive.topSpeed;
   const input=run(t,{'concept.json':invalid},'concept.json','--snapshot','game.json','--kernel-revision','0'.repeat(40));
   assert.equal(input.status,2);
-  assert.match(input.stderr,/drive\.topSpeedInS/);
+  assert.match(input.stderr,/drive\.topSpeed/);
 });

@@ -7,18 +7,28 @@ An accepted premise is a file, as conceptual design writes it (DIR/premises/<id>
 
 observes names a fact the library states, so the current value is worked out, never typed:
 
-    mass.rangeKg, mass.totalKg   the robot's weight, from the mass record (in kg, or converted to a premise in lb)
+    mass.rangeKg, mass.totalKg   the robot's weight, from the mass record (in kg, or converted to lb)
+    envelope.<field>             a 3D physical envelope dimension from the envelope job (mm, m, in, ft)
+    motions.<motion>.durationS   a motion's declared duration in seconds from the design source
     trials.<trial>.<path>        a field of a trial's record in trials.json
 
-A premise without observes is not observed: it stays unmet until a record states it.
+A judgement may bind observes/interfaces via premiseBindings and record deliberate student waivers via
+premiseWaivers without mutating the immutable upstream premises/*.json files.
 """
 from .files import named, number, read, reference
 
-KEYS = {"id", "scenario", "scenarioId", "phase", "basis", "unit", "interfaces", "criterion", "observes", "pointer", "betterDirection", "base", "source"}
+KEYS = {"id", "scenario", "scenarioId", "phase", "basis", "unit", "interfaces", "criterion", "observes",
+        "pointer", "betterDirection", "base", "source", "authored", "breakEven", "runnerUp", "studyMeanMargin", "category"}
 PHASES = ("conceptual-design", "preliminary-design")
 MASS = ("mass.rangeKg", "mass.totalKg")
-UNITS = {"kg": 1.0, "lb": 1 / 0.45359237}
+ENVELOPE = ("envelope.stowedHeightMm", "envelope.maxHeightMm", "envelope.frameLengthMm",
+            "envelope.frameWidthMm", "envelope.bumperLengthMm", "envelope.bumperWidthMm", "envelope.maxReachMm")
+MASS_UNITS = {"kg": 1.0, "lb": 1 / 0.45359237}
+LENGTH_UNITS = {"mm": 1.0, "m": 0.001, "in": 1 / 25.4, "ft": 1 / 304.8}
 DISPOSITIONS = ("represented", "open", "out-of-scope")
+WAIVER_KEYS = {"premise", "basis", "decidedBy", "at"}
+BINDING_KEYS = {"observes", "interfaces"}
+EXTRA_ROW_KEYS = ("authored", "base", "breakEven", "runnerUp", "studyMeanMargin", "category", "betterDirection", "pointer", "basis")
 
 
 def narrative(root, judgement, problems):
@@ -50,11 +60,62 @@ def observes_ok(premise):
     if fact is None:
         return True
     if fact in MASS:
-        return premise.get("unit") in UNITS
+        return premise.get("unit") in MASS_UNITS
+    if fact in ENVELOPE:
+        return premise.get("unit") in LENGTH_UNITS
+    if isinstance(fact, str) and fact.startswith("motions.") and fact.endswith(".durationS") and len(fact.split(".")) == 3:
+        return premise.get("unit") == "s"
     return isinstance(fact, str) and fact.startswith("trials.") and len(fact.split(".")) >= 3
 
 
-def accepted(root, ref, groups, seen, problems):
+def read_bindings(judgement, problems):
+    """Optional {premise_id: {observes?, interfaces?}} bindings declared in judgement.json."""
+    raw = judgement.get("premiseBindings")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        problems.append("Give premiseBindings as an object mapping premise ID to {observes, interfaces}")
+        return {}
+    out = {}
+    for pid, spec in raw.items():
+        if not (named(pid) and isinstance(spec, dict) and set(spec) <= BINDING_KEYS and spec):
+            problems.append("premiseBindings." + str(pid) + " holds observes and/or interfaces")
+            continue
+        if "observes" in spec and spec["observes"] is not None and not named(spec["observes"]):
+            problems.append("premiseBindings." + pid + ".observes must be a non-empty fact path")
+            continue
+        if "interfaces" in spec and not (isinstance(spec["interfaces"], list) and spec["interfaces"] and all(named(x) for x in spec["interfaces"])):
+            problems.append("premiseBindings." + pid + ".interfaces must be a non-empty list of group names")
+            continue
+        out[pid] = spec
+    return out
+
+
+def read_waivers(judgement, known_ids, problems):
+    """Optional audited student waivers in judgement.json: [{premise, basis, decidedBy?, at?}]."""
+    raw = judgement.get("premiseWaivers")
+    if raw is None:
+        return {}
+    if not isinstance(raw, list):
+        problems.append("Give premiseWaivers as a list of {premise, basis}")
+        return {}
+    waivers = {}
+    for i, entry in enumerate(raw):
+        if not (isinstance(entry, dict) and set(entry) <= WAIVER_KEYS and named(entry.get("premise")) and named(entry.get("basis"))):
+            problems.append(f"premiseWaivers[{i}] requires non-empty premise and basis")
+            continue
+        pid = entry["premise"]
+        if known_ids and pid not in known_ids:
+            problems.append(f"premiseWaivers[{i}] names unknown premise {pid}")
+            continue
+        if pid in waivers:
+            problems.append(f"premiseWaivers lists {pid} twice")
+            continue
+        waivers[pid] = dict(entry)
+    return waivers
+
+
+def accepted(root, ref, groups, seen, problems, bindings=None):
     """One accepted premise file, read and checked, or None with its problems appended. groups None skips the interface check."""
     path = reference(root, ref, "a premise", problems)
     if path is None:
@@ -64,6 +125,13 @@ def accepted(root, ref, groups, seen, problems):
     if not isinstance(found, dict) or set(found) - KEYS:
         problems.append(where + " holds " + ", ".join(sorted(KEYS)) + (": not " + ", ".join(sorted(set(found) - KEYS)) if isinstance(found, dict) else ""))
         return None
+    found = dict(found)
+    binding = (bindings or {}).get(found.get("id"))
+    if binding:
+        if "observes" in binding:
+            found["observes"] = binding["observes"]
+        if "interfaces" in binding:
+            found["interfaces"] = list(binding["interfaces"])
     for key in ("id", "scenario", "basis", "unit"):
         if not named(found.get(key)):
             problems.append(where + ": give its " + key)
@@ -80,19 +148,20 @@ def accepted(root, ref, groups, seen, problems):
     if not criterion_ok(found.get("criterion")):
         problems.append(where + ": supply one criterion, an ordered finite range or a value it equals")
     if not observes_ok(found):
-        problems.append(where + " observes " + str(found.get("observes")) + ". It names " + ", ".join(MASS) + " (in kg or lb) or trials.<trial>.<field>")
+        problems.append(where + " observes " + str(found.get("observes")) + ". It names mass.*, envelope.*, motions.<m>.durationS or trials.<trial>.<field>")
     return found
 
 
 def read_all(root, judgement, groups, problems):
-    """Every accepted premise the judgement points to."""
+    """Every accepted premise the judgement points to, with any premiseBindings applied in memory."""
     rows = judgement.get("premises", [])
     if not isinstance(rows, list):
         problems.append("List the accepted premises as premises: [{file}]")
         return []
+    bindings = read_bindings(judgement, problems)
     seen, found = set(), []
     for ref in rows:
-        premise = accepted(root, ref, groups, seen, problems)
+        premise = accepted(root, ref, groups, seen, problems, bindings)
         if premise is not None:
             found.append(premise)
     return found
@@ -107,13 +176,28 @@ def within(criterion, value):
     return value == criterion["equals"]
 
 
-def observed(premise, mass, trials):
+def observed(premise, mass, trials, envelope=None, design_data=None):
     """The value of the fact a premise observes, in its unit; None when the record does not state it."""
     fact = premise["observes"]
     if fact in MASS:
         value = (mass or {}).get(fact.split(".")[1])
-        scale = UNITS[premise["unit"]]
+        scale = MASS_UNITS[premise["unit"]]
         return [v * scale for v in value] if isinstance(value, list) else value * scale if number(value) else None
+    if fact in ENVELOPE:
+        value = (envelope or {}).get(fact.split(".")[1])
+        scale = LENGTH_UNITS[premise["unit"]]
+        return value * scale if number(value) else None
+    if isinstance(fact, str) and fact.startswith("motions.") and fact.endswith(".durationS"):
+        motion = ((design_data or {}).get("motions") or {}).get(fact.split(".")[1])
+        dur = motion.get("durationS") if isinstance(motion, dict) else None
+        if number(dur):
+            return float(dur)
+        if isinstance(dur, dict):
+            if isinstance(dur.get("assumed"), list) and len(dur["assumed"]) == 2 and all(number(v) for v in dur["assumed"]):
+                return [float(dur["assumed"][0]), float(dur["assumed"][1])]
+            if number(dur.get("value")):
+                return float(dur["value"])
+        return None
     _, name, *path = fact.split(".")
     value = ((trials or {}).get("trials") or {}).get(name)
     for key in path:
@@ -121,13 +205,21 @@ def observed(premise, mass, trials):
     return value
 
 
-def judged(premise, mass, trials=None):
-    """One premise against what the records state now: within, reopen, or not observed."""
+def judged(premise, mass, trials=None, envelope=None, design_data=None, waivers=None):
+    """One premise against what the records state now: within, reopen, waived, or not observed."""
     row = {key: premise.get(key) for key in ("id", "phase", "scenario", "unit", "criterion", "observes")}
     row["interfaces"] = sorted(premise["interfaces"])
+    for key in EXTRA_ROW_KEYS:
+        if premise.get(key) is not None:
+            row[key] = premise[key]
     if premise.get("observes") is None:
         return dict(row, status="not observed", value=None)
-    value = observed(premise, mass, trials)
+    value = observed(premise, mass, trials, envelope=envelope, design_data=design_data)
     if value is None:
         return dict(row, status="not observed", value=None)
-    return dict(row, status="within" if within(premise["criterion"], value) else "reopen", value=value)
+    if within(premise["criterion"], value):
+        return dict(row, status="within", value=value)
+    waiver = (waivers or {}).get(premise["id"])
+    if waiver is not None:
+        return dict(row, status="waived", value=value, waiver=waiver)
+    return dict(row, status="reopen", value=value)
