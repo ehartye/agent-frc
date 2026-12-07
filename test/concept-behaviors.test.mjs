@@ -60,10 +60,14 @@ test('shipped concept behavior, driver and ecosystem teaching examples exist and
 
   const html = readFileSync(path.join(REPO_ROOT, 'templates/concept-replay/index.html'), 'utf8');
   const js = readFileSync(path.join(REPO_ROOT, 'templates/concept-replay/replay.js'), 'utf8');
-  for (const id of ['driver-badge', 'fault-badge', 'ai-module', 'custom-provenance']) {
+  for (const id of ['driver-badge', 'fault-badge', 'ai-module', 'custom-provenance', 'referee-complete', 'referee-credits', 'referee-violations', 'referee-open']) {
     assert.ok(html.includes(id), `replay index.html missing #${id}`);
     assert.ok(js.includes(id), `replay.js missing #${id}`);
   }
+  assert.ok(html.includes('id="referee-panel"'), 'replay index.html missing #referee-panel');
+  assert.match(js, /BASE_URL\s*=\s*new URL\('\.'/, 'replay.js must resolve assets relative to its script URL');
+  assert.match(js, /pushExtrudedBox/, 'replay.js must render 3D extruded geometry');
+  assert.match(js, /quatToMat/, 'replay.js must apply 3D quaternion orientation');
 });
 
 test('concept_rehearsal.py inspect-behavior, ecosystems, custom behaviors and failing controls work with installed kernel', {
@@ -198,6 +202,49 @@ auth["items"].append({
     assert.equal(parsed.summary.driverProfiles.B1, 'veteran');
     assert.equal(parsed.summary.customBehaviors.length, 1);
     assert.ok(existsSync(path.join(viewerDir, 'index.html')));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+function hasKernelMujoco() {
+  const probe = spawnSync(
+    PYTHON,
+    ['-c', 'import mujoco, frc_design_kernel.trials.concept_mujoco, game_model'],
+    { encoding: 'utf8' },
+  );
+  return probe.status === 0;
+}
+
+test('public 3D Field Lab generator produces 4 physics3d runs with world meshes, foul, custom provenance and native receipts', {
+  skip: !hasKernelMujoco() && 'installed frc_design_kernel + mujoco not available',
+}, () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-public-3d-lab-'));
+  try {
+    const gen = spawnSync(
+      PYTHON,
+      [path.join(REPO_ROOT, '.github/pages/build_field_lab_replays.py'), '--out', tmp, '--seconds', '10'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(gen.status, 0, gen.stderr);
+    const summary = JSON.parse(gen.stdout);
+    assert.equal(summary.runs.length, 4);
+    assert.deepEqual(
+      summary.runs.map(r => r.id),
+      ['baseline-3d-cyclers', 'corridor-warden-defense', 'week1-driver-chaos', 'custom-window-banker'],
+    );
+    for (const r of summary.runs) {
+      assert.equal(r.mode, 'physics3d');
+      assert.ok(r.worldMeshes > 5, `${r.id} should include static 3D world meshes`);
+    }
+    assert.ok(summary.runs[2].violations >= 1, 'week1-driver-chaos should cite a native Main-phase height foul');
+    assert.equal(summary.runs[3].customBehaviors, 1, 'custom-window-banker should carry AST-sandboxed custom provenance');
+    const manifest = JSON.parse(readFileSync(path.join(tmp, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.runs.length, 4);
+    for (const run of manifest.runs) {
+      const nativeDoc = JSON.parse(readFileSync(path.join(tmp, run.native), 'utf8'));
+      assert.ok(nativeDoc.nativeOutcome?.readings?.[0]?.score, `${run.id} native receipt missing score`);
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

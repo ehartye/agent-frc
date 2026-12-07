@@ -33,9 +33,9 @@ const root=path.resolve(source,'../..');
 const {positionals,values}=parseArgs({allowPositionals:true,options:{
   'kernel-source':{type:'string'}, 'practice-source':{type:'string'}, 'guide-only':{type:'boolean'}
 }});
-const kernelSource=values['kernel-source'], practiceSource=values['practice-source'];
-if (positionals.length>1 || (values['guide-only'] ? kernelSource || practiceSource : !kernelSource || !practiceSource)) {
-  throw Error('Usage: node .github/pages/build.mjs OUTPUT (--kernel-source CHECKOUT --practice-source CHECKOUT | --guide-only)');
+const kernelSource=values['kernel-source'];
+if (positionals.length>1 || (values['guide-only'] ? Boolean(kernelSource) : !kernelSource)) {
+  throw Error('Usage: node .github/pages/build.mjs OUTPUT (--kernel-source CHECKOUT | --guide-only)');
 }
 const output=path.resolve(positionals[0] || path.join(root,'artifacts/workflow-guide'));
 const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -222,12 +222,10 @@ await buildHighlights(path.join(root,'examples/highlights/stroke-chapter-page.js
 const architectureStudy=JSON.parse(await readFile(path.join(studyFolder,'role-architectures.json'),'utf8'));
 buildAllianceReport(completion,path.join(output,'alliance-completion.html'));
 buildRoleReport(reviewConcepts(architectureStudy,evidenceReader(root)),path.join(output,'role-design.html'));
-const practicePage=(await readFile(path.join(root,'templates/kickoff/private.html'),'utf8'))
-  .replace('src="./private.js"','src="./field-lab/private.js"');
 if (values['guide-only']) await writeFile(path.join(output,'field-lab.html'),
-  '<!doctype html><html><head><title>Field Lab</title></head><body><header><h1>Field Lab</h1></header>'+
-  '<main><p>This is a guide-only preview. Build with the kernel source to include the practice referee.</p></main></body></html>');
-else await buildPractice(output,{source:path.resolve(kernelSource),practiceSource:path.resolve(practiceSource),page:practicePage});
+  '<!doctype html><html><head><title>3D Field Lab</title></head><body><header><h1>3D Field Lab</h1></header>'+
+  '<main><p>This is a guide-only preview. Build with --kernel-source to solve the four 3D MuJoCo practice matches and official referee receipts.</p></main></body></html>');
+else await buildPractice(output,{source:path.resolve(kernelSource)});
 for (const [filename, kind] of [
   ['field-lab.html', 'lab'],
   ['alliance-completion.html', 'report'],

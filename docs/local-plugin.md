@@ -50,7 +50,7 @@ The guides write commands such as `npm run kickoff` and `node scripts/design.mjs
 
 ## Try the commands
 
-From a project with a prepared installation, use the installed kernel to choose the game and start the [team Field Lab](kickoff-field-lab.md). Try the [public six-robot rehearsal](https://ehartye.github.io/agent-frc/field-lab.html) to see how entry and downstream scoring evidence differ. The [coding lesson](robot-code.md) uses its own launcher.
+From a project with a prepared installation, use the installed kernel to choose the game and start the [team Field Lab](kickoff-field-lab.md). Try the [public 3D Field Lab](https://ehartye.github.io/agent-frc/field-lab.html) to inspect continuous 3D robot physics, composable AI roles, driver faults, and official referee receipts side by side. The [coding lesson](robot-code.md) uses its own launcher.
 
 ## Develop from a checkout
 
