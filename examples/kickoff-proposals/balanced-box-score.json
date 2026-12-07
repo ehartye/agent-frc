@@ -1,0 +1,37 @@
+{
+  "schema": "agent-frc/kickoff-proposal@1",
+  "id": "balanced-box-score",
+  "title": "Whiteboard Proposal: Balanced Opening + Main Cycles",
+  "authors": ["Pod Alpha"],
+  "basis": "Invented Hour-1 box-score proposal on the synthetic referee_yard rule book before any robot geometry exists.",
+  "feasibilityAssumptions": {
+    "freeSpeedMps": 4.2,
+    "efficiencyFactor": 0.72,
+    "defaultRoundTripM": 6.0,
+    "defaultHandlingS": 1.6,
+    "recycledStock": true
+  },
+  "matchLog": {
+    "level": "QUALIFICATION",
+    "events": [],
+    "alliances": [
+      {
+        "alliance": "BLUE",
+        "happened": [
+          {"achievement": "ach.orb-in-goal", "period": "period.opening", "robot": null, "count": 2},
+          {"achievement": "ach.orb-in-goal", "period": "period.main", "robot": null, "count": 8},
+          {"achievement": "ach.on-ledge", "period": "period.main", "robot": 1, "count": 1}
+        ],
+        "penalties": []
+      },
+      {
+        "alliance": "RED",
+        "happened": [
+          {"achievement": "ach.orb-in-goal", "period": "period.opening", "robot": null, "count": 1},
+          {"achievement": "ach.orb-in-goal", "period": "period.main", "robot": null, "count": 6}
+        ],
+        "penalties": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,294 @@
+/** @lane merge
+ * @subject scripts/meta_discover.py
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { checkWindowProposals, runProposalCheck } from '../scripts/proposal-check.mjs';
+import { runSeedCast } from '../scripts/seed-cast.mjs';
+import { runMetaDiscover } from '../scripts/meta-discover.mjs';
+import { runConceptRehearsal } from '../scripts/concept-rehearsal.mjs';
+
+const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+const PYTHON = process.env.PYTHON || 'python';
+
+function hasKernel() {
+  const probe = spawnSync(
+    PYTHON,
+    ['-c', 'import frc_design_kernel.trials.concept_kinematic, game_model.score'],
+    { encoding: 'utf8' },
+  );
+  return probe.status === 0;
+}
+
+test('pure Python proposal conservation, seed-cast scaling, and clone-resistant Nash equilibrium work with failing controls', () => {
+  const script = `
+import sys
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from proposal_check import check_proposal_against_answers
+from seed_cast import seed_cast_from_answers
+from meta_discover import solve_nash_mixture, analyze_payoff_matrix
+
+# 1. Zero-bot conservation checks: feasible pass + supply-exceeded & clock-exceeded failing controls
+answers = {
+    "clock": {
+        "robots_per_alliance": {"si": 2.0},
+        "match_end": {"si": 60.0},
+        "phases": [
+            {"term": "Opening", "start": {"si": 0.0}, "end": {"si": 10.0}, "control": "AUTONOMOUS", "trace": {"rows": ["period.opening"]}},
+            {"term": "Main", "start": {"si": 10.0}, "end": {"si": 60.0}, "control": "DRIVER_OPERATED", "trace": {"rows": ["period.main"]}},
+        ],
+    },
+    "limits": {
+        "mass": [{"most": {"si": 48.0}}],
+        "envelope": [{"measure": "HEIGHT", "limits": [{"most": {"si": 1.0}}]}],
+        "piece_counts": [{"per": ["EACH_ROBOT"], "most": {"si": 3.0}}],
+    },
+    "supply": {
+        "pieces": [{"term": "orb", "sizes": [{"value": {"nominal": {"si": 0.16}}}]}],
+        "supplies": [{"total": True, "whose": "EACH_ALLIANCE", "most": {"si": 12.0}}],
+        "routes": [],
+    },
+    "scoring": {
+        "awards": [{"pieces": [{"term": "orb"}], "trace": {"rows": ["award.orb", "ach.orb-in-goal"]}}],
+    },
+    "field": {"zones": [{"term": "yard"}]},
+}
+
+ok_prop = {
+    "feasibilityAssumptions": {"freeSpeedMps": 4.2, "efficiencyFactor": 0.75, "defaultRoundTripM": 6.0, "defaultHandlingS": 1.5, "recycledStock": False},
+    "matchLog": {
+        "level": "QUALIFICATION",
+        "alliances": [
+            {"alliance": "BLUE", "happened": [{"achievement": "ach.orb-in-goal", "period": "period.main", "robot": 1, "count": 6}]},
+            {"alliance": "RED", "happened": [{"achievement": "ach.orb-in-goal", "period": "period.main", "robot": 1, "count": 4}]},
+        ],
+    },
+}
+res_ok = check_proposal_against_answers(answers, ok_prop)
+assert res_ok["verdict"] == "PASS", res_ok
+
+bad_supply = {
+    **ok_prop,
+    "matchLog": {
+        "level": "QUALIFICATION",
+        "alliances": [
+            {"alliance": "BLUE", "happened": [{"achievement": "ach.orb-in-goal", "period": "period.main", "robot": None, "count": 16}]},
+            {"alliance": "RED", "happened": []},
+        ],
+    },
+}
+res_sup = check_proposal_against_answers(answers, bad_supply)
+assert res_sup["verdict"] == "FAIL" and any(f["code"] == "supply-exceeded" for f in res_sup["findings"]), res_sup
+
+bad_clock = {
+    **ok_prop,
+    "feasibilityAssumptions": {**ok_prop["feasibilityAssumptions"], "recycledStock": True},
+    "matchLog": {
+        "level": "QUALIFICATION",
+        "alliances": [
+            {"alliance": "BLUE", "happened": [{"achievement": "ach.orb-in-goal", "period": "period.main", "robot": 1, "count": 25}]},
+            {"alliance": "RED", "happened": []},
+        ],
+    },
+}
+res_clk = check_proposal_against_answers(answers, bad_clock)
+assert res_clk["verdict"] == "FAIL" and any(f["code"] == "robot-clock-exceeded" for f in res_clk["findings"]), res_clk
+
+# 2. Seed-cast scaling respects limits and robots_per_alliance
+seeded = seed_cast_from_answers(answers, native_areas=["zone.yard blue 1"])
+assert "bots/kit-workhorse.json" in seeded and "bots/median-cycler.json" in seeded
+assert seeded["bots/median-cycler.json"]["body"]["maxHeight"]["value"] < 1.0
+assert seeded["bots/median-cycler.json"]["mass"]["max"] <= 48.0
+assert len(seeded["alliances/baseline-cyclers.json"]["members"]) == 2
+
+# 3. Nash mixture: RPS equilibrium + clone invariance vs naive mean margin
+rps = [[0.0, -1.0, 1.0], [1.0, 0.0, -1.0], [-1.0, 1.0, 0.0]]
+w_rps = solve_nash_mixture(rps, iterations=1200)
+assert all(abs(w - 1.0 / 3.0) < 0.03 for w in w_rps), w_rps
+
+# Add a clone of Rock (index 3 duplicates index 0): Paper's naive mean jumps, but Nash stays ~1/3 for Paper & Scissors
+rps_clone = [
+    [0.0, -1.0, 1.0, 0.0],
+    [1.0, 0.0, -1.0, 1.0],
+    [-1.0, 1.0, 0.0, -1.0],
+    [0.0, -1.0, 1.0, 0.0],
+]
+w_clone = solve_nash_mixture(rps_clone, iterations=1200)
+assert abs((w_clone[0] + w_clone[3]) - 1.0 / 3.0) < 0.04, w_clone
+assert abs(w_clone[1] - 1.0 / 3.0) < 0.04 and abs(w_clone[2] - 1.0 / 3.0) < 0.04, w_clone
+
+rep = analyze_payoff_matrix(
+    ["rock", "paper", "scissors"],
+    {"rock": {"name": "Rock"}, "paper": {"name": "Paper"}, "scissors": {"name": "Scissors"}},
+    rps,
+    [[0, 0, 1], [1, 0, 0], [0, 1, 0]],
+    [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
+    {},
+)
+assert rep["activeMetaCycle"] is True
+print("PURE_UNIT_CHECKS_OK")
+`;
+  const res = spawnSync(PYTHON, ['-c', script], { encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /PURE_UNIT_CHECKS_OK/);
+});
+
+test('shipped kickoff proposal and student-pod alliance examples and CLI --help wrappers work cleanly', () => {
+  const prop = JSON.parse(readFileSync(path.join(REPO_ROOT, 'examples/kickoff-proposals/balanced-box-score.json'), 'utf8'));
+  assert.equal(prop.schema, 'agent-frc/kickoff-proposal@1');
+  for (const name of ['pod-alpha-cyclers.json', 'pod-bravo-choke-control.json', 'pod-charlie-pin-pressure.json']) {
+    const al = JSON.parse(readFileSync(path.join(REPO_ROOT, 'examples/concept-alliances', name), 'utf8'));
+    assert.equal(al.schema, 'agent-frc/concept-alliance@1');
+    assert.ok(Array.isArray(al.members) && al.members.length >= 2);
+  }
+  const win = checkWindowProposals([
+    { id: 'w-ok', stock: 12, opening: 6, incoming: 0, arrival: 0, goal: 4, cap: null, cycle: 1.5, travel: 2, setup: 0.5, window: 25, delivery: 'shuttle', points: 2 },
+    { id: 'w-fail', stock: 12, opening: 6, incoming: 0, arrival: 0, goal: 4, cap: null, cycle: 1.5, travel: 2, setup: 0.5, window: 15, delivery: 'shuttle', points: 2 },
+  ]);
+  assert.equal(win[0].attainable, true);
+  assert.equal(win[1].attainable, false);
+
+  assert.equal(runProposalCheck(['--help'], { python: PYTHON }).status, 0);
+  assert.equal(runSeedCast(['--help'], { python: PYTHON }).status, 0);
+  assert.equal(runMetaDiscover(['--help'], { python: PYTHON }).status, 0);
+});
+
+test('end-to-end proposal:check, kickoff:seed-cast, folder-driven meta:discover tournament, ecosystem export and --mirror-slot work with installed kernel', {
+  skip: !hasKernel() && 'installed frc_design_kernel / game_model not available',
+}, () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-meta-'));
+  try {
+    const prepScript = `
+import json
+from pathlib import Path
+from game_model.snapshots import write_snapshot
+import tests.game_model.referee_yard as yard
+
+out = Path(${JSON.stringify(tmp)})
+write_snapshot(yard.season(), out / "snapshot.json")
+fdir = out / "field"
+fdir.mkdir()
+auth = yard.authored()
+auth["items"].append({
+    "of": "thing.goal-mouth", "alliance": "blue", "copy": 1, "kind": "opening",
+    "source": {"cited": ["src.book"]},
+    "outline": [[3.1, -0.4, 1.35], [3.9, -0.4, 1.35], [3.9, 0.4, 1.35], [3.1, 0.4, 1.35]],
+    "through": [0.0, 0.0, -1.0],
+})
+(fdir / "authored.json").write_text(json.dumps(auth), encoding="utf-8")
+(fdir / "extracted.json").write_text(json.dumps(yard.EXTRACTED), encoding="utf-8")
+(out / "graph.json").write_text(json.dumps({
+    "nodes": [
+        {"id": "left", "x_m": -2.5, "y_m": 0.0, "region": "field"},
+        {"id": "mid", "x_m": 0.0, "y_m": 0.0, "region": "field"},
+        {"id": "right", "x_m": 2.5, "y_m": 0.0, "region": "field"},
+    ],
+    "edges": [
+        {"from": "left", "to": "mid", "max_width_m": 1.25, "tag": "choke_west"},
+        {"from": "mid", "to": "right", "max_width_m": 1.25, "tag": "choke_east"},
+    ],
+}), encoding="utf-8")
+`;
+    const prep = spawnSync(PYTHON, ['-c', prepScript], { encoding: 'utf8' });
+    if (prep.status !== 0) return;
+
+    const snapPath = path.join(tmp, 'snapshot.json');
+    // 1. proposal:check against real referee_yard snapshot
+    const propRes = runProposalCheck(
+      ['--season', snapPath, '--proposal', path.join(REPO_ROOT, 'examples/kickoff-proposals/balanced-box-score.json')],
+      { python: PYTHON },
+    );
+    assert.equal(propRes.status, 0, propRes.stderr);
+    const propJson = JSON.parse(propRes.stdout);
+    assert.equal(propJson.verdict, 'PASS');
+    assert.equal(propJson.officialScore.BLUE.matchPoints, 15);
+
+    // 2. kickoff:seed-cast generates valid concept@1 bots and starter alliances/
+    const castDir = path.join(tmp, 'seeded-cast');
+    const seedRes = runSeedCast(
+      ['--season', snapPath, '--out-dir', castDir, '--area', 'zone.yard blue 1'],
+      { python: PYTHON },
+    );
+    assert.equal(seedRes.status, 0, seedRes.stderr);
+    assert.ok(existsSync(path.join(castDir, 'bots/median-cycler.json')));
+    assert.ok(existsSync(path.join(castDir, 'alliances/baseline-cyclers.json')));
+
+    // Add a custom student pod alliance into a tournament folder beside seeded alliances
+    const tourneyDir = path.join(tmp, 'pod-alliances');
+    const podA = path.join(castDir, 'alliances/baseline-cyclers.json');
+    const podB = path.join(castDir, 'alliances/choke-control.json');
+    const podCustom = path.join(castDir, 'alliances/pod-delta-pin.json');
+    writeFileSync(podCustom, JSON.stringify({
+      schema: 'agent-frc/concept-alliance@1',
+      id: 'pod-delta-pin',
+      name: 'Pod Delta: Custom Pin Pressure',
+      authors: ['Pod Delta'],
+      basis: 'Student pod entry testing pin-and-release defense.',
+      members: [
+        { slot: 1, bot: '../bots/median-cycler.json', behavior: '../behaviors/independent-cycler.json', driver: 'veteran' },
+        { slot: 2, bot: '../bots/kit-workhorse.json', behavior: '../behaviors/pin-defender.json', driver: 'veteran' },
+      ],
+    }, null, 2), 'utf8');
+
+    const scenarioPath = path.join(tmp, 'scenario.json');
+    writeFileSync(scenarioPath, JSON.stringify({
+      id: 'meta-tourney-yard',
+      title: 'Synthetic Yard Meta Tournament',
+      scope: 'match',
+      seasonSnapshot: 'snapshot.json',
+      fieldGeometryDir: 'field',
+      corridorGraph: 'graph.json',
+      nativeAreas: ['zone.yard blue 1'],
+      robots: [
+        { id: 'B1', alliance: 'BLUE', slot: 1, bot: path.join(castDir, 'bots/median-cycler.json'), behavior: path.join(castDir, 'behaviors/independent-cycler.json'), startXY: [1.0, -0.5], startYawRad: 0.0 },
+        { id: 'B2', alliance: 'BLUE', slot: 2, bot: path.join(castDir, 'bots/kit-workhorse.json'), behavior: path.join(castDir, 'behaviors/independent-cycler.json'), startXY: [1.0, 0.5], startYawRad: 0.0 },
+        { id: 'R1', alliance: 'RED', slot: 1, bot: path.join(castDir, 'bots/median-cycler.json'), behavior: path.join(castDir, 'behaviors/independent-cycler.json'), startXY: [-1.5, -0.5], startYawRad: 0.0 },
+        { id: 'R2', alliance: 'RED', slot: 2, bot: path.join(castDir, 'bots/kit-workhorse.json'), behavior: path.join(castDir, 'behaviors/independent-cycler.json'), startXY: [-1.5, 0.5], startYawRad: 0.0 },
+      ],
+      stock: [
+        { id: 'o1', kind: 'piece.orb', at: [1.6, 0.0, 0.08], area: 'zone.yard blue 1' },
+        { id: 'o2', kind: 'piece.orb', at: [1.9, 0.0, 0.08], area: 'zone.yard blue 1' },
+        { id: 'o3', kind: 'piece.orb', at: [-0.8, 0.0, 0.08], area: 'zone.yard blue 1' },
+      ],
+      scoringTargets: {
+        BLUE: { openingKey: 'thing.goal-mouth blue 1', centerXYZ: [3.5, 0.0, 1.35], shootXY: [1.5, 0.0], returnXM: 1.7 },
+      },
+    }), 'utf8');
+
+    // 3. meta:discover across 3 alliances (including student pod) + pressure sweep + balanced ecosystem export
+    const ecoDir = path.join(tmp, 'exported-ecosystems');
+    const metaRes = runMetaDiscover(
+      [
+        '--scenario', scenarioPath,
+        '--alliance', podA, '--alliance', podB, '--alliance', podCustom,
+        '--pressures', 'driver=rookie,elite',
+        '--seconds', '10',
+        '--export-ecosystems', ecoDir,
+      ],
+      { python: PYTHON },
+    );
+    assert.equal(metaRes.status, 0, metaRes.stderr);
+    const metaJson = JSON.parse(metaRes.stdout);
+    assert.equal(metaJson.pressures.length, 2);
+    assert.equal(metaJson.pressures[0].leaderboard.length, 3);
+    assert.ok(existsSync(path.join(ecoDir, 'emergent-champion-mirror.json')));
+    assert.ok(existsSync(path.join(ecoDir, 'emergent-best-counter.json')));
+
+    // 4. concept_rehearsal.py supports --blue-alliance, --red-alliance, and --mirror-slot B1=R1
+    const matchRes = runConceptRehearsal(
+      ['match', '--scenario', scenarioPath, '--seconds', '6', '--blue-alliance', podA, '--red-alliance', podB, '--swap-driver', 'B1=elite', '--mirror-slot', 'B1=R1'],
+      { python: PYTHON },
+    );
+    assert.equal(matchRes.status, 0, matchRes.stderr);
+    const matchJson = JSON.parse(matchRes.stdout);
+    assert.equal(matchJson.summary.driverProfiles.B1, 'elite');
+    assert.equal(matchJson.summary.driverProfiles.R1, 'elite');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -142,6 +142,45 @@ def _load_ecosystem(path: Path | None) -> tuple[dict[str, dict[str, Any]], Path 
     return slots, path.parent
 
 
+def _load_alliance_doc(path: Path | None) -> tuple[dict[int, dict[str, Any]], Path | None]:
+    if path is None:
+        return {}, None
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if doc.get("schema") != "agent-frc/concept-alliance@1":
+        raise ValueError(f"{path}: expected schema agent-frc/concept-alliance@1")
+    members = doc.get("members")
+    if not isinstance(members, list) or not members:
+        raise ValueError(f"{path}: alliance.members must be a non-empty list")
+    by_slot: dict[int, dict[str, Any]] = {}
+    for m in members:
+        if not isinstance(m, dict) or not isinstance(m.get("slot"), int) or m["slot"] < 1:
+            raise ValueError(f"{path}: each alliance member requires a positive integer slot")
+        by_slot[int(m["slot"])] = m
+    return by_slot, path.parent
+
+
+def _remap_policy_for_alliance(pol_raw: dict[str, Any], target_alliance: str, native_areas: set[str]) -> dict[str, Any]:
+    out = copy.deepcopy(pol_raw)
+    sel = out.get("stock_selector")
+    if not isinstance(sel, dict) or not isinstance(sel.get("areas"), dict):
+        return out
+    src_tag = " red " if target_alliance == "BLUE" else " blue "
+    dst_tag = " blue " if target_alliance == "BLUE" else " red "
+    new_areas: dict[str, Any] = {}
+    for area_id, cfg in sel["areas"].items():
+        if area_id in native_areas and src_tag not in area_id:
+            new_areas[area_id] = cfg
+        else:
+            mapped = area_id.replace(src_tag, dst_tag)
+            if mapped in native_areas:
+                new_areas[mapped] = cfg
+            elif area_id in native_areas:
+                new_areas[area_id] = cfg
+    if new_areas:
+        sel["areas"] = new_areas
+    return out
+
+
 def _parse_slot_swaps(items: list[str]) -> dict[str, str]:
     out: dict[str, str] = {}
     for item in items:
@@ -189,6 +228,11 @@ def _load_scenario_and_run(
     swap_behaviors: list[str] | None = None,
     swap_drivers: list[str] | None = None,
     ecosystem_path: Path | None = None,
+    *,
+    blue_alliance_path: Path | None = None,
+    red_alliance_path: Path | None = None,
+    mirror_slots: list[str] | None = None,
+    save_frames: bool = True,
 ) -> dict[str, Any]:
     from frc_design_kernel.trials.concept_kinematic import run_kinematic_concept_match
     from frc_design_kernel.trials.concept_mujoco import run_mujoco_concept_match
@@ -212,9 +256,12 @@ def _load_scenario_and_run(
     native_areas = set(cfg.get("nativeAreas", ()))
 
     eco_slots, eco_dir = _load_ecosystem(ecosystem_path)
+    blue_al, blue_dir = _load_alliance_doc(blue_alliance_path)
+    red_al, red_dir = _load_alliance_doc(red_alliance_path)
     bot_swaps = _parse_slot_swaps(swap_bots)
     beh_swaps = _parse_slot_swaps(swap_behaviors or [])
     drv_swaps = _parse_slot_swaps(swap_drivers or [])
+    mirrors = _parse_slot_swaps(mirror_slots or [])
 
     overrides: list[tuple[str, str, Any]] = []
     for item in set_overrides:
@@ -222,15 +269,22 @@ def _load_scenario_and_run(
         target_id, dot_path = lhs.split(":", 1)
         overrides.append((target_id, dot_path, parse_scalar(val_str)))
 
-    robots = []
+    robots: list[RobotEntry] = []
+    resolved_raw: dict[str, tuple[dict[str, Any], Path]] = {}
     for row in cfg["robots"]:
         rid = str(row["id"])
+        alliance_name = row["alliance"].upper()
+        slot_num = int(row["slot"])
         eco = eco_slots.get(rid) or eco_slots.get("*") or {}
+        al_map, al_dir = (blue_al, blue_dir) if alliance_name == "BLUE" else (red_al, red_dir)
+        al_slot = al_map.get(slot_num, {})
 
         if rid in bot_swaps:
             bot_path = Path(bot_swaps[rid])
         elif "*" in bot_swaps:
             bot_path = Path(bot_swaps["*"])
+        elif al_slot.get("bot") and al_dir is not None:
+            bot_path = al_dir / al_slot["bot"]
         elif eco.get("bot") and eco_dir is not None:
             bot_path = eco_dir / eco["bot"]
         else:
@@ -245,34 +299,59 @@ def _load_scenario_and_run(
             beh_path = Path(beh_swaps[rid])
         elif "*" in beh_swaps:
             beh_path = Path(beh_swaps["*"])
+        elif al_slot.get("behavior") and al_dir is not None:
+            beh_path = al_dir / al_slot["behavior"]
         elif eco.get("behavior") and eco_dir is not None:
             beh_path = eco_dir / eco["behavior"]
         else:
             beh_path = base_dir / row["behavior"]
-        pol_raw = json.loads(beh_path.read_text(encoding="utf-8"))
+        pol_raw = _remap_policy_for_alliance(json.loads(beh_path.read_text(encoding="utf-8")), alliance_name, native_areas)
         caps = {"drive", "intake", "output"} | ({"climber"} if spec.endgame.enabled else set())
         policy = load_role_policy(pol_raw, native_areas=native_areas, capabilities=caps, base_dir=beh_path.parent)
+        resolved_raw[rid] = (pol_raw, beh_path.parent)
 
         if rid in drv_swaps:
             driver = _resolve_driver(drv_swaps[rid], Path.cwd())
         elif "*" in drv_swaps:
             driver = _resolve_driver(drv_swaps["*"], Path.cwd())
+        elif al_slot.get("driver") is not None and al_dir is not None:
+            driver = _resolve_driver(al_slot["driver"], al_dir)
         elif eco.get("driver") is not None and eco_dir is not None:
             driver = _resolve_driver(eco["driver"], eco_dir)
         else:
             driver = _resolve_driver(row.get("driver"), base_dir)
 
-        yaw = float(row.get("startYawRad", pi if row["alliance"].upper() == "BLUE" else 0.0))
+        yaw = float(row.get("startYawRad", pi if alliance_name == "BLUE" else 0.0))
         robots.append(RobotEntry(
             id=rid,
-            alliance=row["alliance"].upper(),
-            slot=int(row["slot"]),
+            alliance=alliance_name,
+            slot=slot_num,
             spec=spec,
             policy=policy,
             start_xy=(float(row["startXY"][0]), float(row["startXY"][1])),
             start_yaw_rad=yaw,
             driver=driver,
         ))
+
+    if mirrors:
+        by_id = {r.id: r for r in robots}
+        mirrored: list[RobotEntry] = []
+        dst_to_src = {dst: src for src, dst in mirrors.items()}
+        for r in robots:
+            src_id = dst_to_src.get(r.id)
+            if src_id and src_id in by_id:
+                src = by_id[src_id]
+                raw_pol, pol_dir = resolved_raw[src_id]
+                remapped = _remap_policy_for_alliance(raw_pol, r.alliance, native_areas)
+                caps = {"drive", "intake", "output"} | ({"climber"} if src.spec.endgame.enabled else set())
+                mirrored_pol = load_role_policy(remapped, native_areas=native_areas, capabilities=caps, base_dir=pol_dir)
+                mirrored.append(RobotEntry(
+                    id=r.id, alliance=r.alliance, slot=r.slot, spec=src.spec, policy=mirrored_pol,
+                    start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=src.driver,
+                ))
+            else:
+                mirrored.append(r)
+        robots = mirrored
 
     stock = tuple(
         StockSeed(str(s["id"]), str(s["kind"]), tuple(float(v) for v in s["at"]), str(s.get("area", "")))
@@ -317,9 +396,9 @@ def _load_scenario_and_run(
         accuracy_scale=float(cfg.get("accuracyScale", 1.0)),
     )
     if mode == "physics3d":
-        res = run_mujoco_concept_match(season, field, scenario, seconds=seconds)
+        res = run_mujoco_concept_match(season, field, scenario, seconds=seconds, save_frames=save_frames)
     else:
-        res = run_kinematic_concept_match(season, field, scenario, seconds=seconds)
+        res = run_kinematic_concept_match(season, field, scenario, seconds=seconds, save_frames=save_frames)
     res["summary"] = attach_coaching_hints(res["summary"])
     return res
 
@@ -387,6 +466,9 @@ def _add_common_swap_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--swap-behavior", action="append", default=[], dest="swap_behaviors", help="Swap role_policy JSON: <robotId|*> = <path>")
     parser.add_argument("--swap-driver", action="append", default=[], dest="swap_drivers", help="Swap driver preset or JSON: <robotId|*> = <preset|path>")
     parser.add_argument("--ecosystem", type=Path, default=None, help="Load agent-frc/concept-ecosystem@1 peer cast JSON")
+    parser.add_argument("--blue-alliance", type=Path, default=None, help="Load agent-frc/concept-alliance@1 JSON for BLUE slots")
+    parser.add_argument("--red-alliance", type=Path, default=None, help="Load agent-frc/concept-alliance@1 JSON for RED slots")
+    parser.add_argument("--mirror-slot", action="append", default=[], dest="mirror_slots", help="Mirror resolved bot/behavior/driver across slots: <srcId>=<dstId> (e.g. B1=R1)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -425,6 +507,8 @@ def main(argv: list[str] | None = None) -> int:
         res = _load_scenario_and_run(
             args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed,
             args.swap_behaviors, args.swap_drivers, args.ecosystem,
+            blue_alliance_path=args.blue_alliance, red_alliance_path=args.red_alliance,
+            mirror_slots=args.mirror_slots,
         )
         if args.pack_viewer is not None:
             pack_replay_viewer(args.pack_viewer, [res], args.season_label)
@@ -439,6 +523,8 @@ def main(argv: list[str] | None = None) -> int:
         res = _load_scenario_and_run(
             args.scenario, "kinematic", args.seconds, args.overrides, args.swaps, args.seed,
             args.swap_behaviors, args.swap_drivers, args.ecosystem,
+            blue_alliance_path=args.blue_alliance, red_alliance_path=args.red_alliance,
+            mirror_slots=args.mirror_slots,
         )
         report = build_behavior_timeline(res, args.robot)
         if args.json_out is not None:
@@ -457,6 +543,8 @@ def main(argv: list[str] | None = None) -> int:
             r = _load_scenario_and_run(
                 args.scenario, "kinematic", args.seconds, [*args.overrides, f"{lhs}={raw_v}"],
                 args.swaps, seed, args.swap_behaviors, args.swap_drivers, args.ecosystem,
+                blue_alliance_path=args.blue_alliance, red_alliance_path=args.red_alliance,
+                mirror_slots=args.mirror_slots, save_frames=False,
             )
             run_scores.append(r["summary"]["blueMatchPoints"])
             last_summary = r["summary"]
