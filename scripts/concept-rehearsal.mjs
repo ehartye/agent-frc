@@ -37,7 +37,23 @@ export function parseSweepArg(spec) {
   return { targetId: lhs.slice(0, colon), dotPath: lhs.slice(colon + 1), values };
 }
 
+export function parseSlotSwapArg(spec) {
+  const eq = String(spec).indexOf('=');
+  if (eq <= 0 || eq === String(spec).length - 1)
+    throw Error(`Invalid slot swap "${spec}": expected <robotId|*>=<value>.`);
+  return { slot: spec.slice(0, eq).trim(), value: spec.slice(eq + 1).trim() };
+}
+
 export function bottleneckHintFromBuckets(buckets = {}, latchedAtS = null) {
+  const dCommits = Number(buckets.doubleCommits ?? 0);
+  const cBlocks = Number(buckets.corridorBlocks ?? 0);
+  const hesitations = Number(buckets.hesitations ?? 0);
+  if (dCommits >= 3)
+    return `Partner coordination loss (${dCommits} double-commits): test separate area assignments or lower reliance on shared stock`;
+  if (cBlocks >= 3)
+    return `Choke-point denial (${cBlocks} corridor blocks): test alternate passage envelope, ferrying over traffic, or ranged output`;
+  if (hesitations >= 5)
+    return `Driver hesitation loss (${hesitations} mode-switch stalls): simplify behavior stack or increase arbiter commitment_s`;
   const wWait = Number(buckets.windowWaitS ?? 0);
   const tEmpty = Number(buckets.travelEmptyS ?? 0);
   const tLoaded = Number(buckets.travelLoadedS ?? 0);

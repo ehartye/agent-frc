@@ -1,9 +1,10 @@
-"""Thin coding-agent runner for two-tier concept match rehearsals and conversational sweeps.
+"""Thin coding-agent runner for two-tier concept match rehearsals, ecosystems and behavior inspection.
 
 Converts ``frc-design-kernel/concept@1`` JSON (Pattern 1 per-quantity units) to SI ``ConceptRobotSpec``,
-calls ``frc_design_kernel.trials.{concept_kinematic,concept_mujoco}``, attaches
-student-facing ``bottleneckHint`` coaching strings from numeric ``timeBuckets``,
-and optionally packs a self-contained WebGL2 3D replay viewer from ``templates/concept-replay/``.
+loads reusable project ``behaviors/*.json``, ``custom_behaviors/*.py``, ``drivers/*.json`` (or presets),
+and ``ecosystems/*.json`` (``agent-frc/concept-ecosystem@1``), calls ``frc_design_kernel.trials``,
+attaches student-facing ``bottleneckHint`` coaching strings from numeric ``timeBuckets``,
+supports ``<2s`` ``inspect-behavior`` timelines, and packs the self-contained 3D replay viewer.
 """
 
 from __future__ import annotations
@@ -11,46 +12,14 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-from math import pi, radians
+from math import pi
 from pathlib import Path
 import shutil
-import sys
 from typing import Any
 
-IN_TO_M = 0.0254
-LB_TO_KG = 0.45359237
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VIEWER_TEMPLATE_DIR = REPO_ROOT / "templates" / "concept-replay"
-
-
-def _val(obj: Any, default: float | None = None) -> float:
-    if obj is None:
-        if default is None:
-            raise ValueError("missing required quantity")
-        return float(default)
-    if isinstance(obj, (int, float)):
-        return float(obj)
-    if "value" in obj:
-        return float(obj["value"])
-    if "min" in obj and "max" in obj:
-        return 0.5 * (float(obj["min"]) + float(obj["max"]))
-    raise ValueError(f"unsupported quantity shape: {obj}")
-
-
-def _range(obj: Any, default: tuple[float, float] | None = None) -> tuple[float, float]:
-    if obj is None:
-        if default is None:
-            raise ValueError("missing required range")
-        return default
-    if isinstance(obj, (int, float)):
-        v = float(obj)
-        return v, v
-    if "min" in obj and "max" in obj:
-        return float(obj["min"]), float(obj["max"])
-    if "value" in obj:
-        v = float(obj["value"])
-        return v, v
-    raise ValueError(f"unsupported range shape: {obj}")
+DRIVER_PRESETS = frozenset({"elite", "veteran", "rookie", "erratic"})
 
 
 def parse_scalar(text: str) -> Any:
@@ -95,6 +64,15 @@ def apply_dot_override(doc: dict[str, Any], dot_path: str, raw_val: Any) -> dict
 
 def bottleneck_hint_from_buckets(buckets: dict[str, Any], latched_s: float | None = None) -> str:
     """Turn kernel numeric timeBuckets into one concise, season-neutral coaching hint."""
+    d_commits = int(buckets.get("doubleCommits", 0))
+    c_blocks = int(buckets.get("corridorBlocks", 0))
+    hesitations = int(buckets.get("hesitations", 0))
+    if d_commits >= 3:
+        return f"Partner coordination loss ({d_commits} double-commits): test separate area assignments or lower reliance on shared stock"
+    if c_blocks >= 3:
+        return f"Choke-point denial ({c_blocks} corridor blocks): test alternate passage envelope, ferrying over traffic, or ranged output"
+    if hesitations >= 5:
+        return f"Driver hesitation loss ({hesitations} mode-switch stalls): simplify behavior stack or increase arbiter commitment_s"
     w_wait = float(buckets.get("windowWaitS", 0.0))
     t_empty = float(buckets.get("travelEmptyS", 0.0))
     t_loaded = float(buckets.get("travelLoadedS", 0.0))
@@ -136,6 +114,44 @@ def concept_bot_to_si_spec(raw: dict[str, Any], source: str = "<dict>"):
     return concept_to_robot_spec(parse_concept(raw))
 
 
+def _resolve_driver(raw_spec: Any, base_dir: Path):
+    from frc_design_kernel.trials.driver_profile import load_driver_profile
+
+    if raw_spec is None:
+        return load_driver_profile("elite")
+    if isinstance(raw_spec, dict):
+        return load_driver_profile(raw_spec)
+    text = str(raw_spec).strip()
+    if text.lower() in DRIVER_PRESETS:
+        return load_driver_profile(text.lower())
+    p = Path(text)
+    if not p.is_absolute():
+        p = base_dir / p
+    return load_driver_profile(json.loads(p.read_text(encoding="utf-8")))
+
+
+def _load_ecosystem(path: Path | None) -> tuple[dict[str, dict[str, Any]], Path | None]:
+    if path is None:
+        return {}, None
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if doc.get("schema") != "agent-frc/concept-ecosystem@1":
+        raise ValueError(f"{path}: expected schema agent-frc/concept-ecosystem@1")
+    slots = doc.get("slots")
+    if not isinstance(slots, dict):
+        raise ValueError(f"{path}: ecosystem.slots must be an object")
+    return slots, path.parent
+
+
+def _parse_slot_swaps(items: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in items:
+        if "=" not in item:
+            raise ValueError(f"Invalid swap '{item}': expected <robotId|*> = <value>")
+        k, v = item.split("=", 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
 def pack_replay_viewer(output_dir: Path, traces: list[dict[str, Any]], season_label: str = "Season rehearsal") -> Path:
     """Copy the season-neutral WebGL2 replay viewer template and write ``manifest.json`` + traces."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -164,8 +180,15 @@ def pack_replay_viewer(output_dir: Path, traces: list[dict[str, Any]], season_la
 
 
 def _load_scenario_and_run(
-    scenario_path: Path, mode: str, seconds: float | None, set_overrides: list[str],
-    swap_bots: list[str], seed_override: int | None = None,
+    scenario_path: Path,
+    mode: str,
+    seconds: float | None,
+    set_overrides: list[str],
+    swap_bots: list[str],
+    seed_override: int | None = None,
+    swap_behaviors: list[str] | None = None,
+    swap_drivers: list[str] | None = None,
+    ecosystem_path: Path | None = None,
 ) -> dict[str, Any]:
     from frc_design_kernel.trials.concept_kinematic import run_kinematic_concept_match
     from frc_design_kernel.trials.concept_mujoco import run_mujoco_concept_match
@@ -188,7 +211,11 @@ def _load_scenario_and_run(
     graph = load_corridor_graph(json.loads((base_dir / cfg["corridorGraph"]).read_text(encoding="utf-8")))
     native_areas = set(cfg.get("nativeAreas", ()))
 
-    swaps = dict(item.split("=", 1) for item in swap_bots)
+    eco_slots, eco_dir = _load_ecosystem(ecosystem_path)
+    bot_swaps = _parse_slot_swaps(swap_bots)
+    beh_swaps = _parse_slot_swaps(swap_behaviors or [])
+    drv_swaps = _parse_slot_swaps(swap_drivers or [])
+
     overrides: list[tuple[str, str, Any]] = []
     for item in set_overrides:
         lhs, val_str = item.split("=", 1)
@@ -198,20 +225,53 @@ def _load_scenario_and_run(
     robots = []
     for row in cfg["robots"]:
         rid = str(row["id"])
-        bot_path = Path(swaps[rid]) if rid in swaps else (base_dir / row["bot"])
+        eco = eco_slots.get(rid) or eco_slots.get("*") or {}
+
+        if rid in bot_swaps:
+            bot_path = Path(bot_swaps[rid])
+        elif "*" in bot_swaps:
+            bot_path = Path(bot_swaps["*"])
+        elif eco.get("bot") and eco_dir is not None:
+            bot_path = eco_dir / eco["bot"]
+        else:
+            bot_path = base_dir / row["bot"]
         raw_bot = json.loads(bot_path.read_text(encoding="utf-8"))
         for target_id, dot_path, val in overrides:
             if target_id in ("*", rid, raw_bot.get("id")):
                 raw_bot = apply_dot_override(raw_bot, dot_path, val)
         spec = concept_bot_to_si_spec(raw_bot, str(bot_path))
-        pol_raw = json.loads((base_dir / row["behavior"]).read_text(encoding="utf-8"))
+
+        if rid in beh_swaps:
+            beh_path = Path(beh_swaps[rid])
+        elif "*" in beh_swaps:
+            beh_path = Path(beh_swaps["*"])
+        elif eco.get("behavior") and eco_dir is not None:
+            beh_path = eco_dir / eco["behavior"]
+        else:
+            beh_path = base_dir / row["behavior"]
+        pol_raw = json.loads(beh_path.read_text(encoding="utf-8"))
         caps = {"drive", "intake", "output"} | ({"climber"} if spec.endgame.enabled else set())
-        policy = load_role_policy(pol_raw, native_areas=native_areas, capabilities=caps)
+        policy = load_role_policy(pol_raw, native_areas=native_areas, capabilities=caps, base_dir=beh_path.parent)
+
+        if rid in drv_swaps:
+            driver = _resolve_driver(drv_swaps[rid], Path.cwd())
+        elif "*" in drv_swaps:
+            driver = _resolve_driver(drv_swaps["*"], Path.cwd())
+        elif eco.get("driver") is not None and eco_dir is not None:
+            driver = _resolve_driver(eco["driver"], eco_dir)
+        else:
+            driver = _resolve_driver(row.get("driver"), base_dir)
+
         yaw = float(row.get("startYawRad", pi if row["alliance"].upper() == "BLUE" else 0.0))
         robots.append(RobotEntry(
-            id=rid, alliance=row["alliance"].upper(), slot=int(row["slot"]),
-            spec=spec, policy=policy, start_xy=(float(row["startXY"][0]), float(row["startXY"][1])),
+            id=rid,
+            alliance=row["alliance"].upper(),
+            slot=int(row["slot"]),
+            spec=spec,
+            policy=policy,
+            start_xy=(float(row["startXY"][0]), float(row["startXY"][1])),
             start_yaw_rad=yaw,
+            driver=driver,
         ))
 
     stock = tuple(
@@ -220,7 +280,8 @@ def _load_scenario_and_run(
     )
     scoring = {
         k.upper(): ScoringTargetSpec(
-            alliance=k.upper(), opening_key=str(v["openingKey"]),
+            alliance=k.upper(),
+            opening_key=str(v["openingKey"]),
             center_xyz=tuple(float(x) for x in v["centerXYZ"]),
             shoot_xy=(float(v["shootXY"][0]), float(v["shootXY"][1])),
             sensor_key=str(v.get("sensorKey", "")),
@@ -231,7 +292,8 @@ def _load_scenario_and_run(
     }
     endgame = {
         k.upper(): EndgameTargetSpec(
-            alliance=k.upper(), key=str(v["key"]),
+            alliance=k.upper(),
+            key=str(v["key"]),
             approach_xy=(float(v["approachXY"][0]), float(v["approachXY"][1])),
             target_xyz=tuple(float(x) for x in v["targetXYZ"]),
             ends_xyz=tuple(tuple(float(c) for c in pt) for pt in v["endsXYZ"]) if v.get("endsXYZ") else None,
@@ -239,11 +301,16 @@ def _load_scenario_and_run(
         for k, v in cfg.get("endgameTargets", {}).items()
     }
     scenario = ConceptMatchScenario(
-        id=str(cfg["id"]), title=str(cfg.get("title", cfg["id"])), scope=str(cfg.get("scope", "rehearsal")),
-        robots=tuple(robots), stock=stock,
+        id=str(cfg["id"]),
+        title=str(cfg.get("title", cfg["id"])),
+        scope=str(cfg.get("scope", "rehearsal")),
+        robots=tuple(robots),
+        stock=stock,
         piece_radius_m=float(cfg.get("pieceRadiusM", 0.075)),
         piece_mass_kg=float(cfg.get("pieceMassKg", 0.22)),
-        graph=graph, scoring_targets=scoring, endgame_targets=endgame,
+        graph=graph,
+        scoring_targets=scoring,
+        endgame_targets=endgame,
         match_level=str(cfg.get("matchLevel", "QUALIFICATION")),
         physical_events=tuple(cfg.get("physicalEvents", ())),
         field_seed=int(seed_override if seed_override is not None else cfg.get("fieldSeed", 1)),
@@ -257,16 +324,80 @@ def _load_scenario_and_run(
     return res
 
 
+def build_behavior_timeline(res: dict[str, Any], robot_filter: str | None = None) -> dict[str, Any]:
+    """Extract chronological module/action transitions and driver/defense fault events from ``aiFrames``."""
+    timeline: list[dict[str, Any]] = []
+    last_sig: dict[str, tuple[str, str, Any, Any]] = {}
+    fault_counts: dict[str, dict[str, int]] = {}
+    robots_seen: list[str] = []
+    for frame in res.get("aiFrames", ()):
+        t = float(frame.get("t", 0.0))
+        for rid, info in (frame.get("robots") or {}).items():
+            if robot_filter and rid != robot_filter:
+                continue
+            if rid not in robots_seen:
+                robots_seen.append(rid)
+                fault_counts[rid] = {}
+            sig = (str(info.get("module", "")), str(info.get("action", "")), info.get("goal"), info.get("fault"))
+            if last_sig.get(rid) != sig:
+                last_sig[rid] = sig
+                fault = info.get("fault")
+                if fault:
+                    fault_counts[rid][fault] = fault_counts[rid].get(fault, 0) + 1
+                timeline.append({
+                    "t": round(t, 3),
+                    "robot": rid,
+                    "driver": info.get("driver", "elite"),
+                    "module": sig[0],
+                    "action": sig[1],
+                    "goal": sig[2],
+                    "reason": info.get("reason", ""),
+                    "fault": fault,
+                })
+    summary = res.get("summary", {})
+    return {
+        "scenarioId": res.get("scenarioId"),
+        "durationS": res.get("durationS"),
+        "robots": robots_seen,
+        "driverProfiles": summary.get("driverProfiles", {}),
+        "customBehaviors": summary.get("customBehaviors", []),
+        "faultCounts": fault_counts,
+        "timeline": timeline,
+        "timeDiagnostics": summary.get("timeDiagnostics", {}),
+    }
+
+
+def format_behavior_timeline_text(report: dict[str, Any]) -> str:
+    """Format an ``inspect-behavior`` report into concise human-readable lines."""
+    lines = [f"Scenario: {report.get('scenarioId')} ({report.get('durationS')}s)"]
+    for cb in report.get("customBehaviors") or ():
+        lines.append(f"  custom:{cb['name']} ({cb['file']}, sha256={cb['sha256'][:10]}) - {cb['reason']}")
+    for ev in report.get("timeline") or ():
+        fault_str = f" [{ev['fault']}]" if ev.get("fault") else ""
+        goal_str = f" -> {ev['goal']}" if ev.get("goal") else ""
+        lines.append(
+            f"[{ev['t']:5.1f}s] {ev['robot']} ({ev['driver']}) {ev['module'] or 'arbiter'} -> {ev['action']}{goal_str}{fault_str} ({ev['reason']})"
+        )
+    return "\n".join(lines)
+
+
+def _add_common_swap_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--set", action="append", default=[], dest="overrides", help="In-memory override: <botId|*>:<dot.path>=<value>")
+    parser.add_argument("--swap-bot", action="append", default=[], dest="swaps", help="Swap robot bot JSON: <robotId|*> = <path>")
+    parser.add_argument("--swap-behavior", action="append", default=[], dest="swap_behaviors", help="Swap role_policy JSON: <robotId|*> = <path>")
+    parser.add_argument("--swap-driver", action="append", default=[], dest="swap_drivers", help="Swap driver preset or JSON: <robotId|*> = <preset|path>")
+    parser.add_argument("--ecosystem", type=Path, default=None, help="Load agent-frc/concept-ecosystem@1 peer cast JSON")
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="concept-rehearsal", description="Two-tier concept match rehearsal and conversational sweep CLI.")
+    parser = argparse.ArgumentParser(prog="concept-rehearsal", description="Two-tier concept match rehearsal, ecosystems and behavior inspection CLI.")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_match = sub.add_parser("match", help="Run one concept match in kinematic or physics3d mode.")
     p_match.add_argument("--scenario", required=True, type=Path)
     p_match.add_argument("--mode", choices=("kinematic", "physics3d"), default="kinematic")
     p_match.add_argument("--seconds", type=float, default=None)
-    p_match.add_argument("--set", action="append", default=[], dest="overrides", help="In-memory override: <botId|*>:<dot.path>=<value>")
-    p_match.add_argument("--swap-bot", action="append", default=[], dest="swaps", help="Swap robot bot JSON: <robotId>=<path>")
+    _add_common_swap_args(p_match)
     p_match.add_argument("--seed", type=int, default=None)
     p_match.add_argument("--pack-viewer", type=Path, default=None)
     p_match.add_argument("--season-label", default="Season rehearsal")
@@ -275,15 +406,26 @@ def main(argv: list[str] | None = None) -> int:
     p_study = sub.add_parser("study", help="Run fast Tier-1 kinematic sweeps over one or more values.")
     p_study.add_argument("--scenario", required=True, type=Path)
     p_study.add_argument("--sweep", required=True, help="Sweep spec: <botId|*>:<dot.path>=v1,v2,...")
-    p_study.add_argument("--set", action="append", default=[], dest="overrides")
-    p_study.add_argument("--swap-bot", action="append", default=[], dest="swaps")
+    _add_common_swap_args(p_study)
     p_study.add_argument("--seeds", type=int, default=1)
     p_study.add_argument("--seconds", type=float, default=None)
     p_study.add_argument("--json-out", type=Path, default=None)
 
+    p_insp = sub.add_parser("inspect-behavior", help="Run a fast (<2s) kinematic trace and print module switches, custom reasons and driver faults.")
+    p_insp.add_argument("--scenario", required=True, type=Path)
+    p_insp.add_argument("--robot", default=None, help="Filter timeline to one robot ID")
+    p_insp.add_argument("--seconds", type=float, default=30.0)
+    _add_common_swap_args(p_insp)
+    p_insp.add_argument("--seed", type=int, default=None)
+    p_insp.add_argument("--text", action="store_true", help="Print concise human-readable timeline lines instead of JSON")
+    p_insp.add_argument("--json-out", type=Path, default=None)
+
     args = parser.parse_args(argv)
     if args.cmd == "match":
-        res = _load_scenario_and_run(args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed)
+        res = _load_scenario_and_run(
+            args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed,
+            args.swap_behaviors, args.swap_drivers, args.ecosystem,
+        )
         if args.pack_viewer is not None:
             pack_replay_viewer(args.pack_viewer, [res], args.season_label)
         payload = {"scenarioId": res["scenarioId"], "summary": res["summary"]}
@@ -293,6 +435,18 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, indent=2))
         return 0
 
+    if args.cmd == "inspect-behavior":
+        res = _load_scenario_and_run(
+            args.scenario, "kinematic", args.seconds, args.overrides, args.swaps, args.seed,
+            args.swap_behaviors, args.swap_drivers, args.ecosystem,
+        )
+        report = build_behavior_timeline(res, args.robot)
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(format_behavior_timeline_text(report) if args.text else json.dumps(report, indent=2))
+        return 0
+
     lhs, raw_vals = args.sweep.split("=", 1)
     values = [v.strip() for v in raw_vals.split(",") if v.strip()]
     rows = []
@@ -300,7 +454,10 @@ def main(argv: list[str] | None = None) -> int:
         run_scores = []
         last_summary = None
         for seed in range(1, max(1, args.seeds) + 1):
-            r = _load_scenario_and_run(args.scenario, "kinematic", args.seconds, [*args.overrides, f"{lhs}={raw_v}"], args.swaps, seed)
+            r = _load_scenario_and_run(
+                args.scenario, "kinematic", args.seconds, [*args.overrides, f"{lhs}={raw_v}"],
+                args.swaps, seed, args.swap_behaviors, args.swap_drivers, args.ecosystem,
+            )
             run_scores.append(r["summary"]["blueMatchPoints"])
             last_summary = r["summary"]
         rows.append({

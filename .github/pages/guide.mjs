@@ -19,6 +19,7 @@ export const stages = [
     skills: ['frc-strategic-narrative', 'frc-season-meta', 'frc-modes'],
     docs: [
       ['Find roles and run a matched alliance study', 'docs/season-meta-lab.md'],
+      ['Imagine partner execution, counter-defense and match ecosystems', 'docs/concept-behaviors.md'],
       ['Strategy decision workflow', 'docs/game-to-robot-strategy.md'],
       ['Capability contract', 'templates/capability-contract.md'],
       ['Follow stored pieces through a loaded gate', 'docs/storage-to-service.md'],
@@ -36,6 +37,7 @@ export const stages = [
     docs: [
       ['Conceptual design and field rehearsal', 'docs/design-phase-detail.md'],
       ['Describe and rehearse a concept bot', 'docs/concept-bots.md'],
+      ['Composable behaviors, driver profiles and custom escape hatch', 'docs/concept-behaviors.md'],
       ['Screen a concept against official robot limits', 'docs/concept-bots.md#screen-a-concept-against-native-robot-limits'],
       ['Rank concept bots in a concept study', 'docs/concept-study.md'],
       ['Promote a concept to Preliminary Design, or retest/waive an outgrown bound', 'docs/concept-study.md#hand-off-to-preliminary-design'],

@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "label": "Pin and Release (legal pressure defender)",
+  "arbiter": {
+    "decision_interval_s": 0.2,
+    "commitment_s": 0.35,
+    "confirm_s": 1.2,
+    "recovery_s": 1.0,
+    "cooldown_s": 1.5
+  },
+  "behaviors": [
+    {
+      "module": "pin_and_release",
+      "priority": 4.0,
+      "params": {
+        "pin_margin_frac": 0.78,
+        "release_distance_m": 1.6,
+        "reset_s": 1.25
+      }
+    }
+  ]
+}
