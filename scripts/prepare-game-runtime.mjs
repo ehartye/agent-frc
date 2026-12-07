@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {writeFileAtomic} from './atomic-write.mjs';
 import {GameRuntimeError, gameRuntimeRoot, inspectGameGeneration, kernelRepository, resolveGameRuntime, runtimeFormat, runtimePython,
@@ -56,18 +56,7 @@ export function prepareGameRuntime({root, python = 'python'} = {}) {
     if (wheels.length !== 1) throw Error('Expected exactly one wheel from the resolved kernel main.');
     const [wheel] = wheels;
     pip(['install', path.join(generation, wheel)]);
-    for (const file of ['referee.mjs', 'package.json', 'package-lock.json']) {
-      copyFileSync(path.join(source, 'js', 'referee', file), path.join(generation, file));
-    }
-    // On Windows npm's fixed .cmd entry point needs a command shell. No dynamic arguments are passed to it.
-    const windows = process.platform === 'win32';
-    if (windows) {
-      exec('npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund', [], {cwd: generation, shell: true});
-    } else {
-      exec('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: generation});
-    }
-    const assets = [wheel, 'referee.mjs', ...dependencyFiles(generation, 'node_modules')];
-    const artifacts = Object.fromEntries(assets.map(file => [file, sha256File(path.join(generation, file))]));
+    const artifacts = {[wheel]: sha256File(path.join(generation, wheel))};
     const receipt = {format: runtimeFormat, revision, wheel, artifacts};
     writeFileSync(path.join(generation, 'runtime.json'), JSON.stringify(receipt, null, 2) + '\n');
     inspectGameGeneration(generation);

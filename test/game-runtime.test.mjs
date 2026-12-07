@@ -11,9 +11,7 @@ import {inspectEnvironment} from '../scripts/setup-health.mjs';
 
 const command = fileURLToPath(new URL('../scripts/check-environment.mjs', import.meta.url));
 const revision = 'a'.repeat(40);
-const wrapper = 'referee.mjs';
 const wheel = 'frc_design_kernel-0.1.0-py3-none-any.whl';
-const pyodide = 'node_modules/pyodide';
 const supportsGame = Number(process.versions.node.split('.')[0]) >= 22;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -26,15 +24,11 @@ function directory(t) {
 function prepared(t) {
   const root = directory(t);
   const generation = path.join(root, 'runtime-fixture');
-  const artifacts = Object.fromEntries([wrapper, wheel, `${pyodide}/package.json`, `${pyodide}/pyodide.mjs`,
-    `${pyodide}/pyodide.asm.wasm`, `${pyodide}/pyodide.asm.mjs`, `${pyodide}/pyodide-lock.json`,
-    `${pyodide}/python_stdlib.zip`, 'node_modules/ws/index.js'].map(name => {
-    const file = path.join(generation, name);
-    mkdirSync(path.dirname(file), {recursive: true});
-    const bytes = name === `${pyodide}/package.json` ? '{"version":"314.0.8"}' : `Fixture ${name}`;
-    writeFileSync(file, bytes);
-    return [name, sha256(bytes)];
-  }));
+  const wheelFile = path.join(generation, wheel);
+  mkdirSync(path.dirname(wheelFile), {recursive: true});
+  const bytes = `Fixture ${wheel}`;
+  writeFileSync(wheelFile, bytes);
+  const artifacts = {[wheel]: sha256(bytes)};
   const python = path.join(generation, 'python', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   const writeReceipt = changes => writeFileSync(path.join(generation, 'runtime.json'), JSON.stringify({
     format: 'agent-frc/game-runtime@1', revision, wheel, artifacts, ...changes
@@ -103,14 +97,14 @@ test('setup accepts the resolved build and diagnoses version, installation and a
     assert.equal(refused.nextSteps.length, 1);
     assert.match(refused.nextSteps[0].action, /--prepare-game-runtime/);
   }
-  writeFileSync(path.join(generation, wrapper), 'another build');
+  writeFileSync(path.join(generation, wheel), 'another build');
   const mixed = inspect();
   assert.equal(mixed.ready, false);
   assert.equal(mixed.gameModel.status, 'mixed-runtime');
-  assert.match(mixed.gameModel.detail, /referee\.mjs/);
+  assert.match(mixed.gameModel.detail, /frc_design_kernel/);
 });
 
-test('game lookups preserve native answers, name an absent selection or field, and expose only browser assets',
+test('game lookups preserve native answers, name an absent selection or field, and stay pure CPython',
   {skip: !supportsGame && 'The kernel wrapper requires Node 22+'}, async t => {
   const {root, python} = prepared(t);
   const {resolveGameRuntime} = await import('../scripts/game-runtime.mjs');
@@ -121,9 +115,6 @@ test('game lookups preserve native answers, name an absent selection or field, a
   assert.throws(() => runtime.geometry('practice'), {code: 'missing-geometry', message: /practice.*no field geometry/});
   assert.throws(() => resolveGameRuntime({root, run: installed(python), expectedRevision: 'b'.repeat(40)}),
     {code: 'wrong-revision', message: /If the prepared build is current.*new rehearsal or study.*acceptance.*If the build needs updating.*Run node .*--prepare-game-runtime/});
-  const web = runtime.browserAssets();
-  assert.ok(web.has(wrapper));
-  assert.ok(web.has(wheel));
-  assert.ok(web.has('pyodide/pyodide.asm.wasm'));
-  assert.ok([...web.keys()].every(name => !name.includes('node_modules') && !name.startsWith('python/')));
+  assert.equal(runtime.loadReferee, undefined);
+  assert.equal(runtime.browserAssets, undefined);
 });

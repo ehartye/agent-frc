@@ -120,7 +120,7 @@ Read `limits.reply` for each native finding, margin and detail, and `limits.cove
 Pass each candidate to the team Field Lab. The robot-card selector applies its compiled dimensions, swerve drive and compatible ports to that roster slot and resets playback to the opening state.
 
 ```sh
-node "<plugin>/scripts/kickoff.mjs" --scenario kickoff/team-scenario.json --concept turret.json --concept placer.json
+node "<plugin>/scripts/concept-rehearsal.mjs" match --scenario kickoff/team-scenario.json --swap-bot B1=turret.json --mode physics3d --pack-viewer kickoff/field-lab
 ```
 
 Choose the same focal slot and task for each trial. Use the [concept study](concept-study.md) for paired samples and sweeps. The trace records the concept digest, port choice, piece custody, physical evidence and exact referee result. Keep rates provisional until measured in the receiving experiment.

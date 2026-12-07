@@ -8,7 +8,7 @@ Prepare the game runtime from the installed plugin, then start the Field Lab fro
 
 ```sh
 node "<plugin>/scripts/check-environment.mjs" --task game-model --prepare-game-runtime
-node "<plugin>/scripts/kickoff.mjs" --scenario team-scenario.json
+node "<plugin>/scripts/concept-rehearsal.mjs" match --scenario kickoff/team-scenario.json --mode physics3d --pack-viewer kickoff/field-lab
 ```
 
 Use `--no-open` to print the loopback URL. Keep the process running while using the lab. The prepared browser runtime works offline. For a Node capture, use `--trace match.json`. Add `--repeat COUNT` to capture repeated runs in the same prepared runtime.
@@ -29,7 +29,7 @@ Start with the whole native field and roster. Check the boundary, fixed and movi
 
 For a staffed release onto the floor, bind the native supply and give it an `entry`. Name the native `route`, `opening` and destination `field` copy, the `actorAlliance`, and a `basis` for the team's timing and physics. Supply a three-coordinate centre for every stored piece in `stagedAt`. Each item in `releases` takes the next staged piece and gives its match time `t`, release centre `at` and `velocityMPerS`. Use seconds, metres and the native field frame. The lab checks the allocation, the native route and time window, the opening clearance and the landing region. The trace tracks the same piece from staged stock through the opening to the floor. A robot can then acquire it using that supply's copy key. Match release inputs across candidates and inspect the recorded release, passage and landing counts.
 
-To share a private replay, send the scenario and permitted project evidence along with the exact `kernelRevision` from the capture. Create a replay JSON with the relative `scenario` path, `kernelRevision` and any `roleSelection` the team needs to carry forward. The recipient prepares the required build and opens it with `node "<plugin>/scripts/strategy-lab.mjs" --replay replay.json --no-open`.
+To share a private replay, pack the self-contained 3D replay folder with `--pack-viewer <dir>` and send the scenario, permitted project evidence, and exact `kernelRevision` from the capture. The recipient opens `index.html` from that packed viewer folder or re-runs the scenario with `node "<plugin>/scripts/concept-rehearsal.mjs" match --scenario <file> --mode physics3d --pack-viewer <dir>`.
 
 ## Explore a public field rehearsal
 
