@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {LABELS, toSI} from './concept-bot.mjs';
 import {expandConceptStudy} from './concept-study.mjs';
-import {compareNativeConcepts,NATIVE_CONCEPT_SCOPE} from './concept-native.mjs';
+import {STUDY_SCHEMA,compareKernelConcepts,KERNEL_CONCEPT_SCOPE} from './concept-study-kernel.mjs';
 
 export const RESULTS_SCHEMA='agent-frc/concept-results@1';
 export const DEFAULT_MAX_MATCHES=2000;
@@ -151,8 +151,8 @@ export function betterDirection(pointer) {
 export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,now=()=>performance.now(),log=()=>{},outDir,gameRuntime,projectRoot=process.cwd()}={}) {
   const studyPath=path.resolve(studyFile), dir=path.dirname(studyPath), refer=file=>posix(path.relative(outDir??dir,file));
   const studyBytes=readFileSync(studyPath), study=decode(studyBytes);
-  if(study?.schema!=='agent-frc/alliance-study@1')throw Error('Supply an agent-frc/alliance-study@1 concept study.');
-  if(study.profile!==undefined || !study.kernelRevision || !study.roleDemand) throw Error('Pin a native Strategy role demand and the current kernel revision in the concept study.');
+  if(study?.schema!==STUDY_SCHEMA || study.profile!==undefined)
+    throw Error('Legacy planar alliance-study@1 / profile studies are retired. Supply an agent-frc/concept-study@2 concept study.');
   const documents=new Map(), concepts=[];
   for(const role of Array.isArray(study.roles)?study.roles:[]){
     if(role?.concept===undefined)continue;
@@ -164,9 +164,9 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   }
   const expansion=expandConceptStudy(study,documents);
   if(documents.size!==expansion.baseRoles.length)throw Error('Pin a concept bot for each native candidate.');
-  const played=await compareNativeConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,log});
+  const played=await compareKernelConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,log});
   if(played.status!=='ok')return played;
-  const {comparison,axes,variants,openAxes,rules,role,officialLimits}=played;
+  const {comparison,axes,variants,openAxes,rules,officialLimits}=played;
   const contexts=comparison.contexts.map(({id,basis})=>({id,basis}));
   const signals=Object.fromEntries([...documents].map(([id,document])=>[id,costSignals(document)]));
   const analysis=comparison.status==='complete'?analyzeTournament({
@@ -175,12 +175,12 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   }):{leader:null,leaderDecidedBy:null,ranking:[],fragility:{fragile:false,flips:[]},competitiveRanges:[],invalidVariants:[]};
   const results={schema:RESULTS_SCHEMA,status:comparison.status,reason:comparison.reason,
     study:{file:refer(studyPath),sha256:hash(studyBytes)},concepts,side:study.side,contexts,
-    native:{rules,role,evidence:study.roleDemand,openAxes},officialLimits,plannedMatches:comparison.plannedMatches,
+    native:{rules,mode:study.mode??'kinematic',seeds:study.seeds??[1],openAxes},officialLimits,plannedMatches:comparison.plannedMatches,
     ...analysis,ranking:analysis.ranking.map(r=>({...r,massLb:officialLimits[r.id].massBudget})),
     competitiveRanges:analysis.competitiveRanges.map(r=>({...r,betterDirection:betterDirection(r.pointer)})),
     axes:axes.map(a=>({...a,betterDirection:betterDirection(a.pointer)})),
     variants:variants.map(({document,...v})=>({...v,concept:document?.id??null})),
-    scope:comparison.scope+' '+NATIVE_CONCEPT_SCOPE,detail:full?'full':'summary',comparison};
+    scope:comparison.scope+' '+KERNEL_CONCEPT_SCOPE,detail:full?'full':'summary',comparison};
   return {status:'ok',results};
 }
 

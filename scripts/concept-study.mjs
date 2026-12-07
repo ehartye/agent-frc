@@ -1,8 +1,8 @@
-// Concept study sweep expansion: turn an alliance-study@1 study whose roles pin concept bots into the base roles
-// plus one-at-a-time assumption variants, ready for compareRoles.
+// Concept study sweep expansion: turn a concept-study@2 study whose roles pin concept bots into the base roles
+// plus one-at-a-time assumption variants, ready for kernel evaluation.
 //
 // expandConceptStudy(study, documentsByRole) -> {baseRoles, axes, variants, roles}
-//   study            an agent-frc/alliance-study@1 study. A role may pin a concept with `concept: {file, sha256}`.
+//   study            an agent-frc/concept-study@2 study. A role may pin a concept with `concept: {file, sha256}`.
 //                    `conceptSweeps` is optional: {defaults: true|false (default true), axes: {<roleId>: [{pointer, values[]}]}}.
 //   documentsByRole  {<roleId>: <frc-design-kernel/concept@1 document>} (an object or a Map) for every role that pins a concept,
 //                    already read and pin-checked by the caller. Each base document must be valid.
