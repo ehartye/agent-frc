@@ -75,14 +75,18 @@
           <div class="chip-row">
             <span id="target-window" class="chip active">WINDOW OPEN</span>
             <span id="rule-badge" class="chip pass">RULES PASS</span>
+            <span id="driver-badge" class="chip">DRIVER: ELITE</span>
+            <span id="fault-badge" class="chip fail" hidden></span>
           </div>
           <dl class="telemetry">
             <div><dt>Mode</dt><dd id="mode-summary">-</dd></div>
+            <div><dt>Module</dt><dd id="ai-module">-</dd></div>
             <div><dt>AI Goal</dt><dd id="ai-state">-</dd></div>
             <div><dt>Held</dt><dd id="ai-held">-</dd></div>
             <div><dt>Limits</dt><dd id="rule-status">-</dd></div>
             <div><dt>Insight</dt><dd id="ai-bottleneck">-</dd></div>
           </dl>
+          <p id="custom-provenance" class="provenance" hidden></p>
         </section>
         <ul class="events" id="events" aria-label="Observed scoring passages"></ul>
       </aside>

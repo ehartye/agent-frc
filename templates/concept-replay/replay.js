@@ -120,8 +120,32 @@
     $('mode-summary').textContent = `${s.mode || 'kinematic'} (${s.elapsedSolverS ?? 0}s solver)`;
     const rid = $('inspect-bot').value;
     const ai = aiFrame?.robots?.[rid] || {};
+    if ($('ai-module')) $('ai-module').textContent = ai.module || '-';
     $('ai-state').textContent = ai.action ? `${ai.action}${ai.goal ? ' -> ' + ai.goal : ''}` : '-';
     $('ai-held').textContent = ai.heldCount !== undefined ? `${ai.heldCount} / ${ai.capacity ?? '?'}` : '-';
+    const driverId = ai.driver || s.driverProfiles?.[rid] || 'elite';
+    if ($('driver-badge')) $('driver-badge').textContent = `DRIVER: ${String(driverId).toUpperCase()}`;
+    const faultEl = $('fault-badge');
+    if (faultEl) {
+      if (ai.fault) {
+        faultEl.hidden = false;
+        faultEl.textContent = `[${ai.fault}]`;
+      } else {
+        faultEl.hidden = true;
+      }
+    }
+    const provEl = $('custom-provenance');
+    if (provEl) {
+      const cbs = Array.isArray(s.customBehaviors) ? s.customBehaviors : [];
+      if (cbs.length) {
+        provEl.hidden = false;
+        provEl.textContent = cbs
+          .map(c => `custom:${c.name} (${String(c.sha256 || '').slice(0, 8)}): ${c.reason} [Limits: ${c.limits}]`)
+          .join(' | ');
+      } else {
+        provEl.hidden = true;
+      }
+    }
     const viols = s.violationCount ?? 0;
     const badge = $('rule-badge');
     badge.textContent = viols === 0 ? 'RULES PASS' : `${viols} VIOLATION${viols > 1 ? 'S' : ''}`;

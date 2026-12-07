@@ -1,0 +1,17 @@
+{
+  "schema": "agent-frc/concept-ecosystem@1",
+  "id": "rookie-quals-chaos",
+  "name": "Week-1 Qualification Chaos",
+  "basis": "Tests whether a candidate concept degrades gracefully when teammates and opponents drive with rookie/erratic execution faults (double-commits, lane-hogging, and transition hesitations).",
+  "slots": {
+    "B2": {
+      "driver": "erratic"
+    },
+    "R1": {
+      "driver": "rookie"
+    },
+    "R2": {
+      "driver": "erratic"
+    }
+  }
+}

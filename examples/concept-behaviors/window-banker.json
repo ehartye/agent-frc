@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "label": "Window Banker (invented narrow-door custom behavior)",
+  "arbiter": {
+    "decision_interval_s": 0.25,
+    "commitment_s": 0.45,
+    "confirm_s": 1.2,
+    "recovery_s": 1.0,
+    "cooldown_s": 1.5
+  },
+  "stock_selector": {
+    "module": "nearest",
+    "areas": {
+      "zone.yard blue 1": {
+        "priority": 2.0,
+        "max_route_m": 12.0
+      }
+    }
+  },
+  "custom": {
+    "window_banker": {
+      "file": "custom_behaviors/window_banker.py",
+      "capabilities": ["drive", "output"],
+      "reason": "Collects pieces up to a target bank and holds at a custom line while publishing an alliance signal until the scoring window opens.",
+      "limits": "Assumes a single scoring target and does not dynamically relocate if an opponent blocks the configured hold coordinate."
+    }
+  },
+  "behaviors": [
+    {
+      "module": "custom:window_banker",
+      "priority": 4.0,
+      "params": {
+        "min_bank": 1,
+        "hold_xy": [1.3, 0.25]
+      }
+    },
+    {
+      "module": "collect_stock",
+      "priority": 2.0,
+      "params": {
+        "fill_target": 2
+      }
+    }
+  ]
+}

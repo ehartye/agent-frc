@@ -1,0 +1,19 @@
+{
+  "schema": "agent-frc/concept-ecosystem@1",
+  "id": "choke-defense-meta",
+  "name": "Regional Choke-Point Defense Meta",
+  "basis": "Tests whether a candidate scorer survives a dedicated corridor warden and a legal pin-and-release defender while paired with an uncoordinated qualification partner.",
+  "slots": {
+    "B2": {
+      "driver": "../concept-drivers/erratic-partner.json"
+    },
+    "R1": {
+      "behavior": "../concept-behaviors/corridor-warden.json",
+      "driver": "veteran"
+    },
+    "R2": {
+      "behavior": "../concept-behaviors/pin-and-release.json",
+      "driver": "elite"
+    }
+  }
+}

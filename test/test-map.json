@@ -24,6 +24,7 @@
       "combined-setup.test.mjs",
       "component-palette.test.mjs",
       "concept-arc.test.mjs",
+      "concept-behaviors.test.mjs",
       "concept-bot.test.mjs",
       "concept-check.test.mjs",
       "concept-promote.test.mjs",
