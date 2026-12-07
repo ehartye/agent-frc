@@ -9,7 +9,6 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as select from '../scripts/concept-select.mjs';
 import * as page from '../scripts/concept-results-page.mjs';
-import {deriveNativeRoleDemand} from '../scripts/role-handoff.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const speed='/drive/topSpeed/value',success='/outputs/0/successFraction/value',intake='/inputs/0/secondsPerPiece/value',transfer='/storage/transferTime/value',
@@ -27,29 +26,21 @@ function project(t,over={}){
   const concept=put('concepts/turret.json',readFileSync(new URL('../examples/concept-bots/turret-shooter.json',import.meta.url)));
   const placer=put('concepts/placer.json',readFileSync(new URL('../examples/concept-bots/front-intake-placer.json',import.meta.url)));
   const revision='a'.repeat(40), selection={level:'QUALIFICATION',events:[]};
-  const scenarios=[{id:'open',scenario:'open.json',slot:1,basis:'Invented open area.'},
+  const eco=put('ecosystem.json',JSON.stringify({schema:'agent-frc/concept-ecosystem@1',id:'open-eco',slots:{}}));
+  const scenarios=[{id:'open',scenario:'open.json',slot:1,basis:'Invented open area.',ecosystem:{file:eco.file,sha256:eco.sha256}},
     {id:'busy',scenario:'busy.json',slot:1,basis:'Invented shared area.'}];
-  const source={season:null,game:'Invented transfer',documents:[],gameInput:{snapshotSha256:'b'.repeat(64),
-    extractedSha256:'c'.repeat(64),authoredSha256:'d'.repeat(64)}};
-  const comparison={schema:'agent-frc/alliance-comparison@1',provenance:{revision},selection,modeledReading:null,
-    contexts:scenarios.map(context=>({...context,field:{stations:[],phases:[{name:'period.play',start:0,end:30}]}})),
-    cells:[{context:'open',role:'carry',focal:{side:'blue',slot:1},trials:[{sample:'trial',status:'complete',score:{blue:0,red:0},scoringOpen:[],
-      match:{source,selection,provenance:{revision},modeledReading:null,
-        referee:{readings:[{reading:null,events:[],undecided:[]}]},motion:{events:[]}}}]}]};
-  const saved=put('strategy.json',JSON.stringify(comparison));
-  const chosen={schema:'agent-frc/role-selection@2',comparison:{path:saved.file,sha256:saved.sha256},
-    role:'carry',context:'open',sample:'trial',station:null,phase:'period.play'};
-  const demand=deriveNativeRoleDemand(chosen,()=>comparison), {rules,identity:role}=demand;
-  const selected=put('role.json',JSON.stringify(demand));
-  const evidence={path:selected.file,sha256:selected.sha256};
-  const study=put('study.json',JSON.stringify({schema:'agent-frc/alliance-study@1',id:'invented-study',side:'blue',
-    roles:[{id:'turret'},{id:'placer'}],program:[],contexts:scenarios,roleDemand:evidence,kernelRevision:rules.kernelRevision}));
+  const rules={kernelRevision:revision,season:null,game:'Invented transfer',documents:[],
+    gameInput:{snapshotSha256:'b'.repeat(64),extractedSha256:'c'.repeat(64),authoredSha256:'d'.repeat(64)},
+    eventContext:selection,reading:null};
+  put('rules.json',JSON.stringify(rules));
+  const study=put('study.json',JSON.stringify({schema:'agent-frc/concept-study@2',id:'invented-study',side:'blue',
+    roles:[{id:'turret'},{id:'placer'}],contexts:scenarios,kernelRevision:rules.kernelRevision}));
   const clear={basis:{reading:null},reply:{readings:[{reading:null,findings:[]}]},coverage:[{reading:null,findings:[]}]};
   const range=(pointer,base,values,range,breakEven,role='turret')=>({role,pointer,label:'assumed',base,runnerUp:role==='turret'?'placer':'turret',
     runnerUpMeanMargin:4,competitiveAtBase:true,range,breakEven,margins:curve(values,base,v=>v>=range[0]&&v<=range[1]),heldAtBase:true,
     statement:'Competitive where the mean margin is at least 4 expected points. Other swept quantities are held at their base values.'});
   const signals={massLbMax:95,inputPorts:1,outputPorts:1,ranged:true,turret:true,adjustableElevation:true,firesWhileMoving:true,assumedShare:27/28};
-  const results={schema:'agent-frc/concept-results@1',study:{file:'../study.json',sha256:study.sha256},native:{rules,role,evidence},status:'complete',officialLimits:{turret:clear,placer:clear},
+  const results={schema:'agent-frc/concept-results@1',study:{file:'../study.json',sha256:study.sha256},native:{rules,mode:'kinematic',seeds:[1],openAxes:[]},status:'complete',officialLimits:{turret:clear,placer:clear},
     concepts:[{role:'turret',id:'turret-shooter',file:'../concepts/turret.json',sha256:concept.sha256},
       {role:'placer',id:'front-intake-placer',file:'../concepts/placer.json',sha256:placer.sha256}],
     side:'blue',contexts:[{id:'open',basis:'An open lane.'},{id:'busy',basis:'A shared lane.'}],plannedMatches:20,
@@ -78,14 +69,14 @@ function project(t,over={}){
 }
 async function cli(root,args,updateScenario=()=>{}){
   const lines=[];
-  const {rules}=readJson(root,'role.json');
+  const rules=readJson(root,'rules.json');
   const code=await select.main(['runs/results.json',...args],{cwd:root,log:s=>lines.push(s),error:s=>lines.push(s),
     runtimeResolver:({expectedRevision})=>{
       assert.equal(expectedRevision,rules.kernelRevision);
       return {};
     },
     readScenario(file,_root,_replay,{runtime}){
-      const input={scenario:{reading:rules.reading},selection:rules.eventContext,gameName:rules.game,gameInput:rules.gameInput,
+      const input={scenario:{reading:rules.reading},selection:rules.eventContext,gameName:rules.game,gameInput:{...rules.gameInput},
         edition:rules.documents,provenance:{revision:rules.kernelRevision}};
       updateScenario(input,path.basename(file));
       return {input,runtime};
@@ -237,12 +228,12 @@ test('selection refuses changed Strategy evidence or native context and preserve
   const selection=path.join(root,'sel/concept-selection.json');
   const premise=path.join(root,'sel/premises/invented-study.turret-shooter.massKg.json');
   const original=[readFileSync(selection),readFileSync(premise)];
-  const strategy=path.join(root,'strategy.json'), bytes=readFileSync(strategy);
-  writeFileSync(strategy,Buffer.concat([bytes,Buffer.from(' ')]));
+  const eco=path.join(root,'ecosystem.json'), bytes=readFileSync(eco);
+  writeFileSync(eco,Buffer.concat([bytes,Buffer.from(' ')]));
   const broken=await cli(root,args);
   assert.equal(broken.code,2);
   assert.match(broken.out,/Evidence digest changed/);
-  writeFileSync(strategy,bytes);
+  writeFileSync(eco,bytes);
   for(const change of [
     input=>{input.gameInput.extractedSha256='changed';},
     input=>{input.gameInput.snapshotSha256='changed';},

@@ -127,10 +127,12 @@ export async function retestConcept({ projectRoot, selectionFile, judgementFile,
   retestStudy.contexts = (study.contexts ?? []).map(ctx => ({
     ...ctx,
     scenario: posix(path.relative(dest, path.resolve(studyDir, ctx.scenario))),
+    ...(ctx.ecosystem ? { ecosystem: { file: posix(path.relative(dest, path.resolve(studyDir, ctx.ecosystem.file))), sha256: ctx.ecosystem.sha256 } } : {}),
   }));
   retestStudy.roles = (study.roles ?? []).map(role => ({
     ...role,
     ...(role.concept ? { concept: { file: posix(path.relative(dest, path.resolve(studyDir, role.concept.file))), sha256: role.concept.sha256 } } : {}),
+    ...(role.behavior ? { behavior: { file: posix(path.relative(dest, path.resolve(studyDir, role.behavior.file))), sha256: role.behavior.sha256 } } : {}),
   }));
   const baseRole = retestStudy.roles.find(r => r.id === selection.selected) ?? retestStudy.roles[0];
   const measuredRoleId = `${selection.selected}-prelim-measured`;
