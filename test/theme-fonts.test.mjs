@@ -96,10 +96,22 @@ test('robot highlights embed the bundled OFL theme fonts', async t => {
 });
 
 test('public 3D Field Lab validates the kernel source and renders relative replay assets', async t => {
-  const {assertKernelSource, renderFieldLabPage}=await import('../.github/pages/practice.mjs');
+  const {assertKernelSource, checkedRevision, renderFieldLabPage}=await import('../.github/pages/practice.mjs');
+  const {pinnedKernelRevision}=await import('../scripts/game-runtime.mjs');
   const source=mkdtempSync(path.join(tmpdir(),'kernel-source-check-'));
   t.after(()=>rmSync(source,{recursive:true,force:true}));
   await assert.rejects(()=>assertKernelSource(source),/concept_mujoco\.py/);
+  spawnSync('git',['init','-q',source],{encoding:'utf8'});
+  spawnSync('git',['-C',source,'config','user.email','fixture@example.invalid'],{encoding:'utf8'});
+  spawnSync('git',['-C',source,'config','user.name','Fixture'],{encoding:'utf8'});
+  writeFileSync(path.join(source,'LICENSE'),'MIT\n');
+  spawnSync('git',['-C',source,'add','LICENSE'],{encoding:'utf8'});
+  spawnSync('git',['-C',source,'commit','-qm','fixture'],{encoding:'utf8'});
+  assert.throws(()=>checkedRevision(source,pinnedKernelRevision,'kernel'),new RegExp(`Use a clean kernel checkout at ${pinnedKernelRevision}`));
+  const head=spawnSync('git',['-C',source,'rev-parse','HEAD'],{encoding:'utf8'}).stdout.trim();
+  assert.equal(checkedRevision(source,head,'kernel'),head);
+  writeFileSync(path.join(source,'dirty.txt'),'dirty\n');
+  assert.throws(()=>checkedRevision(source,head,'kernel'),new RegExp(`Use a clean kernel checkout at ${head}`));
   const html=await renderFieldLabPage({revision:'abc1234'});
   assert.match(html,/href="\.\/field-lab\/replay\.css"/);
   assert.match(html,/src="\.\/field-lab\/replay\.js"/);

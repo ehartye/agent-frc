@@ -38,17 +38,17 @@ From the Agent FRC plugin root, use Node 22 or later and Python 3.14 or later. T
 node scripts/check-environment.mjs --task game-model
 ```
 
-When the runtime is missing or needs to be refreshed, explicitly prepare it from kernel main. Add `--python PYTHON_EXECUTABLE` to choose a Python 3.14 or later bootstrap. If you use `--game-runtime DIRECTORY`, use the same directory for the prepare and check commands. The default is `~/.agent-frc/game-runtime`.
+When the runtime is missing or needs to be refreshed, explicitly prepare the kernel revision pinned by this Agent FRC release (`pinnedKernelRevision` in `scripts/game-runtime.mjs`). Add `--python PYTHON_EXECUTABLE` to choose a Python 3.14 or later bootstrap. If you use `--game-runtime DIRECTORY`, use the same directory for the prepare and check commands. The default is `~/.agent-frc/game-runtime`. Pass `--kernel-ref main` (or `--kernel-ref FULL_COMMIT`) only when explicitly testing another compatible kernel revision.
 
 ```sh
 node scripts/check-environment.mjs --task game-model --prepare-game-runtime
 ```
 
-Preparation builds the kernel wheel and installs it with its Python dependencies in an isolated environment. A refresh reuses a verified environment for the same main revision and Python bootstrap. Each new build takes additional disk space. Earlier generations stay available to runs that already selected them. Keep this private runtime outside the team project and use its reported Python executable for kernel-backed design checks.
+Preparation verifies that the fetched kernel source matches this plugin's supported native contract versions (`MODEL_VERSION` and `ANSWERS_VERSION`) before building the wheel and installing its Python dependencies in an isolated environment. A refresh reuses a verified environment for the same kernel revision and Python bootstrap. Each new build takes additional disk space. Earlier generations stay available to runs that already selected them. Keep this private runtime outside the team project and use its reported Python executable for kernel-backed design checks.
 
 ### Resume a game with a saved kernel revision
 
-A saved rehearsal or study names its exact kernel revision. If the prepared runtime needs updating, prepare it from current kernel main. When the saved revision still differs from the current runtime, retain the old run as evidence and make a new rehearsal or comparison using the project's inputs and the current rules. Record the team's acceptance of the new rules basis before using the new result in a design handoff.
+A saved rehearsal or study names its exact kernel revision. If the prepared runtime needs updating, prepare the plugin's pinned kernel revision (or pass `--kernel-ref FULL_COMMIT` when replaying a compatible historical revision). When the saved revision still differs from the current runtime, retain the old run as evidence and make a new rehearsal or comparison using the project's inputs and the current rules. Record the team's acceptance of the new rules basis before using the new result in a design handoff.
 ## Check the design library
 
 The official preliminary layout check measures with the design library and screens the selected game using the same prepared kernel revision.

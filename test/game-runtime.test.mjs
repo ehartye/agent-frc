@@ -2,12 +2,14 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {inspectEnvironment} from '../scripts/setup-health.mjs';
+import {pinnedKernelRevision, supportedKernelFormats} from '../scripts/game-runtime.mjs';
+import {prepareGameRuntime} from '../scripts/prepare-game-runtime.mjs';
+import {inspectEnvironment, parseArgs} from '../scripts/setup-health.mjs';
 
 const command = fileURLToPath(new URL('../scripts/check-environment.mjs', import.meta.url));
 const revision = 'a'.repeat(40);
@@ -40,7 +42,7 @@ function prepared(t) {
 
 const output = data => ({status: 0, stdout: JSON.stringify(data)});
 
-function installed(python, {interpreterVersion = '3.14.10', modelVersion = 28, answersVersion = 3, issue} = {}) {
+function installed(python, {interpreterVersion = '3.14.10', modelVersion = supportedKernelFormats.model, answersVersion = supportedKernelFormats.answers, issue} = {}) {
   return (exe, args) => {
     assert.equal(exe, python);
     assert.deepEqual(args.slice(0, 2), ['-I', '-B']);
@@ -52,7 +54,7 @@ function installed(python, {interpreterVersion = '3.14.10', modelVersion = 28, a
     const [request, ...options] = args.slice(4);
     if (request === 'seasons') return {status: 0, stdout: 'practice\n'};
     assert.deepEqual(options, ['--season', 'practice', '--json']);
-    if (request === 'answers') return output({format: 'game_model answers', model_version: 28, answers_version: 3,
+    if (request === 'answers') return output({format: 'game_model answers', model_version: supportedKernelFormats.model, answers_version: supportedKernelFormats.answers,
       identity: {season: 'practice'}, unsettled: ['DISPUTE']});
     assert.equal(request, 'geometry');
     return {status: 2, stderr: 'no field geometry for this season yet'};
@@ -117,4 +119,111 @@ test('game lookups preserve native answers, name an absent selection or field, a
     {code: 'wrong-revision', message: /If the prepared build is current.*new rehearsal or study.*acceptance.*If the build needs updating.*Run node .*--prepare-game-runtime/});
   assert.equal(runtime.loadReferee, undefined);
   assert.equal(runtime.browserAssets, undefined);
+});
+
+test('incompatible-kernel diagnostics name the pinned revision and avoid circular recovery',
+  {skip: !supportsGame && 'The kernel wrapper requires Node 22+'}, t => {
+  const {root, python, writeReceipt} = prepared(t);
+  const inspect = (options = {}) => inspectEnvironment({task: 'game-model', gameRuntime: root, run: installed(python, options)});
+
+  const older = inspect({modelVersion: 27, answersVersion: 2});
+  assert.equal(older.ready, false);
+  assert.equal(older.gameModel.status, 'incompatible-kernel');
+  assert.match(older.gameModel.detail, new RegExp(pinnedKernelRevision));
+  assert.match(older.nextSteps[0].action, /--prepare-game-runtime/);
+
+  writeReceipt({revision: 'b'.repeat(40)});
+  const newer = inspect({modelVersion: supportedKernelFormats.model + 1, answersVersion: supportedKernelFormats.answers});
+  assert.equal(newer.ready, false);
+  assert.equal(newer.gameModel.status, 'incompatible-kernel');
+  assert.match(newer.nextSteps[0].action, /Update Agent FRC/);
+  assert.match(newer.nextSteps[0].action, /without --kernel-ref/);
+  assert.match(newer.nextSteps[0].action, new RegExp(pinnedKernelRevision));
+
+  writeReceipt({revision: pinnedKernelRevision});
+  const sameRevision = inspect({modelVersion: 99, answersVersion: supportedKernelFormats.answers});
+  assert.equal(sameRevision.ready, false);
+  assert.equal(sameRevision.gameModel.status, 'incompatible-kernel');
+  assert.doesNotMatch(sameRevision.nextSteps[0].action, /--prepare-game-runtime/);
+  assert.match(sameRevision.nextSteps[0].action, /update Agent FRC/i);
+});
+
+test('prepareGameRuntime defaults to pinnedKernelRevision, checks formats before building, and supports --kernel-ref',
+  {skip: !supportsGame && 'The kernel wrapper requires Node 22+'}, t => {
+  assert.throws(() => parseArgs(['--task', 'game-model', '--kernel-ref', 'main']), /--kernel-ref requires --prepare-game-runtime/);
+  assert.deepEqual(
+    parseArgs(['--task', 'game-model', '--prepare-game-runtime', '--kernel-ref', 'main']),
+    {task: 'game-model', prepareGameRuntime: true, kernelRef: 'main', expected: {}}
+  );
+
+  // Default path: uses pinnedKernelRevision directly without git ls-remote, probes formats before venv/pip, and switches current.json.
+  const root = directory(t);
+  const calls = [];
+  const fakeExec = (command, args) => {
+    calls.push([command, ...args]);
+    if (command === 'fake-python' && args.some(a => a.includes('sys._base_executable'))) {
+      return JSON.stringify({version: '3.14.10', executable: 'fake-base-python'});
+    }
+    if (command === 'git' && args[0] === 'init') {
+      mkdirSync(args[2], {recursive: true});
+      return '';
+    }
+    if (command === 'git') return '';
+    if (command === 'fake-python' && args.includes('-S')) {
+      return JSON.stringify(supportedKernelFormats);
+    }
+    if (command === 'fake-python' && args.includes('venv')) return '';
+    if (args.includes('wheel')) {
+      const wheelDir = args[args.indexOf('--wheel-dir') + 1];
+      writeFileSync(path.join(wheelDir, wheel), 'built-wheel');
+      return '';
+    }
+    if (args.includes('install')) return '';
+    throw Error(`Unexpected command: ${command} ${args.join(' ')}`);
+  };
+
+  prepareGameRuntime({
+    root,
+    python: 'fake-python',
+    execRunner: fakeExec,
+    generationInspector: () => ({}),
+  });
+  assert.ok(calls.every(([cmd, arg]) => !(cmd === 'git' && arg === 'ls-remote')), 'default prepare must not run git ls-remote');
+  assert.ok(calls.some(call => call[0] === 'git' && call[1] === 'fetch' && call.at(-1) === pinnedKernelRevision));
+  const probeIdx = calls.findIndex(([cmd, ...args]) => cmd === 'fake-python' && args.includes('-S'));
+  const venvIdx = calls.findIndex(([cmd, ...args]) => cmd === 'fake-python' && args.includes('venv'));
+  assert.ok(probeIdx >= 0 && venvIdx > probeIdx, 'format probe must run before venv creation');
+  const currentAfterDefault = JSON.parse(readFileSync(path.join(root, 'current.json'), 'utf8'));
+  const receipt = JSON.parse(readFileSync(path.join(root, currentAfterDefault.generation, 'runtime.json'), 'utf8'));
+  assert.equal(receipt.revision, pinnedKernelRevision);
+
+  // Explicit --kernel-ref main that reports an incompatible format must fail before venv/pip and preserve current.json.
+  const mainSha = 'c'.repeat(40);
+  const skewCalls = [];
+  assert.throws(() => prepareGameRuntime({
+    root,
+    python: 'fake-python',
+    kernelRef: 'main',
+    execRunner: (command, args) => {
+      skewCalls.push([command, ...args]);
+      if (command === 'fake-python' && args.some(a => a.includes('sys._base_executable'))) {
+        return JSON.stringify({version: '3.14.10', executable: 'fake-base-python'});
+      }
+      if (command === 'git' && args[0] === 'ls-remote') {
+        return `${mainSha}\trefs/heads/main`;
+      }
+      if (command === 'git' && args[0] === 'init') {
+        mkdirSync(args[2], {recursive: true});
+        return '';
+      }
+      if (command === 'git') return '';
+      if (command === 'fake-python' && args.includes('-S')) {
+        return JSON.stringify({model: supportedKernelFormats.model + 1, answers: supportedKernelFormats.answers});
+      }
+      throw Error(`Should not have reached build step: ${command} ${args.join(' ')}`);
+    },
+  }), new RegExp(`Kernel revision ${mainSha}.*--kernel-ref main.*Omit --kernel-ref`));
+  assert.ok(skewCalls.some(([cmd, arg]) => cmd === 'git' && arg === 'ls-remote'));
+  assert.ok(skewCalls.every(([, ...args]) => !args.includes('venv') && !args.includes('wheel')));
+  assert.deepEqual(JSON.parse(readFileSync(path.join(root, 'current.json'), 'utf8')), currentAfterDefault);
 });

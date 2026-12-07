@@ -9,10 +9,10 @@ The Pages build and `frc-training` launcher both use the workshop in `templates/
 Generate a local preview with Node 22 from the repository root. Choose an empty output directory. Open the generated `index.html` in a browser.
 
 ```sh
-node .github/pages/build.mjs artifacts/workflow-guide --kernel-source KERNEL --practice-source SCENARIOS
+node .github/pages/build.mjs artifacts/workflow-guide --kernel-source KERNEL
 ```
 
-Pass clean checkouts at the revisions in the [Pages workflow](../workflows/workflow-guide.yml). The build discovers one `scenarios.json` in the scenario source root or an immediate child. It binds each scenario to the selected native kernel game and builds the code-only evaluator. The browser fetches and verifies the unchanged native snapshot and field files from the pinned kernel. Use `--guide-only` for a guide preview with no runtime. Each push to main rebuilds the published guide and lab. Relevant pull requests build the site for review. Only the generated output is uploaded to GitHub Pages.
+Pass a clean `frc-design-kernel` checkout at the kernel revision pinned in the [Pages workflow](../workflows/workflow-guide.yml) and `scripts/game-runtime.mjs`. The build runs the four 3D MuJoCo corridor matches in Python 3.14 and embeds the resulting traces, referee receipts and standalone replay assets into `field-lab/`. Use `--guide-only` for a guide preview with no runtime. Each push to main rebuilds the published guide and lab. Relevant pull requests build the site for review. Only the generated output is uploaded to GitHub Pages.
 
 The build copies the bundled theme fonts and their SIL Open Font License files into `fonts/`, so the guide renders Barlow Condensed and Source Sans 3 without relying on fonts installed on the reader's machine.
 
