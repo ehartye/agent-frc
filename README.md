@@ -4,7 +4,7 @@
 
 Agent FRC helps student robotics teams use coding agents to choose a match role, design a robot, and develop its WPILib program. Students make the decisions. The agent models alternatives, runs checks, and records the evidence for each handoff.
 
-[Open the workflow guide](https://ehartye.github.io/agent-frc/) · [Try the practice Field Lab](https://ehartye.github.io/agent-frc/field-lab.html) · [Install Agent FRC](#install-agent-frc)
+[Open the workflow guide](https://ehartye.github.io/agent-frc/) · [Try the 3D Field Lab](https://ehartye.github.io/agent-frc/field-lab.html) · [Install Agent FRC](#install-agent-frc)
 
 ## Three design milestones
 
@@ -20,7 +20,7 @@ When a layout breaks an accepted assumption or a detailed component exceeds its 
 
 ## Practice and develop robot code
 
-- **Field Lab** rehearses match strategy and robot concepts under the selected game rules. [Set up your team's Field Lab](docs/kickoff-field-lab.md) or [try the public rehearsal](https://ehartye.github.io/agent-frc/field-lab.html).
+- **Field Lab** rehearses match strategy, composable AI behaviors, driver profiles, and robot concepts in 3D physics under the selected game rules. [Set up your team's Field Lab](docs/kickoff-field-lab.md) or [try the public 3D Field Lab](https://ehartye.github.io/agent-frc/field-lab.html).
 - **Student Training** starts with a one-line Java fix and uses JUnit to verify it in a WPILib project. [Training skill](skills/frc-training/SKILL.md) · [Try the training demo](https://ehartye.github.io/agent-frc/training.html)
 - **Robot Code** helps you write, build, test, and simulate the WPILib program. Use the [setup check](skills/frc-setup/SKILL.md) for the required toolchain, then [run the robot code workflow](skills/frc-robot-code/SKILL.md).
 

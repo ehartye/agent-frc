@@ -95,17 +95,15 @@ test('robot highlights embed the bundled OFL theme fonts', async t => {
   }
 });
 
-test('the guide resolves the single practice manifest without a hardcoded season directory', async t => {
-  const {locatePracticeDirectory}=await import('../.github/pages/practice.mjs');
-  const source=mkdtempSync(path.join(tmpdir(),'practice-manifest-'));
+test('public 3D Field Lab validates the kernel source and renders relative replay assets', async t => {
+  const {assertKernelSource, renderFieldLabPage}=await import('../.github/pages/practice.mjs');
+  const source=mkdtempSync(path.join(tmpdir(),'kernel-source-check-'));
   t.after(()=>rmSync(source,{recursive:true,force:true}));
-  await assert.rejects(()=>locatePracticeDirectory(source),/exactly one scenarios\.json/);
-  const cases=path.join(source,'native-cases');
-  mkdirSync(cases);
-  writeFileSync(path.join(cases,'scenarios.json'),'[]');
-  assert.equal(await locatePracticeDirectory(source),cases);
-  writeFileSync(path.join(source,'scenarios.json'),'[]');
-  await assert.rejects(()=>locatePracticeDirectory(source),/exactly one scenarios\.json/);
+  await assert.rejects(()=>assertKernelSource(source),/concept_mujoco\.py/);
+  const html=await renderFieldLabPage({revision:'abc1234'});
+  assert.match(html,/href="\.\/field-lab\/replay\.css"/);
+  assert.match(html,/src="\.\/field-lab\/replay\.js"/);
+  assert.match(html,/<header>[\s\S]*<h1>3D Field Lab<\/h1>[\s\S]*<\/header>\s*<main>[\s\S]*id="scope"[\s\S]*id="field"[\s\S]*id="play"[\s\S]*id="timeline"[\s\S]*id="referee-panel"[\s\S]*<\/main>/);
 });
 
 test('themed pages render Barlow Condensed and Source Sans 3 from loaded faces', {skip: !browser() && 'No Chrome or Edge found; set CHROME_PATH'}, async t => {

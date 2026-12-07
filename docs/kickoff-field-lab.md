@@ -33,7 +33,7 @@ To share a private replay, send the scenario and permitted project evidence alon
 
 ## Explore a public field rehearsal
 
-Open the [public practice Field Lab](https://ehartye.github.io/agent-frc/field-lab.html). Run either six-robot rehearsal and inspect **Observed entries** and **Undecided observations**. Compare the supplied match conditions and find where the piece's path becomes unknown. The download preserves the entry and the scheduled assessment horizon, with an open match result. Follow **Scenario inputs** and **Browse the scoring rules** for the pinned sources. Record team decisions in your own Strategy comparison and brief.
+Open the [public 3D Field Lab](https://ehartye.github.io/agent-frc/field-lab.html). Switch across the four recorded 3D MuJoCo runs on the invented corridor arena: baseline elite cyclers, choke-point warden and pin-and-release defense, Week-1 erratic partner faults with a native Main-phase height foul, and an AST-sandboxed custom `window_banker` behavior with SHA-256 provenance. Compare **Match & AI telemetry** (robot poses, planned corridors, driver faults, and bottleneck hints) against the **Official referee receipt** (paid match credits, rule violations, and open or undecided checks), and download the raw `*.trace.json` and `*.native.json` receipts. Record team decisions in your own Strategy comparison and brief.
 
 ## From the field to a design decision
 

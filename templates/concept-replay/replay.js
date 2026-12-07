@@ -1,12 +1,20 @@
-// Season-neutral 3D/2D WebGL2 & Canvas2D match replay player for Agent FRC conceptual design.
+// Season-neutral 3D/2D extruded match, AI & native referee replay player for Agent FRC.
 (() => {
+  const scriptSrc = document.currentScript?.src;
+  const BASE_URL = new URL('.', scriptSrc || window.location.href);
+  const assetUrl = rel => new URL(rel, BASE_URL).toString();
+
   const $ = id => document.getElementById(id);
   const canvas = $('field');
-  const ctx = canvas.getContext('2d');
-  let manifest = null, trace = null, frameIdx = 0, playing = false, lastTs = 0;
-  let viewMode = 'orbit', yaw = -0.65, pitch = 0.62, zoom = 1.0, panX = 0, panY = 0, drag = null;
+  const ctx = canvas?.getContext('2d');
+  let manifest = null, trace = null, nativeData = null;
+  let frameIdx = 0, playing = false, lastTs = 0;
+  let viewMode = 'orbit', yaw = -0.68, pitch = 0.62, zoom = 1.0, panX = 0, panY = 0, drag = null;
+  let arenaBounds = { minX: -5.2, maxX: 5.2, minY: -3.2, maxY: 3.2 };
+  let robotBounds = {};
 
   function resize() {
+    if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.max(320, Math.round(rect.width * dpr));
@@ -14,110 +22,422 @@
     draw();
   }
 
-  function project(x, y, z) {
-    const w = canvas.width, h = canvas.height;
-    const scale = Math.min(w / 18, h / 11) * zoom;
-    if (viewMode === 'top') {
-      return [w * 0.5 + (x + panX) * scale, h * 0.5 - (y + panY) * scale];
+  function computeArenaBounds() {
+    let minX = -5.0, maxX = 5.0, minY = -3.1, maxY = 3.1;
+    const extend = (x, y) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    };
+    if (Array.isArray(trace?.viewerMeshes)) {
+      for (const m of trace.viewerMeshes) {
+        if (m.body !== 'world' || !m.pos || !m.size) continue;
+        extend(m.pos[0] - m.size[0], m.pos[1] - m.size[1]);
+        extend(m.pos[0] + m.size[0], m.pos[1] + m.size[1]);
+      }
     }
-    const cy = Math.cos(yaw), sy = Math.sin(yaw);
-    const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const rx = (x + panX) * cy - (y + panY) * sy;
-    const ry = (x + panX) * sy + (y + panY) * cy;
-    const sx = rx;
-    const syScreen = ry * sp + z * cp;
-    return [w * 0.5 + sx * scale, h * 0.58 - syScreen * scale];
+    const first = trace?.frames?.[0];
+    for (const pose of Object.values(first?.robotPoses || {})) extend(pose[0], pose[1]);
+    for (const pt of first?.centersM || []) extend(pt[0], pt[1]);
+    arenaBounds = { minX: minX - 0.35, maxX: maxX + 0.35, minY: minY - 0.35, maxY: maxY + 0.35 };
+  }
+
+  function computeRobotBounds() {
+    const out = {};
+    for (const m of trace?.viewerMeshes || []) {
+      if (!m.body || m.body === 'world' || m.body.startsWith('piece_') || !m.size) continue;
+      const cur = out[m.body] || { hx: 0.38, hy: 0.38, topZ: 0.48 };
+      if (m.name?.includes('chassis')) {
+        cur.hx = Math.max(cur.hx, (m.size[0] || 0.35) + 0.08);
+        cur.hy = Math.max(cur.hy, (m.size[1] || 0.35) + 0.08);
+      }
+      if (m.name?.includes('hopper') && m.pos) {
+        cur.topZ = Math.max(cur.topZ, (m.pos[2] || 0.35) + (m.size[2] || 0.14));
+      }
+      out[m.body] = cur;
+    }
+    robotBounds = out;
+  }
+
+  function project3D(x, y, z) {
+    const w = canvas.width, h = canvas.height;
+    const spanX = Math.max(6, arenaBounds.maxX - arenaBounds.minX);
+    const spanY = Math.max(4, arenaBounds.maxY - arenaBounds.minY);
+    const baseScale = Math.min(w / (spanX * 1.18), h / (spanY * 1.32)) * zoom;
+    const cx = (arenaBounds.minX + arenaBounds.maxX) * 0.5;
+    const cy = (arenaBounds.minY + arenaBounds.maxY) * 0.5;
+    const lx = x - cx + panX;
+    const ly = y - cy + panY;
+    if (viewMode === 'top') {
+      return [w * 0.5 + lx * baseScale, h * 0.5 - ly * baseScale, -z];
+    }
+    const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+    const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+    const rx = lx * cosY - ly * sinY;
+    const ry = lx * sinY + ly * cosY;
+    const depthCam = ry * cosP - z * sinP;
+    const persp = 28 / Math.max(9, 28 - depthCam);
+    const syScreen = ry * sinP + z * cosP;
+    return [w * 0.5 + rx * baseScale * persp, h * 0.56 - syScreen * baseScale * persp, depthCam];
+  }
+
+  function quatToMat(q) {
+    const [w = 1, x = 0, y = 0, z = 0] = q || [];
+    const n = Math.hypot(w, x, y, z) || 1;
+    const qw = w / n, qx = x / n, qy = y / n, qz = z / n;
+    return [
+      1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw),
+      2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw),
+      2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy),
+    ];
+  }
+
+  function pushExtrudedBox(queue, cx, cy, cz, hx, hy, hz, quat, palette, lineWidth = 1.2) {
+    const m = quatToMat(quat);
+    const corners = [
+      [-hx, -hy, -hz], [hx, -hy, -hz], [hx, hy, -hz], [-hx, hy, -hz],
+      [-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz],
+    ].map(([lx, ly, lz]) => project3D(
+      cx + m[0] * lx + m[1] * ly + m[2] * lz,
+      cy + m[3] * lx + m[4] * ly + m[5] * lz,
+      cz + m[6] * lx + m[7] * ly + m[8] * lz,
+    ));
+    const faces = [
+      { idx: [4, 5, 6, 7], fill: palette.top },
+      { idx: [0, 1, 5, 4], fill: palette.sideA },
+      { idx: [1, 2, 6, 5], fill: palette.sideB },
+      { idx: [2, 3, 7, 6], fill: palette.sideA },
+      { idx: [3, 0, 4, 7], fill: palette.sideB },
+    ];
+    for (const f of faces) {
+      const pts = f.idx.map(i => corners[i]);
+      const depth = (pts[0][2] + pts[1][2] + pts[2][2] + pts[3][2]) * 0.25;
+      queue.push({ kind: 'poly', depth, pts, fill: f.fill, stroke: palette.stroke, lineWidth });
+    }
+  }
+
+  function drawArenaFloor() {
+    const { minX, maxX, minY, maxY } = arenaBounds;
+    const floorPts = [[minX, minY, 0], [maxX, minY, 0], [maxX, maxY, 0], [minX, maxY, 0]].map(p => project3D(...p));
+    ctx.fillStyle = '#142038';
+    ctx.strokeStyle = '#3b4e6e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    floorPts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle alliance zone washes (Red left, Blue right)
+    const zones = [
+      { x0: minX, x1: (minX + maxX) * 0.5 - 0.6, fill: 'rgba(220, 38, 38, 0.08)' },
+      { x0: (minX + maxX) * 0.5 + 0.6, x1: maxX, fill: 'rgba(37, 99, 235, 0.08)' },
+    ];
+    for (const z of zones) {
+      const zPts = [[z.x0, minY, 0.002], [z.x1, minY, 0.002], [z.x1, maxY, 0.002], [z.x0, maxY, 0.002]].map(p => project3D(...p));
+      ctx.fillStyle = z.fill;
+      ctx.beginPath();
+      zPts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 1-metre tactical carpet grid
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.13)';
+    ctx.lineWidth = 1;
+    for (let gx = Math.ceil(minX); gx <= Math.floor(maxX); gx += 1) {
+      const [a, b] = [project3D(gx, minY, 0.003), project3D(gx, maxY, 0.003)];
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      ctx.stroke();
+    }
+    for (let gy = Math.ceil(minY); gy <= Math.floor(maxY); gy += 1) {
+      const [a, b] = [project3D(minX, gy, 0.003), project3D(maxX, gy, 0.003)];
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      ctx.stroke();
+    }
+
+    // Centerline
+    const midX = (minX + maxX) * 0.5;
+    const [m0, m1] = [project3D(midX, minY, 0.006), project3D(midX, maxY, 0.006)];
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.34)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(m0[0], m0[1]);
+    ctx.lineTo(m1[0], m1[1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   function draw() {
     if (!ctx) return;
     const w = canvas.width, h = canvas.height;
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#0b1324';
     ctx.fillRect(0, 0, w, h);
     if (!trace || !trace.frames || !trace.frames.length) return;
+
     const frame = trace.frames[Math.min(frameIdx, trace.frames.length - 1)];
     const aiFrame = trace.aiFrames?.[Math.min(frameIdx, (trace.aiFrames?.length || 1) - 1)];
+    const selectedRid = $('inspect-bot')?.value || '';
+    const showRules = Boolean($('toggle-rules')?.checked);
 
-    // Field floor rectangle
-    const corners = [[-8, -4, 0], [8, -4, 0], [8, 4, 0], [-8, 4, 0]].map(p => project(...p));
-    ctx.fillStyle = '#1e293b';
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    corners.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    drawArenaFloor();
 
-    // Center line
-    const [m0, m1] = [project(0, -4, 0.01), project(0, 4, 0.01)];
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.beginPath();
-    ctx.moveTo(...m0);
-    ctx.lineTo(...m1);
-    ctx.stroke();
-
-    // Static meshes if present
-    if (Array.isArray(trace.viewerMeshes)) {
-      ctx.fillStyle = 'rgba(148,163,184,0.35)';
-      for (const m of trace.viewerMeshes) {
-        if (m.body !== 'world' || !m.pos || !m.size) continue;
-        const [px, py] = project(m.pos[0], m.pos[1], m.pos[2]);
-        ctx.fillRect(px - 4, py - 4, 8, 8);
-      }
-    }
-
-    // AI planned paths
+    // AI planned floor corridors
     if ($('toggle-ai')?.checked && aiFrame?.robots) {
       for (const [rid, info] of Object.entries(aiFrame.robots)) {
         if (!Array.isArray(info.pathXY) || info.pathXY.length < 2) continue;
-        ctx.strokeStyle = rid.startsWith('R') ? 'rgba(248,113,113,0.75)' : 'rgba(96,165,250,0.75)';
-        ctx.lineWidth = 2;
+        const isRed = rid.toUpperCase().startsWith('R');
+        ctx.strokeStyle = isRed ? 'rgba(248, 113, 113, 0.8)' : 'rgba(96, 165, 250, 0.8)';
+        ctx.lineWidth = rid === selectedRid ? 2.8 : 1.6;
+        ctx.setLineDash(rid === selectedRid ? [] : [5, 4]);
         ctx.beginPath();
         info.pathXY.forEach(([x, y], i) => {
-          const [sx, sy] = project(x, y, 0.05);
+          const [sx, sy] = project3D(x, y, 0.03);
           if (i === 0) ctx.moveTo(sx, sy);
           else ctx.lineTo(sx, sy);
         });
         ctx.stroke();
+        ctx.setLineDash([]);
       }
     }
 
-    // Game pieces
-    if (Array.isArray(frame.centersM)) {
-      ctx.fillStyle = '#facc15';
-      for (const pt of frame.centersM) {
-        const [sx, sy] = project(pt[0], pt[1], pt[2] || 0.08);
+    // Floor drop shadows & airborne stems for 3D game pieces
+    for (const pt of frame.centersM || []) {
+      const z = pt[2] || 0.08;
+      const [gx, gy] = project3D(pt[0], pt[1], 0.005);
+      const rShadow = Math.max(2.2, 4.4 * zoom * Math.max(0.45, 1 - z * 0.25));
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+      ctx.beginPath();
+      ctx.ellipse(gx, gy, rShadow * 1.2, rShadow * 0.65, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (z > 0.22) {
+        const [px, py] = project3D(pt[0], pt[1], z);
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(sx, sy, Math.max(3, 4.5 * zoom), 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(px, py);
+        ctx.stroke();
       }
     }
 
-    // Robots
-    for (const [rid, pose] of Object.entries(frame.robotPoses || {})) {
-      const [sx, sy] = project(pose[0], pose[1], pose[2] || 0.15);
-      const isRed = rid.toUpperCase().startsWith('R');
-      ctx.fillStyle = isRed ? '#ef4444' : '#3b82f6';
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
-      const r = Math.max(8, 13 * zoom);
-      ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
-      ctx.strokeRect(sx - r, sy - r, r * 2, r * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 11px system-ui, sans-serif';
-      ctx.fillText(rid, sx - r + 2, sy - r - 4);
+    // Depth-sorted 3D geometry queue
+    const queue = [];
+
+    // 1. World static 3D obstacles / goals / ledges
+    for (const m of trace.viewerMeshes || []) {
+      if (m.body !== 'world' || !m.pos || !m.size) continue;
+      if (m.type === 6) {
+        const isTall = m.size[2] > 0.45;
+        const isLow = m.size[2] <= 0.16;
+        const palette = isTall
+          ? { top: 'rgba(100, 116, 139, 0.72)', sideA: 'rgba(71, 85, 105, 0.68)', sideB: 'rgba(51, 65, 85, 0.72)', stroke: 'rgba(203, 213, 225, 0.55)' }
+          : isLow
+            ? { top: 'rgba(45, 212, 191, 0.45)', sideA: 'rgba(20, 184, 166, 0.42)', sideB: 'rgba(13, 148, 136, 0.46)', stroke: 'rgba(153, 246, 228, 0.65)' }
+            : { top: 'rgba(148, 163, 184, 0.62)', sideA: 'rgba(100, 116, 139, 0.58)', sideB: 'rgba(71, 85, 105, 0.64)', stroke: 'rgba(226, 232, 240, 0.45)' };
+        pushExtrudedBox(queue, m.pos[0], m.pos[1], m.pos[2], m.size[0], m.size[1], m.size[2], null, palette, 1.1);
+      } else if (m.type === 2 || m.type === 5) {
+        const p = project3D(m.pos[0], m.pos[1], m.pos[2]);
+        queue.push({ kind: 'orb', depth: p[2], x: p[0], y: p[1], r: Math.max(4, (m.size[0] || 0.1) * 24 * zoom), fill: '#94a3b8', stroke: '#e2e8f0' });
+      }
     }
+
+    // 2. 3D oriented robots (bumper prism + chassis/hopper prism + heading nose)
+    const labelQueue = [];
+    for (const [rid, pose] of Object.entries(frame.robotPoses || {})) {
+      const isRed = rid.toUpperCase().startsWith('R');
+      const isSelected = rid === selectedRid;
+      const ai = aiFrame?.robots?.[rid] || {};
+      const dims = robotBounds[rid] || { hx: 0.43, hy: 0.43, topZ: 0.52 };
+      const quat = pose.length >= 7 ? [pose[3], pose[4], pose[5], pose[6]] : [1, 0, 0, 0];
+      const baseZ = Math.max(0.05, pose[2] || 0.05);
+      const hasFault = Boolean(ai.fault);
+
+      const bumperPalette = isRed
+        ? { top: '#ef4444', sideA: '#dc2626', sideB: '#b91c1c', stroke: isSelected ? '#fde047' : '#fecaca' }
+        : { top: '#3b82f6', sideA: '#2563eb', sideB: '#1d4ed8', stroke: isSelected ? '#fde047' : '#bfdbfe' };
+      pushExtrudedBox(queue, pose[0], pose[1], baseZ + 0.055, dims.hx, dims.hy, 0.055, quat, bumperPalette, isSelected ? 2.2 : 1.2);
+
+      const upperHz = Math.max(0.12, (dims.topZ - 0.16) * 0.5);
+      const upperPalette = {
+        top: isSelected ? '#334155' : '#24344d',
+        sideA: '#1e293b',
+        sideB: '#0f172a',
+        stroke: hasFault && showRules ? '#f59e0b' : (isSelected ? '#fde047' : '#94a3b8'),
+      };
+      pushExtrudedBox(queue, pose[0], pose[1], baseZ + 0.11 + upperHz, dims.hx * 0.84, dims.hy * 0.84, upperHz, quat, upperPalette, isSelected ? 1.8 : 1.0);
+
+      // Forward +X heading indicator on top of robot
+      const m = quatToMat(quat);
+      const noseZ = baseZ + 0.11 + upperHz * 2 + 0.02;
+      const tail = project3D(pose[0], pose[1], noseZ);
+      const tip = project3D(pose[0] + m[0] * dims.hx * 0.72, pose[1] + m[3] * dims.hx * 0.72, noseZ + m[6] * dims.hx * 0.72);
+      queue.push({ kind: 'heading', depth: tip[2] + 0.05, a: tail, b: tip, color: isSelected ? '#fde047' : '#f8fafc' });
+
+      const topCenter = project3D(pose[0], pose[1], noseZ + 0.22);
+      labelQueue.push({ rid, x: topCenter[0], y: topCenter[1], isRed, isSelected, held: ai.heldCount ?? 0, fault: ai.fault, latched: ai.latched });
+    }
+
+    // 3. 3D game pieces
+    for (const pt of frame.centersM || []) {
+      const p = project3D(pt[0], pt[1], pt[2] || 0.08);
+      queue.push({ kind: 'orb', depth: p[2], x: p[0], y: p[1], r: Math.max(3.6, 5.4 * zoom), fill: '#facc15', stroke: '#fef08a' });
+    }
+
+    queue.sort((a, b) => a.depth - b.depth);
+    for (const item of queue) {
+      if (item.kind === 'poly') {
+        ctx.fillStyle = item.fill;
+        ctx.strokeStyle = item.stroke;
+        ctx.lineWidth = item.lineWidth;
+        ctx.beginPath();
+        item.pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (item.kind === 'heading') {
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(item.a[0], item.a[1]);
+        ctx.lineTo(item.b[0], item.b[1]);
+        ctx.stroke();
+      } else if (item.kind === 'orb') {
+        ctx.fillStyle = item.fill;
+        ctx.strokeStyle = item.stroke;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(item.x, item.y, item.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Crisp robot callout badges on top
+    ctx.font = '700 12px "Barlow Condensed", system-ui, sans-serif';
+    for (const lbl of labelQueue) {
+      const text = `${lbl.rid}${lbl.held ? ` · ${lbl.held}` : ''}${lbl.latched ? ' ★' : ''}${lbl.fault ? ` [${lbl.fault}]` : ''}`;
+      const tw = ctx.measureText(text).width + 10;
+      const bx = lbl.x - tw * 0.5;
+      const by = lbl.y - 16;
+      ctx.fillStyle = lbl.isSelected ? 'rgba(250, 204, 21, 0.94)' : (lbl.isRed ? 'rgba(153, 27, 27, 0.88)' : 'rgba(29, 78, 216, 0.88)');
+      ctx.fillRect(bx, by, tw, 17);
+      ctx.fillStyle = lbl.isSelected ? '#0f172a' : '#ffffff';
+      ctx.fillText(text, bx + 5, by + 12.5);
+    }
+
     updateHud(frame, aiFrame);
   }
 
+  function renderRefereePanel() {
+    const rd = nativeData?.nativeOutcome?.readings?.[0];
+    const completeEl = $('referee-complete');
+    const creditsEl = $('referee-credits');
+    const violEl = $('referee-violations');
+    const openEl = $('referee-open');
+    if (!creditsEl || !violEl || !openEl) return;
+
+    if (!rd) {
+      if (completeEl) { completeEl.textContent = 'UNAVAILABLE'; completeEl.className = 'chip neutral'; }
+      creditsEl.innerHTML = '<li class="empty">No native referee receipt loaded.</li>';
+      violEl.innerHTML = '<li class="empty">No violations recorded.</li>';
+      openEl.innerHTML = '<li class="empty">No open checks recorded.</li>';
+      return;
+    }
+
+    const score = rd.score || {};
+    const undecided = Array.isArray(rd.undecided) ? rd.undecided : [];
+    const incomplete = Array.isArray(score.incomplete) ? score.incomplete : [];
+    const untold = Array.isArray(score.untold) ? score.untold : [];
+    const hasOpen = !score.complete || undecided.length > 0 || incomplete.length > 0 || untold.length > 0;
+    if (completeEl) {
+      completeEl.textContent = hasOpen ? 'OPEN CHECKS' : 'COMPLETE';
+      completeEl.className = `chip ${hasOpen ? 'warn' : 'pass'}`;
+    }
+
+    // Paid match credit lines from score.alliances + rd.credits
+    const creditItems = [];
+    for (const alliance of ['BLUE', 'RED']) {
+      const a = score.alliances?.[alliance];
+      for (const line of a?.lines || []) {
+        const pts = line.amount?.si ?? line.amount?.num ?? 0;
+        creditItems.push(`<li><strong>${alliance}</strong> · ${line.label || line.row}: <strong>+${pts}</strong> pts <code>${line.row || ''}</code></li>`);
+      }
+    }
+    if (!creditItems.length && Array.isArray(rd.credits)) {
+      for (const c of rd.credits) {
+        creditItems.push(`<li><strong>${c.alliance || ''}</strong> · <code>${c.achievement}</code> ×${c.count ?? 1} (${c.period || 'match'})</li>`);
+      }
+    }
+    creditsEl.innerHTML = creditItems.length ? creditItems.join('') : '<li class="empty">No paid match credits recorded.</li>';
+
+    // Rule violations from liveViolations + rd.violations
+    const allViols = [...(trace?.liveViolations || []), ...(rd.violations || [])];
+    const seenV = new Set();
+    const violItems = [];
+    for (const v of allViols) {
+      const key = `${v.rule || v.limit || v.id || ''}|${v.robot || v.actor || v.alliance || ''}`;
+      if (seenV.has(key)) continue;
+      seenV.add(key);
+      const tStr = v.t != null ? `t=${Number(v.t).toFixed(1)}s ` : '';
+      const who = v.robot || v.actor || v.alliance || 'robot';
+      const label = v.limit || v.rule || v.reason || v.kind || 'limit exceeded';
+      violItems.push(`<li class="viol">${tStr}<strong>${who}</strong> · <code>${label}</code></li>`);
+    }
+    violEl.innerHTML = violItems.length ? violItems.join('') : '<li class="empty">No rule violations cited.</li>';
+
+    // Open & undecided checks
+    const openItems = [];
+    for (const u of undecided) {
+      const id = u.achievement || u.row || u.id || 'check';
+      const reason = u.reason || u.status || 'needs downstream witness';
+      openItems.push(`<li class="open"><code>${id}</code> · ${reason}</li>`);
+    }
+    for (const inc of incomplete) {
+      openItems.push(`<li class="open">Incomplete: ${typeof inc === 'string' ? inc : JSON.stringify(inc)}</li>`);
+    }
+    for (const unt of untold) {
+      openItems.push(`<li class="open">Untold: ${typeof unt === 'string' ? unt : JSON.stringify(unt)}</li>`);
+    }
+    openEl.innerHTML = openItems.length
+      ? openItems.join('')
+      : '<li class="empty">All modeled referee checks resolved on this horizon.</li>';
+  }
+
   function updateHud(frame, aiFrame) {
-    $('clock').textContent = `${Number(frame.t || 0).toFixed(3)} s`;
+    const t = Number(frame.t || 0);
+    $('clock').textContent = `${t.toFixed(3)} s`;
     $('timeline').value = String(frameIdx);
     const s = trace.summary || {};
     $('blue').textContent = String(s.blueMatchPoints ?? 0);
     $('red').textContent = String(s.redMatchPoints ?? 0);
     $('mode-summary').textContent = `${s.mode || 'kinematic'} (${s.elapsedSolverS ?? 0}s solver)`;
+
+    if ($('phase')) {
+      const autoCut = (trace.durationS && trace.durationS <= 20) ? 4.0 : 10.0;
+      $('phase').textContent = t < autoCut ? 'Opening · Autonomous' : 'Main · Driver-operated';
+    }
+
+    const winEl = $('target-window');
+    if (winEl) {
+      const windows = trace.activeCreditWindows;
+      if (Array.isArray(windows) && windows.length) {
+        const active = windows.some(w => t >= w.start && t <= w.end);
+        winEl.textContent = active ? 'WINDOW OPEN' : 'WINDOW STANDBY';
+        winEl.className = `chip ${active ? 'active' : 'warn'}`;
+      } else {
+        winEl.textContent = 'WINDOW OPEN';
+        winEl.className = 'chip active';
+      }
+    }
+
     const rid = $('inspect-bot').value;
     const ai = aiFrame?.robots?.[rid] || {};
     if ($('ai-module')) $('ai-module').textContent = ai.module || '-';
@@ -125,6 +445,7 @@
     $('ai-held').textContent = ai.heldCount !== undefined ? `${ai.heldCount} / ${ai.capacity ?? '?'}` : '-';
     const driverId = ai.driver || s.driverProfiles?.[rid] || 'elite';
     if ($('driver-badge')) $('driver-badge').textContent = `DRIVER: ${String(driverId).toUpperCase()}`;
+
     const faultEl = $('fault-badge');
     if (faultEl) {
       if (ai.fault) {
@@ -134,6 +455,7 @@
         faultEl.hidden = true;
       }
     }
+
     const provEl = $('custom-provenance');
     if (provEl) {
       const cbs = Array.isArray(s.customBehaviors) ? s.customBehaviors : [];
@@ -146,6 +468,7 @@
         provEl.hidden = true;
       }
     }
+
     const viols = s.violationCount ?? 0;
     const badge = $('rule-badge');
     badge.textContent = viols === 0 ? 'RULES PASS' : `${viols} VIOLATION${viols > 1 ? 'S' : ''}`;
@@ -158,21 +481,29 @@
   async function loadRun(idx) {
     const run = manifest.runs[idx];
     if (!run) return;
-    const resp = await fetch(run.trace);
-    trace = await resp.json();
+    const [traceResp, nativeResp] = await Promise.all([
+      fetch(assetUrl(run.trace)),
+      run.native ? fetch(assetUrl(run.native)).catch(() => null) : Promise.resolve(null),
+    ]);
+    if (!traceResp.ok) throw Error(`HTTP ${traceResp.status} loading ${run.trace}`);
+    trace = await traceResp.json();
+    nativeData = nativeResp && nativeResp.ok ? await nativeResp.json() : null;
+    computeArenaBounds();
+    computeRobotBounds();
     frameIdx = 0;
     playing = false;
     $('play').textContent = 'Play';
     $('scope').textContent = `${trace.title || run.title} · ${trace.scope || 'rehearsal'} · mode: ${trace.summary?.mode || run.mode}`;
     $('timeline').max = String(Math.max(0, (trace.frames?.length || 1) - 1));
-    $('raw').href = run.trace;
-    $('native').href = run.native;
+    $('raw').href = assetUrl(run.trace);
+    if (run.native) $('native').href = assetUrl(run.native);
     const botSel = $('inspect-bot');
     const rids = Object.keys(trace.frames?.[0]?.robotPoses || {});
     botSel.innerHTML = rids.map(id => `<option value="${id}">${id}</option>`).join('');
     const evEl = $('events');
-    const shots = Object.entries(trace.summary?.shotCounts || {}).map(([k, v]) => `<li>${k}: ${v} scored releases</li>`);
+    const shots = Object.entries(trace.summary?.shotCounts || {}).map(([k, v]) => `<li><strong>${k}</strong>: ${v} scored release${v === 1 ? '' : 's'}</li>`);
     evEl.innerHTML = shots.length ? shots.join('') : '<li>No scored releases recorded.</li>';
+    renderRefereePanel();
     draw();
   }
 
@@ -191,7 +522,8 @@
 
   async function init() {
     try {
-      const resp = await fetch('manifest.json');
+      const resp = await fetch(assetUrl('manifest.json'));
+      if (!resp.ok) throw Error(`HTTP ${resp.status} loading manifest.json`);
       manifest = await resp.json();
       if (manifest.seasonLabel) $('season-eyebrow').textContent = manifest.seasonLabel;
       const sel = $('run');
@@ -208,10 +540,25 @@
       $('back').addEventListener('click', () => { playing = false; $('play').textContent = 'Play'; frameIdx = Math.max(0, frameIdx - 1); draw(); });
       $('next').addEventListener('click', () => { playing = false; $('play').textContent = 'Play'; frameIdx = Math.min((trace?.frames?.length || 1) - 1, frameIdx + 1); draw(); });
       $('timeline').addEventListener('input', e => { playing = false; $('play').textContent = 'Play'; frameIdx = Number(e.target.value); draw(); });
-      $('orbit').addEventListener('click', () => { viewMode = 'orbit'; $('orbit').classList.add('active'); $('top').classList.remove('active'); draw(); });
-      $('top').addEventListener('click', () => { viewMode = 'top'; $('top').classList.add('active'); $('orbit').classList.remove('active'); draw(); });
-      $('reset-cam').addEventListener('click', () => { yaw = -0.65; pitch = 0.62; zoom = 1.0; panX = 0; panY = 0; draw(); });
-      $('maximize').addEventListener('click', () => { document.querySelector('.arena').classList.toggle('maximized'); resize(); });
+      $('orbit').addEventListener('click', () => {
+        viewMode = 'orbit';
+        $('orbit').classList.add('active'); $('orbit').setAttribute('aria-pressed', 'true');
+        $('top').classList.remove('active'); $('top').setAttribute('aria-pressed', 'false');
+        draw();
+      });
+      $('top').addEventListener('click', () => {
+        viewMode = 'top';
+        $('top').classList.add('active'); $('top').setAttribute('aria-pressed', 'true');
+        $('orbit').classList.remove('active'); $('orbit').setAttribute('aria-pressed', 'false');
+        draw();
+      });
+      $('reset-cam').addEventListener('click', () => { yaw = -0.68; pitch = 0.62; zoom = 1.0; panX = 0; panY = 0; draw(); });
+      $('maximize').addEventListener('click', () => {
+        const arena = document.querySelector('.arena');
+        const active = arena.classList.toggle('maximized');
+        $('maximize').setAttribute('aria-pressed', String(active));
+        resize();
+      });
       canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, shift: e.shiftKey }; });
       window.addEventListener('pointerup', () => { drag = null; });
       window.addEventListener('pointermove', e => {
@@ -229,8 +576,10 @@
       requestAnimationFrame(tick);
     } catch (err) {
       const el = $('load-error');
-      el.hidden = false;
-      el.textContent = `Could not load replay manifest: ${err.message}`;
+      if (el) {
+        el.hidden = false;
+        el.textContent = `Could not load replay manifest: ${err.message}`;
+      }
     }
   }
   init();

@@ -10,13 +10,13 @@
   <script src="replay.js" defer></script>
 </head>
 <body>
-  <header class="site-header">
+  <header class="site-header standalone-bar">
     <div class="wrap site-bar">
       <span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span>
-      <span class="site-context">Conceptual design · 3D match &amp; AI</span>
+      <span class="site-context">Conceptual design · 3D match, AI &amp; referee</span>
     </div>
   </header>
-  <main class="wrap">
+  <main class="wrap replay-shell">
     <div class="heading">
       <div>
         <p class="eyebrow" id="season-eyebrow">Season rehearsal</p>
@@ -75,7 +75,7 @@
           <div class="chip-row">
             <span id="target-window" class="chip active">WINDOW OPEN</span>
             <span id="rule-badge" class="chip pass">RULES PASS</span>
-            <span id="driver-badge" class="chip">DRIVER: ELITE</span>
+            <span id="driver-badge" class="chip neutral">DRIVER: ELITE</span>
             <span id="fault-badge" class="chip fail" hidden></span>
           </div>
           <dl class="telemetry">
@@ -87,6 +87,24 @@
             <div><dt>Insight</dt><dd id="ai-bottleneck">-</dd></div>
           </dl>
           <p id="custom-provenance" class="provenance" hidden></p>
+        </section>
+        <section class="referee-panel" id="referee-panel" aria-labelledby="referee-heading">
+          <div class="referee-head">
+            <h3 id="referee-heading">Official referee receipt</h3>
+            <span id="referee-complete" class="chip pass">COMPLETE</span>
+          </div>
+          <div class="referee-group">
+            <h4>Paid match credits</h4>
+            <ul class="ledger" id="referee-credits" aria-label="Paid match credits"></ul>
+          </div>
+          <div class="referee-group">
+            <h4>Rule violations</h4>
+            <ul class="ledger" id="referee-violations" aria-label="Rule violations"></ul>
+          </div>
+          <div class="referee-group">
+            <h4>Open &amp; undecided checks</h4>
+            <ul class="ledger" id="referee-open" aria-label="Open and undecided observations"></ul>
+          </div>
         </section>
         <ul class="events" id="events" aria-label="Observed scoring passages"></ul>
       </aside>
