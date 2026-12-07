@@ -1,0 +1,11 @@
+{
+  "schema": "agent-frc/concept-alliance@1",
+  "id": "pod-alpha-cyclers",
+  "name": "Pod Alpha: Dual Independent Cyclers",
+  "authors": ["Pod Alpha"],
+  "basis": "Invented student-pod alliance pairing a turret shooter with a fast front-intake placer.",
+  "members": [
+    {"slot": 1, "bot": "../concept-bots/turret-shooter.json", "behavior": "../concept-behaviors/window-banker.json", "driver": "veteran"},
+    {"slot": 2, "bot": "../concept-bots/front-intake-placer.json", "behavior": "../concept-behaviors/window-banker.json", "driver": "veteran"}
+  ]
+}

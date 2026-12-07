@@ -1,0 +1,11 @@
+{
+  "schema": "agent-frc/concept-alliance@1",
+  "id": "pod-bravo-choke-control",
+  "name": "Pod Bravo: Scorer + Corridor Warden",
+  "authors": ["Pod Bravo"],
+  "basis": "Invented student-pod counter-alliance pairing one scorer with a dedicated choke-point corridor warden.",
+  "members": [
+    {"slot": 1, "bot": "../concept-bots/turret-shooter.json", "behavior": "../concept-behaviors/window-banker.json", "driver": "veteran"},
+    {"slot": 2, "bot": "../concept-bots/fixed-shooter.json", "behavior": "../concept-behaviors/corridor-warden.json", "driver": "veteran"}
+  ]
+}

@@ -9,6 +9,7 @@ export const stages = [
       ['Scan every pushed branch for machine paths and credentials', 'docs/project-ci.md#the-path-and-secret-scan'],
       ['Write the CI a project owns, and audit the project for use of the plugin', 'docs/project-ci.md#audit-the-project-for-use-of-the-plugin'],
       ['Kickoff field lab', 'docs/kickoff-field-lab.md'],
+      ['Kickoff proposal check, seeded cast, and student-pod alliance tournament', 'docs/kickoff-meta-tournament.md'],
       ['Resume a game with a saved kernel revision', 'docs/setup-health.md#resume-a-game-with-a-saved-kernel-revision'],
       ['Match rehearsal', 'docs/field-rehearsal.md'],
       ['Challenge the field reference', 'docs/field-references.md']
@@ -20,6 +21,7 @@ export const stages = [
     docs: [
       ['Find roles and run a matched alliance study', 'docs/season-meta-lab.md'],
       ['Imagine partner execution, counter-defense and match ecosystems', 'docs/concept-behaviors.md'],
+      ['Empirical meta matrix, pressure sweeps, and balanced ecosystem export', 'docs/kickoff-meta-tournament.md'],
       ['Strategy decision workflow', 'docs/game-to-robot-strategy.md'],
       ['Capability contract', 'templates/capability-contract.md'],
       ['Follow stored pieces through a loaded gate', 'docs/storage-to-service.md'],

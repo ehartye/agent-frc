@@ -1,0 +1,11 @@
+{
+  "schema": "agent-frc/concept-alliance@1",
+  "id": "pod-charlie-pin-pressure",
+  "name": "Pod Charlie: Scorer + Pin-and-Release Defender",
+  "authors": ["Pod Charlie"],
+  "basis": "Invented student-pod counter-alliance pairing one scorer with a legal pin-and-release pressure defender.",
+  "members": [
+    {"slot": 1, "bot": "../concept-bots/front-intake-placer.json", "behavior": "../concept-behaviors/window-banker.json", "driver": "veteran"},
+    {"slot": 2, "bot": "../concept-bots/fixed-shooter.json", "behavior": "../concept-behaviors/pin-and-release.json", "driver": "veteran"}
+  ]
+}

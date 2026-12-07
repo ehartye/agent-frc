@@ -52,6 +52,7 @@
       "fusion-volume.test.mjs",
       "game-runtime.test.mjs",
       "kernel-layout-size.test.mjs",
+      "kickoff-meta-discovery.test.mjs",
       "kickoff.test.mjs",
       "lift-path-faults.test.mjs",
       "lookup.test.mjs",
