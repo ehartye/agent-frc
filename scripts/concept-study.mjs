@@ -62,6 +62,7 @@ export function sweepableQuantities(doc) {
     if(object(p?.ranged?.firesWhileMoving))add(['outputs',i,'ranged','firesWhileMoving','successFraction'],
       'outputs[].ranged.firesWhileMoving.successFraction',p.ranged.firesWhileMoving.successFraction);
   });
+  if(doc.endgame?.enabled===true)add(['endgame','climbS'],'endgame.climbS',doc.endgame.climbS);
   return found;
 }
 

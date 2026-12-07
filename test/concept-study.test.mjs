@@ -114,3 +114,14 @@ test('a concept study needs 2 to 8 base roles',()=>{
   assert.throws(()=>expandConceptStudy(nine,docs),/2.8 base roles/);
   assert.equal(expandConceptStudy(edit(nine,s=>{s.roles=s.roles.slice(0,8);}),docs).baseRoles.length,8);
 });
+
+test('enabled endgame.climbS is discovered as a sweepable quantity',()=>{
+  const withClimb=edit(documents,d=>{
+    d['turret-shooter'].endgame={enabled:true,target:'thing.support-bar',
+      climbS:{value:4,label:'assumed',basis:'Climb estimate.'},
+      reachHeightIn:{value:29,label:'assumed',basis:'Hook height.'}};
+  });
+  const result=expandConceptStudy(sweeps({}),withClimb);
+  assert.deepEqual(axisValues(result,'turret-shooter')['/endgame/climbS/value'],[2,3,4,5,6]);
+  assert.equal(axisValues(result,'fixed-shooter')['/endgame/climbS/value'],undefined);
+});
