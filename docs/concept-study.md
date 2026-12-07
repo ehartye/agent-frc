@@ -49,6 +49,9 @@ These quantities can be swept. Each is a JSON Pointer to a quantity's `value`. R
 | `/outputs/<i>/secondsPerPiece/value` | An output's time per piece |
 | `/outputs/<i>/successFraction/value` | An output's success fraction |
 | `/outputs/<i>/ranged/firesWhileMoving/successFraction/value` | The success fraction while moving, when the output fires while moving |
+| `/endgame/climbS/value` | Endgame climb or latch duration, when `endgame.enabled` is `true` |
+
+For interactive what-if sweeps during student design discussions, run `node "<plugin-root>/scripts/concept-rehearsal.mjs" study --scenario <file> --sweep <bot>:<dot.path>=v1,v2,...` with optional `--set` and `--swap-bot` overrides to test ideas in memory and inspect each robot's `bottleneckHint` before editing the checked-in concept JSON.
 
 **Default sweeps.** With `defaults: true`, the default, every sweepable quantity labelled `assumed` is swept over its base value × 0.5, 0.75, 1, 1.25 and 1.5. Each value is clipped to the quantity's [validity range](concept-bots.md#validity-ranges). Capacities are rounded to whole pieces, and duplicate values are removed, so a capacity of 1 sweeps only 1 and 2. A success fraction of 0.8 sweeps 0.4, 0.6, 0.8 and 1. Values are rounded to 12 significant digits. Quantities labelled `required` or `observed` are not swept by default. With `defaults: false`, only explicit axes are swept.
 

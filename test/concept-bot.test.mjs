@@ -73,3 +73,15 @@ test('the concept digest covers the source file: stable across key order, change
   assert.notEqual(digest(fixed),digest(turret));
   assert.notEqual(digest(edit(turret,d=>{d.drive.topSpeedInS.basis+=' Revised.';})),digest(turret));
 });
+
+test('optional endgame block validates, compiles, and rejects invalid fields',()=>{
+  const withEndgame=edit(turret,d=>{
+    d.endgame={enabled:true,target:'thing.support-bar',climbS:{value:2.5,label:'assumed',basis:'Bench hoist estimate.'},
+      reachHeightIn:{value:29,label:'assumed',basis:'Hook reaches low bar.'}};
+  });
+  assert.equal(validateConceptBot(withEndgame),withEndgame);
+  assert.deepEqual(compileConceptBot(withEndgame).concept.endgame,{enabled:true,target:'thing.support-bar',climbS:2.5,reachHeightIn:29});
+  assert.equal(compileConceptBot(turret).concept.endgame,undefined);
+  rejects(edit(withEndgame,d=>{d.endgame.climbS.value=0;}),/endgame\.climbS/);
+  rejects(edit(withEndgame,d=>{d.endgame.target='  ';}),/endgame\.target/);
+});

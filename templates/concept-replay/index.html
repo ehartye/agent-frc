@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142f63">
+  <link rel="icon" href="data:,">
+  <title>3D match replay · Agent FRC</title>
+  <link rel="stylesheet" href="replay.css">
+  <script src="replay.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap site-bar">
+      <span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span>
+      <span class="site-context">Conceptual design · 3D match &amp; AI</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="heading">
+      <div>
+        <p class="eyebrow" id="season-eyebrow">Season rehearsal</p>
+        <h1>3D match replay</h1>
+      </div>
+      <label class="case-picker">Recorded run
+        <select id="run"></select>
+      </label>
+    </div>
+    <p id="scope" class="scope" role="status"></p>
+    <div class="layout">
+      <section class="player" aria-label="3D match playback">
+        <div class="arena">
+          <canvas id="field" tabindex="0" aria-label="3D field. Drag to orbit, scroll to zoom, Shift plus drag to pan."></canvas>
+          <div id="robot-labels" aria-hidden="true"></div>
+          <div class="overlay-toggles" id="overlay-toggles">
+            <label><input type="checkbox" id="toggle-ai" checked> AI paths</label>
+            <label><input type="checkbox" id="toggle-rules" checked> Rule limits</label>
+          </div>
+          <div class="camera-controls" aria-label="Camera">
+            <button type="button" id="orbit" class="camera active" aria-pressed="true">3D</button>
+            <button type="button" id="top" class="camera" aria-pressed="false">Overhead</button>
+            <button type="button" id="reset-cam" class="camera" title="Reset zoom and pan">Reset</button>
+            <button type="button" id="maximize" class="camera" aria-pressed="false" title="Maximize viewport (F)">Maximize</button>
+          </div>
+          <p class="canvas-help">Drag: orbit · Scroll: zoom · Shift+drag: pan</p>
+          <p id="load-error" role="alert" hidden></p>
+        </div>
+        <div class="transport">
+          <div class="transport-bar">
+            <button type="button" id="play" class="play">Play</button>
+            <button type="button" id="back" class="step" aria-label="Previous recorded frame">-1</button>
+            <button type="button" id="next" class="step" aria-label="Next recorded frame">+1</button>
+            <output for="timeline" id="clock">00.000 s</output>
+            <label class="speed"><span class="sr-only">Playback speed</span>
+              <select id="speed"><option value=".5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select>
+            </label>
+          </div>
+          <label class="sr-only" for="timeline">Elapsed match time</label>
+          <input id="timeline" type="range" min="0" max="1000" value="0" aria-describedby="frame-time">
+        </div>
+      </section>
+      <aside class="evidence" aria-labelledby="events-heading">
+        <div class="evidence-head">
+          <h2 id="events-heading">Match &amp; AI telemetry</h2>
+          <p id="phase" class="phase-status"></p>
+        </div>
+        <div class="scoreboard" aria-label="Running match score from the native referee">
+          <div class="alliance blue"><span>Blue</span><output id="blue">0</output></div>
+          <div class="alliance red"><span>Red</span><output id="red">0</output></div>
+        </div>
+        <section class="concept-panel" id="concept-panel">
+          <label class="bot-picker" id="bot-picker-wrap">Inspect robot
+            <select id="inspect-bot"></select>
+          </label>
+          <div class="chip-row">
+            <span id="target-window" class="chip active">WINDOW OPEN</span>
+            <span id="rule-badge" class="chip pass">RULES PASS</span>
+          </div>
+          <dl class="telemetry">
+            <div><dt>Mode</dt><dd id="mode-summary">-</dd></div>
+            <div><dt>AI Goal</dt><dd id="ai-state">-</dd></div>
+            <div><dt>Held</dt><dd id="ai-held">-</dd></div>
+            <div><dt>Limits</dt><dd id="rule-status">-</dd></div>
+            <div><dt>Insight</dt><dd id="ai-bottleneck">-</dd></div>
+          </dl>
+        </section>
+        <ul class="events" id="events" aria-label="Observed scoring passages"></ul>
+      </aside>
+    </div>
+    <div class="basis">
+      <p id="frame-time">Loading frames</p>
+      <nav aria-label="Run evidence">
+        <a id="raw" download>Recorded states</a>
+        <a id="native" download>Native referee receipt</a>
+      </nav>
+    </div>
+  </main>
+</body>
+</html>

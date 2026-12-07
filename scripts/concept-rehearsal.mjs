@@ -1,0 +1,67 @@
+// Two-tier conceptual rehearsal CLI wrapper & student-coaching bottleneck helper.
+// Delegates Tier-1 kinematic sweeps and Tier-2 3D MuJoCo physics matches to scripts/concept_rehearsal.py.
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import path from 'node:path';
+
+const PY_SCRIPT = fileURLToPath(new URL('./concept_rehearsal.py', import.meta.url));
+
+export function parseScalar(text) {
+  const s = String(text).trim();
+  const low = s.toLowerCase();
+  if (low === 'true') return true;
+  if (low === 'false') return false;
+  if (s !== '' && Number.isFinite(Number(s))) return Number(s);
+  return s;
+}
+
+export function parseOverrideArg(spec) {
+  const eq = String(spec).indexOf('=');
+  if (eq <= 0) throw Error(`Invalid --set override "${spec}": expected <botId|*>:<dot.path>=<value>.`);
+  const lhs = spec.slice(0, eq), rawVal = spec.slice(eq + 1);
+  const colon = lhs.indexOf(':');
+  if (colon <= 0 || colon === lhs.length - 1)
+    throw Error(`Invalid --set override "${spec}": expected <botId|*>:<dot.path>=<value>.`);
+  return { targetId: lhs.slice(0, colon), dotPath: lhs.slice(colon + 1), value: parseScalar(rawVal) };
+}
+
+export function parseSweepArg(spec) {
+  const eq = String(spec).indexOf('=');
+  if (eq <= 0) throw Error(`Invalid --sweep spec "${spec}": expected <botId|*>:<dot.path>=v1,v2,...`);
+  const lhs = spec.slice(0, eq), rhs = spec.slice(eq + 1);
+  const colon = lhs.indexOf(':');
+  if (colon <= 0 || colon === lhs.length - 1)
+    throw Error(`Invalid --sweep spec "${spec}": expected <botId|*>:<dot.path>=v1,v2,...`);
+  const values = rhs.split(',').map(v => v.trim()).filter(Boolean).map(parseScalar);
+  if (values.length < 2) throw Error(`Invalid --sweep spec "${spec}": provide at least 2 comma-separated values.`);
+  return { targetId: lhs.slice(0, colon), dotPath: lhs.slice(colon + 1), values };
+}
+
+export function bottleneckHintFromBuckets(buckets = {}, latchedAtS = null) {
+  const wWait = Number(buckets.windowWaitS ?? 0);
+  const tEmpty = Number(buckets.travelEmptyS ?? 0);
+  const tLoaded = Number(buckets.travelLoadedS ?? 0);
+  const tAcq = Number(buckets.acquireS ?? 0);
+  const tDel = Number(buckets.deliverS ?? 0);
+  const tEnd = Number(buckets.endgameS ?? 0);
+  if (wWait >= 18) return `Window-wait bound (${wWait.toFixed(0)}s sitting full): test larger capacity or ferry_stock`;
+  if (tEmpty > tLoaded + 18 && tEmpty >= 30)
+    return `Empty-travel bound (${tEmpty.toFixed(0)}s): test dual-face intake or higher topSpeedInS`;
+  if (tLoaded >= 32)
+    return `Loaded-return bound (${tLoaded.toFixed(0)}s): test low-clearance corridor envelope or shoot-on-the-move`;
+  if (tAcq >= 24) return `Acquisition bound (${tAcq.toFixed(0)}s): test wider intake or faster secondsPerPiece`;
+  if (tEnd >= 12 && latchedAtS == null)
+    return `Endgame approach missed latch (${tEnd.toFixed(0)}s): start endgame earlier or widen approach`;
+  return `Balanced loop (${tDel.toFixed(0)}s scoring, ${(tEmpty + tLoaded).toFixed(0)}s travel, ${wWait.toFixed(0)}s window-wait)`;
+}
+
+export function runConceptRehearsal(args, { python = process.env.PYTHON || 'python', env = process.env } = {}) {
+  return spawnSync(python, [PY_SCRIPT, ...args], { encoding: 'utf8', env });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const res = runConceptRehearsal(process.argv.slice(2));
+  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stderr) process.stderr.write(res.stderr);
+  process.exitCode = res.status ?? 1;
+}

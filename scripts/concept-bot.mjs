@@ -29,6 +29,7 @@ export const VALIDITY=Object.freeze({
   'outputs[].ranged.turret':[-180,180],'outputs[].ranged.turret.slewDegS':[1,5000],
   'outputs[].ranged.aimToleranceDeg':[0,180],
   'outputs[].ranged.firesWhileMoving.maxRobotSpeedInS':[1,500],'outputs[].ranged.firesWhileMoving.successFraction':[0,1],
+  'endgame.climbS':[0.1,60],'endgame.reachHeightIn':[0,300],
 });
 const INTEGER=new Set(['storage.capacity.*']);
 
@@ -90,7 +91,7 @@ function face(v,path) {
 }
 
 function parse(doc) {
-  fields(doc,'',['schema','id','name','basis','body','drive','inputs','storage','outputs','concurrency'],['massLb']);
+  fields(doc,'',['schema','id','name','basis','body','drive','inputs','storage','outputs','concurrency'],['massLb','endgame']);
   if(doc.schema!==CONCEPT_SCHEMA)fail('schema','use '+CONCEPT_SCHEMA+'.');
   if(typeof doc.id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(doc.id))fail('id','use letters, digits, dot, dash or underscore.');
   for(const k of ['name','basis'])if(!text(doc[k]))fail(k,'supply a non-empty string.');
@@ -182,7 +183,14 @@ function parse(doc) {
 
   const c=fields(doc.concurrency,'concurrency',['intakeWhileScoring']);
   const concurrency={intakeWhileScoring:flag(c.intakeWhileScoring,'concurrency.intakeWhileScoring')};
-  return {body,frameProfile:b.frameProfile,massLb,drive,inputs,storage,outputs,concurrency};
+  let endgame;
+  if(doc.endgame!==undefined){
+    const eg=fields(doc.endgame,'endgame',['enabled','target','climbS','reachHeightIn']);
+    if(!text(eg.target))fail('endgame.target','supply a non-empty target key.');
+    endgame={enabled:flag(eg.enabled,'endgame.enabled'),target:eg.target.trim(),
+      climbS:quantity(eg.climbS,'endgame.climbS'),reachHeightIn:quantity(eg.reachHeightIn,'endgame.reachHeightIn')};
+  }
+  return {body,frameProfile:b.frameProfile,massLb,drive,inputs,storage,outputs,concurrency,...(endgame===undefined?{}:{endgame})};
 }
 
 // Throws an Error that names the offending field path; returns the document when it is valid.
@@ -197,7 +205,7 @@ export function compileConceptBot(doc) {
     ...(frameProfile===undefined?{}:{frameProfile:structuredClone(frameProfile)}),
     concept:{id:doc.id,digest:createHash('sha256').update(canonical(doc)).digest('hex'),drive:c.drive,
       body:{maxHeightIn:body.maxHeightIn,maxReachIn:body.maxReachIn},massLb:c.massLb,inputs:c.inputs,storage:c.storage,
-      outputs:c.outputs,concurrency:c.concurrency}};
+      outputs:c.outputs,concurrency:c.concurrency,...(c.endgame===undefined?{}:{endgame:c.endgame})}};
 }
 
 export function compileFieldLabConcept(document) {
@@ -217,7 +225,9 @@ export function compileFieldLabConcept(document) {
           heightM:ranged.releaseHeightIn*inch,speedMPerS:inMetres(ranged.launchSpeedInS),
           moving:ranged.firesWhileMoving?{speedMPerS:ranged.firesWhileMoving.maxRobotSpeedInS*inch,
             successFraction:ranged.firesWhileMoving.successFraction}:null}),
-      capacity:concept.storage.capacity,transferS:concept.storage.transferS,concurrency:concept.concurrency
+      capacity:concept.storage.capacity,transferS:concept.storage.transferS,concurrency:concept.concurrency,
+      ...(concept.endgame===undefined?{}:{endgame:{enabled:concept.endgame.enabled,target:concept.endgame.target,
+        climbS:concept.endgame.climbS,reachHeightM:concept.endgame.reachHeightIn*inch}})
     }
   };
 }

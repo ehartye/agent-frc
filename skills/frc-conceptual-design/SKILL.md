@@ -31,6 +31,11 @@ In the handoff, the **field prism** is the concept bot's body: frame, bumpers, s
 
 ## Rehearse whole matches
 
+Use the two-tier conceptual rehearsal CLI (`scripts/concept-rehearsal.mjs`) backed by the installed kernel's `trials/concept_kinematic.py` and `trials/concept_mujoco.py`:
+
+- **Tier 1 fast kinematic sweeps (`study`).** Run `node "<plugin>/scripts/concept-rehearsal.mjs" study --scenario <file> --sweep <bot>:<dot.path>=v1,v2,...` (with optional `--set <bot>:<dot.path>=<value>` or `--swap-bot <id>=<file>`) to explore trade-offs conversationally without mutating the source concept files. Read each robot's `timeDiagnostics` and `bottleneckHint` (window-wait, empty-travel, loaded-return, acquisition, or endgame-latch bound) to decide what to refine next.
+- **Tier 2 native 3D MuJoCo verification (`match --mode physics3d`).** Promote promising candidates to a continuous 3D MuJoCo match (`--mode physics3d --pack-viewer <dir>`) that drives articulated intakes, hoppers, ranged or placing outputs, and optional `endgame` latches through the native `game_model` referee with live-vs-replay parity, then inspect the packed 3D replay viewer.
+
 For a whole-match conceptual design comparison, use one continuous 3D physics world with both alliances and finite stock. Follow the installed kernel's native AUTO and TELEOP timing, any endgame eligibility and the final assessment window. Use the native referee's paid result. Keep the field, task, routes, starts, stock, traffic and referee context matched while varying a capability. Use paired cases when a design change requires a different route or role. Save the matched case inputs, continuous 3D replay and native observations through assessment with the concept choice.
 
 Measure or label assumptions for usable piece capacity, realized intake rate, output speed at the intended range or placement rate, and endgame capability wherever they could change the decision. Compare completed cycles, time lost to travel, queues and transitions, and credited outcomes by phase. Under the same role task, roster and match clock, compare attempting the endgame action with skipping it and continuing legal play, then report the time and credited outcomes each choice trades. Carry the deciding requirements and unresolved capabilities into the Preliminary Design handoff.

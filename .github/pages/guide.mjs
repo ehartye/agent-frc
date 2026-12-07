@@ -176,7 +176,7 @@ export const purpose = {
   'frc-robot-highlights': 'Open the design review to rotate the assembly, inspect its parts and watch mechanism motion. Publish the styled results page and its source evidence on GitHub Pages, linked to that one review, with the effective design front and center and an in-progress design labelled beside it.',
   'frc-swerve': 'Choose and place modules. Define the wheel, module and gyro conventions for Robot Code to use.',
   'frc-season': 'Pin the season, applicable manual edition and source boundaries. Read native kernel answers and follow their edition and citations.',
-  'frc-conceptual-design': 'Describe candidate robots as concept bots, review official robot limits and evidence, compare their match performance and record the team’s selection for preliminary design.',
+  'frc-conceptual-design': 'Describe candidate robots as concept bots, review official robot limits and evidence, run fast kinematic sweeps and 3D physics rehearsals with bottleneck diagnostics, and record the team’s selection for preliminary design.',
   'frc-strategic-narrative': 'Turn match roles into explicit stories and provisional requirements.',
   'frc-detailed-design': 'Carry the effective preliminary design through Fusion in order: work list, Fusion file from the blockout, one subsystem at a time, reservations rechecked, drafts published, readiness review, effective.',
   'frc-modes': 'Define autonomous, teleop, trigger and interruption behavior and how to verify each transition.',

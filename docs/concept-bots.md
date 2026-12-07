@@ -31,6 +31,7 @@ Every physical number is one of two shapes:
 | `outputs[].place` | `standOffIn {min,max}` from the face to the target, `headingToleranceDeg` and `releaseHeightIn {min,max}` |
 | `outputs[].ranged` | `releaseHeightIn` and `launchSpeedInS {min,max}`. `elevationDeg {min,max,slewDegS}`. `turret`: `null`, or `{min,max,slewDegS}` in degrees from the face normal, with travel that includes 0. `aimToleranceDeg`. `firesWhileMoving`: `false`, or `{maxRobotSpeedInS, successFraction}`, whose fraction replaces the port's own while the robot moves. An output with `requiresStop: true` must set `firesWhileMoving` to `false` |
 | `concurrency` | `intakeWhileScoring`, true or false. It is recorded for preliminary design; the version 1 rehearsal does not use it (see [What the model leaves out](#what-the-model-leaves-out)) |
+| `endgame` | Optional endgame capability: `enabled` (`true` or `false`), `target` (native field target key), `climbS` (quantity, seconds), and `reachHeightIn` (quantity, inches) |
 
 Port IDs are unique across inputs and outputs. The validator stops at the first problem and names its field path, for example `drive.topSpeedInS: is required.`
 
@@ -61,6 +62,8 @@ Each number must lie inside its range. Capacities are whole numbers. These range
 | `outputs[].ranged.turret` | −180 to 180 |
 | `outputs[].ranged.elevationDeg.slewDegS`, `outputs[].ranged.turret.slewDegS` | 1 to 5000 |
 | `outputs[].ranged.firesWhileMoving.maxRobotSpeedInS` | 1 to 500 |
+| `endgame.climbS` | 0.1 to 60 |
+| `endgame.reachHeightIn` | 0 to 300 |
 
 ## Default swerve bounds
 
