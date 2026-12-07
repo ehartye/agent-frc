@@ -30,7 +30,7 @@ export function inspectEnvironment({task='core',python,expected={},project,expec
  if(task!=='robot-code'&&(project!==undefined||expectedJava!==undefined))throw Error('Project and Java options require --task robot-code');
  if(project!==undefined&&(typeof project!=='string'||!project.trim()))throw Error('Choose the robot project folder');
  if(task==='game-model'){
-  if(Object.keys(expected).length)throw Error('Game tools check the prepared kernel revision and native formats; use --prepare-game-runtime to resolve kernel main.');
+  if(Object.keys(expected).length)throw Error('Game tools check the prepared kernel revision and native formats; use --prepare-game-runtime to prepare the pinned kernel revision.');
   return inspectGameEnvironment({python,root:gameRuntime,run});
  }
  if(gameRuntime!==undefined)throw Error('--game-runtime requires --task game-model');
@@ -80,7 +80,7 @@ function inspectGameEnvironment({python, root, run}) {
  } catch(error) {
   if(!(error instanceof GameRuntimeError))throw error;
   report.gameModel={status:error.code,directory,detail:error.detail};
-  report.nextSteps.push({required:true,action:recovery});
+  report.nextSteps.push({required:true,action:error.recovery ?? recovery});
  }
  return report;
 }
@@ -110,6 +110,7 @@ export function parseArgs(args){
   }else if(key==='--task')opts.task=value;
   else if(key==='--python')opts.python=value;
   else if(key==='--game-runtime')opts.gameRuntime=value;
+  else if(key==='--kernel-ref')opts.kernelRef=value;
   else if(key==='--cwd')opts.cwd=value;
   else if(key==='--append-path')(opts.appendPaths??=[]).push(value);
   else if(key==='--project')opts.project=value;
@@ -117,5 +118,6 @@ export function parseArgs(args){
   else throw Error('Unknown option '+key);
  }
  if(opts.prepareGameRuntime&&opts.task!=='game-model')throw Error('--prepare-game-runtime requires --task game-model');
+ if(opts.kernelRef!==undefined&&!opts.prepareGameRuntime)throw Error('--kernel-ref requires --prepare-game-runtime');
  return {...opts,expected:Object.fromEntries(pins)};
 }

@@ -31,7 +31,7 @@ import { buildPractice } from './practice.mjs';
 const source=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(source,'../..');
 const {positionals,values}=parseArgs({allowPositionals:true,options:{
-  'kernel-source':{type:'string'}, 'practice-source':{type:'string'}, 'guide-only':{type:'boolean'}
+  'kernel-source':{type:'string'}, 'guide-only':{type:'boolean'}
 }});
 const kernelSource=values['kernel-source'];
 if (positionals.length>1 || (values['guide-only'] ? Boolean(kernelSource) : !kernelSource)) {

@@ -6,14 +6,16 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const kernelRepository = 'https://github.com/ehartye/frc-design-kernel.git';
+export const pinnedKernelRevision = 'dbf91e7e05d74f64ea184ec51bedd8c72eb46eae';
+export const supportedKernelFormats = Object.freeze({model: 33, answers: 3});
 export const runtimeFormat = 'agent-frc/game-runtime@1';
 export const recovery = 'Run node scripts/check-environment.mjs --task game-model --prepare-game-runtime with Node 22+. Use --python PYTHON_EXECUTABLE for a Python 3.14 or later bootstrap and reuse --game-runtime DIRECTORY if supplied.';
 
 const probe = fileURLToPath(new URL('./python-health.py', import.meta.url));
 const selectionCheck = fileURLToPath(new URL('./game-model-input.py', import.meta.url));
 const robotScopeCheck = fileURLToPath(new URL('./robot-limit-scope.py', import.meta.url));
-// These are the native formats this client understands, independent of the kernel's release and revision.
-const supported = {model: 28, answers: 3};
+// These are the native formats this client understands, paired with pinnedKernelRevision.
+const supported = supportedKernelFormats;
 
 export function gameRuntimeRoot(root = process.env.FRC_GAME_RUNTIME || path.join(homedir(), '.agent-frc', 'game-runtime')) {
   if (typeof root !== 'string' || !root.trim()) throw Error('Choose a game runtime directory');
@@ -31,17 +33,19 @@ export const sha256File = file => createHash('sha256').update(readFileSync(file)
 export const runtimePython = generation => path.join(generation, 'python', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 
 export class GameRuntimeError extends Error {
-  constructor(code, detail, {setup = false, result} = {}) {
-    super(setup ? `${detail} ${recovery}` : detail);
+  constructor(code, detail, {setup = false, result, recovery: customRecovery} = {}) {
+    const nextStep = customRecovery ?? recovery;
+    super(setup ? `${detail} ${nextStep}` : detail);
     this.name = 'GameRuntimeError';
     this.code = code;
     this.detail = detail;
+    this.recovery = nextStep;
     if (result !== undefined) this.result = result;
   }
 }
 
-function setupError(code, detail) {
-  return new GameRuntimeError(code, detail, {setup: true});
+function setupError(code, detail, customRecovery) {
+  return new GameRuntimeError(code, detail, {setup: true, recovery: customRecovery});
 }
 
 function currentGeneration(root) {
@@ -132,7 +136,15 @@ export function inspectGameGeneration(generation, {python: expectedPython, expec
     throw setupError('mixed-runtime', kernel?.error || 'The game runtime Python is outside the prepared environment.');
   }
   if (kernel?.modelVersion !== supported.model || kernel.answersVersion !== supported.answers) {
-    throw setupError('incompatible-kernel', `This plugin requires native game model ${supported.model} and answers ${supported.answers}; the prepared build reports ${kernel?.modelVersion ?? 'unknown'} and ${kernel?.answersVersion ?? 'unknown'}.`);
+    const detail = `This plugin supports kernel revision ${pinnedKernelRevision} (native game model ${supported.model} and answers ${supported.answers}); the prepared build (${receipt.revision}) reports ${kernel?.modelVersion ?? 'unknown'} and ${kernel?.answersVersion ?? 'unknown'}.`;
+    const isNewer = (typeof kernel?.modelVersion === 'number' && kernel.modelVersion > supported.model) ||
+      (kernel?.modelVersion === supported.model && typeof kernel?.answersVersion === 'number' && kernel.answersVersion > supported.answers);
+    const customRecovery = receipt.revision === pinnedKernelRevision
+      ? 'The prepared build is already at this plugin’s pinned kernel revision; update Agent FRC or inspect the plugin checkout instead of rerunning the prepare command.'
+      : isNewer
+        ? `Update Agent FRC to a release that supports native game model ${kernel.modelVersion} and answers ${kernel.answersVersion}, or run ${recovery.replace(/^Run /, '')} without --kernel-ref to switch back to pinned revision ${pinnedKernelRevision}.`
+        : undefined;
+    throw setupError('incompatible-kernel', detail, customRecovery);
   }
   const seasonsResult = invoke(python, ['-m', 'game_model', 'seasons'], run);
   const seasons = String(seasonsResult.stdout ?? '').trim().split(/\r?\n/).filter(Boolean);
