@@ -127,7 +127,7 @@ jobs:
           python-version: '3.14'
           cache: pip
           cache-dependency-path: .github/workflows/workflow-guide.yml
-      - run: python -m pip install "mujoco==4.1.0" "numpy==2.5.3"
+      - run: python -m pip install "cadquery-ocp==8.0.1.0.0" "mujoco==4.1.0" "numpy==2.5.3"
       - run: node .github/pages/build.mjs artifacts/workflow-guide --kernel-source .kernel-practice-source
       - if: github.event_name == 'push'
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
