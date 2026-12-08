@@ -541,20 +541,192 @@ and commit their file without conflicting with other pods.
 """
 
 
+def build_starter_scenario_and_graph(
+    season_arg: str,
+    season: Any,
+    field: Any,
+    answers_doc: dict[str, Any],
+    areas: list[str],
+) -> dict[str, Any]:
+    """Generate a season-neutral starter corridor-graph.json and scenario.json from native geometry."""
+    from game_model.field import EventKind
+    from game_model.geometry_types import GeometryKind
+    from game_model.referee import passage_stage_roles
+    from game_model.vocab import Alliance
+    from frc_design_kernel.trials.concept_geometry import (
+        extract_polygon_obstacles,
+        push_out_of_polygons_and_boundary,
+    )
+
+    boundary = list(getattr(field, "boundary", ()))
+    if len(boundary) >= 3:
+        bxs = [float(p[0]) for p in boundary]
+        bys = [float(p[1]) for p in boundary]
+        min_x, max_x = min(bxs), max(bxs)
+        min_y, max_y = min(bys), max(bys)
+    else:
+        min_x, max_x, min_y, max_y = -8.0, 8.0, -4.0, 4.0
+    cx, cy = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y)
+    hx, hy = max(1.0, 0.5 * (max_x - min_x)), max(1.0, 0.5 * (max_y - min_y))
+    polygons = extract_polygon_obstacles(field)
+
+    def _safe_xy(xy: tuple[float, float]) -> list[float]:
+        pos, _ = push_out_of_polygons_and_boundary(xy, 0.52, 0.05, 0.70, polygons, boundary)
+        return [round(float(pos[0]), 3), round(float(pos[1]), 3)]
+
+    raw_nodes = [
+        ("blue_home", (cx - 0.62 * hx, cy)),
+        ("blue_top", (cx - 0.55 * hx, cy + 0.55 * hy)),
+        ("blue_bot", (cx - 0.55 * hx, cy - 0.55 * hy)),
+        ("mid_top", (cx, cy + 0.58 * hy)),
+        ("mid_center", (cx, cy)),
+        ("mid_bot", (cx, cy - 0.58 * hy)),
+        ("red_top", (cx + 0.55 * hx, cy + 0.55 * hy)),
+        ("red_home", (cx + 0.62 * hx, cy)),
+        ("red_bot", (cx + 0.55 * hx, cy - 0.55 * hy)),
+    ]
+    nodes = []
+    for nid, pt in raw_nodes:
+        xy = _safe_xy(pt)
+        nodes.append({"id": nid, "x_m": xy[0], "y_m": xy[1]})
+    edges = [
+        {"from": "blue_home", "to": "blue_top"},
+        {"from": "blue_home", "to": "blue_bot"},
+        {"from": "blue_home", "to": "mid_center"},
+        {"from": "blue_top", "to": "mid_top"},
+        {"from": "blue_bot", "to": "mid_bot"},
+        {"from": "mid_top", "to": "mid_center"},
+        {"from": "mid_center", "to": "mid_bot"},
+        {"from": "mid_top", "to": "red_top"},
+        {"from": "mid_bot", "to": "red_bot"},
+        {"from": "mid_center", "to": "red_home"},
+        {"from": "red_top", "to": "red_home"},
+        {"from": "red_bot", "to": "red_home"},
+    ]
+    corridor_graph = {"nodes": nodes, "edges": edges, "ceiling_zones": []}
+
+    # Discover openings and pair passage entries with matching detectors via passage_stage_roles.
+    items = list(getattr(field, "items", ()))
+    openings_by_al: dict[str, list[dict[str, Any]]] = {"BLUE": [], "RED": []}
+    detectors_by_asm: dict[tuple[str, str, int], str] = {}
+    for it in items:
+        if not isinstance(it.alliance, Alliance):
+            continue
+        side = it.alliance.name.lower()
+        key = f"{it.of} {side} {it.copy}"
+        try:
+            info = passage_stage_roles(season, key, geometry=field)
+        except Exception:
+            continue
+        for st in info.get("stages") or ():
+            if st["role"] == "DETECTOR":
+                detectors_by_asm.setdefault((st["assembly"], it.alliance.name, it.copy), key)
+
+    for it in items:
+        if it.kind != GeometryKind.OPENING or not isinstance(it.alliance, Alliance):
+            continue
+        al = it.alliance.name
+        side = al.lower()
+        key = f"{it.of} {side} {it.copy}"
+        pts = list(getattr(it, "outline", ())) or [pt for pc in getattr(it, "pieces", ()) for pt in getattr(pc, "plan", ())]
+        if pts and len(pts[0]) >= 3:
+            ox = sum(float(p[0]) for p in pts) / len(pts)
+            oy = sum(float(p[1]) for p in pts) / len(pts)
+            oz = sum(float(p[2]) for p in pts) / len(pts)
+        elif getattr(it, "center", None) is not None:
+            ox, oy, oz = (float(c) for c in it.center)
+        else:
+            ox, oy, oz = (cx - 0.65 * hx if al == "BLUE" else cx + 0.65 * hx), cy, 1.5
+        sensor_key = None
+        try:
+            info = passage_stage_roles(season, key, geometry=field)
+            for st in info.get("stages") or ():
+                if st["role"] == "ENTRY":
+                    sensor_key = detectors_by_asm.get((st["assembly"], al, it.copy))
+                    if sensor_key:
+                        break
+        except Exception:
+            pass
+        inward_dx = 1.8 if ox < cx else -1.8
+        shoot_xy = _safe_xy((ox + inward_dx, oy))
+        entry_dict: dict[str, Any] = {
+            "openingKey": key,
+            "centerXYZ": [round(ox, 3), round(oy, 3), round(max(0.3, oz), 3)],
+            "shootXY": shoot_xy,
+        }
+        if sensor_key:
+            entry_dict["sensorKey"] = sensor_key
+        openings_by_al[al].append(entry_dict)
+
+    scoring_targets: dict[str, Any] = {}
+    for al in ("BLUE", "RED"):
+        if len(openings_by_al[al]) == 1:
+            scoring_targets[al] = openings_by_al[al][0]
+        elif len(openings_by_al[al]) > 1:
+            scoring_targets[al] = openings_by_al[al]
+
+    robots_per = max(1, int(round(_si((answers_doc.get("clock") or {}).get("robots_per_alliance"), 3.0) or 3.0)))
+    robots: list[dict[str, Any]] = []
+    for al in ("BLUE", "RED"):
+        base_x = cx - 0.62 * hx if al == "BLUE" else cx + 0.62 * hx
+        yaw = 0.0 if al == "BLUE" else 3.1416
+        for slot in range(1, robots_per + 1):
+            y_off = (slot - (robots_per + 1) / 2.0) * min(1.3, hy * 0.55)
+            robots.append({
+                "id": f"{al[0]}{slot}",
+                "alliance": al,
+                "slot": slot,
+                "bot": "bots/median-cycler.json",
+                "behavior": "behaviors/independent-cycler.json",
+                "driver": "veteran",
+                "startXY": _safe_xy((base_x, cy + y_off)),
+                "startYawRad": yaw,
+            })
+
+    event_kinds = list(season.of_type(EventKind))
+    physical_events = [event_kinds[0].id] if event_kinds else []
+
+    scenario: dict[str, Any] = {
+        "id": f"starter-{_slug(season_arg, 'season')}",
+        "title": f"Starter Scenario ({season_arg})",
+        "scope": "starter-seeded-cast",
+        "season": season_arg,
+        "corridorGraph": "corridor-graph.json",
+        "nativeAreas": areas,
+        "robots": robots,
+        "stock": "season",
+        "staffedSupplies": "season",
+        "preload": "season",
+        "scoringTargets": scoring_targets,
+    }
+    if physical_events:
+        scenario["physicalEvents"] = physical_events
+    return {"corridor-graph.json": corridor_graph, "scenario.json": scenario}
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="kickoff-seed-cast", description="Seed calibrated starter concept@1 bots, behaviors and alliances from native game_model answers.")
+    parser = argparse.ArgumentParser(prog="kickoff-seed-cast", description="Seed calibrated starter concept@1 bots, behaviors, alliances and starter scenario from native game_model answers.")
     parser.add_argument("--season", required=True, help="Installed season name, snapshot.json, season.py, or 'example'")
-    parser.add_argument("--out-dir", required=True, type=Path, help="Output directory for bots/, behaviors/ and alliances/")
+    parser.add_argument("--out-dir", required=True, type=Path, help="Output directory for bots/, behaviors/, alliances/, and starter scenario")
     parser.add_argument("--area", action="append", default=[], dest="areas", help="Explicit native area key(s) for stock_selector")
     args = parser.parse_args(argv)
 
     from game_model.answers import answers
     from game_model.cli import INSTALLED, load
+    from game_model.geometry import season_geometry
 
     p = Path(args.season)
     season = load(args.season) if (args.season == "example" or p.exists()) else load(f"{INSTALLED}{args.season}")
     answers_doc = answers(season)
-    files = seed_cast_from_answers(answers_doc, args.areas or None)
+    field = season_geometry(season)
+    resolved_areas = list(args.areas) if args.areas else [
+        f"zone.{_slug(z['term'])}"
+        for z in ((answers_doc.get("field") or {}).get("zones") or ())
+        if isinstance(z.get("term"), str) and z["term"].strip()
+    ]
+    files = seed_cast_from_answers(answers_doc, resolved_areas or None)
+    if field is not None and not p.exists() and args.season != "example":
+        files.update(build_starter_scenario_and_graph(args.season, season, field, answers_doc, resolved_areas))
     for rel, payload in files.items():
         dst = args.out_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)

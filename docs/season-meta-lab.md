@@ -16,32 +16,19 @@ Start with one changed action on the same field state. Count the extra alliance 
 
 Use the prepared game runtime from [Field Lab](kickoff-field-lab.md) with `npm run proposal:check`, `npm run kickoff:seed-cast`, and `npm run meta:discover` ([Kickoff meta matrix and student-pod tournament](kickoff-meta-tournament.md)). Within each context, keep the field, opening stock, starting poses, partner/opponent ecosystem, and modeled referee reading fixed while varying the focal robot's role or behavior policy.
 
-Set `samples` before running. Each sample has an `id` and a `draws` object. For a modeled uncertain release, add `uncertainty` to its `launch`. Name a `draw`, give the assumed `successFraction` between zero and one, and supply a `missVelocityMPerS` in the field frame. Each sample supplies the named draw between zero inclusive and one exclusive. A draw below the fraction uses the stated release velocity. All other draws use the stated miss velocity. The motion model follows the piece from either release. For prescribed behavior, supply one sample with an empty `draws` object.
-
 ```sh
-npm run strategy:compare -- --study team-study.json --out comparison.json
+node "<plugin-root>/scripts/seed-cast.mjs" --season SEASON_ID --out-dir kickoff
+node "<plugin-root>/scripts/meta-discover.mjs" --scenario kickoff/scenario.json --alliances-dir kickoff/alliances --export-ecosystems kickoff/ecosystems --out kickoff/meta-matrix.json
 ```
 
-To open a comparison and save a selected trial, run the installed script from the project root.
-
-```sh
-node "<plugin-root>/scripts/meta-discover.mjs" --scenario kickoff/team-scenario.json --alliances-dir kickoff/alliances --export-ecosystems kickoff/ecosystems --out kickoff/meta-matrix.json
-```
-
-Open the HTML report locally. Use two unused output names. From another working directory, pass `--project-root` with the project directory and put the comparison JSON inside it. The report runs offline.
-
-Each trial preserves physical actions, native credits and paid match points. Read the score under its modeled reading. An undecided match-point test keeps the comparison open, and its numeric receipt remains available for inspection. Check recovery and later access with the physical evidence. Use measured or assumed rate evidence separately when carrying a team-selected role into a hardware demand. Add `--full` to retain the snapshots and referee replies for an audit.
-
-Each role, context and sample consumes one match. The command checks `--max-matches` before loading the scenarios and projects time from the first three matches. Narrow a long run or use `--allow-long` after considering its projected time.
+Each trial preserves physical actions, native credits and paid match points. Read the score under its modeled reading. An undecided match-point test keeps the comparison open, and its numeric receipt remains available for inspection. Check recovery and later access with the physical evidence. Use measured or assumed rate evidence separately when carrying a team-selected role into a hardware demand.
 
 ### Carry native Strategy evidence into conceptual design
 
-Make the team's role decision in the [strategy brief](game-to-robot-strategy.md), with who chose it, when, why and what would reopen it. In the Strategy report, choose the role, context, sample, native phase and exact field copy. The window starts out as the full selected phase. Narrow it if the decision depends on a shorter period. Offsets are seconds from phase start, including the start and excluding the end. Use **Save role selection** and keep the downloaded `role-selection.json` in the project's `kickoff/` folder.
-
-The report marks open rankings and shows the selected trial's open match-point checks. The download refers to the exact saved comparison bytes. Keep that file at its original path. The handoff reads its native rules revision, event context and modeled reading. Use the ordinary comparison output for the handoff. Keep a separate full trace when a claim requires snapshots and per-step referee replies. Returning under another kernel revision, document edition, field geometry, event context or reading requires a new comparison and explicit acceptance in the decision record.
+Make the team's role decision in the [strategy brief](game-to-robot-strategy.md), with who chose it, when, why and what would reopen it, linking the saved `meta-matrix.json` and chosen ecosystem file from `kickoff/`. Returning under another kernel revision, document edition, field geometry, event context or reading requires a new comparison and explicit acceptance in the decision record.
 
 ```sh
-node "<plugin-root>/scripts/concept-rehearsal.mjs" match --scenario kickoff/team-scenario.json --ecosystem kickoff/ecosystems/balanced.json --mode physics3d --pack-viewer kickoff/field-lab
+node "<plugin-root>/scripts/concept-rehearsal.mjs" match --scenario kickoff/scenario.json --ecosystem kickoff/ecosystems/balanced.json --mode physics3d --pack-viewer kickoff/field-lab
 ```
 
 Carry the resulting role evidence and the accepted strategy brief into Conceptual Design. Read `witnesses`, `observedPieces`, `observedPerSecond` and `distinctPieces` as evidence from the selected match sample. A pickup is a custody observation from the motion record. A supported placement uses the recorded field copy, time, focal robot, piece and support. Choose the placement field copy in the report and use a `place` action at that copy in the conceptual study. A credited passage uses the selected referee reading's event, field copy, actor, piece and native achievement IDs. One passage can satisfy more than one achievement. The alliance's paid match points cover that full sampled match, and focal paid attribution stays open. Read `status` and `reason` before using any number. Set a capability target separately, with its own basis in the [Capability and Verification Contract](../templates/capability-contract.md).

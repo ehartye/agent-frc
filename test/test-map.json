@@ -96,6 +96,7 @@
       "throughput-cohort.test.mjs",
       "trace-diagnostics.test.mjs",
       "version-bump.test.mjs",
+      "wave5-hygiene.test.mjs",
       "workflow-preflight.test.mjs"
     ],
     "docs": [

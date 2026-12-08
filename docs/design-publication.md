@@ -6,6 +6,10 @@ A project publishes a design, changes its status or withdraws it in one reviewed
 node PLUGIN/scripts/design-publication.mjs check PROJECT
 ```
 
+## Keep the repository clean
+
+`artifacts/` is reserved for ignored scratch and generated output (`project-layout.mjs check` rejects tracked files under `artifacts/` except `artifacts/.gitkeep`). Place committed evidence under `docs/`, `experiments/<study>/`, or a top-level folder declared in `project-layout.json` `evidenceFolders`.
+
 ## What the check verifies
 
 | Guarantee | How |

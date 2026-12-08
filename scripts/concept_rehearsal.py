@@ -556,7 +556,19 @@ def _load_scenario_and_run(
 
     use_season_stock = use_season_stock_override or bool(cfg.get("useSeasonStock")) or cfg.get("stock") == "season"
     use_season_staffed = cfg.get("staffedSupplies") == "season" or (use_season_stock and "staffedSupplies" not in cfg)
-    season_sup = extract_season_supplies(season, field) if (use_season_stock or use_season_staffed or cfg.get("preload") == "season") else None
+    max_zone_pieces = int(cfg["maxZonePieces"]) if cfg.get("maxZonePieces") is not None else None
+    season_sup = (
+        extract_season_supplies(season, field, max_zone_pieces=max_zone_pieces)
+        if (use_season_stock or use_season_staffed or cfg.get("preload") == "season")
+        else None
+    )
+    if season_sup and season_sup.get("stock_warnings"):
+        for w in season_sup["stock_warnings"]:
+            print(
+                f"concept-rehearsal: warning: zone stock capped for {w['zone']} ({w['side']}): "
+                f"placed {w['placedCount']} of {w['nativeCount']} native pieces",
+                file=sys.stderr,
+            )
 
     if use_season_stock and season_sup is not None:
         stock_list = list(season_sup["stock"])

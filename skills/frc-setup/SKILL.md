@@ -20,7 +20,7 @@ In Claude Code, when this plugin skill opens, run the command below. Claude Code
 node "${CLAUDE_PLUGIN_ROOT}/scripts/resolve-plugin-runtime.mjs" claude
 ```
 
-For official preliminary design, use `setup:check -- --task game-model` and record the prepared kernel revision. If setup is needed, follow the game runtime instructions. Use `--task native-cad` to diagnose a standalone OCP import. [Check the design library](../../docs/setup-health.md#check-the-design-library)
+For official preliminary design and conceptual rehearsal, use `setup:check -- --task game-model` and record the prepared kernel revision (if `gameModel.status` is `stale-kernel` or missing, run `node scripts/check-environment.mjs --task game-model --prepare-game-runtime`, then install the project's season pack with `--install-season SEASON_ID`, or pass `--prune-game-runtime` to remove superseded generations). Use `--task native-cad` to diagnose a standalone OCP import. [Check the design library](../../docs/setup-health.md#check-the-design-library)
 
 For CAD rendering, check OCP, NumPy and VTK together using `--task native-cad` and repeat `--expect distribution=version` for each project pin. An explicitly pinned library must import at the requested version.
 

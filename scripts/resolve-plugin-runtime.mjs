@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {readFileSync, realpathSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, realpathSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -17,6 +17,25 @@ function simpleName(value) {
   return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(value);
 }
 
+function cacheCleanlinessWarnings(root) {
+  const warnings = [];
+  if (existsSync(path.join(root, '.git'))) {
+    warnings.push('Installed plugin cache contains .git/; install from GitHub or a clean staged export (npm run plugin:stage) instead of a working checkout.');
+  }
+  if (existsSync(path.join(root, 'node_modules'))) {
+    warnings.push('Installed plugin cache contains node_modules/; stage a clean export with npm run plugin:stage.');
+  }
+  const artifactsDir = path.join(root, 'artifacts');
+  if (existsSync(artifactsDir)) {
+    try {
+      if (readdirSync(artifactsDir).some(name => name !== '.gitkeep')) {
+        warnings.push('Installed plugin cache contains local files under artifacts/; stage a clean export with npm run plugin:stage.');
+      }
+    } catch { /* ignore */ }
+  }
+  return warnings;
+}
+
 export function activeRuntime(inventory, marketplace, cacheDirectory) {
   if (!simpleName(marketplace)) throw Error('Expected a marketplace name.');
   const id = 'agent-frc@' + marketplace;
@@ -28,7 +47,8 @@ export function activeRuntime(inventory, marketplace, cacheDirectory) {
   }
   const root = realpathSync(path.join(cacheDirectory, marketplace, row.name, row.version));
   if (manifest(root).version !== row.version) throw Error('Cache manifest disagrees with host inventory. Read the inventory again.');
-  return {mode: 'active', pluginId: id, version: row.version, root};
+  const warnings = cacheCleanlinessWarnings(root);
+  return {mode: 'active', pluginId: id, version: row.version, root, ...(warnings.length ? {warnings} : {})};
 }
 
 export function pinnedRuntime(directory, revision) {

@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {writeFileAtomic} from './atomic-write.mjs';
@@ -53,6 +53,118 @@ export function probeSourceFormats(python, source, {revision, kernelRef, runExec
 }
 
 const SEASON_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+const LOCK_STALE_MS = 10 * 60 * 1000;
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+export function withRuntimeLock(runtimeRoot, fn) {
+  mkdirSync(runtimeRoot, {recursive: true});
+  const lockPath = path.join(runtimeRoot, 'prepare.lock');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(lockPath, JSON.stringify({pid: process.pid, at: Date.now()}) + '\n', {flag: 'wx'});
+      break;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      let stale = false;
+      try {
+        const info = JSON.parse(readFileSync(lockPath, 'utf8'));
+        stale = !isPidAlive(info?.pid) || (Date.now() - Number(info?.at || 0)) > LOCK_STALE_MS;
+      } catch {
+        stale = true;
+      }
+      if (stale && attempt === 0) {
+        rmSync(lockPath, {force: true});
+        continue;
+      }
+      throw Error(`Another game runtime preparation is already in progress in ${runtimeRoot} (${lockPath}). Wait for it to finish or pass --game-runtime DIRECTORY / FRC_GAME_RUNTIME.`);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lockPath, {force: true});
+  }
+}
+
+export function installedSeasonsOnDisk(runtimeRoot) {
+  try {
+    const {generation} = JSON.parse(readFileSync(path.join(runtimeRoot, 'current.json'), 'utf8'));
+    if (!/^runtime-[\w-]+$/.test(generation)) return [];
+    const genDir = path.join(runtimeRoot, generation);
+    const found = new Set();
+    try {
+      const receipt = JSON.parse(readFileSync(path.join(genDir, 'runtime.json'), 'utf8'));
+      for (const s of Object.keys(receipt?.seasonPacks ?? {})) {
+        if (SEASON_ID.test(s)) found.add(s);
+      }
+    } catch { /* ignore */ }
+    for (const rel of [path.join('python', 'share', 'game_model', 'seasons'), path.join('share', 'game_model', 'seasons')]) {
+      const dir = path.join(genDir, rel);
+      if (!existsSync(dir)) continue;
+      for (const entry of readdirSync(dir, {withFileTypes: true})) {
+        if (entry.isDirectory() && SEASON_ID.test(entry.name) && existsSync(path.join(dir, entry.name, 'snapshot.json'))) {
+          found.add(entry.name);
+        }
+      }
+    }
+    return [...found].sort();
+  } catch {
+    return [];
+  }
+}
+
+export function listRuntimeGenerations(runtimeRoot) {
+  if (!existsSync(runtimeRoot)) return {current: null, generations: []};
+  let current = null;
+  try {
+    const parsed = JSON.parse(readFileSync(path.join(runtimeRoot, 'current.json'), 'utf8'));
+    if (typeof parsed?.generation === 'string' && /^runtime-[\w-]+$/.test(parsed.generation)) {
+      current = parsed.generation;
+    }
+  } catch { /* ignore */ }
+  const generations = readdirSync(runtimeRoot, {withFileTypes: true})
+    .filter(e => e.isDirectory() && /^runtime-[\w-]+$/.test(e.name))
+    .map(e => {
+      const full = path.join(runtimeRoot, e.name);
+      let mtimeMs = 0;
+      try { mtimeMs = statSync(full).mtimeMs; } catch { /* ignore */ }
+      return {name: e.name, path: full, mtimeMs, current: e.name === current};
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return {current, generations};
+}
+
+export function pruneGameRuntime({root, keep = 1, minAgeMs = 15 * 60 * 1000} = {}) {
+  const runtimeRoot = gameRuntimeRoot(root);
+  const {current, generations} = listRuntimeGenerations(runtimeRoot);
+  const now = Date.now();
+  const superseded = generations.filter(g => g.name !== current);
+  const keepSet = new Set(superseded.slice(0, Math.max(0, keep)).map(g => g.name));
+  const pruned = [];
+  const skipped = [];
+  for (const gen of superseded) {
+    if (keepSet.has(gen.name) || (minAgeMs > 0 && now - gen.mtimeMs < minAgeMs)) {
+      skipped.push(gen.name);
+      continue;
+    }
+    try {
+      rmSync(gen.path, {recursive: true, force: true});
+      pruned.push(gen.name);
+    } catch {
+      skipped.push(gen.name);
+    }
+  }
+  return {directory: runtimeRoot, current, pruned, skipped};
+}
 
 export function installSeasonPacks({
   root,
@@ -61,6 +173,7 @@ export function installSeasonPacks({
   kernelRef,
   execRunner = exec,
   runtimeResolver = resolveGameRuntime,
+  _locked = false,
 } = {}) {
   const wantedSeasons = [...new Set(seasons.map(s => String(s ?? '').trim()).filter(Boolean))];
   const wantedPaths = [...new Set(packPaths.map(p => String(p ?? '').trim()).filter(Boolean))];
@@ -71,67 +184,70 @@ export function installSeasonPacks({
     }
   }
   const runtimeRoot = gameRuntimeRoot(root);
-  const rt = runtimeResolver({root: runtimeRoot});
-  const installed = [];
-  for (const p of wantedPaths) {
-    const raw = execRunner(rt.python, ['-I', '-B', '-m', 'frc_design_kernel', 'season-pack', 'install', path.resolve(p), '--json']);
-    installed.push(JSON.parse(raw));
-  }
-  if (wantedSeasons.length) {
-    const revision = kernelRef !== undefined ? resolveKernelRevision(kernelRef, execRunner) : rt.provenance.revision;
-    const tmp = mkdtempSync(path.join(tmpdir(), 'agent-frc-season-fetch-'));
-    const srcDir = path.join(tmp, 'source');
-    const outDir = path.join(tmp, 'packs');
-    try {
-      execRunner('git', ['init', '--quiet', srcDir]);
-      execRunner('git', ['sparse-checkout', 'init', '--no-cone'], {cwd: srcDir});
-      execRunner(
-        'git',
-        ['sparse-checkout', 'set', '--no-cone', ...wantedSeasons.flatMap(s => [`/seasons/${s}/snapshot.json`, `/seasons/${s}/field/*.json`])],
-        {cwd: srcDir},
-      );
-      execRunner('git', ['fetch', '--quiet', '--depth', '1', '--filter=blob:none', kernelRepository, revision], {cwd: srcDir});
-      execRunner('git', ['checkout', '--quiet', '--detach', 'FETCH_HEAD'], {cwd: srcDir});
-      const builtRaw = execRunner(rt.python, [
-        '-I', '-B', '-m', 'frc_design_kernel', 'season-pack', 'build',
-        '--seasons-dir', path.join(srcDir, 'seasons'),
-        ...wantedSeasons.flatMap(s => ['--season', s]),
-        '--out', outDir, '--json',
-      ]);
-      const built = JSON.parse(builtRaw);
-      for (const pack of built.packs ?? []) {
-        const resRaw = execRunner(rt.python, [
-          '-I', '-B', '-m', 'frc_design_kernel', 'season-pack', 'install',
-          path.join(outDir, pack.archive), '--sha256', pack.sha256, '--json',
+  const runBody = () => {
+    const rt = runtimeResolver({root: runtimeRoot});
+    const installed = [];
+    for (const p of wantedPaths) {
+      const raw = execRunner(rt.python, ['-I', '-B', '-m', 'frc_design_kernel', 'season-pack', 'install', path.resolve(p), '--json']);
+      installed.push(JSON.parse(raw));
+    }
+    if (wantedSeasons.length) {
+      const revision = kernelRef !== undefined ? resolveKernelRevision(kernelRef, execRunner) : rt.provenance.revision;
+      const tmp = mkdtempSync(path.join(tmpdir(), 'agent-frc-season-fetch-'));
+      const srcDir = path.join(tmp, 'source');
+      const outDir = path.join(tmp, 'packs');
+      try {
+        execRunner('git', ['init', '--quiet', srcDir]);
+        execRunner('git', ['sparse-checkout', 'init', '--no-cone'], {cwd: srcDir});
+        execRunner(
+          'git',
+          ['sparse-checkout', 'set', '--no-cone', ...wantedSeasons.flatMap(s => [`/seasons/${s}/snapshot.json`, `/seasons/${s}/field/*.json`])],
+          {cwd: srcDir},
+        );
+        execRunner('git', ['fetch', '--quiet', '--depth', '1', '--filter=blob:none', kernelRepository, revision], {cwd: srcDir});
+        execRunner('git', ['checkout', '--quiet', '--detach', 'FETCH_HEAD'], {cwd: srcDir});
+        const builtRaw = execRunner(rt.python, [
+          '-I', '-B', '-m', 'frc_design_kernel', 'season-pack', 'build',
+          '--seasons-dir', path.join(srcDir, 'seasons'),
+          ...wantedSeasons.flatMap(s => ['--season', s]),
+          '--out', outDir, '--json',
         ]);
-        installed.push({...JSON.parse(resRaw), sha256: pack.sha256, revision});
+        const built = JSON.parse(builtRaw);
+        for (const pack of built.packs ?? []) {
+          const resRaw = execRunner(rt.python, [
+            '-I', '-B', '-m', 'frc_design_kernel', 'season-pack', 'install',
+            path.join(outDir, pack.archive), '--sha256', pack.sha256, '--json',
+          ]);
+          installed.push({...JSON.parse(resRaw), sha256: pack.sha256, revision});
+        }
+      } finally {
+        rmSync(tmp, {recursive: true, force: true});
       }
-    } finally {
-      rmSync(tmp, {recursive: true, force: true});
     }
-  }
-  // Record installed season packs in the generation receipt if present.
-  try {
-    const current = JSON.parse(readFileSync(path.join(runtimeRoot, 'current.json'), 'utf8'));
-    const receiptPath = path.join(runtimeRoot, current.generation, 'runtime.json');
-    if (existsSync(receiptPath)) {
-      const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
-      const map = {...(receipt.seasonPacks ?? {})};
-      for (const item of installed) {
-        map[item.season] = {sha256: item.sha256 ?? null, revision: item.revision ?? rt.provenance.revision};
+    // Record installed season packs in the generation receipt if present.
+    try {
+      const current = JSON.parse(readFileSync(path.join(runtimeRoot, 'current.json'), 'utf8'));
+      const receiptPath = path.join(runtimeRoot, current.generation, 'runtime.json');
+      if (existsSync(receiptPath)) {
+        const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+        const map = {...(receipt.seasonPacks ?? {})};
+        for (const item of installed) {
+          map[item.season] = {sha256: item.sha256 ?? null, revision: item.revision ?? rt.provenance.revision};
+        }
+        receipt.seasonPacks = map;
+        writeFileAtomic(receiptPath, JSON.stringify(receipt, null, 2) + '\n');
       }
-      receipt.seasonPacks = map;
-      writeFileAtomic(receiptPath, JSON.stringify(receipt, null, 2) + '\n');
+    } catch {
+      // Non-fatal when called with a mocked runtime in tests.
     }
-  } catch {
-    // Non-fatal when called with a mocked runtime in tests.
-  }
-  return installed;
+    return installed;
+  };
+  return _locked ? runBody() : withRuntimeLock(runtimeRoot, runBody);
 }
 
 // Installation is explicit. A changed revision gets a clean environment even when the wheel version is unchanged.
 // Executables and files stay at their final paths. Only the pointer is replaced, after verification succeeds.
-export function prepareGameRuntime({root, python = 'python', kernelRef, seasons = [], packPaths = [], execRunner = exec,
+export function prepareGameRuntime({root, python = 'python', kernelRef, seasons = [], packPaths = [], carrySeasons = true, execRunner = exec,
   runtimeResolver = resolveGameRuntime, generationInspector = inspectGameGeneration} = {}) {
   if (!validGameNode()) throw Error(`Use Node 22+ to prepare the game runtime; found ${process.versions.node}.`);
   if (typeof python !== 'string' || !python.trim() || python.startsWith('-')) throw Error('Choose an executable for Python 3.14 or later.');
@@ -140,46 +256,52 @@ export function prepareGameRuntime({root, python = 'python', kernelRef, seasons 
   if (!validGamePython(bootstrap.version)) throw Error(`Use Python 3.14 or later to prepare the game runtime; found ${bootstrap.version}.`);
   const runtimeRoot = gameRuntimeRoot(root);
   const revision = resolveKernelRevision(kernelRef, execRunner);
-  try {
-    const current = runtimeResolver({root: runtimeRoot, expectedRevision: revision});
-    if (current.interpreter.baseExecutable === bootstrap.executable) return;
-  } catch (error) {
-    if (!(error instanceof GameRuntimeError)) throw error;
-  }
-
-  mkdirSync(runtimeRoot, {recursive: true});
-  const generation = mkdtempSync(path.join(runtimeRoot, 'runtime-'));
-  const source = path.join(generation, 'source');
-  const env = runtimePython(generation);
-  try {
-    execRunner('git', ['init', '--quiet', source]);
-    execRunner('git', ['fetch', '--quiet', '--depth', '1', kernelRepository, revision], {cwd: source});
-    execRunner('git', ['checkout', '--quiet', '--detach', revision], {cwd: source});
-    probeSourceFormats(python, source, {revision, kernelRef, runExec: execRunner});
-    execRunner(python, ['-I', '-B', '-m', 'venv', path.join(generation, 'python')]);
-    const pip = args => execRunner(env, ['-I', '-B', '-m', 'pip', '--disable-pip-version-check', ...args]);
-    pip(['wheel', '--no-deps', source, '--wheel-dir', generation]);
-    const wheels = readdirSync(generation).filter(name => name.endsWith('.whl'));
-    if (wheels.length !== 1) throw Error('Expected exactly one wheel from the fetched kernel source.');
-    const [wheel] = wheels;
-    let mujoco = true;
+  return withRuntimeLock(runtimeRoot, () => {
     try {
-      pip(['install', `${path.join(generation, wheel)}[mujoco]`]);
-    } catch {
-      mujoco = false;
-      pip(['install', path.join(generation, wheel)]);
+      const current = runtimeResolver({root: runtimeRoot, expectedRevision: revision});
+      if (current.interpreter.baseExecutable === bootstrap.executable) return;
+    } catch (error) {
+      if (!(error instanceof GameRuntimeError)) throw error;
     }
-    const artifacts = {[wheel]: sha256File(path.join(generation, wheel))};
-    const receipt = {format: runtimeFormat, revision, wheel, mujoco, artifacts};
-    writeFileSync(path.join(generation, 'runtime.json'), JSON.stringify(receipt, null, 2) + '\n');
-    generationInspector(generation);
-    rmSync(source, {recursive: true});
-    writeFileAtomic(path.join(runtimeRoot, 'current.json'), JSON.stringify({generation: path.basename(generation)}) + '\n');
-    if (seasons.length || packPaths.length) {
-      installSeasonPacks({root: runtimeRoot, seasons, packPaths, kernelRef: revision, execRunner, runtimeResolver});
+
+    const priorSeasons = carrySeasons ? installedSeasonsOnDisk(runtimeRoot) : [];
+    const targetSeasons = [...new Set([...priorSeasons, ...seasons])];
+
+    mkdirSync(runtimeRoot, {recursive: true});
+    const generation = mkdtempSync(path.join(runtimeRoot, 'runtime-'));
+    const source = path.join(generation, 'source');
+    const env = runtimePython(generation);
+    try {
+      execRunner('git', ['init', '--quiet', source]);
+      execRunner('git', ['fetch', '--quiet', '--depth', '1', kernelRepository, revision], {cwd: source});
+      execRunner('git', ['checkout', '--quiet', '--detach', revision], {cwd: source});
+      probeSourceFormats(python, source, {revision, kernelRef, runExec: execRunner});
+      execRunner(python, ['-I', '-B', '-m', 'venv', path.join(generation, 'python')]);
+      const pip = args => execRunner(env, ['-I', '-B', '-m', 'pip', '--disable-pip-version-check', ...args]);
+      pip(['wheel', '--no-deps', source, '--wheel-dir', generation]);
+      const wheels = readdirSync(generation).filter(name => name.endsWith('.whl'));
+      if (wheels.length !== 1) throw Error('Expected exactly one wheel from the fetched kernel source.');
+      const [wheel] = wheels;
+      let mujoco = true;
+      try {
+        pip(['install', `${path.join(generation, wheel)}[mujoco]`]);
+      } catch {
+        mujoco = false;
+        pip(['install', path.join(generation, wheel)]);
+      }
+      const artifacts = {[wheel]: sha256File(path.join(generation, wheel))};
+      const receipt = {format: runtimeFormat, revision, wheel, mujoco, artifacts};
+      writeFileSync(path.join(generation, 'runtime.json'), JSON.stringify(receipt, null, 2) + '\n');
+      generationInspector(generation);
+      rmSync(source, {recursive: true});
+      writeFileAtomic(path.join(runtimeRoot, 'current.json'), JSON.stringify({generation: path.basename(generation)}) + '\n');
+      if (targetSeasons.length || packPaths.length) {
+        installSeasonPacks({root: runtimeRoot, seasons: targetSeasons, packPaths, kernelRef: revision, execRunner, runtimeResolver, _locked: true});
+      }
+      pruneGameRuntime({root: runtimeRoot, keep: 1, minAgeMs: 15 * 60 * 1000});
+    } catch (error) {
+      rmSync(generation, {recursive: true, force: true});
+      throw error;
     }
-  } catch (error) {
-    rmSync(generation, {recursive: true, force: true});
-    throw error;
-  }
+  });
 }
