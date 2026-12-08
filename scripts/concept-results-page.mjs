@@ -15,6 +15,13 @@ const STYLE=`:root{--ink:#182e49;--muted:#516677;--paper:#f7faf8;--card:#ffffff;
 @media (prefers-color-scheme:dark){:root{--ink:#e9edf2;--muted:#a3afbd;--paper:#11161c;--card:#1a222b;--line:#33404d;--accent:#8db7ff;
 --band:#1f3a2c;--good:#6fd0a8;--bad:#ff9a86;--warn-bg:#3a2617;--warn-edge:#f0bd5e;--head:#c9d7ef}}
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 var(--body)}
+header.site-header{background:#142f63;color:#ffffff;border-bottom:4px solid #ffb282}
+.site-bar{max-width:72rem;margin:0 auto;padding:0 clamp(14px,3vw,48px);min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:14px 24px}
+.site-brand{display:inline-flex;align-items:center;gap:.7rem;font:700 21px/1 var(--body);letter-spacing:-.03em;color:#ffffff}
+.site-mark{display:flex;align-items:flex-end;gap:2px;transform:skew(-14deg)}
+.site-mark i{display:block;width:6px;height:18px;background:#ffb282}
+.site-mark i:nth-child(2){height:25px}.site-mark i:nth-child(3){height:13px}
+.site-context{font:500 .8rem ui-monospace,Consolas,monospace;color:#dfeaf4}
 main{max-width:72rem;margin:0 auto;padding:1.5rem clamp(14px,3vw,48px) 3rem}
 h1,h2,h3{font-family:var(--display);color:var(--head);margin:1.4rem 0 .4rem;line-height:1.1}h1{font-size:2.2rem;margin-top:0}h2{font-size:1.5rem}h3{font-size:1.15rem;margin:0 0 .3rem;overflow-wrap:anywhere}
 p{margin:.3rem 0}.muted,figcaption{color:var(--muted)}figcaption{font-size:.9rem}
@@ -149,7 +156,7 @@ ${openTests.length?`<details><summary>${openTests.length} grouped undecided refe
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Concept study results</title><style>${inlineThemeFonts()}${STYLE}</style></head>
-<body><main>
+<body><header class="site-header"><div class="site-bar"><span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span><span class="site-context">Conceptual design · Study results</span></div></header><main>
 <h1>Concept study results</h1>
 <p>Study <code>${esc(results.study?.file??'')}</code> · ${results.plannedMatches??'—'} matches · focal side ${esc(results.side??'')}</p>
 ${rateLimitLine}

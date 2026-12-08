@@ -1,6 +1,6 @@
 {
   "name": "agent-frc",
-  "version": "0.173.0",
+  "version": "0.174.0",
   "private": true,
   "type": "module",
   "description": "Season-aware high-school FRC engineering guidance with explicit evidence and optional local vault grounding.",
@@ -27,6 +27,8 @@
     "concept:rehearse": "node scripts/concept-rehearsal.mjs",
     "concept:check": "node scripts/concept-check.mjs",
     "concept:study": "node scripts/concept-tournament.mjs",
+    "concept:showcase": "node scripts/concept-showcase.mjs",
+    "showcase:serve": "node scripts/showcase-serve.mjs",
     "concept:select": "node scripts/concept-select.mjs",
     "concept:promote": "node scripts/concept-promote.mjs",
     "concept:retest": "node scripts/concept-retest.mjs",

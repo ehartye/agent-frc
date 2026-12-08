@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 from math import pi
 from pathlib import Path
 import shutil
@@ -53,6 +54,7 @@ def validate_scenario_dict(cfg: Any, scenario_path: Path) -> dict[str, Any]:
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VIEWER_TEMPLATE_DIR = REPO_ROOT / "templates" / "concept-replay"
+FONTS_TEMPLATE_DIR = REPO_ROOT / "templates" / "preliminary-review-fonts"
 DRIVER_PRESETS = frozenset({"elite", "veteran", "rookie", "erratic"})
 
 
@@ -372,6 +374,86 @@ def _parse_slot_swaps(items: list[str]) -> dict[str, str]:
     return out
 
 
+def _extract_viewer_field_assets(field: Any, season: Any) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+    """Build always-on Level-1 3D field meshes, floor/opening markings, and typed piece shape from native geometry."""
+    from game_model.geometry import GeometryKind
+
+    world_meshes: list[dict[str, Any]] = []
+    zones: list[dict[str, Any]] = []
+    openings: list[dict[str, Any]] = []
+    items = getattr(field, "items", ()) if field is not None else ()
+    for it in items:
+        al = getattr(getattr(it, "alliance", None), "name", "NONE")
+        if it.kind == GeometryKind.SHAPE:
+            pcs = list(getattr(it, "pieces", ())) or (
+                list(it.configurations[0].pieces) if getattr(it, "configurations", ()) else []
+            )
+            if it.of.startswith("zone."):
+                for pc in pcs:
+                    if len(getattr(pc, "plan", ())) >= 3:
+                        zones.append({
+                            "name": f"{it.of} {al.lower()} {it.copy}",
+                            "alliance": al,
+                            "plan": [[round(float(p[0]), 4), round(float(p[1]), 4)] for p in pc.plan],
+                        })
+                continue
+            for pc in pcs:
+                if len(getattr(pc, "plan", ())) < 3:
+                    continue
+                z0, z1 = float(pc.band[0]), float(pc.band[1])
+                if not (math.isfinite(z0) and math.isfinite(z1)) or z1 - z0 < 0.01:
+                    continue
+                is_ramp = z0 <= 0.05 and 0.06 <= z1 <= 0.25 and any(
+                    tok in it.of.lower() for tok in ("ramp", "bump", "bridge", "station")
+                )
+                world_meshes.append({
+                    "body": "world",
+                    "name": f"{it.of} {al.lower()} {it.copy}",
+                    "alliance": al,
+                    "traversable": is_ramp,
+                    "plan": [[round(float(p[0]), 4), round(float(p[1]), 4)] for p in pc.plan],
+                    "band": [round(z0, 4), round(z1, 4)],
+                })
+        elif it.kind == GeometryKind.OPENING:
+            outline = getattr(it, "outline", None)
+            if outline and len(outline) >= 3:
+                openings.append({
+                    "name": f"{it.of} {al.lower()} {it.copy}",
+                    "alliance": al,
+                    "outline": [[round(float(p[0]), 4), round(float(p[1]), 4), round(float(p[2]), 4)] for p in outline],
+                })
+
+    # Infer a season-neutral 3D game-piece shape from piece dimensions/metadata (no hard-coded season names).
+    piece_shape = "sphere"
+    things = getattr(season, "things", {}) if season is not None else {}
+    for tid, th in things.items():
+        if not str(tid).startswith("piece."):
+            continue
+        desc = (str(getattr(th, "name", "")) + " " + str(getattr(th, "note", "")) + " " + str(tid)).lower()
+        if any(tok in desc for tok in ("torus", "ring", "donut")):
+            piece_shape = "ring"
+            break
+        if any(tok in desc for tok in ("pipe", "tube", "cylinder", "pvc")):
+            piece_shape = "cylinder"
+            break
+        if any(tok in desc for tok in ("cube", "box", "block")):
+            piece_shape = "box"
+            break
+    return world_meshes, {"zones": zones, "openings": openings}, piece_shape
+
+
+def _sanitize_json(obj: Any) -> Any:
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _sanitize_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_json(v) for v in obj]
+    if isinstance(obj, tuple):
+        return [_sanitize_json(v) for v in obj]
+    return obj
+
+
 def pack_replay_viewer(
     output_dir: Path,
     traces: list[dict[str, Any]],
@@ -379,34 +461,93 @@ def pack_replay_viewer(
     *,
     caption: str | None = None,
     project_score: dict[str, Any] | None = None,
+    append: bool = False,
+    run_id: str | None = None,
+    run_title: str | None = None,
+    why: str | None = None,
 ) -> Path:
-    """Copy the season-neutral 3D replay viewer template and write ``manifest.json`` + traces."""
+    """Copy the season-neutral WebGL2 3D replay viewer template, bundled fonts, and write ``manifest.json`` + traces."""
     output_dir.mkdir(parents=True, exist_ok=True)
     for asset in ("index.html", "replay.css", "replay.js"):
         src = VIEWER_TEMPLATE_DIR / asset
         if src.exists():
             shutil.copy2(src, output_dir / asset)
-    runs = []
+    if FONTS_TEMPLATE_DIR.is_dir():
+        fonts_dst = output_dir / "fonts"
+        fonts_dst.mkdir(parents=True, exist_ok=True)
+        for f_src in FONTS_TEMPLATE_DIR.iterdir():
+            if f_src.is_file() and f_src.suffix.lower() in (".woff2", ".css", ".txt", ".md"):
+                shutil.copy2(f_src, fonts_dst / f_src.name)
+
+    manifest_path = output_dir / "manifest.json"
+    existing_runs: list[dict[str, Any]] = []
+    existing_manifest: dict[str, Any] = {}
+    if append and manifest_path.is_file():
+        try:
+            existing_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(existing_manifest.get("runs"), list):
+                existing_runs = list(existing_manifest["runs"])
+        except (OSError, json.JSONDecodeError):
+            existing_runs = []
+
+    new_runs: list[dict[str, Any]] = []
     for idx, trace in enumerate(traces):
-        run_id = str(trace.get("scenarioId", f"run-{idx + 1}"))
-        trace_file = f"{run_id}.trace.json"
-        native_file = f"{run_id}.native.json"
-        payload = {k: v for k, v in trace.items() if k != "nativeOutcome"}
-        (output_dir / trace_file).write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
-        (output_dir / native_file).write_text(json.dumps({"nativeOutcome": trace.get("nativeOutcome")}, indent=2) + "\n", encoding="utf-8", newline="\n")
-        runs.append({
-            "id": run_id,
-            "title": trace.get("title", run_id),
-            "mode": trace.get("summary", {}).get("mode", "kinematic"),
+        rid = str(run_id if (run_id and len(traces) == 1) else trace.get("runId") or trace.get("scenarioId", f"run-{idx + 1}"))
+        safe_rid = "".join(ch if ch.isalnum() or ch in ("-", "_") else "-" for ch in rid).strip("-") or f"run-{idx + 1}"
+        trace_file = f"{safe_rid}.trace.json"
+        native_file = f"{safe_rid}.native.json"
+        payload = _sanitize_json({k: v for k, v in trace.items() if k != "nativeOutcome"})
+        if isinstance(payload.get("viewerMeshes"), list):
+            payload["viewerMeshes"] = [
+                m for m in payload["viewerMeshes"]
+                if not (isinstance(m, dict) and isinstance(m.get("band"), list) and any(v is None for v in m["band"]))
+            ]
+        (output_dir / trace_file).write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8", newline="\n")
+        (output_dir / native_file).write_text(json.dumps(_sanitize_json({"nativeOutcome": trace.get("nativeOutcome")}), indent=2, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
+        summary = trace.get("summary") or {}
+        entry: dict[str, Any] = {
+            "id": safe_rid,
+            "title": str(run_title if (run_title and len(traces) == 1) else trace.get("title", safe_rid)),
+            "mode": summary.get("mode", "kinematic"),
             "trace": trace_file,
             "native": native_file,
-        })
-    manifest: dict[str, Any] = {"schema": "agent-frc/concept-replay-manifest@1", "seasonLabel": season_label, "runs": runs}
-    if caption:
+            "score": {
+                "blue": summary.get("blueMatchPoints"),
+                "red": summary.get("redMatchPoints"),
+            },
+        }
+        if trace.get("candidates"):
+            entry["candidates"] = trace["candidates"]
+        if why:
+            entry["why"] = str(why)
+        if caption:
+            entry["caption"] = str(caption)
+        if project_score is not None:
+            entry["projectScore"] = project_score
+        new_runs.append(entry)
+
+    merged_runs = list(existing_runs)
+    for nr in new_runs:
+        pos = next((i for i, r in enumerate(merged_runs) if r.get("id") == nr["id"]), None)
+        if pos is not None:
+            merged_runs[pos] = nr
+        else:
+            merged_runs.append(nr)
+
+    manifest: dict[str, Any] = {
+        "schema": "agent-frc/concept-replay-manifest@1",
+        "seasonLabel": existing_manifest.get("seasonLabel") if (append and existing_manifest.get("seasonLabel") and season_label == "Season rehearsal") else season_label,
+        "runs": merged_runs,
+    }
+    if caption and not append:
         manifest["caption"] = str(caption)
-    if project_score is not None:
+    elif existing_manifest.get("caption"):
+        manifest["caption"] = existing_manifest["caption"]
+    if project_score is not None and not append:
         manifest["projectScore"] = project_score
-    (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    elif existing_manifest.get("projectScore") is not None:
+        manifest["projectScore"] = existing_manifest["projectScore"]
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     return output_dir
 
 
@@ -843,6 +984,53 @@ def _load_scenario_and_run(
         res["summary"]["defenderWarnings"] = defender_warnings
     if skipped_modules:
         res["summary"]["skippedModules"] = skipped_modules
+
+    # Attach swap-aware title, per-robot 3D specs, candidate map, and Level-1 native 3D field meshes.
+    if save_frames:
+        existing_world = [m for m in (res.get("viewerMeshes") or ()) if m.get("body") == "world"]
+        world_meshes, field_markings, piece_shape = _extract_viewer_field_assets(field, season)
+        if not existing_world:
+            res["viewerMeshes"] = list(world_meshes) + list(res.get("viewerMeshes") or ())
+        res.setdefault("fieldMarkings", field_markings)
+        res.setdefault("pieceShape", piece_shape)
+        res.setdefault("pieceRadiusM", scenario.piece_radius_m)
+
+    robot_specs: dict[str, Any] = {}
+    cand_groups: dict[str, dict[str, Any]] = {}
+    for r in robots:
+        cid = str(getattr(r.spec, "concept_id", "") or getattr(r.spec, "id", "") or r.id)
+        cname = str(getattr(r.spec, "name", "") or cid)
+        robot_specs[r.id] = {
+            "id": cid,
+            "name": cname,
+            "alliance": r.alliance,
+            "frameHalfXM": round(float(getattr(r.spec, "frame_length_m", 0.72)) * 0.5, 4),
+            "frameHalfYM": round(float(getattr(r.spec, "frame_width_m", 0.72)) * 0.5, 4),
+            "bumperM": round(float(getattr(r.spec, "bumper_m", 0.08)), 4),
+            "stowedHeightM": round(float(getattr(r.spec, "stowed_height_m", 0.52)), 4),
+            "maxHeightM": round(float(getattr(r.spec, "max_height_m", 0.76)), 4),
+            "capacity": int(getattr(r.spec, "capacity", 1)),
+            "hasRanged": any(getattr(o, "kind", "") == "ranged" for o in getattr(r.spec, "outputs", ())),
+            "hasEndgame": bool(getattr(getattr(r.spec, "endgame", None), "enabled", False)),
+        }
+        grp = cand_groups.setdefault(cid, {"id": cid, "name": cname, "slots": []})
+        grp["slots"].append(r.id)
+    res["robotSpecs"] = robot_specs
+    res["candidates"] = list(cand_groups.values())
+
+    # Build a swap-aware default title when bots or ecosystems were swapped.
+    title_tags: list[str] = []
+    for slot_k, bot_p in sorted(bot_swaps.items()):
+        title_tags.append(f"{slot_k}={Path(bot_p).stem}")
+    if ecosystem_path is not None:
+        title_tags.append(f"eco:{ecosystem_path.stem}")
+    if blue_alliance_path is not None:
+        title_tags.append(f"blue:{blue_alliance_path.stem}")
+    if red_alliance_path is not None:
+        title_tags.append(f"red:{red_alliance_path.stem}")
+    if title_tags:
+        base_title = str(res.get("title") or scenario.title)
+        res["title"] = f"{base_title} [{', '.join(title_tags)}]"
     return res
 
 
@@ -950,6 +1138,10 @@ def main(argv: list[str] | None = None) -> int:
     _add_common_swap_args(p_match)
     p_match.add_argument("--seed", type=int, default=None)
     p_match.add_argument("--pack-viewer", type=Path, default=None)
+    p_match.add_argument("--append", action="store_true", help="Append this run into an existing packed viewer directory instead of overwriting manifest.json")
+    p_match.add_argument("--run-id", default=None, help="Explicit run ID inside manifest.json when packing a replay")
+    p_match.add_argument("--run-title", default=None, help="Explicit human title for this run inside manifest.json")
+    p_match.add_argument("--why", default=None, help="Why this consequential match was saved for student observation (or @path/to/file)")
     p_match.add_argument("--season-label", default="Season rehearsal")
     p_match.add_argument("--caption", default=None, help="Optional viewer caption/caveat text (or @path/to/file)")
     p_match.add_argument("--project-score", default=None, help="Optional project-scored JSON object (or @path/to/file) shown beside native receipt")
@@ -1013,6 +1205,10 @@ def _dispatch(args: argparse.Namespace) -> int:
                 args.season_label,
                 caption=_load_text_or_file(args.caption),
                 project_score=_load_json_or_file(args.project_score),
+                append=bool(args.append),
+                run_id=args.run_id,
+                run_title=args.run_title,
+                why=_load_text_or_file(args.why),
             )
         payload = {"scenarioId": res["scenarioId"], "summary": res["summary"]}
         if args.json_out is not None:

@@ -27,6 +27,8 @@
       </label>
     </div>
     <p id="scope" class="scope" role="status"></p>
+    <div id="run-why" class="run-why" hidden></div>
+    <div id="run-candidates" class="run-candidates" hidden></div>
     <p id="viewer-caption" class="viewer-caption" hidden></p>
     <div class="layout">
       <section class="player" aria-label="3D match playback">
@@ -43,6 +45,12 @@
             <button type="button" id="reset-cam" class="camera" title="Reset zoom and pan">Reset</button>
             <button type="button" id="maximize" class="camera" aria-pressed="false" title="Maximize viewport (F)">Maximize</button>
           </div>
+          <div class="max-hud" id="max-hud" hidden>
+            <select id="max-run" aria-label="Recorded run"></select>
+            <span class="max-score"><b class="b">Blue <output id="max-blue">0</output></b> · <b class="r"><output id="max-red">0</output> Red</b></span>
+            <select id="max-bot" aria-label="Inspect robot"></select>
+            <span id="max-ai" class="max-ai">—</span>
+          </div>
           <p class="canvas-help">Drag: orbit · Scroll: zoom · Shift+drag: pan</p>
           <p id="load-error" role="alert" hidden></p>
         </div>
@@ -58,6 +66,7 @@
           </div>
           <label class="sr-only" for="timeline">Elapsed match time</label>
           <input id="timeline" type="range" min="0" max="1000" value="0" aria-describedby="frame-time">
+          <div id="phases" class="phases" aria-label="Recorded control phases"></div>
         </div>
       </section>
       <aside class="evidence" aria-labelledby="events-heading">
@@ -102,7 +111,7 @@
         <section class="referee-panel" id="referee-panel" aria-labelledby="referee-heading">
           <div class="referee-head">
             <h3 id="referee-heading">Native referee receipt</h3>
-            <span id="referee-complete" class="chip pass">COMPLETE</span>
+            <span id="referee-complete" class="chip pass">PAID SCORE COMPLETE</span>
           </div>
           <div class="referee-group">
             <h4>Paid match credits</h4>
@@ -113,11 +122,11 @@
             <ul class="ledger" id="referee-violations" aria-label="Rule violations"></ul>
           </div>
           <div class="referee-group">
-            <h4>Open &amp; undecided checks</h4>
+            <h4 id="referee-open-heading">Judge-only &amp; witness checks</h4>
             <ul class="ledger" id="referee-open" aria-label="Open and undecided observations"></ul>
           </div>
         </section>
-        <ul class="events" id="events" aria-label="Observed scoring passages"></ul>
+        <ul class="events" id="events" aria-label="Observed scoring releases"></ul>
       </aside>
     </div>
     <div class="basis">
