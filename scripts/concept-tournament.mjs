@@ -306,7 +306,7 @@ function readPin(dir,ref,what) {
 // The better direction of each sweepable quantity: faster, quicker to accelerate and turn, more accurate and holding
 // more pieces is better; a shorter time per piece or transfer is better. concept-select bounds a premise only on the
 // worse side of this direction, and leaves the better side at the validity limit.
-const HIGHER=new Set(['topSpeed','accel','rotation','successFraction']), LOWER=new Set(['secondsPerPiece','transferTime','climbTime']);
+const HIGHER=new Set(['topSpeed','accel','rotation','successFraction','liftRate']), LOWER=new Set(['secondsPerPiece','transferTime','climbTime']);
 export function betterDirection(pointer) {
   const fields=pointer.split('/').slice(1,-1), field=fields.at(-1);
   if(fields[0]==='storage' && fields[1]==='capacity')return 'higher';

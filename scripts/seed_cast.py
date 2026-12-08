@@ -67,7 +67,7 @@ def _select_robot_mass_limit(mass_rows: list[dict[str, Any]]) -> tuple[float, st
     return 52.0, "assumed default"
 
 
-def _extract_limits(answers_doc: dict[str, Any]) -> dict[str, Any]:
+def _extract_limits(answers_doc: dict[str, Any], field: Any = None) -> dict[str, Any]:
     clock = answers_doc.get("clock") or {}
     robots_per = max(1, int(round(_si(clock.get("robots_per_alliance"), 3.0) or 3.0)))
 
@@ -108,6 +108,28 @@ def _extract_limits(answers_doc: dict[str, Any]) -> dict[str, Any]:
         max_height_basis = f"Assumed extended reach height (no in-play height limit; starting limit {round(start_height_m, 3)} m)"
 
     stowed_height_m = round(min(0.62, 0.72 * start_height_m, max_height_m), 3)
+    primary_ranged = True
+    if field is not None:
+        from game_model.geometry_types import GeometryKind
+
+        low_passages = [
+            float(pc.band[1])
+            for it in getattr(field, "items", ())
+            if it.kind == GeometryKind.SHAPE and it.of.startswith("zone.under-")
+            for pc in getattr(it, "pieces", ())
+            if 0.40 <= float(pc.band[1]) <= 0.90
+        ]
+        if low_passages:
+            stowed_height_m = round(min(stowed_height_m, min(low_passages) - 0.04), 3)
+        elev_openings = [
+            it for it in getattr(field, "items", ())
+            if it.kind == GeometryKind.OPENING
+            and (
+                (getattr(it, "outline", ()) and sum(float(p[2]) for p in it.outline) / len(it.outline) >= 0.75)
+                or (getattr(it, "center", None) is not None and float(it.center[2]) >= 0.75)
+            )
+        ]
+        primary_ranged = len(elev_openings) > 0
 
     # Rank pieces by scoring award frequency so the primary scored piece comes first.
     award_counts: dict[str, int] = {}
@@ -119,10 +141,15 @@ def _extract_limits(answers_doc: dict[str, Any]) -> dict[str, Any]:
                 award_counts[k] = award_counts.get(k, 0) + 1
 
     pieces = list((answers_doc.get("supply") or {}).get("pieces") or ())
+    secondary_piece_key: str | None = None
     if pieces:
         pieces.sort(key=lambda p: (-award_counts.get(str(p.get("term", "")).strip().lower(), 0), _slug(str(p.get("term", "")))))
         primary = pieces[0]
         piece_key = _slug(str(primary.get("term", "piece")))
+        if len(pieces) >= 2:
+            sec = _slug(str(pieces[1].get("term", "")))
+            if sec and sec != piece_key and award_counts.get(str(pieces[1].get("term", "")).strip().lower(), 0) > 0:
+                secondary_piece_key = sec
         piece_size_m = 0.18
         linear_sizes: list[float] = []
         for sz in primary.get("sizes") or ():
@@ -180,6 +207,8 @@ def _extract_limits(answers_doc: dict[str, Any]) -> dict[str, Any]:
         "max_height_m": max_height_m,
         "max_height_basis": max_height_basis,
         "piece_key": piece_key,
+        "secondary_piece_key": secondary_piece_key,
+        "primary_ranged": primary_ranged,
         "piece_size_m": round(piece_size_m, 3),
         "kit_cap": kit_cap,
         "cycler_cap": cycler_cap,
@@ -255,6 +284,7 @@ def _make_concept(
                 "standOff": _rng(0.05, 0.25, "m", "Seeded placement standoff"),
                 "headingTolerance": _qty(12.0, "deg", "Seeded placement heading tolerance"),
                 "releaseHeight": _rng(0.25, round(min(max_h_m, max(0.85, 0.96 * max_h_m)), 3), "m", "Seeded placement height band up to extended reach"),
+                "liftRate": _qty(1.4, "m/s", "Seeded vertical lift speed"),
             },
         }
 
@@ -324,10 +354,22 @@ def _role_policy(label: str, behaviors: list[dict[str, Any]], areas: dict[str, d
     return pol
 
 
-def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] | None = None) -> dict[str, dict[str, Any]]:
+def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] | None = None, field: Any = None) -> dict[str, dict[str, Any]]:
     """Generate starter concept@1 bots, modular behaviors, and concept-alliance@1 trios from ``answers``."""
-    lim = _extract_limits(answers_doc)
+    lim = _extract_limits(answers_doc, field=field)
     areas = list(native_areas or ())
+    if not areas and field is not None:
+        from game_model.geometry_types import GeometryKind
+
+        seen_a: set[str] = set()
+        for it in getattr(field, "items", ()):
+            if it.kind != GeometryKind.SHAPE or not it.of.startswith("zone."):
+                continue
+            if any(tok in it.of for tok in ("outside", "under-", "-line", "-staging")):
+                continue
+            if it.of not in seen_a:
+                seen_a.add(it.of)
+                areas.append(it.of)
     if not areas:
         for z in (answers_doc.get("field") or {}).get("zones") or ():
             term = z.get("term")
@@ -336,34 +378,62 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
     if not areas:
         areas = ["zone.primary"]
 
-    area_map_even = {a: {"priority": 2.0, "max_route_m": 12.0} for a in areas}
-    area_map_primary = {a: {"priority": 3.0 if idx == 0 else 1.0, "max_route_m": 12.0} for idx, a in enumerate(areas)}
-    area_map_secondary = {a: {"priority": 3.0 if idx == len(areas) - 1 else 1.0, "max_route_m": 12.0} for idx, a in enumerate(areas)}
+    area_map_even = {a: {"priority": 2.0, "max_route_m": 28.0} for a in areas}
+    area_map_primary = {a: {"priority": 3.0 if idx == 0 else 1.0, "max_route_m": 28.0} for idx, a in enumerate(areas)}
+    area_map_secondary = {a: {"priority": 3.0 if idx == len(areas) - 1 else 1.0, "max_route_m": 28.0} for idx, a in enumerate(areas)}
+    batch_min = max(1, round(0.65 * lim["cycler_cap"]))
+    primary_ranged = bool(lim.get("primary_ranged", True))
+
+    strong_bot = _make_concept(
+        "strong-cycler", "Strong Championship Cycler (Seeded Reference)",
+        "High-tempo swerve cycler seeded from native season limits for strong-partner versatility sweeps.",
+        lim, mass_frac=(0.86, 0.96), top_speed_mps=5.1, accel_mps2=5.2,
+        capacity=lim["cycler_cap"], ranged=primary_ranged, turret=primary_ranged, fires_while_moving=primary_ranged, endgame=True,
+        out_cadence_s=0.18 if primary_ranged else 0.35, out_success=0.96,
+    )
+    sec_key = lim.get("secondary_piece_key")
+    if sec_key:
+        strong_bot["storage"]["capacity"][sec_key] = _qty(1.0, "pieces", "Seeded secondary piece capacity")
+        strong_bot["inputs"].append({
+            "id": "in-secondary", "face": "back", "pieces": [sec_key],
+            "width": _qty(0.45, "m", "Seeded secondary intake aperture"),
+            "extension": _qty(0.14, "m", "Seeded secondary intake reach"),
+            "headingTolerance": _qty(35.0, "deg", "Seeded secondary acquisition tolerance"),
+            "secondsPerPiece": _qty(0.45, "s", "Seeded secondary acquisition cadence"),
+            "requiresStop": False,
+            "acquireHeight": _rng(0.0, 1.45, "m", "Floor and elevated secondary pickup band"),
+        })
+        strong_bot["outputs"].append({
+            "id": "out-secondary", "face": "back", "kind": "place", "pieces": [sec_key],
+            "secondsPerPiece": _qty(0.55, "s", "Seeded secondary placement cadence"),
+            "requiresStop": True, "successFraction": _qty(0.94, "1", "Seeded secondary accuracy"),
+            "place": {
+                "standOff": _rng(0.05, 0.30, "m", "Seeded secondary standoff"),
+                "headingTolerance": _qty(18.0, "deg", "Seeded secondary heading tolerance"),
+                "releaseHeight": _rng(0.20, round(min(lim["max_height_m"], 2.1), 3), "m", "Seeded secondary release band"),
+                "liftRate": _qty(1.4, "m/s", "Seeded secondary lift speed"),
+            },
+        })
 
     files: dict[str, dict[str, Any]] = {
         "bots/kit-workhorse.json": _make_concept(
             "kit-workhorse", "Kit Workhorse (Seeded Baseline)",
-            "Conservative 1-piece reference robot seeded from native season limits.",
+            "Conservative baseline robot seeded from native season limits and target mode.",
             lim, mass_frac=(0.75, 0.84), top_speed_mps=3.6, accel_mps2=3.6,
-            capacity=lim["kit_cap"], ranged=False, turret=False, fires_while_moving=False, endgame=False,
+            capacity=lim["kit_cap"], ranged=primary_ranged, turret=False, fires_while_moving=False, endgame=False,
+            out_cadence_s=0.45 if primary_ranged else 0.70, out_success=0.82,
         ),
         "bots/median-cycler.json": _make_concept(
             "median-cycler", "Median Regional Cycler (Seeded Reference)",
             "Mid-pack multi-piece swerve cycler seeded from native season limits and piece volume.",
             lim, mass_frac=(0.82, 0.92), top_speed_mps=4.4, accel_mps2=4.5,
-            capacity=lim["cycler_cap"], ranged=True, turret=True, fires_while_moving=True, endgame=True,
+            capacity=lim["cycler_cap"], ranged=primary_ranged, turret=primary_ranged, fires_while_moving=primary_ranged, endgame=True,
         ),
-        "bots/strong-cycler.json": _make_concept(
-            "strong-cycler", "Strong Championship Cycler (Seeded Reference)",
-            "High-tempo swerve cycler seeded from native season limits for strong-partner versatility sweeps.",
-            lim, mass_frac=(0.86, 0.96), top_speed_mps=5.1, accel_mps2=5.2,
-            capacity=lim["cycler_cap"], ranged=True, turret=True, fires_while_moving=True, endgame=True,
-            out_cadence_s=0.18, out_success=0.96,
-        ),
+        "bots/strong-cycler.json": strong_bot,
         "behaviors/independent-cycler.json": _role_policy(
             "Independent Cycler",
             [
-                {"module": "score_target", "priority": 3.0, "params": {"min_batch": 1, "when_closed": "stage"}},
+                {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "stage"}},
                 {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["cycler_cap"]}},
             ],
             area_map_even,
@@ -371,7 +441,7 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
         "behaviors/primary-lane-cycler.json": _role_policy(
             "Primary-Lane Cycler",
             [
-                {"module": "score_target", "priority": 3.0, "params": {"min_batch": 1, "when_closed": "stage"}},
+                {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "stage"}},
                 {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["cycler_cap"]}},
             ],
             area_map_primary, "area-weighted",
@@ -379,7 +449,7 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
         "behaviors/secondary-lane-cycler.json": _role_policy(
             "Secondary-Lane Cycler",
             [
-                {"module": "score_target", "priority": 3.0, "params": {"min_batch": 1, "when_closed": "defer"}},
+                {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "defer"}},
                 {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["cycler_cap"]}},
             ],
             area_map_secondary, "area-weighted",
@@ -469,12 +539,11 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
         slots: dict[str, Any] = {}
         for idx in range(1, n):
             bot_f, beh_f, drv = specs[min(idx - 1, len(specs) - 1)]
-            for prefix in ("B", "R"):
-                slots[f"{prefix}{idx + 1}"] = {
-                    "bot": f"../bots/{bot_f}",
-                    "behavior": f"../behaviors/{beh_f}",
-                    "driver": drv,
-                }
+            slots[f"B{idx + 1}"] = {
+                "bot": f"../bots/{bot_f}",
+                "behavior": f"../behaviors/{beh_f}",
+                "driver": drv,
+            }
         return {
             "schema": "agent-frc/concept-ecosystem@1",
             "id": pid,
@@ -659,19 +728,82 @@ def build_starter_scenario_and_graph(
         openings_by_al[al].append(entry_dict)
 
     scoring_targets: dict[str, Any] = {}
+    endgame_targets: dict[str, Any] = {}
     for al in ("BLUE", "RED"):
         if len(openings_by_al[al]) == 1:
             scoring_targets[al] = openings_by_al[al][0]
         elif len(openings_by_al[al]) > 1:
             scoring_targets[al] = openings_by_al[al]
+        else:
+            # Placement-season fallback: discover interior alliance-owned elevated structures.
+            place_tgts = []
+            for it in items:
+                if it.kind != GeometryKind.SHAPE or not isinstance(it.alliance, Alliance) or it.alliance.name != al:
+                    continue
+                if any(tok in it.of for tok in ("wall", "station", "perimeter", "guardrail", "carpet", "tape", "zone.")):
+                    continue
+                pcs = [pc for pc in getattr(it, "pieces", ()) if float(pc.band[1]) >= 0.75]
+                if not pcs:
+                    continue
+                pts = [pt for pc in pcs for pt in pc.plan]
+                ox = sum(float(p[0]) for p in pts) / len(pts)
+                oy = sum(float(p[1]) for p in pts) / len(pts)
+                oz = min(1.35, max(float(pc.band[1]) for pc in pcs))
+                inward_dx = 1.4 if ox < cx else -1.4
+                place_tgts.append({
+                    "mode": "place",
+                    "supportKey": f"{it.of} {al.lower()} {it.copy}",
+                    "centerXYZ": [round(ox, 3), round(oy, 3), round(oz, 3)],
+                    "shootXY": _safe_xy((ox + inward_dx, oy)),
+                    "afterScore": "rest",
+                })
+            if len(place_tgts) == 1:
+                scoring_targets[al] = place_tgts[0]
+            elif len(place_tgts) > 1:
+                scoring_targets[al] = place_tgts[:6]
+
+        eg_list = []
+        for it in items:
+            if not isinstance(it.alliance, Alliance) or it.alliance.name != al:
+                continue
+            if not any(tok in it.of for tok in ("chain", "rung", "cage", "climb")):
+                continue
+            pcs = list(getattr(it, "pieces", ())) or (list(it.configurations[0].pieces) if getattr(it, "configurations", ()) else [])
+            if not pcs:
+                continue
+            pts = [pt for pc in pcs for pt in pc.plan]
+            ex = sum(float(p[0]) for p in pts) / len(pts)
+            ey = sum(float(p[1]) for p in pts) / len(pts)
+            ez = max(0.6, max(float(pc.band[1]) for pc in pcs))
+            eg_list.append({
+                "key": f"{it.of} {al.lower()} {it.copy}",
+                "approachXY": _safe_xy((ex, ey)),
+                "endsXYZ": [[round(ex, 3), round(ey - 0.35, 3), round(ez, 3)], [round(ex, 3), round(ey + 0.35, 3), round(ez, 3)]],
+            })
+        if eg_list:
+            endgame_targets[al] = eg_list[:3]
 
     robots_per = max(1, int(round(_si((answers_doc.get("clock") or {}).get("robots_per_alliance"), 3.0) or 3.0)))
     robots: list[dict[str, Any]] = []
     for al in ("BLUE", "RED"):
-        base_x = cx - 0.62 * hx if al == "BLUE" else cx + 0.62 * hx
+        start_zone_pts = [
+            pt for it in items
+            if it.kind == GeometryKind.SHAPE and isinstance(it.alliance, Alliance) and it.alliance.name == al
+            and it.of.startswith("zone.robot-starting-")
+            for pc in getattr(it, "pieces", ()) for pt in pc.plan
+        ]
+        if start_zone_pts:
+            sxs = [float(p[0]) for p in start_zone_pts]
+            sys_ = [float(p[1]) for p in start_zone_pts]
+            base_x = 0.5 * (min(sxs) + max(sxs))
+            y_lo, y_hi = min(sys_) + 0.55, max(sys_) - 0.55
+        else:
+            base_x = cx - 0.62 * hx if al == "BLUE" else cx + 0.62 * hx
+            y_lo, y_hi = cy - hy * 0.55, cy + hy * 0.55
         yaw = 0.0 if al == "BLUE" else 3.1416
         for slot in range(1, robots_per + 1):
-            y_off = (slot - (robots_per + 1) / 2.0) * min(1.3, hy * 0.55)
+            frac = (slot / (robots_per + 1)) if robots_per > 1 else 0.5
+            sy = y_lo + frac * max(0.1, y_hi - y_lo)
             robots.append({
                 "id": f"{al[0]}{slot}",
                 "alliance": al,
@@ -679,7 +811,7 @@ def build_starter_scenario_and_graph(
                 "bot": "bots/median-cycler.json",
                 "behavior": "behaviors/independent-cycler.json",
                 "driver": "veteran",
-                "startXY": _safe_xy((base_x, cy + y_off)),
+                "startXY": _safe_xy((base_x, sy)),
                 "startYawRad": yaw,
             })
 
@@ -699,6 +831,8 @@ def build_starter_scenario_and_graph(
         "preload": "season",
         "scoringTargets": scoring_targets,
     }
+    if endgame_targets:
+        scenario["endgameTargets"] = endgame_targets
     if physical_events:
         scenario["physicalEvents"] = physical_events
     return {"corridor-graph.json": corridor_graph, "scenario.json": scenario}
@@ -724,7 +858,7 @@ def main(argv: list[str] | None = None) -> int:
         for z in ((answers_doc.get("field") or {}).get("zones") or ())
         if isinstance(z.get("term"), str) and z["term"].strip()
     ]
-    files = seed_cast_from_answers(answers_doc, resolved_areas or None)
+    files = seed_cast_from_answers(answers_doc, resolved_areas or None, field=field)
     if field is not None and not p.exists() and args.season != "example":
         files.update(build_starter_scenario_and_graph(args.season, season, field, answers_doc, resolved_areas))
     for rel, payload in files.items():

@@ -36,7 +36,7 @@ export const VALIDITY=Object.freeze({
   'inputs[].acquireHeight':[0,7.62],'inputs[].secondsPerPiece':[0.01,60],
   'storage.capacity.*':[1,200],'storage.transferTime':[0,60],
   'outputs[].secondsPerPiece':[0.01,60],'outputs[].successFraction':[0,1],
-  'outputs[].place.standOff':[0,7.62],'outputs[].place.headingTolerance':[0,180],'outputs[].place.releaseHeight':[0,7.62],
+  'outputs[].place.standOff':[0,7.62],'outputs[].place.headingTolerance':[0,180],'outputs[].place.releaseHeight':[0,7.62],'outputs[].place.liftRate':[0.05,12.0],
   'outputs[].ranged.releaseHeight':[0,7.62],'outputs[].ranged.launchSpeed':[0.0254,50.8],
   'outputs[].ranged.elevation':[-90,90],'outputs[].ranged.elevationSlew':[1,5000],
   'outputs[].ranged.turret':[-180,180],'outputs[].ranged.turretSlew':[1,5000],
@@ -55,7 +55,7 @@ export const FIELD_KIND=Object.freeze({
   'inputs[].acquireHeight':'length','inputs[].secondsPerPiece':'time',
   'storage.capacity.*':'count','storage.transferTime':'time',
   'outputs[].secondsPerPiece':'time','outputs[].successFraction':'fraction',
-  'outputs[].place.standOff':'length','outputs[].place.headingTolerance':'angle','outputs[].place.releaseHeight':'length',
+  'outputs[].place.standOff':'length','outputs[].place.headingTolerance':'angle','outputs[].place.releaseHeight':'length','outputs[].place.liftRate':'speed',
   'outputs[].ranged.releaseHeight':'length','outputs[].ranged.launchSpeed':'speed',
   'outputs[].ranged.elevation':'angle','outputs[].ranged.elevationSlew':'angular_speed',
   'outputs[].ranged.turret':'angle','outputs[].ranged.turretSlew':'angular_speed',
@@ -217,10 +217,11 @@ function parse(doc) {
       successFraction:quantity(p.successFraction,path+'.successFraction')};
     const sub=path+'.'+kind;
     if(kind==='place'){
-      const q=fields(p.place,sub,['standOff','headingTolerance','releaseHeight']);
+      const q=fields(p.place,sub,['standOff','headingTolerance','releaseHeight'],['liftRate']);
       const so=range(q.standOff,sub+'.standOff'), rh=range(q.releaseHeight,sub+'.releaseHeight');
+      const lr=q.liftRate!==undefined?quantity(q.liftRate,sub+'.liftRate'):undefined;
       out.place={standOff:{min:so.min,max:so.max},headingTolerance:quantity(q.headingTolerance,sub+'.headingTolerance'),
-        releaseHeight:{min:rh.min,max:rh.max}};
+        releaseHeight:{min:rh.min,max:rh.max},...(lr===undefined?{}:{liftRate:lr})};
     } else {
       const q=fields(p.ranged,sub,['releaseHeight','launchSpeed','elevation','aimTolerance'],
         ['elevationSlew','turret','turretSlew','firesWhileMoving']);
