@@ -141,7 +141,7 @@
     out.push(a[0], a[1], a[2], nx, ny, nz, b[0], b[1], b[2], nx, ny, nz, c[0], c[1], c[2], nx, ny, nz);
   }
 
-  function pushBoxVerts(out, cx, cy, cz, hx, hy, hz) {
+  function pushExtrudedBox(out, cx, cy, cz, hx, hy, hz) {
     const x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
     const v = [
       [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
@@ -269,7 +269,7 @@
 
   function buildBoxPieceMesh(hx, hy, hz) {
     const data = [];
-    pushBoxVerts(data, 0, 0, 0, hx, hy, hz);
+    pushExtrudedBox(data, 0, 0, 0, hx, hy, hz);
     return { buf: makeBuf(data), count: data.length / 6 };
   }
 
@@ -436,7 +436,7 @@
       if (Array.isArray(m.plan) && Array.isArray(m.band)) {
         addTo(key, arr => pushExtrudedPolygon(arr, m.plan, m.band));
       } else if (m.pos && m.size) {
-        addTo(key, arr => pushBoxVerts(arr, m.pos[0], m.pos[1], m.pos[2], m.size[0], m.size[1], m.size[2]));
+        addTo(key, arr => pushExtrudedBox(arr, m.pos[0], m.pos[1], m.pos[2], m.size[0], m.size[1], m.size[2]));
       }
     }
     const worldGroups = Object.entries(worldBuckets).map(([key, verts]) => ({
@@ -458,16 +458,16 @@
       const alliance = String(spec.alliance || (rid.startsWith('R') ? 'RED' : 'BLUE')).toUpperCase();
 
       const bumperV = [], chassisV = [], hopperV = [], intakeV = [], turretV = [], hookV = [];
-      pushBoxVerts(bumperV, 0, 0, 0.095, hx + bmp, hy + bmp, 0.065);
-      pushBoxVerts(chassisV, 0, 0, 0.12, hx, hy, 0.09);
+      pushExtrudedBox(bumperV, 0, 0, 0.095, hx + bmp, hy + bmp, 0.065);
+      pushExtrudedBox(chassisV, 0, 0, 0.12, hx, hy, 0.09);
       const hopH = Math.max(0.10, (stowedH - 0.22) * 0.5);
-      pushBoxVerts(hopperV, -0.02, 0, 0.21 + hopH, hx * 0.82, hy * 0.80, hopH);
-      pushBoxVerts(intakeV, hx + bmp + 0.05, 0, 0.14, 0.055, hy * 0.78, 0.05);
+      pushExtrudedBox(hopperV, -0.02, 0, 0.21 + hopH, hx * 0.82, hy * 0.80, hopH);
+      pushExtrudedBox(intakeV, hx + bmp + 0.05, 0, 0.14, 0.055, hy * 0.78, 0.05);
       if (spec.hasRanged !== false) {
-        pushBoxVerts(turretV, 0.02, 0, stowedH * 0.92, hx * 0.42, hy * 0.36, 0.075);
+        pushExtrudedBox(turretV, 0.02, 0, stowedH * 0.92, hx * 0.42, hy * 0.36, 0.075);
       }
       if (spec.hasEndgame) {
-        pushBoxVerts(hookV, -hx * 0.55, 0, stowedH * 0.88, 0.04, hy * 0.45, 0.09);
+        pushExtrudedBox(hookV, -hx * 0.55, 0, stowedH * 0.88, 0.04, hy * 0.45, 0.09);
       }
       robotMeshes[rid] = {
         alliance,
