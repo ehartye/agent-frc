@@ -406,10 +406,16 @@ def _load_scenario_and_run(
     cfg = validate_scenario_dict(raw_cfg, scenario_path)
     base_dir = scenario_path.parent
     if cfg.get("season") and not cfg.get("seasonSnapshot"):
-        season = load_installed(str(cfg["season"]))
-        field = read_geometry(base_dir / cfg["fieldGeometryDir"]) if cfg.get("fieldGeometryDir") else season_geometry(season)
+        season_ref = str(cfg["season"])
+        local_pack = (base_dir / season_ref).resolve()
+        if local_pack.is_dir() and (local_pack / "snapshot.json").is_file():
+            season = read_snapshot(local_pack / "snapshot.json")
+            field = read_geometry(base_dir / cfg["fieldGeometryDir"]) if cfg.get("fieldGeometryDir") else season_geometry(season)
+        else:
+            season = load_installed(season_ref)
+            field = read_geometry(base_dir / cfg["fieldGeometryDir"]) if cfg.get("fieldGeometryDir") else season_geometry(season)
         if field is None:
-            raise ScenarioConfigError(f"{scenario_path}: installed season {cfg['season']} has no field geometry.")
+            raise ScenarioConfigError(f"{scenario_path}: season {season_ref} has no field geometry.")
     else:
         season = read_snapshot(base_dir / cfg["seasonSnapshot"])
         field = read_geometry(base_dir / cfg["fieldGeometryDir"])

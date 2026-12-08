@@ -125,6 +125,7 @@ function projectDoctor({python,project,expectedJava,run,library}){
 export const ENVIRONMENT_USAGE =
  'Usage: node scripts/check-environment.mjs [--task core|robot-code|physics|native-cad|cad-physics|game-model] ' +
  '[--python PATH] [--prepare-game-runtime] [--game-runtime DIR] [--kernel-ref REF] ' +
+ '[--install-season ID]... [--season-pack PATH]... ' +
  '[--expect DIST=VERSION]... [--project DIR] [--expect-java VERSION] [--cwd DIR] [--append-path DIR]...';
 export function parseArgs(args){
  const opts={};
@@ -145,6 +146,8 @@ export function parseArgs(args){
   else if(key==='--python')opts.python=value;
   else if(key==='--game-runtime')opts.gameRuntime=value;
   else if(key==='--kernel-ref')opts.kernelRef=value;
+  else if(key==='--install-season')(opts.installSeasons??=[]).push(value);
+  else if(key==='--season-pack')(opts.seasonPacks??=[]).push(value);
   else if(key==='--cwd')opts.cwd=value;
   else if(key==='--append-path')(opts.appendPaths??=[]).push(value);
   else if(key==='--project')opts.project=value;
@@ -152,6 +155,7 @@ export function parseArgs(args){
   else throw Error('Unknown option '+key);
  }
  if(opts.prepareGameRuntime&&opts.task!=='game-model')throw Error('--prepare-game-runtime requires --task game-model');
- if(opts.kernelRef!==undefined&&!opts.prepareGameRuntime)throw Error('--kernel-ref requires --prepare-game-runtime');
+ if((opts.installSeasons?.length||opts.seasonPacks?.length)&&opts.task!=='game-model')throw Error('--install-season and --season-pack require --task game-model');
+ if(opts.kernelRef!==undefined&&!opts.prepareGameRuntime&&!opts.installSeasons?.length)throw Error('--kernel-ref requires --prepare-game-runtime');
  return {...opts,expected:Object.fromEntries(pins)};
 }

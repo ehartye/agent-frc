@@ -14,7 +14,7 @@ def game_kernel(wheel, digest):
     if hashes.get('sha256') != digest or direct.get('url') != wheel.as_uri():
         raise ValueError('Installed kernel does not come from the prepared wheel')
 
-    packages = ('frc_design_kernel', 'game_model', 'game_model_seasons')
+    packages = ('frc_design_kernel', 'game_model')
     with zipfile.ZipFile(wheel) as archive:
         for name in archive.namelist():
             if name.endswith('/') or name.split('/')[0] not in packages:

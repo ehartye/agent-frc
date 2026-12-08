@@ -6,7 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const kernelRepository = 'https://github.com/ehartye/frc-design-kernel.git';
-export const pinnedKernelRevision = 'dbd2b83a954c62191ba79463ee7b7ec03381f11c';
+export const pinnedKernelRevision = '8bd82dfef428e8c203dbe37a765f139448c4a141';
 export const supportedKernelFormats = Object.freeze({model: 33, answers: 3});
 export const runtimeFormat = 'agent-frc/game-runtime@1';
 export const recovery = 'Run node scripts/check-environment.mjs --task game-model --prepare-game-runtime with Node 22+. Use --python PYTHON_EXECUTABLE for a Python 3.14 or later bootstrap and reuse --game-runtime DIRECTORY if supplied.';
@@ -181,8 +181,8 @@ export function inspectGameGeneration(generation, {python: expectedPython, expec
   }
   const seasonsResult = invoke(python, ['-m', 'game_model', 'seasons'], run);
   const seasons = String(seasonsResult.stdout ?? '').trim().split(/\r?\n/).filter(Boolean);
-  if (seasonsResult.status !== 0 || !seasons.length) {
-    throw setupError('incompatible-kernel', `The prepared kernel has no selectable seasons: ${failure(seasonsResult)}.`);
+  if (seasonsResult.status !== 0 || seasonsResult.error) {
+    throw setupError('incompatible-kernel', `Could not list kernel season packs: ${failure(seasonsResult)}.`);
   }
   const provenance = Object.freeze({repository: kernelRepository, revision: receipt.revision, wheelSha256,
     distributionVersion: kernel.distributionVersion, modelVersion: kernel.modelVersion, answersVersion: kernel.answersVersion});
@@ -214,7 +214,12 @@ class GameRuntime {
 
   #requireSeason(season) {
     if (!this.seasons.includes(season)) {
-      throw new GameRuntimeError('missing-season', `Choose an installed kernel season; ${JSON.stringify(season) ?? 'no season'} is unavailable. Available: ${this.seasons.join(', ')}.`);
+      throw new GameRuntimeError(
+        'missing-season',
+        `Choose an installed kernel season; ${JSON.stringify(season) ?? 'no season'} is unavailable. ` +
+        `Available: ${this.seasons.join(', ') || 'none'}. ` +
+        'Install a season pack on demand with: node scripts/check-environment.mjs --task game-model --install-season <ID>',
+      );
     }
   }
 

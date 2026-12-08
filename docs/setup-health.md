@@ -44,6 +44,21 @@ When the runtime is missing or needs to be refreshed, explicitly prepare the ker
 node scripts/check-environment.mjs --task game-model --prepare-game-runtime
 ```
 
+The core kernel wheel contains no bundled historical season data. Install only the season pack(s) your project selects on demand (each pack is verified against `MODEL_VERSION`, `ANSWERS_VERSION`, and SHA-256 digests), or point directly at a local project season-pack directory holding `snapshot.json` and `field/`:
+
+```sh
+node scripts/check-environment.mjs --task game-model --install-season SEASON_ID
+node scripts/check-environment.mjs --task game-model --season-pack PATH_TO_PACK_ZIP_OR_DIR
+```
+
+To optionally derive local, non-redistributable 3D visual field meshes (`.glb` or `.obj`) or fresh `extracted.json` from a publisher STEP archive verified against `cad.json`, run:
+
+```sh
+node scripts/field-hydrate.mjs --season SEASON_ID --out artifacts/field-meshes --format glb
+```
+
+Hydrated CAD downloads are cached privately under `~/.agent-frc/field-cache/<sha256>/` and never committed to the project repository.
+
 Preparation verifies that the fetched kernel source matches this plugin's supported native contract versions (`MODEL_VERSION` and `ANSWERS_VERSION`) before building the wheel and installing its Python dependencies in an isolated environment. A refresh reuses a verified environment for the same kernel revision and Python bootstrap. Each new build takes additional disk space. Earlier generations stay available to runs that already selected them. Keep this private runtime outside the team project and use its reported Python executable for kernel-backed design checks.
 
 ### Resume a game with a saved kernel revision

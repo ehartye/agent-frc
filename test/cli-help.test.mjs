@@ -14,6 +14,7 @@ test('every skill-named script and key CLI prints usage without a stack trace on
     'scripts/check-environment.mjs',
     'scripts/concept-check.mjs',
     'scripts/concept-tournament.mjs',
+    'scripts/field-hydrate.mjs',
     'scripts/project-layout.mjs',
     'scripts/stage-local-plugin.mjs',
     'scripts/bump-version.mjs',
