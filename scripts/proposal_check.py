@@ -12,7 +12,16 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import sys
 from typing import Any
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+
+class ProposalInputError(ValueError):
+    """Raised when a whiteboard proposal or match log is invalid or missing required fields."""
 
 
 def _si(obj: Any, default: float | None = None) -> float | None:
@@ -86,8 +95,10 @@ def check_proposal_against_answers(answers_doc: dict[str, Any], proposal_doc: di
     eff = max(0.2, min(1.0, float(assump.get("efficiencyFactor", 0.72))))
     round_trip_m = max(0.0, float(assump.get("defaultRoundTripM", 8.5)))
     handling_s = max(0.0, float(assump.get("defaultHandlingS", 1.8)))
+    pieces_per_trip = max(1.0, float(assump.get("piecesPerTrip", assump.get("capacity", 1.0))))
     recycled = bool(assump.get("recycledStock", has_routes))
-    default_cycle_s = round_trip_m / (free_speed * eff) + handling_s
+    default_trip_s = round_trip_m / (free_speed * eff) + handling_s
+    default_cycle_s = default_trip_s / pieces_per_trip
 
     findings: list[dict[str, Any]] = []
     alliances_report: dict[str, Any] = {}
@@ -109,7 +120,8 @@ def check_proposal_against_answers(answers_doc: dict[str, Any], proposal_doc: di
                 proposed_pieces += cnt
             rt_m = float(ov.get("roundTripM", round_trip_m))
             h_s = float(ov.get("handlingS", handling_s))
-            cyc_s = float(ov["cycleS"]) if "cycleS" in ov else (rt_m / (free_speed * eff) + h_s)
+            ppt = max(1.0, float(ov.get("piecesPerTrip", ov.get("capacity", pieces_per_trip))))
+            cyc_s = float(ov["cycleS"]) if "cycleS" in ov else ((rt_m / (free_speed * eff) + h_s) / ppt)
             need_s = cnt * cyc_s if (is_piece or "cycleS" in ov) else float(ov.get("fixedS", 2.5)) * cnt
             total_req_s += need_s
             robot_slot = row.get("robot")
@@ -180,6 +192,8 @@ def check_proposal_against_answers(answers_doc: dict[str, Any], proposal_doc: di
         "verdict": verdict,
         "robotsPerAlliance": robots_per,
         "activeClockS": round(active_clock_s, 2),
+        "defaultTripS": round(default_trip_s, 2),
+        "defaultPiecesPerTrip": round(pieces_per_trip, 2),
         "defaultMinCycleS": round(default_cycle_s, 2),
         "alliances": alliances_report,
         "findings": findings,
@@ -198,21 +212,30 @@ def _load_season(spec: str):
 def evaluate_proposal(season_spec: str, proposal_path: Path) -> dict[str, Any]:
     """Score a whiteboard proposal with ``game_model.score`` and check physical conservation."""
     from game_model.answers import answers
-    from game_model.matchlog import log_from_json
+    from game_model.matchlog import LogError, log_from_json
     from game_model.score import score
 
-    proposal_doc = json.loads(proposal_path.read_text(encoding="utf-8"))
+    try:
+        proposal_doc = json.loads(proposal_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ProposalInputError(f"Could not read proposal {proposal_path}: {exc}") from exc
+    if not isinstance(proposal_doc, dict):
+        raise ProposalInputError(f"Proposal {proposal_path} must be a JSON object.")
+
     match_log_raw = proposal_doc["matchLog"] if "matchLog" in proposal_doc else proposal_doc
-    season = _load_season(season_spec)
-    answers_doc = answers(season)
-    ms = score(season, log_from_json(match_log_raw))
+    try:
+        season = _load_season(season_spec)
+        answers_doc = answers(season)
+        ms = score(season, log_from_json(match_log_raw))
+    except (LogError, KeyError, ValueError, TypeError, OSError) as exc:
+        raise ProposalInputError(str(exc)) from exc
     conservation = check_proposal_against_answers(answers_doc, proposal_doc)
 
     official = {}
     for al, res in ms.alliances.items():
         official[al.name] = {
-            "matchPoints": float(res.match_points.si),
-            "rankingPoints": float(res.ranking_points.si),
+            "matchPoints": float(res.match_points.si) if res.match_points is not None else None,
+            "rankingPoints": float(res.ranking_points.si) if res.ranking_points is not None else None,
             "result": res.result.name,
             "reached": list(res.reached),
             "lines": [{"id": rid, "label": lbl, "amount": repr(amt)} for rid, lbl, amt in res.lines],
@@ -239,10 +262,14 @@ def format_report_text(report: dict[str, Any]) -> str:
     ]
     for al, sc in report.get("officialScore", {}).items():
         cons = (report.get("conservation") or {}).get("alliances", {}).get(al, {})
+        pts_str = f"{sc['matchPoints']:g} pts" if sc.get("matchPoints") is not None else "undecided pts"
+        rp_str = f"{sc['rankingPoints']:g} RP" if sc.get("rankingPoints") is not None else "undecided RP"
         lines.append(
-            f"  {al}: {sc['matchPoints']:g} pts, {sc['rankingPoints']:g} RP ({sc['result']}) | "
+            f"  {al}: {pts_str}, {rp_str} ({sc['result']}) | "
             f"{cons.get('proposedPieces', 0)} pcs, {cons.get('clockUtilization', 0.0) * 100:.0f}% clock"
         )
+    for note in report.get("incompleteRules") or ():
+        lines.append(f"  [INCOMPLETE] {note}")
     for f in (report.get("conservation") or {}).get("findings", ()):
         lines.append(f"  [{f['severity']}] {f['alliance']} {f['code']}: {f['detail']}")
     return "\n".join(lines)
@@ -257,10 +284,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-infeasible", action="store_true", help="Exit 0 even when conservation verdict is FAIL")
     args = parser.parse_args(argv)
 
-    report = evaluate_proposal(args.season, args.proposal)
+    try:
+        report = evaluate_proposal(args.season, args.proposal)
+    except ProposalInputError as exc:
+        print(f"proposal-check: {exc}", file=sys.stderr)
+        return 2
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(format_report_text(report) if args.text else json.dumps(report, indent=2))
     return 0 if (report["verdict"] != "FAIL" or args.allow_infeasible) else 1
 

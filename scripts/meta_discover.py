@@ -13,7 +13,12 @@ import argparse
 import json
 import os
 from pathlib import Path
+import sys
 from typing import Any
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
 
 
 def solve_nash_mixture(payoff_matrix: list[list[float]], iterations: int = 800) -> list[float]:

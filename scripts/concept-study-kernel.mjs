@@ -93,7 +93,19 @@ export function resolveStudyRuntime({gameRuntime, expectedRevision, runtimeResol
       revision: rt.provenance?.revision ?? expectedRevision ?? null,
     };
   }
-  const python = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+  if (process.env.PYTHON?.trim()) {
+    const python = process.env.PYTHON.trim();
+    return {python, runtime: directPythonRuntime(python), revision: null};
+  }
+  try {
+    const rt = runtimeResolver({});
+    if (rt?.python) {
+      return {python: rt.python, runtime: rt, revision: rt.provenance?.revision ?? null};
+    }
+  } catch {
+    // Fall back to system Python when no prepared game runtime is available.
+  }
+  const python = process.platform === 'win32' ? 'python' : 'python3';
   return {python, runtime: directPythonRuntime(python), revision: null};
 }
 
@@ -121,7 +133,7 @@ export async function compareKernelConcepts(
   study,
   expansion,
   documents,
-  {dir, projectRoot, gameRuntime, maxMatches, allowLong, log = () => {}, runtimeResolver = resolveGameRuntime} = {},
+  {dir, projectRoot, gameRuntime, maxMatches, allowLong, workers, budgetSeconds, log = () => {}, runtimeResolver = resolveGameRuntime} = {},
 ) {
   if (study?.schema !== STUDY_SCHEMA || study.profile !== undefined || !label(study.id) || !['blue', 'red'].includes(study.side)) {
     throw Error('Supply an agent-frc/concept-study@2 concept study with an ID and focal side (blue or red).');
@@ -206,6 +218,9 @@ export async function compareKernelConcepts(
     mode,
     seconds: study.seconds ?? null,
     seeds,
+    workers: workers ?? study.workers ?? null,
+    allowLong: Boolean(allowLong),
+    budgetSeconds: budgetSeconds ?? 300,
     contexts,
     candidates: candidates.map(role => ({
       id: role.id,
@@ -213,6 +228,11 @@ export async function compareKernelConcepts(
       behaviorPath: behaviorByRole.get(role.id) ?? behaviorByRole.get(role.id.split('@')[0]) ?? null,
     })),
   });
+
+  if (evalOut.status === 'stopped') {
+    log('Stopped after probe batch: projected ' + evalOut.projectedSeconds + 's exceeds budget (use --allow-long to continue).');
+    return {status: 'stopped', reason: evalOut.reason ?? 'time-budget', projectedSeconds: evalOut.projectedSeconds, planned};
+  }
 
   const rules = {...evalOut.rules, kernelRevision: revision ?? study.kernelRevision ?? null};
   const gameSelector = rules.season ? {season: rules.season} : {snapshot: evalOut.firstSnapshotPath};
@@ -244,13 +264,16 @@ export async function compareKernelConcepts(
       ...comparison,
       study: study.id,
       status: complete ? 'complete' : 'open',
-      ...(complete ? {} : {reason: 'At least one kernel trial has an incomplete score or undecided referee observation.'}),
+      ...(complete ? {} : {reason: evalOut.openReason || 'At least one kernel trial has an incomplete match-point score.'}),
       plannedMatches: evalOut.plannedMatches,
+      workers: evalOut.workers ?? 1,
       scope: 'Paired native match points across matched kernel contexts and seeds.',
     },
     axes,
     variants,
     openAxes,
+    openRefereeTests: evalOut.openRefereeTests ?? [],
+    incompleteScoreNotes: evalOut.incompleteScoreNotes ?? [],
     rules,
     officialLimits,
   };

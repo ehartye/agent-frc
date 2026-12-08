@@ -124,6 +124,14 @@ Each variant below changes one assumed quantity and, by mean margin, would put a
     `<p>First by the ranking: <strong>${esc(leader?.id??'—')}</strong>${decided?' — decided '+decided:''}. The ranking is a recommendation; the student selects the concept and records why.</p>`;
   const unmodeled=(results.native?.openAxes??[]).length?`<h2>Assumptions still open</h2><ul>${results.native.openAxes
     .map(axis=>`<li>${esc(axis.baseRole)} · <code>${esc(axis.pointer)}</code></li>`).join('')}</ul>`:'';
+  const openTests=results.native?.openRefereeTests??[];
+  const incompleteNotes=results.native?.incompleteScoreNotes??[];
+  const openRefereeSection=(openTests.length||incompleteNotes.length)?`<section id="open-referee-tests"><h2>Open referee &amp; non-match-point observations</h2>
+<p class="muted">Paid match points are complete and decide the ranking above. The observations below were left undecided by the simulation or touch only non-match-point totals (such as ranking points).</p>
+${incompleteNotes.length?`<ul>${incompleteNotes.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}
+${openTests.length?`<details><summary>${openTests.length} grouped undecided referee test${openTests.length===1?'':'s'}</summary>
+<div class="scroll"><table><thead><tr><th>Rule / test</th><th>Fact</th><th>Missing observation</th><th>Trials</th><th>Ticks</th></tr></thead>
+<tbody>${openTests.map(row=>`<tr><td><code>${esc(row.test)}</code></td><td>${esc(row.fact)}</td><td>${esc(row.missing)}</td><td class="n">${row.trials}</td><td class="n">${row.ticks}</td></tr>`).join('\n')}</tbody></table></div></details>`:''}</section>`:'';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Concept study results</title><style>${inlineThemeFonts()}${STYLE}</style></head>
@@ -138,6 +146,7 @@ ${banner}
 <tbody>${rows}</tbody></table></div>
 <p class="muted">Margins are alliance points minus opponent points in paid match points, averaged over the contexts. Regret is against the best base candidate in each context. Pareto: no other candidate has an equal or higher mean margin with an equal or lower maximum mass and feature count and is better in one of them.</p>
 ${screens?nativeLimitDetails(screens):''}
+${openRefereeSection}
 <h2>Margin by context</h2>
 <div class="scroll"><table id="contexts"><thead><tr><th>Context</th>${ranking.map(r=>`<th>${esc(r.id)}</th>`).join('')}<th>Basis</th></tr></thead>
 <tbody>${contextRows}</tbody></table></div>

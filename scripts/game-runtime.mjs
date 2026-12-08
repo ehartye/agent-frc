@@ -108,6 +108,39 @@ export function resolveGameRuntime({root, python, expectedRevision, run = spawnS
   return inspectGameGeneration(currentGeneration(gameRuntimeRoot(root)), {python, expectedRevision, run});
 }
 
+export function extractGameRuntimeArg(args = []) {
+  const forwardedArgs = [];
+  let gameRuntime;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--game-runtime' && i + 1 < args.length) {
+      gameRuntime = args[++i];
+      continue;
+    }
+    forwardedArgs.push(args[i]);
+  }
+  return {gameRuntime, forwardedArgs};
+}
+
+export function resolveKernelCliPython({python, gameRuntime, env = process.env, runtimeResolver = resolveGameRuntime} = {}) {
+  if (typeof python === 'string' && python.trim()) return python.trim();
+  if (typeof env?.PYTHON === 'string' && env.PYTHON.trim()) return env.PYTHON.trim();
+  try {
+    const rt = runtimeResolver({root: gameRuntime ?? env?.FRC_GAME_RUNTIME});
+    if (rt?.python) return rt.python;
+  } catch {
+    // Fall back to system Python when no prepared game runtime is available yet.
+  }
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+
+export function withPythonImportHint(result, python) {
+  if (!result || (result.status === 0 && !result.error)) return result;
+  const stderr = String(result.stderr ?? '');
+  if (!/No module named ['"](?:game_model|frc_design_kernel|OCP)['"]/.test(stderr)) return result;
+  const hint = `\nPython interpreter "${python}" could not import the required kernel/CAD module. Prepare the game runtime with:\n  ${recovery}\nor set PYTHON to an interpreter with the required packages installed.\n`;
+  return {...result, stderr: stderr + hint};
+}
+
 export function inspectGameGeneration(generation, {python: expectedPython, expectedRevision, run = spawnSync} = {}) {
   const python = runtimePython(generation);
   const receipt = receiptFor(generation);

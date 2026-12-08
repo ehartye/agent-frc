@@ -1,40 +1,52 @@
 # Start a season at the field
 
-Start with the team’s release packet. Create an external, project-owned model before students enter the field lab. An existing project can resume from its saved investigation. [Project rules model](project-rules-model.md) · [Continuation procedure](strategy-first-continuation.md)
+Start with the team’s release packet and prepared game runtime. Create an external, project-owned scenario before students enter conceptual rehearsal, or try the shipped season-neutral example below. An existing project can resume from its saved investigation. [Project rules model](project-rules-model.md) · [Continuation procedure](strategy-first-continuation.md)
 
-## Rehearse a team scenario with the prepared kernel
+## Rehearse a scenario with `concept-rehearsal.mjs`
 
-Prepare the game runtime from the installed plugin, then start the Field Lab from your team project.
+Prepare the game runtime from the installed plugin (the CLI automatically resolves the prepared runtime's Python interpreter, or accepts `--game-runtime DIRECTORY` / `PYTHON`), then run `concept-rehearsal.mjs`:
 
 ```sh
 node "<plugin>/scripts/check-environment.mjs" --task game-model --prepare-game-runtime
-node "<plugin>/scripts/concept-rehearsal.mjs" match --scenario kickoff/team-scenario.json --mode physics3d --pack-viewer kickoff/field-lab
+node "<plugin>/scripts/concept-rehearsal.mjs" match --scenario examples/concept-rehearsal/scenario.json --mode kinematic --json-out artifacts/rehearsal.json --pack-viewer artifacts/field-lab
 ```
 
-Use `--no-open` to print the loopback URL. Keep the process running while using the lab. The prepared browser runtime works offline. For a Node capture, use `--trace match.json`. Add `--repeat COUNT` to capture repeated runs in the same prepared runtime.
+Subcommands and flags:
 
-The team scenario selects the installed `season`, native `events` and `level`. Give the exercise an `id`, a `ground` field-copy key and a `body` with length, width, height, bumper depth, bumper band, intake width and extension, physical capacity and speed in metres and seconds. Name each robot's alliance, slot, start, heading and program. Program steps describe movements, pickups and release conditions. Refer to each supply by native Supply ID, Piece ID and field-copy key, and each opening and planar obstacle by its exact field-copy key. Use the kernel field frame and metres throughout. Record project witness updates under `observations`, including the basis for an asserted field-system decision. Select the `reading` explicitly if referee readings would change the next action.
+| Subcommand | Purpose | Key flags |
+| --- | --- | --- |
+| `match` | Run one full or timed match in Tier-1 `kinematic` or Tier-2 `physics3d` (MuJoCo) mode | `--scenario FILE`, `--mode kinematic\|physics3d`, `--seconds N`, `--seed N`, `--json-out FILE`, `--pack-viewer DIR`, `--season-label TEXT`, `--set BOT:path=val`, `--swap-bot SLOT=FILE`, `--swap-behavior SLOT=FILE`, `--swap-driver SLOT=PRESET\|FILE`, `--ecosystem FILE`, `--blue-alliance FILE`, `--red-alliance FILE`, `--mirror-slot SRC=DST` |
+| `study` | Run fast Tier-1 kinematic parameter sweeps over one dot-path axis | `--scenario FILE`, `--sweep BOT:path=v1,v2,...`, `--seeds N`, `--seconds N`, `--json-out FILE`, plus the same `--set` / `--swap-*` / alliance flags |
+| `inspect-behavior` | Print a fast (`<2 s`) chronological timeline of module transitions, custom reasons, and driver faults | `--scenario FILE`, `--robot ID`, `--seconds N`, `--seed N`, `--text`, `--json-out FILE`, plus the same `--set` / `--swap-*` / alliance flags |
 
-The match shows physical attempts and referee changes during motion. Official points and credits appear when the referee completes its observation horizon. The evidence download includes the native observations and the referee response, including assumed or missing facts and conditional alternative readings. Use Strategy notes to record the role, fallback and next experiment.
+## Scenario JSON contract
 
-For a private concept rehearsal, repeat `--concept PATH.json` to load candidates from the project. Pick a concept on a robot's card and run that assignment against the same scenario. Use `--select ROBOT=CONCEPT` to set an assignment when the lab opens or when emitting `--trace MATCH.json`. The capture records each assigned concept, its physical actions and their witnesses. Use [concept study](concept-study.md#study-candidates-for-a-native-role) for matched samples and explicit selection.
+A `concept-rehearsal` scenario JSON file binds a native kernel season (or synthetic snapshot), field geometry, corridor navigation graph, robot slots (`frc-design-kernel/concept@1` bots + modular `role_policy` behaviors + driver presets), field stock, and scoring/endgame targets. See the runnable season-neutral example in [examples/concept-rehearsal/scenario.json](../examples/concept-rehearsal/scenario.json).
 
-Keep concept steps physical. An acquisition names its supply copy. A delivery through an opening names the opening and supplies its release velocity. A placement gives `placement.at`, the piece centre on release in metres, and uses the exact target or `placement.support` copy as its support. The model needs a supporting solid with a finite top or a sourced `placement.supportWitness` with a contact point `at` and `basis`. The latter remains an asserted observation in the trace. Uncertain playback needs a named `sample` with draws and a named physical miss for each uncertain action.
+| Field | Required | Description |
+| --- | --- | --- |
+| `id`, `title`, `scope` | `id` required | Scenario slug, human title, and scope label |
+| `season` | Either `season` or `seasonSnapshot` + `fieldGeometryDir` | Installed kernel season ID (`"SEASON_ID"`); automatically resolves the installed snapshot and field geometry from the prepared runtime |
+| `seasonSnapshot`, `fieldGeometryDir` | When `season` is omitted | Relative paths to a native `snapshot.json` and its `field/` folder (`authored.json` + `extracted.json`) |
+| `corridorGraph` | Required | Relative path to a corridor navigation graph JSON (`nodes`, `edges`, optional `ceiling_zones`) |
+| `nativeAreas` | Recommended | Native zone/area copy keys available to `stock_selector.areas` |
+| `robots` | Required | Array of `{id, alliance, slot, bot, behavior, driver, startXY, startYawRad}` entries |
+| `stock` | Recommended | Array of `{id, kind, at: [x, y, z], area}` initial field pieces |
+| `scoringTargets` | Recommended | Map of `BLUE`/`RED` to `{openingKey, centerXYZ, shootXY, sensorKey, ferryXY, returnXM}` |
+| `endgameTargets` | Optional | Map of `BLUE`/`RED` to `{key, approachXY, targetXYZ, endsXYZ}` |
+| `matchLevel`, `physicalEvents` | Optional | Native `MatchLevel` (default `"QUALIFICATION"`) and event-kind IDs (e.g. `["event.regional-district"]`, alias `events`) passed to `Referee.begin` |
+| `pieceRadiusM`, `pieceMassKg`, `fieldSeed`, `accuracyScale` | Optional | Piece physical defaults, RNG seed, and accuracy multiplier |
 
-Bind `preloads` using an allocated native per-robot Supply, piece, holder and count. Bind a staffed or fixed handoff under its supply's `transfer` with a native Route, physical handoff position and basis. Use `durationS` for a stated handoff duration. A modeled return names a native Route, its exact opening and supply copies, transit delay, witnessed floor position and basis. Set `actorAlliance` for a Route whose location or recipient is relative to the actor. An evidenced return carries the released piece's ID back to the named source.
+The match evaluates physical trajectories, traffic, driver profiles, and modular behaviors through the kernel solver, then adjudicates the observation stream through the native `game_model` referee. Passing `--pack-viewer DIR` writes a self-contained offline 3D replay viewer (`index.html`, `manifest.json`, `*.trace.json`, `*.native.json`) that you can open directly in a browser or share alongside the scenario and `kernelRevision`.
 
 ## Check the field and piece flow
 
-Start with the whole native field and roster. Check the boundary, fixed and moving obstacles, preloads, all shared and alliance stock, and which inbound and return routes can change traffic, access or scoring during the trial. Use source-backed placement when available. Record any omitted stock, route or field interaction in the scenario evidence with the decision it could affect. Keep geometry and stock fixed when testing one design variable. Use a smaller fixture when the experiment explicitly isolates an interaction and its result is reported at that scope.
-
-For a staffed release onto the floor, bind the native supply and give it an `entry`. Name the native `route`, `opening` and destination `field` copy, the `actorAlliance`, and a `basis` for the team's timing and physics. Supply a three-coordinate centre for every stored piece in `stagedAt`. Each item in `releases` takes the next staged piece and gives its match time `t`, release centre `at` and `velocityMPerS`. Use seconds, metres and the native field frame. The lab checks the allocation, the native route and time window, the opening clearance and the landing region. The trace tracks the same piece from staged stock through the opening to the floor. A robot can then acquire it using that supply's copy key. Match release inputs across candidates and inspect the recorded release, passage and landing counts.
-
-To share a private replay, pack the self-contained 3D replay folder with `--pack-viewer <dir>` and send the scenario, permitted project evidence, and exact `kernelRevision` from the capture. The recipient opens `index.html` from that packed viewer folder or re-runs the scenario with `node "<plugin>/scripts/concept-rehearsal.mjs" match --scenario <file> --mode physics3d --pack-viewer <dir>`.
+Start with the whole native field and roster. Check corridor heights and widths, fixed obstacles, starting stock, scoring targets, and event kinds (`physicalEvents`). Keep geometry and stock fixed when testing one design variable, and use `--swap-bot`, `--swap-behavior`, `--ecosystem`, or `--mirror-slot B1=R1` to keep peer talent matched while comparing candidates. Use [concept study](concept-study.md#study-candidates-for-a-native-role) for paired multi-context rankings, premise sweeps, and explicit selection.
 
 ## Explore a public field rehearsal
 
-Open the [public 3D Field Lab](https://ehartye.github.io/agent-frc/field-lab.html). Switch across the four recorded 3D MuJoCo runs on the invented corridor arena: baseline elite cyclers, choke-point warden and pin-and-release defense, Week-1 erratic partner faults with a native Main-phase height foul, and an AST-sandboxed custom `window_banker` behavior with SHA-256 provenance. Compare **Match & AI telemetry** (robot poses, planned corridors, driver faults, and bottleneck hints) against the **Official referee receipt** (paid match credits, rule violations, and open or undecided checks), and download the raw `*.trace.json` and `*.native.json` receipts. Record team decisions in your own Strategy comparison and brief.
+Open the [public 3D Field Lab](https://ehartye.github.io/agent-frc/field-lab.html). Switch across the four recorded 3D MuJoCo runs on the invented corridor arena: baseline elite cyclers, choke-point warden and pin-and-release defense, erratic partner faults with a native Main-phase height foul, and an AST-sandboxed custom `window_banker` behavior with SHA-256 provenance. Compare **Match & AI telemetry** (robot poses, planned corridors, driver faults, and bottleneck hints) against the **Official referee receipt** (paid match credits, rule violations, and open or undecided checks), and download the raw `*.trace.json` and `*.native.json` receipts. Record team decisions in your own Strategy comparison and brief.
 
 ## From the field to a design decision
 
-In [Strategy](season-meta-lab.md), compare candidate roles using the same native game, matched contexts and the team’s physical programs. Choose and save the role from the Strategy comparison. In [Conceptual Design](concept-study.md), compare robots against that accepted role. A trial with open observations establishes what needs a witness before the team can rely on that outcome.
+In [Strategy](season-meta-lab.md), validate whiteboard proposals with `proposal:check`, seed calibrated casts with `kickoff:seed-cast`, and discover emergent roles with `meta:discover`. In [Conceptual Design](concept-study.md), compare hand-authored concept bots against the accepted role and balanced peer ecosystems, then select one concept and promote it into Preliminary Design.

@@ -13,7 +13,12 @@ import argparse
 import json
 from pathlib import Path
 import re
+import sys
 from typing import Any
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
 
 
 def _si(obj: Any, default: float | None = None) -> float | None:
@@ -27,54 +32,158 @@ def _slug(text: str, fallback: str = "piece") -> str:
     return s or fallback
 
 
+def _roles(obj: Any) -> set[str]:
+    if not isinstance(obj, dict):
+        return set()
+    return {str(r) for r in (obj.get("roles") or ()) if isinstance(r, str)}
+
+
+def _excluded_roles(row: dict[str, Any]) -> set[str]:
+    out: set[str] = set()
+    for ex in row.get("excludes") or ():
+        out.update(_roles(ex))
+    return out
+
+
+def _select_robot_mass_limit(mass_rows: list[dict[str, Any]]) -> tuple[float, str]:
+    valid = [(r, _si(r.get("most"))) for r in mass_rows if _si(r.get("most")) is not None]
+    if not valid:
+        return 52.0, "assumed default"
+
+    tiers = [
+        [(r, m) for r, m in valid if "ROBOT" in _roles(r.get("subject")) and "BUMPERS" in _excluded_roles(r)],
+        [(r, m) for r, m in valid if "ROBOT" in _roles(r.get("subject"))],
+        [(r, m) for r, m in valid if _roles(r.get("subject")).isdisjoint({"BATTERY", "BUMPERS"}) and m > 15.0],
+        valid,
+    ]
+    for tier in tiers:
+        if tier:
+            chosen, kg = min(tier, key=lambda pair: pair[1])
+            trace = chosen.get("trace") or {}
+            rows = [str(x) for x in (trace.get("rows") or ()) if isinstance(x, str)]
+            sources = [str(x) for x in (trace.get("sources") or ()) if isinstance(x, str)]
+            rule = rows[0] if rows else (sources[0] if sources else "native mass limit")
+            return float(kg), rule
+    return 52.0, "assumed default"
+
+
 def _extract_limits(answers_doc: dict[str, Any]) -> dict[str, Any]:
     clock = answers_doc.get("clock") or {}
     robots_per = max(1, int(round(_si(clock.get("robots_per_alliance"), 3.0) or 3.0)))
 
     limits = answers_doc.get("limits") or {}
-    masses = [_si(row.get("most")) for row in (limits.get("mass") or ()) if _si(row.get("most")) is not None]
-    max_mass_kg = min(masses) if masses else 52.0
+    max_mass_kg, mass_rule = _select_robot_mass_limit(list(limits.get("mass") or ()))
 
-    heights: list[float] = []
+    perims: list[float] = []
+    start_heights: list[float] = []
+    play_heights: list[float] = []
     for need in limits.get("envelope") or ():
-        if need.get("measure") == "HEIGHT":
-            for lim in need.get("limits") or ():
-                m = _si(lim.get("most"))
-                if m is not None:
-                    heights.append(m)
-    max_height_m = min(heights) if heights else 1.20
+        measure = need.get("measure")
+        stage = need.get("stage")
+        for lim in need.get("limits") or ():
+            m = _si(lim.get("most"))
+            if m is None or m <= 0:
+                continue
+            if measure == "PERIMETER":
+                perims.append(m)
+            elif measure == "HEIGHT":
+                when = lim.get("when") or ()
+                is_start = stage == "MATCH_START" or (isinstance(when, list) and when == ["MATCH_START"])
+                if is_start:
+                    start_heights.append(m)
+                elif not lim.get("conditions"):
+                    play_heights.append(m)
 
-    piece_caps: list[int] = []
-    for row in limits.get("piece_counts") or ():
-        per = set(row.get("per") or ())
-        if "EACH_ITEM" in per or "EACH_ROBOT" in per:
-            m = _si(row.get("most"))
-            if m is not None and m >= 1:
-                piece_caps.append(int(round(m)))
-    piece_limit = min(piece_caps) if piece_caps else None
+    max_perim_m = min(perims) if perims else 3.048
+    frame_side_m = round(min(0.70, 0.96 * (max_perim_m / 4.0)), 3)
 
-    pieces = (answers_doc.get("supply") or {}).get("pieces") or ()
-    piece_key = _slug(pieces[0].get("term", "piece")) if pieces else "piece"
-    piece_size_m = 0.18
+    start_height_m = min(start_heights) if start_heights else (min(play_heights) if play_heights else 1.067)
+    if play_heights:
+        in_play_height_m: float | None = min(play_heights)
+        max_height_m = round(0.92 * in_play_height_m, 3)
+        max_height_basis = f"92% of in-play height limit ({round(in_play_height_m, 3)} m)"
+    else:
+        in_play_height_m = None
+        max_height_m = round(max(1.85, start_height_m * 1.75), 3)
+        max_height_basis = f"Assumed extended reach height (no in-play height limit; starting limit {round(start_height_m, 3)} m)"
+
+    stowed_height_m = round(min(0.62, 0.72 * start_height_m, max_height_m), 3)
+
+    # Rank pieces by scoring award frequency so the primary scored piece comes first.
+    award_counts: dict[str, int] = {}
+    for award in (answers_doc.get("scoring") or {}).get("awards") or ():
+        for p in award.get("pieces") or ():
+            term = p.get("term") if isinstance(p, dict) else p
+            if isinstance(term, str) and term.strip():
+                k = term.strip().lower()
+                award_counts[k] = award_counts.get(k, 0) + 1
+
+    pieces = list((answers_doc.get("supply") or {}).get("pieces") or ())
     if pieces:
-        for sz in pieces[0].get("sizes") or ():
-            nom = _si((sz.get("value") or {}).get("nominal"))
-            if nom is not None and 0.03 <= nom <= 0.8:
-                piece_size_m = nom
-                break
+        pieces.sort(key=lambda p: (-award_counts.get(str(p.get("term", "")).strip().lower(), 0), _slug(str(p.get("term", "")))))
+        primary = pieces[0]
+        piece_key = _slug(str(primary.get("term", "piece")))
+        piece_size_m = 0.18
+        linear_sizes: list[float] = []
+        for sz in primary.get("sizes") or ():
+            measure = str(sz.get("measure") or "").upper()
+            if measure in ("MASS", "PRESSURE"):
+                continue
+            val = sz.get("value") or {}
+            cand = _si(val.get("nominal")) or _si(val.get("most")) or _si(val.get("least"))
+            if cand is not None and 0.03 <= cand <= 0.8:
+                linear_sizes.append(cand)
+        if linear_sizes:
+            piece_size_m = max(linear_sizes)
+    else:
+        piece_key = "piece"
+        piece_size_m = 0.18
 
-    vol_cap = max(2, min(5, int(0.035 / max(0.002, piece_size_m ** 3))))
-    cycler_cap = min(piece_limit, vol_cap) if piece_limit is not None else vol_cap
-    cycler_cap = max(1, cycler_cap)
+    # Separate MATCH_START preload counts from in-play per-robot possession limits.
+    in_play_caps: list[int] = []
+    for row in limits.get("piece_counts") or ():
+        per_strs = {p for p in (row.get("per") or ()) if isinstance(p, str)}
+        if not ("EACH_ITEM" in per_strs or "EACH_ROBOT" in per_strs):
+            continue
+        when = row.get("when") or ()
+        if isinstance(when, list) and when == ["MATCH_START"]:
+            continue
+        subj = row.get("subject")
+        if isinstance(subj, dict) and subj.get("side") == "OPPONENT":
+            continue
+        m = _si(row.get("most"))
+        if m is not None and m >= 1:
+            in_play_caps.append(int(round(m)))
+
+    usable_hopper_m3 = 0.42 * (frame_side_m ** 2) * stowed_height_m
+    cell_m3 = max(0.001, (piece_size_m ** 3) / 0.58)
+    vol_cap = max(2, min(60, int(round(usable_hopper_m3 / cell_m3))))
+
+    if in_play_caps:
+        in_play_limit = min(in_play_caps)
+        cycler_cap = max(1, min(in_play_limit, vol_cap))
+        kit_cap = 1
+        cap_basis = f"Bounded by in-play per-robot possession limit ({in_play_limit}) and clear hopper volume"
+    else:
+        cycler_cap = vol_cap
+        kit_cap = max(1, min(8, max(1, vol_cap // 3)))
+        cap_basis = f"Assumed clear-volume hopper capacity from {frame_side_m} m frame envelope and {round(piece_size_m, 3)} m piece size (no in-play possession limit)"
 
     return {
         "robots_per_alliance": robots_per,
         "max_mass_kg": round(max_mass_kg, 2),
-        "max_height_m": round(max_height_m, 3),
+        "mass_rule": mass_rule,
+        "max_perim_m": round(max_perim_m, 3),
+        "frame_side_m": frame_side_m,
+        "start_height_m": round(start_height_m, 3),
+        "stowed_height_m": stowed_height_m,
+        "max_height_m": max_height_m,
+        "max_height_basis": max_height_basis,
         "piece_key": piece_key,
         "piece_size_m": round(piece_size_m, 3),
-        "kit_cap": 1,
+        "kit_cap": kit_cap,
         "cycler_cap": cycler_cap,
+        "cap_basis": cap_basis,
     }
 
 
@@ -101,8 +210,9 @@ def _make_concept(
     fires_while_moving: bool,
     endgame: bool,
 ) -> dict[str, Any]:
-    stowed_m = round(min(0.62, 0.72 * lim["max_height_m"]), 3)
-    max_h_m = round(0.92 * lim["max_height_m"], 3)
+    stowed_m = lim["stowed_height_m"]
+    max_h_m = lim["max_height_m"]
+    side_m = lim["frame_side_m"]
     out_port: dict[str, Any]
     if ranged:
         ranged_cfg: dict[str, Any] = {
@@ -142,7 +252,7 @@ def _make_concept(
             "place": {
                 "standOff": _rng(0.05, 0.25, "m", "Seeded placement standoff"),
                 "headingTolerance": _qty(12.0, "deg", "Seeded placement heading tolerance"),
-                "releaseHeight": _rng(0.25, min(0.85, max_h_m), "m", "Seeded placement height band"),
+                "releaseHeight": _rng(0.25, round(min(max_h_m, max(0.85, 0.96 * max_h_m)), 3), "m", "Seeded placement height band up to extended reach"),
             },
         }
 
@@ -152,15 +262,20 @@ def _make_concept(
         "name": name,
         "basis": basis,
         "body": {
-            "frameLength": _qty(0.70, "m", "Seeded square swerve frame within typical perimeter"),
-            "frameWidth": _qty(0.70, "m", "Seeded square swerve frame within typical perimeter"),
+            "frameLength": _qty(side_m, "m", f"Seeded square swerve frame within {lim['max_perim_m']} m perimeter limit"),
+            "frameWidth": _qty(side_m, "m", f"Seeded square swerve frame within {lim['max_perim_m']} m perimeter limit"),
             "bumper": _qty(0.08, "m", "Seeded standard bumper depth"),
-            "stowedHeight": _qty(stowed_m, "m", f"72% of season max height ({lim['max_height_m']} m)"),
-            "maxHeight": _qty(max_h_m, "m", f"92% of season max height ({lim['max_height_m']} m)"),
+            "stowedHeight": _qty(stowed_m, "m", f"Within starting height limit ({lim['start_height_m']} m)"),
+            "maxHeight": _qty(max_h_m, "m", lim["max_height_basis"]),
             "maxReach": _qty(0.25, "m", "Seeded intake/mechanism horizontal reach"),
             "groundClearance": _qty(0.05, "m", "Seeded standard carpet clearance"),
         },
-        "mass": _rng(mass_frac[0] * lim["max_mass_kg"], mass_frac[1] * lim["max_mass_kg"], "kg", f"75-95% assumed budget of {lim['max_mass_kg']} kg limit"),
+        "mass": _rng(
+            mass_frac[0] * lim["max_mass_kg"],
+            mass_frac[1] * lim["max_mass_kg"],
+            "kg",
+            f"{int(round(mass_frac[0]*100))}-{int(round(mass_frac[1]*100))}% assumed budget of {lim['max_mass_kg']} kg robot mass limit ({lim['mass_rule']})",
+        ),
         "drive": {
             "type": "swerve",
             "topSpeed": _qty(top_speed_mps, "m/s", "Seeded swerve loaded cruise speed"),
@@ -181,7 +296,7 @@ def _make_concept(
             }
         ],
         "storage": {
-            "capacity": {lim["piece_key"]: _qty(float(capacity), "pieces", "Seeded clear-volume storage capacity")},
+            "capacity": {lim["piece_key"]: _qty(float(capacity), "pieces", lim["cap_basis"])},
             "transferTime": _qty(0.15, "s", "Seeded internal transfer latency"),
         },
         "outputs": [out_port],
@@ -271,15 +386,15 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
         ),
         "behaviors/corridor-warden.json": _role_policy(
             "Corridor Warden",
-            [{"module": "corridor_warden", "priority": 4.0, "params": {"standoff_m": 0.35, "ally_yield_radius_m": 1.4}}],
+            [{"module": "corridor_warden", "priority": 4.0, "when": {"phases": ["DRIVER_OPERATED"]}, "params": {"standoff_m": 0.35, "ally_yield_radius_m": 1.4}}],
         ),
         "behaviors/pin-defender.json": _role_policy(
             "Pin and Release Defender",
-            [{"module": "pin_and_release", "priority": 4.0, "params": {"pin_margin_frac": 0.78, "reset_s": 1.25}}],
+            [{"module": "pin_and_release", "priority": 4.0, "when": {"phases": ["DRIVER_OPERATED"]}, "params": {"pin_margin_frac": 0.78, "reset_s": 1.25}}],
         ),
         "behaviors/source-denier.json": _role_policy(
             "Source Denier",
-            [{"module": "source_denier", "priority": 4.0, "params": {"engage_radius_m": 3.5}}],
+            [{"module": "source_denier", "priority": 4.0, "when": {"phases": ["DRIVER_OPERATED"]}, "params": {"engage_radius_m": 3.5}}],
         ),
     }
 
@@ -375,10 +490,10 @@ def main(argv: list[str] | None = None) -> int:
     for rel, payload in files.items():
         dst = args.out_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        dst.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
     readme = args.out_dir / "alliances" / "README.md"
     readme.parent.mkdir(parents=True, exist_ok=True)
-    readme.write_text(ALLIANCES_README, encoding="utf-8")
+    readme.write_text(ALLIANCES_README, encoding="utf-8", newline="\n")
     print(json.dumps({"outDir": str(args.out_dir), "filesWritten": sorted([*files.keys(), "alliances/README.md"])}, indent=2))
     return 0
 

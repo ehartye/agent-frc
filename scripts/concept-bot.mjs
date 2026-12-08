@@ -34,7 +34,7 @@ export const VALIDITY=Object.freeze({
   'drive.topSpeed':[0.0254,12.7],'drive.accel':[0.0254,50.8],'drive.rotation':[1,2000],
   'inputs[].width':[0.0254,7.62],'inputs[].extension':[0,7.62],'inputs[].headingTolerance':[0,180],
   'inputs[].acquireHeight':[0,7.62],'inputs[].secondsPerPiece':[0.01,60],
-  'storage.capacity.*':[1,50],'storage.transferTime':[0,60],
+  'storage.capacity.*':[1,200],'storage.transferTime':[0,60],
   'outputs[].secondsPerPiece':[0.01,60],'outputs[].successFraction':[0,1],
   'outputs[].place.standOff':[0,7.62],'outputs[].place.headingTolerance':[0,180],'outputs[].place.releaseHeight':[0,7.62],
   'outputs[].ranged.releaseHeight':[0,7.62],'outputs[].ranged.launchSpeed':[0.0254,50.8],

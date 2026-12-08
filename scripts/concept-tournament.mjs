@@ -148,7 +148,7 @@ export function betterDirection(pointer) {
 
 // Builds and plays the tournament. options: maxMatches, allowLong, now (milliseconds), log, outDir (the folder
 // result file references are relative to). Returns {status: 'ok', results} or {status: 'stopped', reason}.
-export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,now=()=>performance.now(),log=()=>{},outDir,gameRuntime,projectRoot=process.cwd()}={}) {
+export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,workers,budgetSeconds,now=()=>performance.now(),log=()=>{},outDir,gameRuntime,projectRoot=process.cwd()}={}) {
   const studyPath=path.resolve(studyFile), dir=path.dirname(studyPath), refer=file=>posix(path.relative(outDir??dir,file));
   const studyBytes=readFileSync(studyPath), study=decode(studyBytes);
   if(study?.schema!==STUDY_SCHEMA || study.profile!==undefined)
@@ -164,19 +164,24 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   }
   const expansion=expandConceptStudy(study,documents);
   if(documents.size!==expansion.baseRoles.length)throw Error('Pin a concept bot for each native candidate.');
-  const played=await compareKernelConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,log});
+  const played=await compareKernelConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,workers,budgetSeconds,log});
   if(played.status!=='ok')return played;
-  const {comparison,axes,variants,openAxes,rules,officialLimits}=played;
+  const {comparison,axes,variants,openAxes,openRefereeTests=[],incompleteScoreNotes=[],rules,officialLimits}=played;
   const contexts=comparison.contexts.map(({id,basis})=>({id,basis}));
   const signals=Object.fromEntries([...documents].map(([id,document])=>[id,costSignals(document)]));
   const analysis=comparison.status==='complete'?analyzeTournament({
     baseRoles:expansion.baseRoles.map(r=>({id:r.id,concept:documents.get(r.id).id})),
     contexts,cells:comparison.cells,axes,variants,signals,scoreLabel:'paid match points'
   }):{leader:null,leaderDecidedBy:null,ranking:[],fragility:{fragile:false,flips:[]},competitiveRanges:[],invalidVariants:[]};
+  const spreadFor=id=>{
+    const ranges=(comparison.cells??[]).filter(c=>c.role===id && c.marginSpread).map(c=>c.marginSpread.range);
+    if(!ranges.length)return {meanRange:0,maxRange:0};
+    return {meanRange:Number((ranges.reduce((a,b)=>a+b,0)/ranges.length).toFixed(3)),maxRange:Number(Math.max(...ranges).toFixed(3))};
+  };
   const results={schema:RESULTS_SCHEMA,status:comparison.status,reason:comparison.reason,
     study:{file:refer(studyPath),sha256:hash(studyBytes)},concepts,side:study.side,contexts,
-    native:{rules,mode:study.mode??'kinematic',seeds:study.seeds??[1],openAxes},officialLimits,plannedMatches:comparison.plannedMatches,
-    ...analysis,ranking:analysis.ranking.map(r=>({...r,massLb:officialLimits[r.id].massBudget})),
+    native:{rules,mode:study.mode??'kinematic',seeds:study.seeds??[1],workers:comparison.workers??1,openAxes,openRefereeTests,incompleteScoreNotes},officialLimits,plannedMatches:comparison.plannedMatches,
+    ...analysis,ranking:analysis.ranking.map(r=>({...r,massLb:officialLimits[r.id].massBudget,seedSpread:spreadFor(r.id)})),
     competitiveRanges:analysis.competitiveRanges.map(r=>({...r,betterDirection:betterDirection(r.pointer)})),
     axes:axes.map(a=>({...a,betterDirection:betterDirection(a.pointer)})),
     variants:variants.map(({document,...v})=>({...v,concept:document?.id??null})),
@@ -184,17 +189,18 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   return {status:'ok',results};
 }
 
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--allow-long] [--max-matches N] [--full]';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--workers N] [--allow-long] [--max-matches N] [--full]';
 
 // The command line. Returns the exit code; io injects the clock and output for tests.
 export async function main(args,{now,log=console.log,error=console.error}={}) {
-  let study,out,html,gameRuntime,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
+  let study,out,html,gameRuntime,workers,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
   for(let i=0;i<args.length;i++){
     const arg=args[i], value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
     try{
       if(arg==='--out' && out===undefined)out=value();
       else if(arg==='--html' && html===undefined)html=value();
       else if(arg==='--game-runtime' && gameRuntime===undefined)gameRuntime=value();
+      else if(arg==='--workers'){workers=Number(value());if(!Number.isInteger(workers) || workers<1)throw Error('--workers takes a positive whole number.');}
       else if(arg==='--allow-long')allowLong=true;
       else if(arg==='--full')full=true;
       else if(arg==='--max-matches'){maxMatches=Number(value());if(!Number.isInteger(maxMatches) || maxMatches<1)throw Error('--max-matches takes a positive whole number.');}
@@ -210,7 +216,7 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
   };
   try{
     folder(out);if(html!==undefined)folder(html);
-    const run=await runTournament(study,{maxMatches,allowLong,full,log,gameRuntime,outDir:path.dirname(path.resolve(out)),...(now?{now}:{})});
+    const run=await runTournament(study,{maxMatches,allowLong,full,workers,log,gameRuntime,outDir:path.dirname(path.resolve(out)),...(now?{now}:{})});
     if(run.status!=='ok')return 3;
     try{writeFileSync(out,JSON.stringify(run.results)+'\n');}catch(e){throw Error('Cannot write '+out+': '+e.message);}
     log('Results: '+path.resolve(out));

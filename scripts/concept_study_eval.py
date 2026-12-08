@@ -9,12 +9,16 @@ Evaluates base concept bots and one-at-a-time swept variants through the install
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import statistics
 import sys
 import tempfile
+from time import perf_counter
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -30,13 +34,14 @@ def _sha256(path: Path) -> str:
 
 def _scenario_basis(scenario_path: Path, ctx_id: str) -> dict[str, Any]:
     from game_model.answers import answers as gm_answers
+    from game_model.installed import load_installed
     from game_model.snapshots import read_snapshot
 
     cfg = json.loads(scenario_path.read_text(encoding="utf-8"))
     base_dir = scenario_path.parent
     if cfg.get("season") and not cfg.get("seasonSnapshot"):
         season_name = str(cfg["season"])
-        ans = gm_answers(season=season_name)
+        ans = gm_answers(load_installed(season_name))
         game_input: dict[str, Any] = {"season": season_name}
         season_ref: str | None = season_name
         snapshot_path: str | None = None
@@ -54,7 +59,7 @@ def _scenario_basis(scenario_path: Path, ctx_id: str) -> dict[str, Any]:
         snapshot_path = str(snap)
 
     level = str(cfg.get("matchLevel", "QUALIFICATION"))
-    events = sorted(str(e) for e in cfg.get("physicalEvents", ()))
+    events = sorted(str(e) for e in (cfg.get("physicalEvents") or cfg.get("events") or ()))
     reading = cfg.get("reading", None)
     return {
         "contextId": ctx_id,
@@ -90,6 +95,59 @@ def _resolve_focal_robot(robots: list[dict[str, Any]], side: str, slot: int | st
     raise ValueError(f"{ctx_id}: select an existing focal robot slot ({side} slot {slot} not found).")
 
 
+def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
+    """Run one independent (context, candidate, seed) match in a top-level picklable worker."""
+    res = _load_scenario_and_run(
+        Path(task["scenarioPath"]),
+        task["mode"],
+        float(task["seconds"]) if task["seconds"] is not None else None,
+        [],
+        list(task["swapBots"]),
+        seed_override=int(task["seed"]),
+        swap_behaviors=list(task["swapBehaviors"]),
+        ecosystem_path=Path(task["ecosystemPath"]) if task["ecosystemPath"] else None,
+        mirror_slots=list(task["mirrorSlots"]),
+        save_frames=False,
+    )
+    readings = res.get("nativeOutcome", {}).get("readings") or []
+    wanted_reading = task["reading"]
+    chosen = next(
+        (r for r in readings if wanted_reading is None or r.get("reading") == wanted_reading),
+        readings[0] if readings else None,
+    )
+    score_obj = (chosen or {}).get("score", {})
+    alliances = score_obj.get("alliances", {})
+    blue_pts = alliances.get("BLUE", {}).get("match_points", {}).get("si")
+    red_pts = alliances.get("RED", {}).get("match_points", {}).get("si")
+    score_error = score_obj.get("error")
+    incomplete_rows = [str(x) for x in (score_obj.get("incomplete") or ())]
+    # Paid match points are complete iff the native scorer populated both alliances without a match-point error.
+    # Judge-only undecided observations and untold RP/other-credit rows are reported alongside the ranking.
+    is_complete = blue_pts is not None and red_pts is not None and not score_error
+
+    undecided_counts: dict[tuple[str, str, str], int] = {}
+    for entry in (chosen or {}).get("undecided") or ():
+        if isinstance(entry, dict):
+            key = (str(entry.get("test", "")), str(entry.get("fact", "")), str(entry.get("missing", "")))
+            ticks = int(entry.get("ticks", 1))
+        else:
+            key = (str(entry), "", "")
+            ticks = 1
+        undecided_counts[key] = undecided_counts.get(key, 0) + ticks
+
+    return {
+        "ctxId": task["ctxId"],
+        "cid": task["cid"],
+        "seed": int(task["seed"]),
+        "status": "complete" if is_complete else "open",
+        "score": {"blue": float(blue_pts), "red": float(red_pts)} if (blue_pts is not None and red_pts is not None) else None,
+        "violationCount": int(res.get("summary", {}).get("violationCount", 0)),
+        "scoreError": str(score_error) if score_error else None,
+        "incompleteRows": incomplete_rows,
+        "undecidedSummary": [[k[0], k[1], k[2], v] for k, v in undecided_counts.items()],
+    }
+
+
 def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
     side = str(req["side"]).lower()
     opp = "red" if side == "blue" else "blue"
@@ -98,6 +156,9 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
     seeds = [int(s) for s in (req.get("seeds") or [1])]
     contexts = req["contexts"]
     candidates = req["candidates"]
+    allow_long = bool(req.get("allowLong", False))
+    budget_s = float(req.get("budgetSeconds") or 300.0)
+    requested_workers = req.get("workers")
 
     bases: list[dict[str, Any]] = []
     focal_by_ctx: dict[str, tuple[str, int]] = {}
@@ -123,7 +184,6 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
         "modelVersion": first_basis["modelVersion"],
     }
 
-    cells: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="agent-frc-concept-study-") as tmp_dir:
         tmp = Path(tmp_dir)
         cand_files: dict[str, Path] = {}
@@ -135,80 +195,147 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
             p.write_text(json.dumps(doc), encoding="utf-8")
             cand_files[str(cand["id"])] = p
 
+        tasks: list[dict[str, Any]] = []
         for ctx in contexts:
             ctx_id = str(ctx["id"])
-            sc_path = Path(ctx["scenarioPath"]).resolve()
-            eco_path = Path(ctx["ecosystemPath"]).resolve() if ctx.get("ecosystemPath") else None
+            sc_path = str(Path(ctx["scenarioPath"]).resolve())
+            eco_path = str(Path(ctx["ecosystemPath"]).resolve()) if ctx.get("ecosystemPath") else None
             mirror_slots = list(ctx.get("mirrorSlots") or ())
-            focal_id, focal_slot = focal_by_ctx[ctx_id]
-
+            focal_id, _focal_slot = focal_by_ctx[ctx_id]
             for cand in candidates:
                 cid = str(cand["id"])
                 swap_bots = [f"{focal_id}={cand_files[cid]}"]
                 swap_beh = [f"{focal_id}={cand['behaviorPath']}"] if cand.get("behaviorPath") else []
-                trials: list[dict[str, Any]] = []
                 for seed in seeds:
-                    res = _load_scenario_and_run(
-                        sc_path,
-                        mode,
-                        float(seconds) if seconds is not None else None,
-                        [],
-                        swap_bots,
-                        seed_override=seed,
-                        swap_behaviors=swap_beh,
-                        ecosystem_path=eco_path,
-                        mirror_slots=mirror_slots,
-                        save_frames=False,
-                    )
-                    readings = res.get("nativeOutcome", {}).get("readings") or []
-                    chosen = next(
-                        (r for r in readings if first_basis["reading"] is None or r.get("reading") == first_basis["reading"]),
-                        readings[0] if readings else None,
-                    )
-                    score_obj = (chosen or {}).get("score", {})
-                    alliances = score_obj.get("alliances", {})
-                    blue_pts = alliances.get("BLUE", {}).get("match_points", {}).get("si")
-                    red_pts = alliances.get("RED", {}).get("match_points", {}).get("si")
-                    undecided = (chosen or {}).get("undecided") or []
-                    is_complete = (
-                        blue_pts is not None
-                        and red_pts is not None
-                        and bool(score_obj.get("complete"))
-                        and not undecided
-                    )
-                    trials.append({
+                    tasks.append({
+                        "ctxId": ctx_id,
+                        "cid": cid,
                         "seed": seed,
-                        "status": "complete" if is_complete else "open",
-                        "score": {"blue": float(blue_pts), "red": float(red_pts)} if (blue_pts is not None and red_pts is not None) else None,
-                        "violationCount": int(res.get("summary", {}).get("violationCount", 0)),
+                        "scenarioPath": sc_path,
+                        "mode": mode,
+                        "seconds": seconds,
+                        "swapBots": swap_bots,
+                        "swapBehaviors": swap_beh,
+                        "ecosystemPath": eco_path,
+                        "mirrorSlots": mirror_slots,
+                        "reading": first_basis["reading"],
                     })
 
-                if all(t["status"] == "complete" and t["score"] is not None for t in trials):
-                    avg_blue = sum(t["score"]["blue"] for t in trials) / len(trials)
-                    avg_red = sum(t["score"]["red"] for t in trials) / len(trials)
-                    avg_score = {"blue": avg_blue, "red": avg_red}
-                    margin: float | None = avg_score[side] - avg_score[opp]
-                else:
-                    avg_score = None
-                    margin = None
+        default_workers = min(os.cpu_count() or 4, 8)
+        workers = max(1, min(int(requested_workers) if requested_workers is not None else default_workers, max(1, len(tasks))))
 
-                cells.append({
-                    "context": ctx_id,
-                    "role": cid,
-                    "focal": {"side": side, "slot": focal_slot, "robotId": focal_id},
-                    "score": avg_score,
-                    "margin": margin,
-                    "trials": trials,
-                })
+        results_list: list[dict[str, Any]] = []
+        t0 = perf_counter()
+        if workers == 1 or len(tasks) <= 1:
+            probe_n = min(3, len(tasks))
+            for task in tasks[:probe_n]:
+                results_list.append(_run_single_trial_task(task))
+            if probe_n < len(tasks) and not allow_long:
+                elapsed = perf_counter() - t0
+                projected = (elapsed / probe_n) * len(tasks)
+                if projected > budget_s:
+                    return {
+                        "status": "stopped",
+                        "reason": "time-budget",
+                        "projectedSeconds": round(projected, 1),
+                        "plannedMatches": len(tasks),
+                    }
+            for task in tasks[probe_n:]:
+                results_list.append(_run_single_trial_task(task))
+        else:
+            probe_n = min(max(workers, 3), len(tasks))
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                results_list.extend(pool.map(_run_single_trial_task, tasks[:probe_n]))
+                if probe_n < len(tasks) and not allow_long:
+                    elapsed = perf_counter() - t0
+                    projected = (elapsed / probe_n) * len(tasks)
+                    if projected > budget_s:
+                        return {
+                            "status": "stopped",
+                            "reason": "time-budget",
+                            "projectedSeconds": round(projected, 1),
+                            "plannedMatches": len(tasks),
+                        }
+                if probe_n < len(tasks):
+                    results_list.extend(pool.map(_run_single_trial_task, tasks[probe_n:]))
+
+    by_cell: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    open_tests: dict[tuple[str, str, str], list[int]] = {}
+    incomplete_notes: set[str] = set()
+    open_reasons: list[str] = []
+
+    for row in results_list:
+        by_cell.setdefault((row["ctxId"], row["cid"]), []).append(row)
+        for test_id, fact, missing, ticks in row["undecidedSummary"]:
+            bucket = open_tests.setdefault((test_id, fact, missing), [0, 0])
+            bucket[0] += 1
+            bucket[1] += int(ticks)
+        for note in row["incompleteRows"]:
+            incomplete_notes.add(note)
+        if row["status"] != "complete":
+            why = row["scoreError"] or ("; ".join(row["incompleteRows"]) if row["incompleteRows"] else "incomplete paid match points")
+            if why not in open_reasons:
+                open_reasons.append(why)
+
+    cells: list[dict[str, Any]] = []
+    for ctx in contexts:
+        ctx_id = str(ctx["id"])
+        focal_id, focal_slot = focal_by_ctx[ctx_id]
+        for cand in candidates:
+            cid = str(cand["id"])
+            raw_trials = sorted(by_cell.get((ctx_id, cid), ()), key=lambda r: seeds.index(r["seed"]))
+            trials = [
+                {
+                    "seed": r["seed"],
+                    "status": r["status"],
+                    "score": r["score"],
+                    "violationCount": r["violationCount"],
+                }
+                for r in raw_trials
+            ]
+            if trials and all(t["status"] == "complete" and t["score"] is not None for t in trials):
+                avg_blue = sum(t["score"]["blue"] for t in trials) / len(trials)
+                avg_red = sum(t["score"]["red"] for t in trials) / len(trials)
+                avg_score = {"blue": avg_blue, "red": avg_red}
+                margin: float | None = avg_score[side] - avg_score[opp]
+                m_list = [t["score"][side] - t["score"][opp] for t in trials]
+                margin_spread: dict[str, float] | None = {
+                    "min": round(min(m_list), 3),
+                    "max": round(max(m_list), 3),
+                    "range": round(max(m_list) - min(m_list), 3),
+                    "stdDev": round(statistics.pstdev(m_list), 3) if len(m_list) > 1 else 0.0,
+                }
+            else:
+                avg_score = None
+                margin = None
+                margin_spread = None
+
+            cells.append({
+                "context": ctx_id,
+                "role": cid,
+                "focal": {"side": side, "slot": focal_slot, "robotId": focal_id},
+                "score": avg_score,
+                "margin": margin,
+                "marginSpread": margin_spread,
+                "trials": trials,
+            })
 
     all_complete = all(c["score"] is not None for c in cells)
+    open_referee_tests = [
+        {"test": k[0], "fact": k[1], "missing": k[2], "trials": v[0], "ticks": v[1]}
+        for k, v in sorted(open_tests.items())
+    ]
     return {
         "status": "complete" if all_complete else "open",
+        "openReason": "; ".join(open_reasons) if open_reasons else None,
         "rules": rules,
         "firstSnapshotPath": first_basis["snapshotPath"],
         "contexts": [{"id": str(c["id"]), "basis": str(c["basis"]), "focalRobotId": focal_by_ctx[str(c["id"])][0]} for c in contexts],
         "cells": cells,
-        "plannedMatches": len(contexts) * len(candidates) * len(seeds),
+        "openRefereeTests": open_referee_tests,
+        "incompleteScoreNotes": sorted(incomplete_notes),
+        "plannedMatches": len(tasks),
+        "workers": workers,
     }
 
 

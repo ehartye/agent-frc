@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {pinnedKernelRevision, supportedKernelFormats} from '../scripts/game-runtime.mjs';
+import {extractGameRuntimeArg, pinnedKernelRevision, resolveKernelCliPython, supportedKernelFormats, withPythonImportHint} from '../scripts/game-runtime.mjs';
 import {prepareGameRuntime} from '../scripts/prepare-game-runtime.mjs';
 import {inspectEnvironment, parseArgs} from '../scripts/setup-health.mjs';
 
@@ -226,4 +226,26 @@ test('prepareGameRuntime defaults to pinnedKernelRevision, checks formats before
   assert.ok(skewCalls.some(([cmd, arg]) => cmd === 'git' && arg === 'ls-remote'));
   assert.ok(skewCalls.every(([, ...args]) => !args.includes('venv') && !args.includes('wheel')));
   assert.deepEqual(JSON.parse(readFileSync(path.join(root, 'current.json'), 'utf8')), currentAfterDefault);
+});
+
+test('resolveKernelCliPython prefers explicit python, then env.PYTHON, then prepared runtime, and annotates missing-module errors', () => {
+  const resolver = () => ({python: '/prepared/venv/python'});
+  assert.equal(resolveKernelCliPython({python: '/explicit/py', env: {PYTHON: '/env/py'}, runtimeResolver: resolver}), '/explicit/py');
+  assert.equal(resolveKernelCliPython({env: {PYTHON: '/env/py'}, runtimeResolver: resolver}), '/env/py');
+  assert.equal(resolveKernelCliPython({env: {}, runtimeResolver: resolver}), '/prepared/venv/python');
+  assert.equal(
+    resolveKernelCliPython({env: {}, runtimeResolver: () => { throw Error('missing'); }}),
+    process.platform === 'win32' ? 'python' : 'python3',
+  );
+  assert.deepEqual(
+    extractGameRuntimeArg(['--season', 'example', '--game-runtime', '/custom/rt', '--text']),
+    {gameRuntime: '/custom/rt', forwardedArgs: ['--season', 'example', '--text']},
+  );
+  const hinted = withPythonImportHint({status: 1, stderr: "ModuleNotFoundError: No module named 'game_model'\n"}, '/sys/python');
+  assert.match(hinted.stderr, /Python interpreter "\/sys\/python"/);
+  assert.match(hinted.stderr, /--prepare-game-runtime/);
+  const ocpHinted = withPythonImportHint({status: 1, stderr: "ModuleNotFoundError: No module named 'OCP'\n"}, '/sys/python');
+  assert.match(ocpHinted.stderr, /set PYTHON/);
+  const ok = withPythonImportHint({status: 0, stderr: ''}, '/sys/python');
+  assert.equal(ok.stderr, '');
 });

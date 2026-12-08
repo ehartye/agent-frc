@@ -1,0 +1,94 @@
+{
+  "nodes": [
+    {
+      "id": "red_goal",
+      "x_m": -2.35,
+      "y_m": 0.0,
+      "region": "red"
+    },
+    {
+      "id": "red_north",
+      "x_m": -1.45,
+      "y_m": 1.95,
+      "region": "red"
+    },
+    {
+      "id": "red_south",
+      "x_m": -1.45,
+      "y_m": -1.95,
+      "region": "red"
+    },
+    {
+      "id": "choke_north",
+      "x_m": 0.0,
+      "y_m": 1.95,
+      "region": "mid"
+    },
+    {
+      "id": "choke_south",
+      "x_m": 0.0,
+      "y_m": -1.95,
+      "region": "mid"
+    },
+    {
+      "id": "blue_north",
+      "x_m": 1.45,
+      "y_m": 1.95,
+      "region": "blue"
+    },
+    {
+      "id": "blue_south",
+      "x_m": 1.45,
+      "y_m": -1.95,
+      "region": "blue"
+    },
+    {
+      "id": "blue_goal",
+      "x_m": 2.35,
+      "y_m": 0.0,
+      "region": "blue"
+    }
+  ],
+  "edges": [
+    {
+      "from": "red_goal",
+      "to": "red_north"
+    },
+    {
+      "from": "red_goal",
+      "to": "red_south"
+    },
+    {
+      "from": "red_north",
+      "to": "choke_north",
+      "max_width_m": 1.35,
+      "tag": "choke_north"
+    },
+    {
+      "from": "red_south",
+      "to": "choke_south",
+      "max_width_m": 1.35,
+      "tag": "choke_south"
+    },
+    {
+      "from": "choke_north",
+      "to": "blue_north",
+      "max_width_m": 1.35,
+      "tag": "choke_north"
+    },
+    {
+      "from": "choke_south",
+      "to": "blue_south",
+      "max_width_m": 1.35,
+      "tag": "choke_south"
+    },
+    {
+      "from": "blue_north",
+      "to": "blue_goal"
+    },
+    {
+      "from": "blue_south",
+      "to": "blue_goal"
+    }
+  ]
+}

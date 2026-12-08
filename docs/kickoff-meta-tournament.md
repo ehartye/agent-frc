@@ -12,7 +12,7 @@ Before modeling a single robot, write each student alliance proposal as an `agen
 npm run proposal:check -- --season <season-or-snapshot> --proposal kickoff/proposals/my-proposal.json --text
 ```
 
-`proposal:check` scores official match points, ranking points, and rule thresholds via `game_model.score`, and flags `supply-exceeded` (non-recycled counts above finite stock) or `clock-exceeded` / `clock-tight` (cycles exceeding available robot-seconds). See [balanced-box-score.json](../examples/kickoff-proposals/balanced-box-score.json).
+`proposal:check` scores official match points, ranking points, and rule thresholds via `game_model.score`, and flags `supply-exceeded` (non-recycled counts above finite stock) or `clock-exceeded` / `clock-tight` (cycles exceeding available robot-seconds). Set `feasibilityAssumptions.piecesPerTrip` (alias `capacity`, default `1`) when robots carry multiple pieces per trip so round-trip travel time is divided across the batch, or supply per-achievement `cycleOverrides: {"<achievement>": {"cycleS": ..., "piecesPerTrip": ...}}`. In `matchLog`, include `"events": ["event.<kind>"]` when ranking-point thresholds depend on event kind (otherwise ranking points are reported as undecided alongside the incomplete rule notes), and supply `"copy": N` on each `happened` row for per-location capped achievements. See [balanced-box-score.json](../examples/kickoff-proposals/balanced-box-score.json).
 
 ## 2. Seed calibrated reference bots, behaviors, and starter alliances (`kickoff:seed-cast`)
 

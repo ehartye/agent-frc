@@ -7,6 +7,7 @@ import {frameDxf} from './frame-dxf.mjs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {createDesign,assertDesign,canonicalStringify,deriveGeometry,exportCad,frameReviewBasis,spatialChecks,rehearsalBudget,reviseDesign} from './design-artifact.mjs';
+import {resolveKernelCliPython,withPythonImportHint} from './game-runtime.mjs';
 const args=process.argv.slice(2),[command,input,out,...rest]=args;
 function readJson(file) {
   if (!file) throw Error('Input JSON path required');
@@ -39,17 +40,19 @@ try{
  if(command==='new'){if(!input||rest.length)throw Error('Usage: design new output.json [project.json]');const project=out?readJson(out):{};const convention=projectFrameProfile(input);if(project.frameProfile===undefined&&convention!==undefined)project.frameProfile=convention;write(input,canonicalStringify(createDesign(project)));console.log('Created editable design artifact');}
  else if(command==='preliminary-check'){
    if(!input||!out)throw Error('Usage: design preliminary-check PROJECT JUDGEMENT.json [--issued] [--require-checked] [--json] [--workers N] [--quiet]');
-   // Inherited streams keep the verdict on stdout and let measurement progress reach stderr.
-   const run=spawnSync(process.env.PYTHON||(process.platform==='win32'?'python':'python3'),
-     ['-E','-s','-B',path.join(import.meta.dirname,'layout_check.py'),input,out,...rest],{stdio:'inherit'});
+   const py=resolveKernelCliPython();
+   const run=withPythonImportHint(spawnSync(py,
+     ['-E','-s','-B',path.join(import.meta.dirname,'layout_check.py'),input,out,...rest],{stdio:['inherit','inherit','pipe'],encoding:'utf8'}),py);
+   if(run.stderr)process.stderr.write(run.stderr);
    if(run.error)throw run.error;
    process.exitCode=run.status??2;
  }
  else if(command==='preliminary-page'){
    if(!input||!out)throw Error('Usage: design preliminary-page PROJECT JUDGEMENT.json [--latest-draft] [--check] [--quiet]');
-   // Applies authored presentation to an issued physical capture.
-   const run=spawnSync(process.env.PYTHON||(process.platform==='win32'?'python':'python3'),
-     ['-E','-s','-B',path.join(import.meta.dirname,'package_view.py'),input,out,...rest],{stdio:'inherit'});
+   const py=resolveKernelCliPython();
+   const run=withPythonImportHint(spawnSync(py,
+     ['-E','-s','-B',path.join(import.meta.dirname,'package_view.py'),input,out,...rest],{stdio:['inherit','inherit','pipe'],encoding:'utf8'}),py);
+   if(run.stderr)process.stderr.write(run.stderr);
    if(run.error)throw run.error;
    process.exitCode=run.status??2;
  }

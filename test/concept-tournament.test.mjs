@@ -189,7 +189,7 @@ auth["items"].append({
   const resultsFile = path.join(root, 'runs/results.json');
   const htmlFile = path.join(root, 'runs/results.html');
   const logs = [], errs = [];
-  const code = await tournament.main([studyFile, '--out', resultsFile, '--html', htmlFile], {
+  const code = await tournament.main([studyFile, '--out', resultsFile, '--html', htmlFile, '--workers', '2'], {
     log: s => logs.push(s), error: s => errs.push(s),
   });
   assert.equal(code, 0, errs.join('\n'));
@@ -197,7 +197,36 @@ auth["items"].append({
   assert.equal(results.schema, 'agent-frc/concept-results@1');
   assert.equal(results.status, 'complete');
   assert.equal(results.ranking.length, 2);
+  assert.equal(results.native.workers, 2);
+  assert.ok(Array.isArray(results.native.openRefereeTests));
+  assert.ok(Array.isArray(results.native.incompleteScoreNotes));
+  assert.ok(results.ranking[0].seedSpread && typeof results.ranking[0].seedSpread.meanRange === 'number');
   assert.ok(existsSync(htmlFile));
+
+  // Verify serial (--workers 1) matches parallel (--workers 2) deterministically
+  const serialFile = path.join(root, 'runs/results-serial.json');
+  assert.equal(await tournament.main([studyFile, '--out', serialFile, '--workers', '1'], {log: () => {}, error: s => errs.push(s)}), 0, errs.join('\n'));
+  const serialResults = JSON.parse(readFileSync(serialFile, 'utf8'));
+  assert.deepEqual(serialResults.ranking.map(r => [r.id, r.meanMargin]), results.ranking.map(r => [r.id, r.meanMargin]));
+
+  // Verify openRefereeTests & incompleteScoreNotes render in the results page without blocking ranking
+  const {resultsPage} = await import('../scripts/concept-results-page.mjs');
+  const rendered = resultsPage({
+    ...results,
+    native: {
+      ...results.native,
+      openRefereeTests: [{test: 'ach.judge-only', fact: 'definition', missing: 'officials decide', trials: 2, ticks: 10}],
+      incompleteScoreNotes: ['ach.bonus-rp (missing event kind)'],
+    },
+  });
+  assert.match(rendered, /id="open-referee-tests"/);
+  assert.match(rendered, /ach\.judge-only/);
+  assert.match(rendered, /ach\.bonus-rp/);
+
+  // Verify time-budget guard stops early when projected time exceeds budgetSeconds without --allow-long
+  const stopped = await tournament.runTournament(studyFile, {workers: 1, allowLong: false, budgetSeconds: 0.0001, log: () => {}});
+  assert.equal(stopped.status, 'stopped');
+  assert.equal(stopped.reason, 'time-budget');
 
   const selLogs = [], selErrs = [];
   const selCode = await select.main(

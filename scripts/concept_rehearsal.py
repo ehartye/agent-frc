@@ -15,7 +15,41 @@ import json
 from math import pi
 from pathlib import Path
 import shutil
+import sys
 from typing import Any
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+
+class ScenarioConfigError(ValueError):
+    """Raised when a concept-rehearsal scenario JSON is invalid or uses the retired planar format."""
+
+
+def validate_scenario_dict(cfg: Any, scenario_path: Path) -> dict[str, Any]:
+    """Validate required concept-rehearsal scenario keys and reject retired planar scenarios cleanly."""
+    if not isinstance(cfg, dict):
+        raise ScenarioConfigError(f"{scenario_path}: scenario file must be a JSON object.")
+    robots = cfg.get("robots")
+    is_retired_planar = (
+        "supplies" in cfg
+        or "targets" in cfg
+        or (isinstance(robots, list) and any(isinstance(r, dict) and "program" in r and "bot" not in r for r in robots))
+    )
+    if is_retired_planar:
+        raise ScenarioConfigError(
+            f"{scenario_path}: this scenario uses the retired planar Field Lab schema (supplies/targets/program). "
+            "Migrate to concept-rehearsal keys: id, season (or seasonSnapshot + fieldGeometryDir), corridorGraph, "
+            "robots[].{id,alliance,slot,bot,behavior,startXY}, stock, scoringTargets, optional endgameTargets and "
+            "physicalEvents. See docs/kickoff-field-lab.md."
+        )
+    missing = [k for k in ("id", "corridorGraph", "robots") if not cfg.get(k)]
+    if not cfg.get("season") and not (cfg.get("seasonSnapshot") and cfg.get("fieldGeometryDir")):
+        missing.append("season (or seasonSnapshot + fieldGeometryDir)")
+    if missing:
+        raise ScenarioConfigError(f"{scenario_path}: scenario is missing required keys: {', '.join(missing)}.")
+    return cfg
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VIEWER_TEMPLATE_DIR = REPO_ROOT / "templates" / "concept-replay"
@@ -164,18 +198,31 @@ def _remap_policy_for_alliance(pol_raw: dict[str, Any], target_alliance: str, na
     sel = out.get("stock_selector")
     if not isinstance(sel, dict) or not isinstance(sel.get("areas"), dict):
         return out
+    al_low = target_alliance.lower()
     src_tag = " red " if target_alliance == "BLUE" else " blue "
     dst_tag = " blue " if target_alliance == "BLUE" else " red "
     new_areas: dict[str, Any] = {}
     for area_id, cfg in sel["areas"].items():
         if area_id in native_areas and src_tag not in area_id:
             new_areas[area_id] = cfg
-        else:
+        elif src_tag in area_id or dst_tag in area_id:
             mapped = area_id.replace(src_tag, dst_tag)
             if mapped in native_areas:
                 new_areas[mapped] = cfg
             elif area_id in native_areas:
                 new_areas[area_id] = cfg
+        else:
+            # Map bare zone names (e.g. from kickoff:seed-cast) to alliance-qualified or shared native areas.
+            direct = f"{area_id} {al_low} 1"
+            if direct in native_areas:
+                new_areas[direct] = cfg
+            else:
+                matches = [
+                    na for na in sorted(native_areas)
+                    if na.startswith(f"{area_id} {al_low} ") or na.startswith(f"{area_id} none ")
+                ]
+                for na in matches:
+                    new_areas[na] = cfg
     if new_areas:
         sel["areas"] = new_areas
     return out
@@ -245,13 +292,24 @@ def _load_scenario_and_run(
     )
     from frc_design_kernel.trials.corridor_nav import load_corridor_graph
     from frc_design_kernel.trials.role_ai import load_role_policy
-    from game_model.geometry import read_geometry
+    from game_model.geometry import read_geometry, season_geometry
+    from game_model.installed import load_installed
     from game_model.snapshots import read_snapshot
 
-    cfg = json.loads(scenario_path.read_text(encoding="utf-8"))
+    try:
+        raw_cfg = json.loads(scenario_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ScenarioConfigError(f"Could not read scenario {scenario_path}: {exc}") from exc
+    cfg = validate_scenario_dict(raw_cfg, scenario_path)
     base_dir = scenario_path.parent
-    season = read_snapshot(base_dir / cfg["seasonSnapshot"])
-    field = read_geometry(base_dir / cfg["fieldGeometryDir"])
+    if cfg.get("season") and not cfg.get("seasonSnapshot"):
+        season = load_installed(str(cfg["season"]))
+        field = read_geometry(base_dir / cfg["fieldGeometryDir"]) if cfg.get("fieldGeometryDir") else season_geometry(season)
+        if field is None:
+            raise ScenarioConfigError(f"{scenario_path}: installed season {cfg['season']} has no field geometry.")
+    else:
+        season = read_snapshot(base_dir / cfg["seasonSnapshot"])
+        field = read_geometry(base_dir / cfg["fieldGeometryDir"])
     graph = load_corridor_graph(json.loads((base_dir / cfg["corridorGraph"]).read_text(encoding="utf-8")))
     native_areas = set(cfg.get("nativeAreas", ()))
 
@@ -391,7 +449,7 @@ def _load_scenario_and_run(
         scoring_targets=scoring,
         endgame_targets=endgame,
         match_level=str(cfg.get("matchLevel", "QUALIFICATION")),
-        physical_events=tuple(cfg.get("physicalEvents", ())),
+        physical_events=tuple(cfg.get("physicalEvents") or cfg.get("events") or ()),
         field_seed=int(seed_override if seed_override is not None else cfg.get("fieldSeed", 1)),
         accuracy_scale=float(cfg.get("accuracyScale", 1.0)),
     )
@@ -503,6 +561,14 @@ def main(argv: list[str] | None = None) -> int:
     p_insp.add_argument("--json-out", type=Path, default=None)
 
     args = parser.parse_args(argv)
+    try:
+        return _dispatch(args)
+    except (ScenarioConfigError, OSError, json.JSONDecodeError, ValueError) as exc:
+        print(f"concept-rehearsal: {exc}", file=sys.stderr)
+        return 2
+
+
+def _dispatch(args: argparse.Namespace) -> int:
     if args.cmd == "match":
         res = _load_scenario_and_run(
             args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed,

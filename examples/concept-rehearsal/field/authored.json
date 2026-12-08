@@ -1,0 +1,586 @@
+{
+  "schema": "game_model/field-authored@1",
+  "identity": {
+    "year": 2000,
+    "manuals": [
+      "0e1f9be2a4f8d9bea64a0d5feee0988ea9b2fa91fcf9b1867d83740da5e9d7a1"
+    ]
+  },
+  "boundary": [
+    [
+      -4.85,
+      -3.05
+    ],
+    [
+      4.85,
+      -3.05
+    ],
+    [
+      4.85,
+      3.05
+    ],
+    [
+      -4.85,
+      3.05
+    ]
+  ],
+  "items": [
+    {
+      "of": "thing.spine",
+      "alliance": "none",
+      "copy": 1,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              -0.32,
+              -1.1
+            ],
+            [
+              0.32,
+              -1.1
+            ],
+            [
+              0.32,
+              1.1
+            ],
+            [
+              -0.32,
+              1.1
+            ]
+          ],
+          "band": [
+            0.0,
+            0.68
+          ]
+        }
+      ]
+    },
+    {
+      "of": "thing.curb",
+      "alliance": "none",
+      "copy": 1,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              -4.85,
+              2.9
+            ],
+            [
+              4.85,
+              2.9
+            ],
+            [
+              4.85,
+              3.05
+            ],
+            [
+              -4.85,
+              3.05
+            ]
+          ],
+          "band": [
+            0.0,
+            0.26
+          ]
+        }
+      ]
+    },
+    {
+      "of": "thing.curb",
+      "alliance": "none",
+      "copy": 2,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              -4.85,
+              -3.05
+            ],
+            [
+              4.85,
+              -3.05
+            ],
+            [
+              4.85,
+              -2.9
+            ],
+            [
+              -4.85,
+              -2.9
+            ]
+          ],
+          "band": [
+            0.0,
+            0.26
+          ]
+        }
+      ]
+    },
+    {
+      "of": "thing.curb",
+      "alliance": "none",
+      "copy": 3,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              4.7,
+              -2.9
+            ],
+            [
+              4.85,
+              -2.9
+            ],
+            [
+              4.85,
+              2.9
+            ],
+            [
+              4.7,
+              2.9
+            ]
+          ],
+          "band": [
+            0.0,
+            0.26
+          ]
+        }
+      ]
+    },
+    {
+      "of": "thing.curb",
+      "alliance": "none",
+      "copy": 4,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              -4.85,
+              -2.9
+            ],
+            [
+              -4.7,
+              -2.9
+            ],
+            [
+              -4.7,
+              2.9
+            ],
+            [
+              -4.85,
+              2.9
+            ]
+          ],
+          "band": [
+            0.0,
+            0.26
+          ]
+        }
+      ]
+    },
+    {
+      "of": "thing.goal",
+      "alliance": "blue",
+      "copy": 1,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              3.95,
+              -0.46
+            ],
+            [
+              4.55,
+              -0.46
+            ],
+            [
+              4.55,
+              0.46
+            ],
+            [
+              3.95,
+              0.46
+            ]
+          ],
+          "band": [
+            0.0,
+            1.48
+          ]
+        }
+      ]
+    },
+    {
+      "of": "thing.goal",
+      "alliance": "red",
+      "copy": 1,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              -4.55,
+              -0.46
+            ],
+            [
+              -3.95,
+              -0.46
+            ],
+            [
+              -3.95,
+              0.46
+            ],
+            [
+              -4.55,
+              0.46
+            ]
+          ],
+          "band": [
+            0.0,
+            1.48
+          ]
+        }
+      ]
+    },
+    {
+      "of": "thing.goal-mouth",
+      "alliance": "blue",
+      "copy": 1,
+      "kind": "opening",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "outline": [
+        [
+          3.65,
+          -0.42,
+          1.32
+        ],
+        [
+          4.45,
+          -0.42,
+          1.32
+        ],
+        [
+          4.45,
+          0.42,
+          1.32
+        ],
+        [
+          3.65,
+          0.42,
+          1.32
+        ]
+      ],
+      "through": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    {
+      "of": "thing.goal-mouth",
+      "alliance": "red",
+      "copy": 1,
+      "kind": "opening",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "outline": [
+        [
+          -4.45,
+          -0.42,
+          1.32
+        ],
+        [
+          -3.65,
+          -0.42,
+          1.32
+        ],
+        [
+          -3.65,
+          0.42,
+          1.32
+        ],
+        [
+          -4.45,
+          0.42,
+          1.32
+        ]
+      ],
+      "through": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    {
+      "of": "thing.ledge",
+      "alliance": "blue",
+      "copy": 1,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              3.15,
+              1.65
+            ],
+            [
+              3.85,
+              1.65
+            ],
+            [
+              3.85,
+              2.35
+            ],
+            [
+              3.15,
+              2.35
+            ]
+          ],
+          "band": [
+            0.0,
+            0.18
+          ]
+        }
+      ]
+    },
+    {
+      "of": "thing.ledge",
+      "alliance": "red",
+      "copy": 1,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              -3.85,
+              -2.35
+            ],
+            [
+              -3.15,
+              -2.35
+            ],
+            [
+              -3.15,
+              -1.65
+            ],
+            [
+              -3.85,
+              -1.65
+            ]
+          ],
+          "band": [
+            0.0,
+            0.18
+          ]
+        }
+      ]
+    },
+    {
+      "of": "zone.yard",
+      "alliance": "blue",
+      "copy": 1,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              0.45,
+              -2.85
+            ],
+            [
+              4.65,
+              -2.85
+            ],
+            [
+              4.65,
+              2.85
+            ],
+            [
+              0.45,
+              2.85
+            ]
+          ],
+          "band": [
+            0.0,
+            4.0
+          ]
+        }
+      ]
+    },
+    {
+      "of": "zone.yard",
+      "alliance": "red",
+      "copy": 1,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              -4.65,
+              -2.85
+            ],
+            [
+              -0.45,
+              -2.85
+            ],
+            [
+              -0.45,
+              2.85
+            ],
+            [
+              -4.65,
+              2.85
+            ]
+          ],
+          "band": [
+            0.0,
+            4.0
+          ]
+        }
+      ]
+    },
+    {
+      "of": "zone.switch",
+      "alliance": "blue",
+      "copy": 1,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              1.55,
+              -2.25
+            ],
+            [
+              2.45,
+              -2.25
+            ],
+            [
+              2.45,
+              -1.35
+            ],
+            [
+              1.55,
+              -1.35
+            ]
+          ],
+          "band": [
+            0.0,
+            2.0
+          ]
+        }
+      ]
+    },
+    {
+      "of": "zone.switch",
+      "alliance": "red",
+      "copy": 1,
+      "kind": "shape",
+      "source": {
+        "cited": [
+          "src.arena"
+        ]
+      },
+      "pieces": [
+        {
+          "plan": [
+            [
+              -2.45,
+              1.35
+            ],
+            [
+              -1.55,
+              1.35
+            ],
+            [
+              -1.55,
+              2.25
+            ],
+            [
+              -2.45,
+              2.25
+            ]
+          ],
+          "band": [
+            0.0,
+            2.0
+          ]
+        }
+      ]
+    }
+  ]
+}
