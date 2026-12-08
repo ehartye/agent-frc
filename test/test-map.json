@@ -96,6 +96,7 @@
       "throughput-cohort.test.mjs",
       "trace-diagnostics.test.mjs",
       "version-bump.test.mjs",
+      "version-pins.test.mjs",
       "wave5-hygiene.test.mjs",
       "wave6-unblock-and-speed.test.mjs",
       "wave7-seeder-and-lift-rate.test.mjs",
@@ -150,7 +151,8 @@
   "versionTests": [
     "install-manifests.test.mjs",
     "runtime-identity.test.mjs",
-    "skill-validation.test.mjs"
+    "skill-validation.test.mjs",
+    "version-pins.test.mjs"
   ],
   "covers": {
     "docs": [
@@ -225,6 +227,12 @@
     ],
     "workflow-preflight.test.mjs": [
       ".github/workflows/**"
+    ],
+    "version-pins.test.mjs": [
+      ".github/workflows/**",
+      "templates/project-ci/**",
+      "scripts/game-runtime.mjs",
+      "scripts/kernel_layout/inputs.py"
     ]
   }
 }

@@ -44,6 +44,7 @@ Follow [Test by need and risk](docs/testing-methodology.md). It decides what run
 
 - `.testing/risk.yml` gives the tier of each area. Read it before adding or changing a test.
 - While editing, run `npm run validate` and `npm run test:changed`, which runs only the tests that cover the files you changed. Run everything (`npm test`) only before a release tag or when asked. [Commands and lanes](docs/project-ci.md#how-the-plugin-repository-tests-itself)
+- Validate every version and commit pin before every release (`npm run pins:check -- --release`): all plugin and marketplace version manifests, `pinnedKernelRevision` and `supportedKernelFormats` against every workflow and script kernel ref, GitHub Actions commit-SHA pins, pinned Python and archive dependencies, remote reachability of the pinned kernel commit, and every Python kernel import against a prepared runtime at that exact revision.
 - A change to a page, a title, a name, a status or a document never triggers a model evaluation.
 - The stage gate is the full layout check and the readiness report on the committed design, and it refuses unless readiness meets every criterion. The agent runs it, once, when the design is marked effective. A push only publishes. Floating parts fail the layout check.
 - Name the failure a new test catches and keep a control that proves it can fail. One owner per invariant.

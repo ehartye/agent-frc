@@ -106,7 +106,7 @@ def _award_period_map(answers_doc: dict[str, Any]) -> dict[str, set[str]]:
 def _derive_credit_lead_match_log(season: Any, match_log_raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Auto-derive CreditLead-split shift achievements when a proposal logs base counts per shift + AUTO counts."""
     import copy
-    from game_model.terms import CreditLead
+    from game_model import CreditLead
 
     # Find achievements whose definition has a CreditLead test and split variants (e.g. *-auto-leader / *-not-auto-leader).
     lead_achs = [
