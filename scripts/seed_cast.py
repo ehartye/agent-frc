@@ -778,6 +778,7 @@ def build_starter_scenario_and_graph(
             eg_list.append({
                 "key": f"{it.of} {al.lower()} {it.copy}",
                 "approachXY": _safe_xy((ex, ey)),
+                "targetXYZ": [round(ex, 3), round(ey, 3), round(ez, 3)],
                 "endsXYZ": [[round(ex, 3), round(ey - 0.35, 3), round(ez, 3)], [round(ex, 3), round(ey + 0.35, 3), round(ez, 3)]],
             })
         if eg_list:

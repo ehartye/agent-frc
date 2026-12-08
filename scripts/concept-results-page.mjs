@@ -92,12 +92,18 @@ function curve(row) {
 }
 
 function sweepCaption(row) {
-  const be=row.breakEven??{}, side=(v,w)=>v===null||v===undefined?w+': none within the sweep':w+': '+num(v);
-  const range=row.range?`Competitive range ${num(row.range[0])} to ${num(row.range[1])}. Break-even ${side(be.low,'below')}, ${side(be.high,'above')}.`:
+  const be=row.breakEven??{}, ibe=row.interpolatedBreakEven??{}, brk=row.breakEvenBracket??{};
+  const fmtSide=(v,iv,br,w)=>{
+    if(v===null||v===undefined)return w+': none within the sweep';
+    const crossing=Number.isFinite(iv)?` (interpolated ~${num(iv)} between ${num(br?.competitive)} and ${num(br?.failing)})`:'';
+    return `${w}: ${num(v)}${crossing}`;
+  };
+  const range=row.range?`Competitive range ${num(row.range[0])} to ${num(row.range[1])}. Break-even ${fmtSide(be.low,ibe.low,brk.low,'below')}, ${fmtSide(be.high,ibe.high,brk.high,'above')}.`:
     `Not competitive at base. ${[row.overtakes?.low,row.overtakes?.high].some(v=>v!==null&&v!==undefined)?
       `It would match or overtake ${esc(row.runnerUp)} at ${[row.overtakes.low,row.overtakes.high].filter(v=>v!==null&&v!==undefined).map(num).join(' or ')}.`:
       `No swept value matches or overtakes ${esc(row.runnerUp)}.`}`;
-  return `${range} ${esc(row.statement??'Other swept quantities are held at their base values.')}`;
+  const unused=row.unusedAxis?` Unused axis: ${esc(row.unusedHint??'all swept values produced identical results.')}`:'';
+  return `${range}${unused} ${esc(row.statement??'Other swept quantities are held at their base values.')}`;
 }
 
 export function resultsPage(results) {
@@ -112,9 +118,11 @@ export function resultsPage(results) {
 <td>${yes(s(r).ranged)}</td><td>${yes(s(r).turret)}</td><td>${yes(s(r).adjustableElevation)}</td><td>${yes(s(r).firesWhileMoving)}</td>
 <td class="n">${pct(s(r).assumedShare)}</td><td class="n">${num(r.featureCount)}</td><td>${yes(r.pareto)}</td><td>${screens?.[r.id]?
   `<a href="#${esc(screenId(r.id))}">${esc(officialLabel(screens[r.id]))}</a>`:'—'}</td></tr>`).join('\n');
+  const noiseFlips=results.fragility?.withinNoiseFlips??[];
   const banner=results.fragility?.fragile?`<section id="fragility" role="alert"><strong>Fragile: ${esc(leader?.id)} leads, but depends on these assumptions.</strong>
-Each variant below changes one assumed quantity and, by mean margin, would put another candidate first.
-<ul>${flips.map(f=>`<li><code>${esc(f.pointer)}</code> = ${num(f.value)} (${esc(f.variant.split('@')[0])}) puts <strong>${esc(f.newLeader)}</strong> first</li>`).join('')}</ul></section>`:'';
+Each variant below changes one assumed quantity and puts another candidate first beyond paired seed noise.
+<ul>${flips.map(f=>`<li><code>${esc(f.pointer)}</code> = ${num(f.value)} (${esc(f.variant.split('@')[0])}) puts <strong>${esc(f.newLeader)}</strong> first</li>`).join('')}</ul></section>`:
+    (noiseFlips.length?`<p class="muted">Note: ${noiseFlips.length} variant flip${noiseFlips.length===1?' was':'s were'} within paired seed uncertainty and not counted as fragility.</p>`:'');
   const contextRows=contexts.map(c=>`<tr><th scope="row">${esc(c.id)}</th>${ranking.map(r=>`<td class="n">${num(r.margins?.[c.id])}</td>`).join('')}<td>${esc(c.basis??'')}</td></tr>`).join('\n');
   const figures=(results.competitiveRanges??[]).map(row=>`<figure><h3>${esc(row.role)} · <code>${esc(row.pointer)}</code></h3>
 <p class="muted">${esc(row.label)} quantity · base ${num(row.base)}${row.betterDirection?' · '+esc(row.betterDirection)+' is better':''}</p>${curve(row)}<figcaption>${sweepCaption(row)}</figcaption></figure>`).join('\n');

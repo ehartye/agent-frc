@@ -26,10 +26,13 @@ export function summarizeComparison(prepared, cells) {
   const tippingPoints=[];
   for(let x=0;x<contexts.length;x++)for(let y=x+1;y<contexts.length;y++){
     const pair=[contexts[x].id,contexts[y].id];
-    const payoff=(role,context)=>cells.find(c=>c.context===context&&c.role===role.id).margin;
+    const payoff=(role,context)=>cells.find(c=>c.context===context&&c.role===role.id)?.margin;
     for(let a=0;a<roles.length;a++)for(let b=a+1;b<roles.length;b++){
-      const gaps=pair.map(c=>payoff(roles[a],c)-payoff(roles[b],c));
-      if(gaps[0]*gaps[1]<0)tippingPoints.push({contexts:pair,roles:[roles[a].id,roles[b].id],
+      const gaps=pair.map(c=>{
+        const pa=payoff(roles[a],c), pb=payoff(roles[b],c);
+        return Number.isFinite(pa) && Number.isFinite(pb) ? pa-pb : null;
+      });
+      if(gaps[0]!==null && gaps[1]!==null && gaps[0]*gaps[1]<0)tippingPoints.push({contexts:pair,roles:[roles[a].id,roles[b].id],
         shareOfSecondContext:gaps[0]/(gaps[0]-gaps[1]),marginDifferences:gaps});
     }
   }

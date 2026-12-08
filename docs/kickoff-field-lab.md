@@ -17,7 +17,7 @@ Subcommands and flags:
 | --- | --- | --- |
 | `match` | Run one full or timed match in Tier-1 `kinematic` or Tier-2 `physics3d` (MuJoCo) mode | `--scenario FILE`, `--mode kinematic\|physics3d`, `--seconds N`, `--seed N`, `--json-out FILE`, `--pack-viewer DIR`, `--season-label TEXT`, `--set BOT:path=val`, `--swap-bot SLOT=FILE`, `--swap-behavior SLOT=FILE`, `--swap-driver SLOT=PRESET\|FILE`, `--ecosystem FILE`, `--blue-alliance FILE`, `--red-alliance FILE`, `--mirror-slot SRC=DST` |
 | `study` | Run fast Tier-1 kinematic parameter sweeps over one dot-path axis | `--scenario FILE`, `--sweep BOT:path=v1,v2,...`, `--seeds N`, `--seconds N`, `--json-out FILE`, plus the same `--set` / `--swap-*` / alliance flags |
-| `inspect-behavior` | Print a fast (`<2 s`) chronological timeline of module transitions, custom reasons, and driver faults | `--scenario FILE`, `--robot ID`, `--seconds N`, `--seed N`, `--text`, `--json-out FILE`, plus the same `--set` / `--swap-*` / alliance flags |
+| `inspect-behavior` | Print a chronological timeline of module transitions, custom reasons, and driver faults (runtime scales with `--seconds` and corridor-graph size) | `--scenario FILE`, `--robot ID`, `--seconds N`, `--seed N`, `--text`, `--json-out FILE`, plus the same `--set` / `--swap-*` / alliance flags |
 
 ## Scenario JSON contract
 
@@ -28,10 +28,10 @@ A `concept-rehearsal` scenario JSON file binds a native kernel season (or synthe
 | `id`, `title`, `scope` | `id` required | Scenario slug, human title, and scope label |
 | `season` | Either `season` or `seasonSnapshot` + `fieldGeometryDir` | Installed kernel season ID (`"SEASON_ID"`); automatically resolves the installed snapshot and field geometry from the prepared runtime |
 | `seasonSnapshot`, `fieldGeometryDir` | When `season` is omitted | Relative paths to a native `snapshot.json` and its `field/` folder (`authored.json` + `extracted.json`) |
-| `corridorGraph` | Required | Relative path to a corridor navigation graph JSON (`nodes`, `edges`, optional `ceiling_zones`) |
+| `corridorGraph` | Required | Relative path to a corridor navigation graph JSON (`nodes`, `edges`, optional `ceiling_zones`). Keep graphs coarse (~30–80 nodes) for fast routing. |
 | `nativeAreas` | Recommended | Native zone/area copy keys available to `stock_selector.areas` |
 | `robots` | Required | Array of `{id, alliance, slot, bot, behavior, driver, startXY, startYawRad}` entries |
-| `stock` | Recommended | Array of `{id, kind, at: [x, y, z], area}` initial field pieces |
+| `stock`, `extraStock` | Recommended | `"season"` or an array of `{id, kind, at: [x, y, z], area}` initial field pieces; `extraStock` appends additional pieces on top of `"stock": "season"` |
 | `scoringTargets` | Recommended | Map of `BLUE`/`RED` to `{openingKey, centerXYZ, shootXY, sensorKey, ferryXY, returnXM}` (or `"mode": "place"` with `supportKey`). Native field keys follow `"<row.id> <blue|red|none> <copy>"` (for example `"thing.goal-opening blue 1"`). |
 | `endgameTargets` | Optional | Map of `BLUE`/`RED` to `{key, approachXY, targetXYZ, endsXYZ}` |
 | `matchLevel`, `physicalEvents` | Optional | Native `MatchLevel` (default `"QUALIFICATION"`) and event-kind IDs (e.g. `["event.regional-district"]`, alias `events`) passed to `Referee.begin` |

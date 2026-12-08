@@ -246,8 +246,14 @@ export async function compareKernelConcepts(
     throw Error('study.referenceCandidate must name one of the study roles (' + referenceCandidate + ' not found).');
   }
 
-  // Optional scenario-level sweep axes (e.g. corridorSpeedFactor, rateLimitFirePerS, rateLimitIntakePerS).
-  const SCENARIO_SWEEP_KINDS = new Set(['corridorSpeedFactor', 'rateLimitFirePerS', 'rateLimitIntakePerS']);
+  // Optional scenario-level sweep axes (e.g. corridorSpeedFactor, rateLimitFirePerS, rateLimitIntakePerS, staffedSupplyInterval, staffedSupplyCount).
+  const SCENARIO_SWEEP_KINDS = new Set([
+    'corridorSpeedFactor',
+    'rateLimitFirePerS',
+    'rateLimitIntakePerS',
+    'staffedSupplyInterval',
+    'staffedSupplyCount',
+  ]);
   const scenarioSweeps = [];
   if (study.scenarioSweeps !== undefined) {
     for (const sw of studyRows(study.scenarioSweeps, 'scenarioSweep', 1, 8)) {
@@ -275,6 +281,10 @@ export async function compareKernelConcepts(
     }
   }
 
+  const crossSweepVariants = Boolean(study.crossSweepVariants);
+  const variantPartnerSet = partnerSets.length
+    ? (partnerSets.find(ps => ps.id === 'mid' && !ps.sameAsFocal)?.id ?? partnerSets.find(ps => !ps.sameAsFocal)?.id ?? partnerSets[0].id)
+    : null;
   let contexts = [];
   if (partnerSets.length) {
     for (const ctx of baseContexts) {
@@ -285,15 +295,16 @@ export async function compareKernelConcepts(
           basis: `${ctx.basis} [partners: ${ps.id}]`,
           baseContext: ctx.id,
           partnerSet: ps.id,
+          sameAsFocal: ps.sameAsFocal || ctx.sameAsFocal,
+          baseOnly: !crossSweepVariants && ps.id !== variantPartnerSet,
           ecosystemPath: ps.ecosystemPath ?? ctx.ecosystemPath,
           blueAlliancePath: study.side === 'blue' ? (ps.alliancePath ?? ctx.blueAlliancePath) : ctx.blueAlliancePath,
           redAlliancePath: study.side === 'red' ? (ps.alliancePath ?? ctx.redAlliancePath) : ctx.redAlliancePath,
-          sameAsFocal: ps.sameAsFocal || ctx.sameAsFocal,
         });
       }
     }
   } else {
-    contexts = [...baseContexts];
+    contexts = baseContexts.map(ctx => ({...ctx, baseOnly: false}));
   }
 
   const baseEvalContexts = [...contexts];
@@ -301,6 +312,7 @@ export async function compareKernelConcepts(
     for (const val of sw.values) {
       if (val === sw.base) continue;
       for (const ctx of baseEvalContexts) {
+        if (!crossSweepVariants && partnerSets.length && ctx.partnerSet !== variantPartnerSet) continue;
         const next = {
           ...ctx,
           id: `${ctx.id}@scenario:${sw.id}=${val}`,
@@ -308,6 +320,7 @@ export async function compareKernelConcepts(
           baseContext: ctx.baseContext ?? ctx.id,
           scenarioAxis: sw.id,
           scenarioValue: val,
+          baseOnly: !crossSweepVariants,
         };
         if (sw.kind === 'corridorSpeedFactor') {
           next.corridorSpeedOverrides = {...(ctx.corridorSpeedOverrides ?? {}), [sw.target]: val};
@@ -315,6 +328,10 @@ export async function compareKernelConcepts(
           next.rateLimits = {...(ctx.rateLimits ?? {}), firePerS: val};
         } else if (sw.kind === 'rateLimitIntakePerS') {
           next.rateLimits = {...(ctx.rateLimits ?? {}), intakePerS: val};
+        } else if (sw.kind === 'staffedSupplyInterval') {
+          next.staffedSupplyIntervalS = val;
+        } else if (sw.kind === 'staffedSupplyCount') {
+          next.staffedSupplyCount = Math.max(1, Math.round(val));
         }
         contexts.push(next);
       }
@@ -324,12 +341,20 @@ export async function compareKernelConcepts(
   const axes = expansion.axes.filter(a => supportedSweeps.test(a.pointer));
   const variants = expansion.variants.filter(v => supportedSweeps.test(v.pointer));
   const openAxes = expansion.axes.filter(a => !supportedSweeps.test(a.pointer)).map(({baseRole, pointer}) => ({baseRole, pointer}));
+  const baseIdSet = new Set(expansion.baseRoles.map(r => r.id));
   const candidates = [
     ...expansion.baseRoles,
     ...variants.filter(v => v.status === 'ok').map(v => expansion.roles.find(r => r.id === v.id)),
   ];
-  const planned = candidates.length * contexts.length * seeds.length;
-  log('Planned ' + planned + ' kernel concept matches (' + mode + ') across ' + contexts.length + ' matched contexts.');
+  const planned = contexts.reduce(
+    (sum, ctx) => sum + (ctx.baseOnly ? expansion.baseRoles.length : candidates.length) * seeds.length,
+    0,
+  );
+  const baseOnlyCount = contexts.filter(c => c.baseOnly).length;
+  log(
+    'Planned ' + planned + ' kernel concept matches (' + mode + ') across ' + contexts.length + ' matched contexts' +
+    (baseOnlyCount ? ` (${baseOnlyCount} base-only sweep/partner contexts)` : '') + '.',
+  );
   if (planned > maxMatches) {
     log('Stopped before play: ' + planned + ' matches exceed --max-matches ' + maxMatches + '.');
     return {status: 'stopped', reason: 'max-matches', planned};
@@ -387,6 +412,7 @@ export async function compareKernelConcepts(
     contexts,
     candidates: candidates.map(role => ({
       id: role.id,
+      isVariant: !baseIdSet.has(role.id),
       conceptDoc: expandedDocs.get(role.id),
       behaviorPath: behaviorByRole.get(role.id) ?? behaviorByRole.get(role.id.split('@')[0]) ?? null,
     })),

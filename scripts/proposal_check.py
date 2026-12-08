@@ -81,6 +81,108 @@ def _piece_achievement_ids(answers_doc: dict[str, Any]) -> set[str]:
     return out
 
 
+def _award_period_map(answers_doc: dict[str, Any]) -> dict[str, set[str]]:
+    """Return {achievement_id: {period_ids...}} for achievements paid by any scoring award or threshold."""
+    paid: dict[str, set[str]] = {}
+    scoring = answers_doc.get("scoring") or {}
+    for award in scoring.get("awards") or ():
+        rows = [str(r) for r in ((award.get("trace") or {}).get("rows") or ())]
+        achs = [r for r in rows if r.startswith("ach.")]
+        periods = [r for r in rows if r.startswith("period.")]
+        for p_item in award.get("periods") or ():
+            if isinstance(p_item, str):
+                periods.append(p_item)
+        p_set = set(periods) if periods else {"*"}
+        for a in achs:
+            paid.setdefault(a, set()).update(p_set)
+    for thr in scoring.get("thresholds") or ():
+        rows = [str(r) for r in ((thr.get("trace") or {}).get("rows") or ())]
+        for r in rows:
+            if r.startswith("ach."):
+                paid.setdefault(r, set()).add("*")
+    return paid
+
+
+def _derive_credit_lead_match_log(season: Any, match_log_raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Auto-derive CreditLead-split shift achievements when a proposal logs base counts per shift + AUTO counts."""
+    import copy
+    from game_model.terms import CreditLead
+
+    # Find achievements whose definition has a CreditLead test and split variants (e.g. *-auto-leader / *-not-auto-leader).
+    lead_achs = [
+        (aid, ach)
+        for aid, ach in getattr(season, "achievements", {}).items()
+        if getattr(getattr(ach, "test", None), "credit_lead", None) is not None
+        and isinstance(getattr(ach.test, "credit_lead", None), CreditLead)
+    ]
+    if not lead_achs:
+        return match_log_raw, []
+    lead_id = lead_achs[0][0]
+    # Find achievements that are paid in shift periods and require lead_id vs not lead_id.
+    pos_variants: list[str] = []
+    neg_variants: list[str] = []
+    shift_periods: set[str] = set()
+    for aw in getattr(season, "awards", ()):
+        a_id = getattr(aw, "achievement", "")
+        if not a_id:
+            continue
+        if a_id.endswith("-auto-leader") or ("leader" in a_id and "not" not in a_id):
+            pos_variants.append(a_id)
+            if getattr(aw, "period", None):
+                shift_periods.add(str(aw.period))
+        elif "not-auto-leader" in a_id or ("not" in a_id and "leader" in a_id):
+            neg_variants.append(a_id)
+            if getattr(aw, "period", None):
+                shift_periods.add(str(aw.period))
+    if not (pos_variants and neg_variants and shift_periods):
+        return match_log_raw, []
+
+    base_ach = pos_variants[0].rsplit("-auto-leader", 1)[0]
+    alliances = match_log_raw.get("alliances") or []
+    already_split = any(
+        str(row.get("achievement", "")) in (pos_variants[0], neg_variants[0], lead_id)
+        for al in alliances
+        for row in (al.get("happened") or ())
+    )
+    if already_split:
+        return match_log_raw, []
+
+    # Check if alliances logged base_ach in any shift period and in period.auto.
+    auto_totals: dict[str, int] = {}
+    has_shift_base = False
+    for al in alliances:
+        al_name = str(al.get("alliance", "")).upper()
+        for row in al.get("happened") or ():
+            ach = str(row.get("achievement", ""))
+            per = str(row.get("period", ""))
+            cnt = int(row.get("count", 0))
+            if ach == base_ach and per == "period.auto":
+                auto_totals[al_name] = auto_totals.get(al_name, 0) + cnt
+            if ach == base_ach and per in shift_periods and cnt > 0:
+                has_shift_base = True
+    if not has_shift_base or not auto_totals:
+        return match_log_raw, []
+
+    leader_al = max(auto_totals.items(), key=lambda kv: kv[1])[0]
+    derived = copy.deepcopy(match_log_raw)
+    notes: list[str] = [f"Auto-derived {lead_id} for {leader_al} and shift-split {base_ach} rows from period.auto counts."]
+    for al in derived.get("alliances") or ():
+        al_name = str(al.get("alliance", "")).upper()
+        is_leader = al_name == leader_al
+        new_rows = []
+        if is_leader:
+            new_rows.append({"achievement": lead_id, "period": "period.auto", "count": 1})
+        for row in al.get("happened") or ():
+            if str(row.get("achievement", "")) == base_ach and str(row.get("period", "")) in shift_periods:
+                nr = dict(row)
+                nr["achievement"] = pos_variants[0] if is_leader else neg_variants[0]
+                new_rows.append(nr)
+            else:
+                new_rows.append(row)
+        al["happened"] = new_rows
+    return derived, notes
+
+
 def check_proposal_against_answers(answers_doc: dict[str, Any], proposal_doc: dict[str, Any]) -> dict[str, Any]:
     """Check a whiteboard proposal's piece conservation and clock/travel-time feasibility against ``answers``."""
     match_log = proposal_doc["matchLog"] if "matchLog" in proposal_doc else proposal_doc
@@ -90,14 +192,20 @@ def check_proposal_against_answers(answers_doc: dict[str, Any], proposal_doc: di
     period_durs, active_clock_s, robots_per = _period_durations(answers_doc)
     max_stock, has_routes = _supply_bounds(answers_doc)
     piece_achs = _piece_achievement_ids(answers_doc)
+    award_periods = _award_period_map(answers_doc)
 
     free_speed = max(0.5, float(assump.get("freeSpeedMps", 4.2)))
     eff = max(0.2, min(1.0, float(assump.get("efficiencyFactor", 0.72))))
     round_trip_m = max(0.0, float(assump.get("defaultRoundTripM", 8.5)))
+    auto_round_trip_m = max(0.0, float(assump.get("autoRoundTripM", round_trip_m)))
     handling_s = max(0.0, float(assump.get("defaultHandlingS", 1.8)))
+    per_piece_s = max(
+        0.0,
+        float(assump.get("handlingPerPieceS", float(assump.get("intakeS", 0.0)) + float(assump.get("releaseS", 0.0)))),
+    )
     pieces_per_trip = max(1.0, float(assump.get("piecesPerTrip", assump.get("capacity", 1.0))))
     recycled = bool(assump.get("recycledStock", has_routes))
-    default_trip_s = round_trip_m / (free_speed * eff) + handling_s
+    default_trip_s = round_trip_m / (free_speed * eff) + handling_s + pieces_per_trip * per_piece_s
     default_cycle_s = default_trip_s / pieces_per_trip
 
     findings: list[dict[str, Any]] = []
@@ -114,20 +222,37 @@ def check_proposal_against_answers(answers_doc: dict[str, Any], proposal_doc: di
             cnt = int(row.get("count", 0))
             if cnt <= 0:
                 continue
+            period_id = row.get("period")
+            paid_periods = award_periods.get(ach_id)
+            if award_periods and (paid_periods is None or ("*" not in paid_periods and isinstance(period_id, str) and period_id not in paid_periods)):
+                related = sorted(p for p in (paid_periods or ()) if p != "*")
+                hint = f" (pays in: {', '.join(related)})" if related else " (no award pays this achievement in this period)"
+                findings.append({
+                    "severity": "WARN",
+                    "code": "uncredited-count",
+                    "alliance": al,
+                    "detail": f"Logged {cnt} x {ach_id} in {period_id or 'unspecified period'} earns 0 points{hint}.",
+                })
             ov = overrides.get(ach_id) or {}
             is_piece = (ach_id in piece_achs) or (not piece_achs and cnt > 1) or bool(ov.get("consumesPiece"))
             if is_piece:
                 proposed_pieces += cnt
-            rt_m = float(ov.get("roundTripM", round_trip_m))
+            base_rt = auto_round_trip_m if period_id == "period.auto" else round_trip_m
+            rt_m = float(ov.get("roundTripM", base_rt))
             h_s = float(ov.get("handlingS", handling_s))
+            pp_s = float(ov.get("handlingPerPieceS", per_piece_s))
             ppt = max(1.0, float(ov.get("piecesPerTrip", ov.get("capacity", pieces_per_trip))))
-            cyc_s = float(ov["cycleS"]) if "cycleS" in ov else ((rt_m / (free_speed * eff) + h_s) / ppt)
-            need_s = cnt * cyc_s if (is_piece or "cycleS" in ov) else float(ov.get("fixedS", 2.5)) * cnt
+            if "cycleS" in ov:
+                need_s = cnt * float(ov["cycleS"])
+            elif is_piece:
+                trips = max(1, int((cnt + ppt - 1) // ppt)) if ppt > 1.0 else cnt
+                need_s = trips * (rt_m / (free_speed * eff) + h_s) + cnt * pp_s
+            else:
+                need_s = float(ov.get("fixedS", 2.5)) * cnt
             total_req_s += need_s
             robot_slot = row.get("robot")
             if isinstance(robot_slot, int):
                 per_robot_s[robot_slot] = per_robot_s.get(robot_slot, 0.0) + need_s
-            period_id = row.get("period")
             if isinstance(period_id, str) and period_id in period_durs:
                 per_period_s[period_id] = per_period_s.get(period_id, 0.0) + need_s
 
@@ -226,10 +351,14 @@ def evaluate_proposal(season_spec: str, proposal_path: Path) -> dict[str, Any]:
     try:
         season = _load_season(season_spec)
         answers_doc = answers(season)
-        ms = score(season, log_from_json(match_log_raw))
+        derived_log, derivation_notes = _derive_credit_lead_match_log(season, match_log_raw)
+        ms = score(season, log_from_json(derived_log))
     except (LogError, KeyError, ValueError, TypeError, OSError) as exc:
         raise ProposalInputError(str(exc)) from exc
-    conservation = check_proposal_against_answers(answers_doc, proposal_doc)
+    effective_doc = {**proposal_doc, "matchLog": derived_log} if "matchLog" in proposal_doc else derived_log
+    conservation = check_proposal_against_answers(answers_doc, effective_doc)
+    if derivation_notes:
+        conservation["derivationNotes"] = derivation_notes
 
     official = {}
     for al, res in ms.alliances.items():
@@ -257,7 +386,7 @@ def evaluate_proposal(season_spec: str, proposal_path: Path) -> dict[str, Any]:
 
 def format_report_text(report: dict[str, Any]) -> str:
     lines = [
-        f"Proposal: {report['title']} ({report['proposalId']}) · verdict: {report['verdict']}",
+        f"Proposal: {report['title']} ({report['proposalId']}) - verdict: {report['verdict']}",
         f"Season: {report['season']} ({report['level']})",
     ]
     for al, sc in report.get("officialScore", {}).items():

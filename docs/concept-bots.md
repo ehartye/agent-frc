@@ -41,30 +41,31 @@ Each number must lie inside its range. Capacities are whole numbers. These range
 
 | Field | Range |
 | --- | --- |
-| `body.frameLengthIn`, `body.frameWidthIn` | 1 to 300 |
-| `body.bumperIn` | 0 to 12 |
-| `body.stowedHeightIn`, `body.maxHeightIn` | 1 to 300 |
-| `body.maxReachIn` | 0 to 300 |
-| `massLb` | 0 to 500 |
-| `drive.topSpeedInS` | 1 to 500 |
-| `drive.accelInS2`, `drive.rotationDegS` | 1 to 2000 |
-| `inputs[].widthIn` | 1 to 300 |
-| `inputs[].extensionIn`, `inputs[].acquireHeightIn` | 0 to 300 |
-| `inputs[].headingToleranceDeg` | 0 to 180 |
-| `inputs[].secondsPerPiece`, `outputs[].secondsPerPiece` | 0.01 to 60 |
-| `storage.capacity.*` | 1 to 200, whole |
-| `storage.transferS` | 0 to 60 |
+| `body.frameLength`, `body.frameWidth` | 0.025 to 7.62 m (1 to 300 in) |
+| `body.bumper` | 0 to 0.305 m (0 to 12 in) |
+| `body.stowedHeight`, `body.maxHeight` | 0.025 to 7.62 m (1 to 300 in) |
+| `body.maxReach` | 0 to 7.62 m (0 to 300 in) |
+| `mass` | 0 to 226.8 kg (0 to 500 lb) |
+| `drive.topSpeed` | 0.025 to 12.7 m/s (1 to 500 in/s) |
+| `drive.accel` | 0.025 to 50.8 m/s² (1 to 2000 in/s²) |
+| `drive.rotation` | 1 to 2000 deg/s |
+| `inputs[].width` | 0.025 to 7.62 m (1 to 300 in) |
+| `inputs[].extension`, `inputs[].acquireHeight` | 0 to 7.62 m (0 to 300 in) |
+| `inputs[].headingTolerance` | 0 to 180 deg |
+| `inputs[].secondsPerPiece`, `outputs[].secondsPerPiece` | 0.01 to 60 s |
+| `storage.capacity.*` | 1 to 200 pieces, whole |
+| `storage.transferTime` | 0 to 60 s |
 | `outputs[].successFraction`, `outputs[].ranged.firesWhileMoving.successFraction` | 0 to 1 |
 | `outputs[].place.standOff`, `outputs[].place.releaseHeight`, `outputs[].ranged.releaseHeight` | 0 to 7.62 m (0 to 300 in) |
 | `outputs[].place.liftRate` *(optional)* | 0.05 to 12.0 m/s (`m/s`, `ft/s`, `in/s`); adds `max(0, targetZ - stowedHeight) / liftRate` to placement dwell |
-| `outputs[].place.headingToleranceDeg`, `outputs[].ranged.aimToleranceDeg` | 0 to 180 |
-| `outputs[].ranged.launchSpeedInS` | 1 to 2000 |
-| `outputs[].ranged.elevationDeg` | −90 to 90 |
-| `outputs[].ranged.turret` | −180 to 180 |
-| `outputs[].ranged.elevationDeg.slewDegS`, `outputs[].ranged.turret.slewDegS` | 1 to 5000 |
-| `outputs[].ranged.firesWhileMoving.maxRobotSpeedInS` | 1 to 500 |
-| `endgame.climbS` | 0.1 to 60 |
-| `endgame.reachHeightIn` | 0 to 300 |
+| `outputs[].place.headingTolerance`, `outputs[].ranged.aimTolerance` | 0 to 180 deg |
+| `outputs[].ranged.launchSpeed` | 0.025 to 50.8 m/s (1 to 2000 in/s) |
+| `outputs[].ranged.elevation` | −90 to 90 deg |
+| `outputs[].ranged.turret` | −180 to 180 deg |
+| `outputs[].ranged.elevationSlew`, `outputs[].ranged.turretSlew` | 1 to 5000 deg/s |
+| `outputs[].ranged.firesWhileMoving.maxRobotSpeed` | 0.025 to 12.7 m/s (1 to 500 in/s) |
+| `endgame.climbTime` | 0.1 to 60 s |
+| `endgame.reachHeight` | 0 to 7.62 m (0 to 300 in) |
 
 ## Default swerve bounds
 
@@ -72,9 +73,9 @@ Start a drive from these bounds when the team has no module, gearing or current 
 
 | Field | Bound | What it stands for |
 | --- | --- | --- |
-| `topSpeedInS` | 120–240 in/s (10–20 ft/s) | About 80% of the free speed of current purchased modules |
-| `accelInS2` | 150–400 in/s² (3.8–10.2 m/s²) | Above the planners' gentle path defaults and below the traction limit, once current limits apply |
-| `rotationDegS` | 180–540 deg/s | The rotation caps shipped in planners and library examples |
+| `drive.topSpeed` | 10–20 ft/s (3.0–6.1 m/s) | About 80% of the free speed of current purchased modules |
+| `drive.accel` | 3.8–10.2 m/s² (150–400 in/s²) | Above the planners' gentle path defaults and below the traction limit, once current limits apply |
+| `drive.rotation` | 180–540 deg/s | The rotation caps shipped in planners and library examples |
 
 **Top speed.** Purchased modules reach roughly 12.5 to 25 ft/s free speed, depending on the module, the ratio and the motor. See the manufacturers' ratio options: [SDS MK4i](https://www.swervedrivespecialties.com/products/mk4i-swerve-module), [SDS MK4n](https://www.swervedrivespecialties.com/products/mk4n-swerve-module), [REV MAXSwerve gear ratio kit](https://www.revrobotics.com/rev-21-3008/), [WCP Swerve X2](https://docs.wcproducts.com/welcome/gearboxes/wcp-swerve-x2/general-info/ratio-options), [WCP Swerve X2S](https://docs.wcproducts.com/welcome/gearboxes/wcp-swerve-x2s/general-info/ratio-options) and [Thrifty Swerve](https://www.thethriftybot.com/products/thrifty-swerve). Motor free speeds come from [WCP's brushless motor data](https://docs.wcproducts.com/welcome/frc-build-system/electronics-and-pneumatics/brushless-motors) and [REV's motor comparison](https://docs.revrobotics.com/brushless/neo/compare). Choreo recommends about 80% of free speed as a usable maximum ([Choreo robot configuration](https://choreo.autos/document-settings/robot-configuration/)). PathPlanner asks for the true maximum speed under load ([PathPlanner robot config](https://pathplanner.dev/robot-config.html)). Eighty percent of 12.5–25 ft/s is 10–20 ft/s.
 
