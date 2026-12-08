@@ -48,6 +48,7 @@ These quantities can be swept. Each is a JSON Pointer to a quantity's `value`. R
 | `/storage/transferTime/value` | The transfer time |
 | `/outputs/<i>/secondsPerPiece/value` | An output's time per piece |
 | `/outputs/<i>/successFraction/value` | An output's success fraction |
+| `/outputs/<i>/place/liftRate/value` | A placement output's vertical lift rate |
 | `/outputs/<i>/ranged/firesWhileMoving/successFraction/value` | The success fraction while moving, when the output fires while moving |
 | `/endgame/climbTime/value` | Endgame climb or latch duration, when `endgame.enabled` is `true` |
 

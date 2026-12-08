@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {resolveGameRuntime, supportedKernelFormats} from '../scripts/game-runtime.mjs';
+import {pinnedKernelRevision, resolveGameRuntime, supportedKernelFormats} from '../scripts/game-runtime.mjs';
 import {installSeasonPacks} from '../scripts/prepare-game-runtime.mjs';
 import {inspectEnvironment, parseArgs} from '../scripts/setup-health.mjs';
 import {runFieldHydrate} from '../scripts/field-hydrate.mjs';
@@ -22,7 +22,7 @@ function makePreparedRuntime(t) {
   writeFileSync(path.join(gen, wheel), bytes);
   writeFileSync(path.join(gen, 'runtime.json'), JSON.stringify({
     format: 'agent-frc/game-runtime@1',
-    revision: 'a'.repeat(40),
+    revision: pinnedKernelRevision,
     wheel,
     artifacts: {[wheel]: sha256(bytes)},
   }));

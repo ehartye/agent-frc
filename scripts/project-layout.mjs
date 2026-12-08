@@ -187,8 +187,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
           writeFileSync(path.join(root, 'project-layout.json'), JSON.stringify({toolchainFiles: [], evidenceFolders: []}, null, 2) + '\n', {flag: 'wx'});
         if (!existsSync(path.join(root, '.gitattributes')))
           writeFileSync(path.join(root, '.gitattributes'), '* text=auto eol=lf\n', {flag: 'wx'});
-        if (!existsSync(path.join(root, '.gitignore')))
-          writeFileSync(path.join(root, '.gitignore'), '/artifacts/*\n!/artifacts/.gitkeep\n/.wiki-master.json\n', {flag: 'wx'});
+        if (!existsSync(path.join(root, '.gitignore'))) {
+          const ignoreLines = ['/artifacts/*', '!/artifacts/.gitkeep'];
+          if (!existsSync(path.join(root, '.wiki-master.json'))) ignoreLines.push('/.wiki-master.json');
+          writeFileSync(path.join(root, '.gitignore'), ignoreLines.join('\n') + '\n', {flag: 'wx'});
+        }
         if (!existsSync(path.join(root, 'README.md')) && !existsSync(path.join(root, 'readme.md')))
           writeFileSync(path.join(root, 'README.md'), '# Robot Project\n\nSee [Project workflow](docs/workflow.md).\n', {flag: 'wx'});
       }

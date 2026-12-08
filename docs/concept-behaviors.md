@@ -30,6 +30,22 @@ Before trusting a concept ranking, walk students through four concrete **"What i
    - *Question:* Is there a game-specific maneuver (such as banking pieces near a line until a scoring window opens, or coordinating an alliance handoff via `alliance_signals`) that built-in modules cannot express?
    - *Tool:* Place `decide(obs, params, memory)` in `custom_behaviors/<name>.py` and register it under `role_policy.custom` with documented `reason` and `limits` (at least 20 characters each). The kernel AST-checks imports to `math` and `frc_design_kernel`, enforces capability and per-tick wall-time limits, and writes SHA-256 provenance rows into the match summary and 3D replay HUD.
 
+## Built-in module, stock selector, and arbiter parameters
+
+Every `behaviors/*.json` file (`format: 1`) lists prioritized `behaviors[]`, an optional `stock_selector`, and an optional `arbiter` block. Higher `priority` runs first; optional `when` predicates gate activation (`phases`, `min_remaining_s`, `max_remaining_s`, `min_field_stock`, `max_field_stock`, `min_score_margin`, `max_score_margin`, `window_open`).
+
+| Block / module | Parameter | Meaning |
+| --- | --- | --- |
+| `collect_stock` | `fill_target` | Target held piece count before yielding to lower-priority modules (clamped to robot capacity) |
+| `score_target` | `min_batch`, `when_closed` | Minimum held pieces before driving to score (`1`..capacity); `when_closed` is `stage` (drive and hold at shot pose) or `defer` (keep collecting/ferrying while scoring window is closed) |
+| `ferry_stock` | `min_batch`, `only_when_window_closed` | Minimum batch to ferry and whether to ferry only when the scoring window is closed; requires a `ferryXY` coordinate on a scenario scoring target |
+| `endgame_climb` | `start_remaining_s`, `expected_points`, `cycle_points` | Remaining-clock threshold to begin endgame approach, and climb-vs-cycle trade-off points (requires a robot `endgame` block and scenario `endgameTargets`) |
+| `corridor_warden` | `standoff_m`, `ally_yield_radius_m` | Choke-point hold standoff and radius within which the defender yields to allies |
+| `defend_zone`, `source_denier` | `engage_radius_m` | Engagement radius around target opponent or supply area |
+| `pin_and_release` | `pin_margin_frac`, `reset_s` | Fraction of the referee pin clock before backing off and duration of the reset backoff |
+| `stock_selector` | `module`, `areas.<zone>.{priority, max_route_m, max_route_s}` | `nearest` or `area-weighted`; `areas` maps copy-qualified (`zone.foo blue 1`) or bare (`zone.foo`) native zone keys to priority and route/pursuit budgets |
+| `arbiter` | `decision_interval_s`, `commitment_s`, `confirm_s`, `recovery_s`, `cooldown_s` | Replan cadence, active-module commitment window, intake confirmation timeout, jam recovery duration, and abandoned-target cooldown |
+
 ## Inspect before you sweep
 
 Before running a multi-seed sweep on a new behavior or driver profile, run the `<2s` timeline inspector to verify the bot actually did what you imagined:

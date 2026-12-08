@@ -151,19 +151,27 @@ export function pruneGameRuntime({root, keep = 1, minAgeMs = 15 * 60 * 1000} = {
   const keepSet = new Set(superseded.slice(0, Math.max(0, keep)).map(g => g.name));
   const pruned = [];
   const skipped = [];
+  const retained = [];
   for (const gen of superseded) {
-    if (keepSet.has(gen.name) || (minAgeMs > 0 && now - gen.mtimeMs < minAgeMs)) {
+    if (keepSet.has(gen.name)) {
       skipped.push(gen.name);
+      retained.push({generation: gen.name, reason: 'retained-fallback: newest superseded generation kept for active readers'});
+      continue;
+    }
+    if (minAgeMs > 0 && now - gen.mtimeMs < minAgeMs) {
+      skipped.push(gen.name);
+      retained.push({generation: gen.name, reason: 'recent-generation: younger than minimum retention age'});
       continue;
     }
     try {
       rmSync(gen.path, {recursive: true, force: true});
       pruned.push(gen.name);
-    } catch {
+    } catch (err) {
       skipped.push(gen.name);
+      retained.push({generation: gen.name, reason: `delete-failed: ${err?.code || err?.message || 'in-use'}`});
     }
   }
-  return {directory: runtimeRoot, current, pruned, skipped};
+  return {directory: runtimeRoot, current, pruned, skipped, retained};
 }
 
 export function installSeasonPacks({

@@ -18,7 +18,7 @@
 // Sweepable quantities are JSON Pointers to a quantity's value: /drive/topSpeed/value, /drive/accel/value,
 // /drive/rotation/value, /inputs/<i>/secondsPerPiece/value, /storage/capacity/<type>/value,
 // /storage/transferTime/value, /outputs/<i>/secondsPerPiece/value, /outputs/<i>/successFraction/value,
-// /outputs/<i>/ranged/firesWhileMoving/successFraction/value and /endgame/climbTime/value. Ranges ({min, max}) are never swept.
+// /outputs/<i>/place/liftRate/value, /outputs/<i>/ranged/firesWhileMoving/successFraction/value and /endgame/climbTime/value. Ranges ({min, max}) are never swept.
 // Defaults sweep each sweepable quantity labelled `assumed` over base × {0.5, 0.75, 1, 1.25, 1.5}, clipped to its
 // VALIDITY range; capacities are rounded to whole pieces; duplicates are removed. An explicit axis replaces the
 // default for its pointer, may name a sweepable quantity of any label and takes 2 to 9 distinct values including
@@ -61,6 +61,7 @@ export function sweepableQuantities(doc) {
   (doc.outputs??[]).forEach((p,i)=>{
     add(['outputs',i,'secondsPerPiece'],'outputs[].secondsPerPiece',p?.secondsPerPiece);
     add(['outputs',i,'successFraction'],'outputs[].successFraction',p?.successFraction);
+    if(object(p?.place))add(['outputs',i,'place','liftRate'],'outputs[].place.liftRate',p.place.liftRate);
     if(object(p?.ranged?.firesWhileMoving))add(['outputs',i,'ranged','firesWhileMoving','successFraction'],
       'outputs[].ranged.firesWhileMoving.successFraction',p.ranged.firesWhileMoving.successFraction);
   });

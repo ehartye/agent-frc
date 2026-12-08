@@ -9,7 +9,7 @@ Evaluates base concept bots and one-at-a-time swept variants through the install
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -328,6 +328,7 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
             if ckpt_fh is not None:
                 ckpt_fh.write(json.dumps({"studyKey": study_key, "trial": row}) + "\n")
                 ckpt_fh.flush()
+            print(f"[concept:study] {len(results_list)}/{len(tasks)} matches complete", file=sys.stderr, flush=True)
 
         try:
             t0 = perf_counter()
@@ -352,8 +353,9 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
             else:
                 probe_n = min(max(workers, 3), len(remaining_tasks))
                 with ProcessPoolExecutor(max_workers=workers) as pool:
-                    for row in pool.imap_unordered(_run_single_trial_task, remaining_tasks[:probe_n]):
-                        _record_trial(row)
+                    probe_futs = [pool.submit(_run_single_trial_task, t) for t in remaining_tasks[:probe_n]]
+                    for fut in as_completed(probe_futs):
+                        _record_trial(fut.result())
                     if probe_n < len(remaining_tasks) and not allow_long:
                         elapsed = perf_counter() - t0
                         projected = (elapsed / probe_n) * len(remaining_tasks)
@@ -365,8 +367,9 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                                 "plannedMatches": len(tasks),
                             }
                     if probe_n < len(remaining_tasks):
-                        for row in pool.imap_unordered(_run_single_trial_task, remaining_tasks[probe_n:]):
-                            _record_trial(row)
+                        rest_futs = [pool.submit(_run_single_trial_task, t) for t in remaining_tasks[probe_n:]]
+                        for fut in as_completed(rest_futs):
+                            _record_trial(fut.result())
         finally:
             if ckpt_fh is not None:
                 ckpt_fh.close()

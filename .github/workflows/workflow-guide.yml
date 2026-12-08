@@ -30,6 +30,14 @@ jobs:
           cache: pip
           cache-dependency-path: .github/workflows/workflow-guide.yml # the pinned versions are in this file
       - run: python -m pip install Pillow==11.3.0 numpy==2.5.3
+      - name: Fetch pinned design kernel for portable kernel tests and import checks
+        run: |
+          git init -q "$RUNNER_TEMP/frc-design-kernel"
+          git -C "$RUNNER_TEMP/frc-design-kernel" fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git bd608d1046a208a0a5c50d6d10b6d6a8c8f57f1e
+          git -C "$RUNNER_TEMP/frc-design-kernel" checkout -q FETCH_HEAD
+          echo "PYTHONPATH=$RUNNER_TEMP/frc-design-kernel" >> "$GITHUB_ENV"
+      - name: Verify Python kernel imports against pinned design kernel
+        run: node --input-type=module -e "import {verifyPythonKernelImports} from './scripts/check-version-pins.mjs'; const r = verifyPythonKernelImports('.', 'python'); if (r.issues.length) { for (const i of r.issues) console.error(i.path + ': ' + i.code + ': ' + i.reason); process.exit(1); } console.log(JSON.stringify(r));"
       - name: Prepare the workflow syntax checker used by the regression
         env:
           ARCHIVE_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
@@ -90,7 +98,7 @@ jobs:
         run: python -m pip install "cadquery-ocp==8.0.1.0.0" "numpy==2.5.3"
       # Install the exact design library commit pinned in scripts/game-runtime.mjs.
       - if: steps.reach.outputs.library == 'true' || steps.reach.outputs.audit == 'true'
-        run: python -m pip install "git+https://github.com/ehartye/frc-design-kernel@bb374cc43f2bc6d25daae05d3ebeaee505c95b23"
+        run: python -m pip install "git+https://github.com/ehartye/frc-design-kernel@bd608d1046a208a0a5c50d6d10b6d6a8c8f57f1e"
       # Checks an invented design source with the design library and rejects interference, a floating solid, an
       # overweight ledger and stale generated solids.
       - if: steps.reach.outputs.library == 'true'
@@ -123,7 +131,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ehartye/frc-design-kernel
-          ref: bb374cc43f2bc6d25daae05d3ebeaee505c95b23
+          ref: bd608d1046a208a0a5c50d6d10b6d6a8c8f57f1e
           path: .kernel-practice-source
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

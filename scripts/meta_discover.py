@@ -10,7 +10,7 @@ casts for B1 conceptual design, and optionally packs the top championship 3D rep
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import json
 import os
 from pathlib import Path
@@ -330,7 +330,11 @@ def discover_meta(
     probe_n = min(max(eff_workers, 2), total_planned)
 
     def _run_slice(sub: list[dict[str, Any]], pool: ProcessPoolExecutor | None) -> None:
-        it = pool.imap_unordered(_run_meta_match_task, sub) if pool is not None else (_run_meta_match_task(t) for t in sub)
+        if pool is not None:
+            futures = [pool.submit(_run_meta_match_task, t) for t in sub]
+            it = (fut.result() for fut in as_completed(futures))
+        else:
+            it = (_run_meta_match_task(t) for t in sub)
         for res in it:
             completed.append(res)
             print(f"[meta:discover] {len(completed)}/{total_planned} matches complete", file=sys.stderr, flush=True)
@@ -444,6 +448,35 @@ def discover_meta(
         pack_replay_viewer(pack_top_replays_dir, [trace], "Kickoff Alliance Tournament")
         replay_packed = str(pack_top_replays_dir)
 
+    warnings: list[str] = []
+    try:
+        sc_doc = json.loads(scenario_path.read_text(encoding="utf-8"))
+        raw_tgts = sc_doc.get("scoringTargets") or {}
+        flat_tgts: list[dict[str, Any]] = []
+        for v in raw_tgts.values():
+            if isinstance(v, list):
+                flat_tgts.extend(x for x in v if isinstance(x, dict))
+            elif isinstance(v, dict):
+                flat_tgts.append(v)
+        has_ferry = any(t.get("ferryXY") is not None for t in flat_tgts)
+        has_endgame = bool(sc_doc.get("endgameTargets"))
+        for aid, (apath, adoc) in alliance_files.items():
+            for mem in adoc.get("members") or ():
+                bref = mem.get("behavior")
+                if not isinstance(bref, str):
+                    continue
+                bpath = (apath.parent / bref).resolve()
+                if not bpath.exists():
+                    continue
+                bdoc = json.loads(bpath.read_text(encoding="utf-8"))
+                mods = {str(b.get("module")) for b in (bdoc.get("behaviors") or ()) if isinstance(b, dict)}
+                if "ferry_stock" in mods and not has_ferry:
+                    warnings.append(f"Alliance {aid} slot {mem.get('slot')} uses ferry_stock, but scenario scoringTargets define no ferryXY.")
+                if "endgame_climb" in mods and not has_endgame:
+                    warnings.append(f"Alliance {aid} slot {mem.get('slot')} uses endgame_climb, but scenario defines no endgameTargets.")
+    except Exception:
+        pass
+
     return {
         "schema": "agent-frc/meta-discovery-report@1",
         "scenario": str(scenario_path),
@@ -451,11 +484,14 @@ def discover_meta(
         "pressures": pressure_reports,
         "exportedEcosystems": exported,
         "packedReplayDir": replay_packed,
+        **({"warnings": warnings} if warnings else {}),
     }
 
 
 def format_report_text(report: dict[str, Any]) -> str:
     lines = [f"Empirical Meta & Alliance Tournament ({report['scenario']}, seeds={report['seeds']})"]
+    for warn in report.get("warnings") or ():
+        lines.append(f"  [WARN] {warn}")
     for slice_rep in report.get("pressures") or ():
         lines.append(f"\n=== Pressure: {slice_rep['pressure']} ===")
         lines.append("Rank | Alliance | Authors | W-L-T | Mean | Worst | Nash% | Class | Best Counter")

@@ -85,11 +85,13 @@ test('checkVersionPins catches manifest skew, kernel pin mismatch, and unpinned 
   });
   assert.ok(checkVersionPins(r2).issues.some(i => i.code === 'kernel-pin-mismatch' && i.path.startsWith('scripts/kernel_layout/inputs.py:')));
 
-  // Control 3: unpinned kernel install URL in workflow
+  // Control 3: unpinned kernel install URL and mismatched git fetch SHA in workflow
   const r3 = makeFixture(t, {
-    '.github/workflows/ci.yml': 'steps:\n  - run: python -m pip install "git+https://github.com/ehartye/frc-design-kernel"\n',
+    '.github/workflows/ci.yml': `steps:\n  - run: python -m pip install "git+https://github.com/ehartye/frc-design-kernel"\n  - run: git fetch --depth=1 https://github.com/ehartye/frc-design-kernel.git ${SHA_B}\n`,
   });
-  assert.ok(checkVersionPins(r3).issues.some(i => i.code === 'unpinned-kernel-ref'));
+  const c3 = checkVersionPins(r3).issues.map(i => i.code);
+  assert.ok(c3.includes('unpinned-kernel-ref'));
+  assert.ok(c3.includes('kernel-pin-mismatch'));
 
   // Control 4: unpinned GitHub Action tag and cross-file action drift
   const r4 = makeFixture(t, {

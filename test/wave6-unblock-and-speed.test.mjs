@@ -68,5 +68,6 @@ test('concept_study_eval.py supports inspect-basis and JSONL checkpoint resume',
   const evalSrc = readFileSync(path.join(REPO, 'scripts', 'concept_study_eval.py'), 'utf8');
   assert.ok(evalSrc.includes('inspect-basis'));
   assert.ok(evalSrc.includes('checkpointPath'));
-  assert.ok(evalSrc.includes('imap_unordered'));
+  assert.ok(evalSrc.includes('as_completed'));
+  assert.ok(!evalSrc.includes('imap_unordered'));
 });
