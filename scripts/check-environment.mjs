@@ -1,17 +1,23 @@
-import {inspectEnvironment,parseArgs} from './setup-health.mjs';
+import {ENVIRONMENT_USAGE,inspectEnvironment,parseArgs} from './setup-health.mjs';
 try {
-  const {prepareGameRuntime: prepare, kernelRef, ...options} = parseArgs(process.argv.slice(2));
-  if (prepare) {
-    if (Object.keys(options.expected).length || options.project !== undefined || options.expectedJava !== undefined ||
-        options.cwd !== undefined || options.appendPaths?.length) throw Error('Game runtime preparation takes only --python, --game-runtime and --kernel-ref options.');
-    const {prepareGameRuntime} = await import('./prepare-game-runtime.mjs');
-    prepareGameRuntime({root: options.gameRuntime, python: options.python, kernelRef});
-    delete options.python;
+  const {help, prepareGameRuntime: prepare, kernelRef, ...options} = parseArgs(process.argv.slice(2));
+  if (help) {
+    console.log(ENVIRONMENT_USAGE);
+    process.exitCode = 0;
+  } else {
+    if (prepare) {
+      if (Object.keys(options.expected).length || options.project !== undefined || options.expectedJava !== undefined ||
+          options.cwd !== undefined || options.appendPaths?.length) throw Error('Game runtime preparation takes only --python, --game-runtime and --kernel-ref options.');
+      const {prepareGameRuntime} = await import('./prepare-game-runtime.mjs');
+      prepareGameRuntime({root: options.gameRuntime, python: options.python, kernelRef});
+      delete options.python;
+    }
+    const report = inspectEnvironment(options);
+    console.log(JSON.stringify(report, null, 2));
+    process.exitCode = report.ready ? 0 : 2;
   }
-  const report = inspectEnvironment(options);
-  console.log(JSON.stringify(report, null, 2));
-  process.exitCode = report.ready ? 0 : 2;
 } catch (error) {
   console.error(error.message);
+  console.error(ENVIRONMENT_USAGE);
   process.exitCode = 2;
 }

@@ -204,16 +204,20 @@ def _resolve_driver(raw_spec: Any, base_dir: Path):
     return load_driver_profile(json.loads(p.read_text(encoding="utf-8")))
 
 
-def _load_ecosystem(path: Path | None) -> tuple[dict[str, dict[str, Any]], Path | None]:
+def _load_ecosystem(path: Path | None) -> tuple[dict[str, dict[str, Any]], Path | None, dict[str, Any]]:
     if path is None:
-        return {}, None
+        return {}, None, {}
     doc = json.loads(path.read_text(encoding="utf-8"))
     if doc.get("schema") != "agent-frc/concept-ecosystem@1":
         raise ValueError(f"{path}: expected schema agent-frc/concept-ecosystem@1")
     slots = doc.get("slots")
     if not isinstance(slots, dict):
         raise ValueError(f"{path}: ecosystem.slots must be an object")
-    return slots, path.parent
+    meta = {
+        "sameAsFocal": bool(doc.get("sameAsFocal", False)),
+        "driver": doc.get("driver"),
+    }
+    return slots, path.parent, meta
 
 
 def _load_alliance_doc(path: Path | None) -> tuple[dict[int, dict[str, Any]], Path | None]:
@@ -373,6 +377,9 @@ def _load_scenario_and_run(
     rate_limits_override: dict[str, Any] | None = None,
     clearance_margin_override: float | None = None,
     use_season_stock_override: bool = False,
+    corridor_speed_overrides: dict[str, float] | None = None,
+    focal_robot_id: str | None = None,
+    same_as_focal_override: bool = False,
 ) -> dict[str, Any]:
     from frc_design_kernel.trials.concept_geometry import extract_season_supplies
     from frc_design_kernel.trials.concept_kinematic import run_kinematic_concept_match
@@ -406,10 +413,21 @@ def _load_scenario_and_run(
     else:
         season = read_snapshot(base_dir / cfg["seasonSnapshot"])
         field = read_geometry(base_dir / cfg["fieldGeometryDir"])
-    graph = load_corridor_graph(json.loads((base_dir / cfg["corridorGraph"]).read_text(encoding="utf-8")))
+    graph_raw = json.loads((base_dir / cfg["corridorGraph"]).read_text(encoding="utf-8"))
+    if corridor_speed_overrides:
+        for edge in graph_raw.get("edges") or ():
+            if not isinstance(edge, dict):
+                continue
+            eid = str(edge.get("id", ""))
+            etag = str(edge.get("tag", ""))
+            for target_key, factor in corridor_speed_overrides.items():
+                if target_key in ("*", eid, etag):
+                    edge["speedFactor"] = float(factor)
+                    edge["speed_factor"] = float(factor)
+    graph = load_corridor_graph(graph_raw)
     native_areas = set(cfg.get("nativeAreas", ()))
 
-    eco_slots, eco_dir = _load_ecosystem(ecosystem_path)
+    eco_slots, eco_dir, eco_meta = _load_ecosystem(ecosystem_path)
     blue_al, blue_dir = _load_alliance_doc(blue_alliance_path)
     red_al, red_dir = _load_alliance_doc(red_alliance_path)
     bot_swaps = _parse_slot_swaps(swap_bots)
@@ -488,6 +506,27 @@ def _load_scenario_and_run(
             driver=driver,
             preload_ids=preload_ids,
         ))
+
+    same_as_focal = bool(same_as_focal_override or eco_meta.get("sameAsFocal"))
+    if same_as_focal and robots:
+        by_id = {r.id: r for r in robots}
+        focal_ref = by_id.get(focal_robot_id) if focal_robot_id else next((r for r in robots if r.alliance == "BLUE"), robots[0])
+        if focal_ref is not None:
+            raw_pol, pol_dir = resolved_raw[focal_ref.id]
+            eco_drv = _resolve_driver(eco_meta.get("driver") or "veteran", eco_dir or base_dir)
+            cloned: list[RobotEntry] = []
+            for r in robots:
+                if r.alliance == focal_ref.alliance and r.id != focal_ref.id and r.id not in bot_swaps:
+                    remapped = _remap_policy_for_alliance(raw_pol, r.alliance, native_areas)
+                    caps = {"drive", "intake", "output"} | ({"climber"} if focal_ref.spec.endgame.enabled else set())
+                    cloned_pol = load_role_policy(remapped, native_areas=native_areas, capabilities=caps, base_dir=pol_dir)
+                    cloned.append(RobotEntry(
+                        id=r.id, alliance=r.alliance, slot=r.slot, spec=focal_ref.spec, policy=cloned_pol,
+                        start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=eco_drv, preload_ids=r.preload_ids,
+                    ))
+                else:
+                    cloned.append(r)
+            robots = cloned
 
     if mirrors:
         by_id = {r.id: r for r in robots}
@@ -722,9 +761,11 @@ def main(argv: list[str] | None = None) -> int:
     p_match.add_argument("--project-score", default=None, help="Optional project-scored JSON object (or @path/to/file) shown beside native receipt")
     p_match.add_argument("--json-out", type=Path, default=None)
 
-    p_study = sub.add_parser("study", help="Run fast Tier-1 kinematic sweeps over one or more values.")
+    p_study = sub.add_parser("study", help="Run fast Tier-1 kinematic sweeps over parameter values or partner sets.")
     p_study.add_argument("--scenario", required=True, type=Path)
-    p_study.add_argument("--sweep", required=True, help="Sweep spec: <botId|*>:<dot.path>=v1,v2,...")
+    p_study.add_argument("--sweep", default=None, help="Sweep spec: <botId|*>:<dot.path>=v1,v2,...")
+    p_study.add_argument("--partners", action="append", default=[], help="Partner ecosystem/alliance JSON path(s), repeatable or comma-separated")
+    p_study.add_argument("--focal-slot", default="B1", help="Focal robot ID held constant during --partners sweeps (default: B1)")
     _add_common_swap_args(p_study)
     p_study.add_argument("--seeds", type=int, default=1)
     p_study.add_argument("--seconds", type=float, default=None)
@@ -795,6 +836,67 @@ def _dispatch(args: argparse.Namespace) -> int:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(format_behavior_timeline_text(report) if args.text else json.dumps(report, indent=2))
+        return 0
+
+    partner_paths: list[Path] = []
+    for entry in getattr(args, "partners", None) or ():
+        for part in str(entry).split(","):
+            if part.strip():
+                partner_paths.append(Path(part.strip()))
+    if not args.sweep and not partner_paths:
+        raise ValueError("study requires --sweep or --partners")
+
+    if partner_paths:
+        partner_rows = []
+        for p_path in partner_paths:
+            doc = json.loads(p_path.read_text(encoding="utf-8"))
+            schema = doc.get("schema")
+            p_id = str(doc.get("id") or p_path.stem)
+            kw = dict(common_kw)
+            eco_p = args.ecosystem
+            if schema == "agent-frc/concept-alliance@1":
+                kw["blue_alliance_path"] = p_path
+            elif schema == "agent-frc/concept-ecosystem@1":
+                eco_p = p_path
+            else:
+                raise ValueError(f"{p_path}: --partners expects agent-frc/concept-ecosystem@1 or agent-frc/concept-alliance@1")
+            margins = []
+            blue_pts = []
+            last_summary = None
+            for seed in range(1, max(1, args.seeds) + 1):
+                r = _load_scenario_and_run(
+                    args.scenario, "kinematic", args.seconds, args.overrides,
+                    args.swaps, seed, args.swap_behaviors, args.swap_drivers, eco_p,
+                    save_frames=False,
+                    focal_robot_id=args.focal_slot,
+                    **kw,
+                )
+                bp = float(r["summary"]["blueMatchPoints"])
+                rp = float(r["summary"]["redMatchPoints"])
+                blue_pts.append(bp)
+                margins.append(bp - rp)
+                last_summary = r["summary"]
+            mean_margin = sum(margins) / len(margins)
+            partner_rows.append({
+                "partnerSet": p_id,
+                "file": str(p_path),
+                "meanBluePoints": round(sum(blue_pts) / len(blue_pts), 2),
+                "meanMargin": round(mean_margin, 2),
+                "margins": [round(m, 2) for m in margins],
+                "violationCount": last_summary["violationCount"] if last_summary else 0,
+            })
+        ms = [r["meanMargin"] for r in partner_rows]
+        report = {
+            "scenario": str(args.scenario),
+            "focalSlot": args.focal_slot,
+            "seeds": args.seeds,
+            "partnerResults": partner_rows,
+            "spread": round(max(ms) - min(ms), 2) if ms else 0.0,
+        }
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(report, indent=2))
         return 0
 
     lhs, raw_vals = args.sweep.split("=", 1)

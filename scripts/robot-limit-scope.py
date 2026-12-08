@@ -1,16 +1,17 @@
 """Read native robot-rule scopes and substantiate a source-bound claim subset."""
 
+from fractions import Fraction
 import json
 import sys
 from pathlib import Path
 
-from game_model import Basis, Blank, EventKind, Limit, Per, Requirement
+from game_model import Basis, Blank, EventKind, Limit, Measure, Per, Requirement, Thing
 from game_model.batch import resolve_roles, variants
-from game_model.comply import check_robot, is_robot_rule, read_claims, tied, times_named
+from game_model.comply import Claim, check_robot, is_robot_rule, read_claims, tied, times_named
 from game_model.field import Period
 from game_model.installed import load_installed
 from game_model.needed import NEEDS, answering
-from game_model.quantities import Mass
+from game_model.quantities import Length, Mass
 from game_model.serial import encode
 from game_model.snapshots import read_snapshot
 
@@ -95,20 +96,94 @@ def scope(season, row, claims, events, evidence):
     return {**result, "missingTimes": missing, "scoped": assessment(finding, result["perCopy"])}
 
 
+def _design_intent_findings(model, events, design_intent, budget):
+    if not isinstance(design_intent, dict) or not design_intent:
+        return []
+    perim_id = next(
+        (t.id for t in model.of_type(Thing) if any(r.name == "PERIMETER" for r in getattr(t, "roles", ()))),
+        "NOT_APPLICABLE",
+    )
+    derived = []
+    if isinstance(design_intent.get("perimeterM"), (int, float)) and design_intent["perimeterM"] > 0:
+        derived.append(Claim(
+            subject="PERIMETER", measure=Measure.PERIMETER, basis=Basis.MEASURED,
+            value=Length(Fraction(str(round(float(design_intent["perimeterM"]), 6))), "m"),
+            when=("MATCH_START",),
+        ))
+    if isinstance(design_intent.get("stowedHeightM"), (int, float)) and design_intent["stowedHeightM"] > 0:
+        derived.append(Claim(
+            subject="ROBOT", measure=Measure.HEIGHT, basis=Basis.MEASURED,
+            value=Length(Fraction(str(round(float(design_intent["stowedHeightM"]), 6))), "m"),
+            when=("MATCH_START",),
+        ))
+    if isinstance(design_intent.get("maxHeightM"), (int, float)) and design_intent["maxHeightM"] > 0:
+        derived.append(Claim(
+            subject="ROBOT", measure=Measure.HEIGHT, basis=Basis.MEASURED,
+            value=Length(Fraction(str(round(float(design_intent["maxHeightM"]), 6))), "m"),
+            when=("INSPECTION", "WHOLE_MATCH"),
+        ))
+    if isinstance(design_intent.get("maxReachM"), (int, float)) and design_intent["maxReachM"] >= 0:
+        derived.append(Claim(
+            subject="ROBOT", measure=Measure.EXTENSION, basis=Basis.MEASURED,
+            value=Length(Fraction(str(round(float(design_intent["maxReachM"]), 6))), "m"),
+            when=(), reference=perim_id,
+        ))
+    if isinstance(design_intent.get("massMaxKg"), (int, float)) and design_intent["massMaxKg"] > 0:
+        excl = tuple(budget["excludes"]) if isinstance(budget, dict) and budget.get("excludes") else ()
+        derived.append(Claim(
+            subject="ROBOT", measure=Measure.MASS, basis=Basis.MEASURED,
+            value=Mass(Fraction(str(round(float(design_intent["massMaxKg"]), 6))), "kg"),
+            when=("INSPECTION",), excludes=excl,
+        ))
+    if not derived:
+        return []
+    resolved = resolve_roles(model, derived)
+    return [
+        {
+            "rule": f.rule,
+            "status": f.status,
+            "margin": encode(f.margin) if f.margin is not None else None,
+            "detail": f.detail,
+        }
+        for f in check_robot(model, resolved, events)
+        if f.status in ("PASS", "FAIL")
+    ]
+
+
 def query(request, claims_path, evidence_path):
     season = load_installed(request["season"]) if "season" in request else read_snapshot(request["snapshot"])
     claims = read_claims(claims_path)
-    evidence = {(row["reading"], row["rule"]): row for row in json.loads(Path(evidence_path).read_text(encoding="utf-8"))}
+    all_variants = list(variants(season))
+    available_readings = [reading for reading, _ in all_variants]
+    raw_evidence = json.loads(Path(evidence_path).read_text(encoding="utf-8"))
+    evidence = {}
+    for row in raw_evidence:
+        if row["reading"] is None and None not in available_readings:
+            for r_name in available_readings:
+                evidence.setdefault((r_name, row["rule"]), {**row, "reading": r_name})
+        else:
+            evidence[(row["reading"], row["rule"])] = row
+    design_intent = request.get("designIntent")
     groups = []
-    for reading, model in variants(season):
+    for reading, model in all_variants:
         events = event_kinds(model, request["events"])
         resolved = resolve_roles(model, claims)
         rows = [row for row in model.of_type(Limit) + model.of_type(Requirement) if is_robot_rule(model, row)]
         scopes = [scope(model, row, resolved, events, evidence.pop((reading, row.id), None)) for row in rows]
-        groups.append({"reading": reading, "scopes": scopes, "inspectionBudget": inspection_budget(model, events)})
+        budget = inspection_budget(model, events)
+        groups.append({
+            "reading": reading,
+            "scopes": scopes,
+            "inspectionBudget": budget,
+            "designIntent": _design_intent_findings(model, events, design_intent, budget),
+        })
     if evidence:
         reading, rule = next(iter(evidence))
-        raise ValueError(f"No native robot rule {rule!r} under reading {reading!r} for the supplied coverage.")
+        avail_str = ", ".join(repr(r) for r in available_readings)
+        raise ValueError(
+            f"No native robot rule {rule!r} under reading {reading!r} for the supplied coverage. "
+            f"Available readings: {avail_str}."
+        )
     return groups
 
 

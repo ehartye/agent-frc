@@ -106,9 +106,14 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
         seed_override=int(task["seed"]),
         swap_behaviors=list(task["swapBehaviors"]),
         ecosystem_path=Path(task["ecosystemPath"]) if task["ecosystemPath"] else None,
+        blue_alliance_path=Path(task["blueAlliancePath"]) if task.get("blueAlliancePath") else None,
+        red_alliance_path=Path(task["redAlliancePath"]) if task.get("redAlliancePath") else None,
         mirror_slots=list(task["mirrorSlots"]),
         save_frames=False,
         rate_limits_override=task.get("rateLimits"),
+        corridor_speed_overrides=task.get("corridorSpeedOverrides"),
+        focal_robot_id=task["focalId"],
+        same_as_focal_override=bool(task.get("sameAsFocal", False)),
     )
     readings = res.get("nativeOutcome", {}).get("readings") or []
     wanted_reading = task["reading"]
@@ -204,7 +209,12 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
             ctx_id = str(ctx["id"])
             sc_path = str(Path(ctx["scenarioPath"]).resolve())
             eco_path = str(Path(ctx["ecosystemPath"]).resolve()) if ctx.get("ecosystemPath") else None
+            blue_al_path = str(Path(ctx["blueAlliancePath"]).resolve()) if ctx.get("blueAlliancePath") else None
+            red_al_path = str(Path(ctx["redAlliancePath"]).resolve()) if ctx.get("redAlliancePath") else None
             mirror_slots = list(ctx.get("mirrorSlots") or ())
+            ctx_rate_limits = ctx.get("rateLimits") if isinstance(ctx.get("rateLimits"), dict) else rate_limits
+            ctx_corridor_speeds = ctx.get("corridorSpeedOverrides") if isinstance(ctx.get("corridorSpeedOverrides"), dict) else None
+            ctx_same_as_focal = bool(ctx.get("sameAsFocal", False))
             focal_id, _focal_slot = focal_by_ctx[ctx_id]
             for cand in candidates:
                 cid = str(cand["id"])
@@ -221,10 +231,14 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                         "swapBots": swap_bots,
                         "swapBehaviors": swap_beh,
                         "ecosystemPath": eco_path,
+                        "blueAlliancePath": blue_al_path,
+                        "redAlliancePath": red_al_path,
                         "mirrorSlots": mirror_slots,
                         "reading": first_basis["reading"],
                         "focalId": focal_id,
-                        "rateLimits": rate_limits,
+                        "rateLimits": ctx_rate_limits,
+                        "corridorSpeedOverrides": ctx_corridor_speeds,
+                        "sameAsFocal": ctx_same_as_focal,
                     })
 
         default_workers = min(os.cpu_count() or 4, 8)
@@ -338,7 +352,17 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
         "openReason": "; ".join(open_reasons) if open_reasons else None,
         "rules": rules,
         "firstSnapshotPath": first_basis["snapshotPath"],
-        "contexts": [{"id": str(c["id"]), "basis": str(c["basis"]), "focalRobotId": focal_by_ctx[str(c["id"])][0]} for c in contexts],
+        "contexts": [
+            {
+                "id": str(c["id"]),
+                "basis": str(c["basis"]),
+                "focalRobotId": focal_by_ctx[str(c["id"])][0],
+                **({"baseContext": c["baseContext"]} if c.get("baseContext") else {}),
+                **({"partnerSet": c["partnerSet"]} if c.get("partnerSet") else {}),
+                **({"scenarioAxis": c["scenarioAxis"], "scenarioValue": c["scenarioValue"]} if c.get("scenarioAxis") else {}),
+            }
+            for c in contexts
+        ],
         "cells": cells,
         "openRefereeTests": open_referee_tests,
         "incompleteScoreNotes": sorted(incomplete_notes),

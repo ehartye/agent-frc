@@ -2,6 +2,19 @@
 
 Use a restart when the team has chosen to replace a design or reverse its premise. A partial restart can keep a qualified subsystem. Select and import it explicitly after cutover.
 
+## Start over on a blank branch
+
+When the project owner explicitly orders a blank-branch reboot (the outgoing design stays on `main` and in git history, and the new branch starts from an empty tree), do **not** create an `iterations/` folder or `iterations/active.json`.
+
+1. Before clearing the branch, capture the exact source commit SHA of `main` (or the outgoing branch) and list where the outgoing design's lessons, failed checks, and evidence live (links or paths on `main` and any project wiki notes).
+2. On the new blank branch, write a short provenance note (for example `docs/reboot-note.md`) recording:
+   - the source branch and full commit SHA that the reboot branched from,
+   - the new branch name and the reason for restarting from scratch,
+   - where the outgoing lessons and evidence live (`main` paths and wiki pages).
+3. Hand off to `frc-project-setup` (`node <plugin>/scripts/project-layout.mjs init .`) to initialize the fresh folder layout. Do not run `design_iteration.py start`.
+
+Keep the numbered cutover below for restarts inside a living project that retains archived iterations alongside the active design.
+
 ## Preserve the outgoing design
 
 Compare the outgoing design with its role. Which result is worth keeping? Which requirement failed, and under what conditions? What would the team change if it began today? Link each answer to the exact evidence. Save a still or screenshot and describe what it shows. Capture a failed trial beside the positive one if both influenced the decision.

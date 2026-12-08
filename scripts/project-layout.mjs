@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 
 export const folders = ['kickoff','cad','controls','sim','experiments','tests','scripts','docs','artifacts'];
 // .branch-scan.json is the ignore list of the path and secret scan. .project-ci-audit.json and .design-audit.json list the folders each audit skips and its declared exceptions.
-const files = new Set(['README.md','LICENSE','LICENSE.md','AGENTS.md','.gitattributes','.gitignore','.branch-scan.json','.project-ci-audit.json','.design-audit.json',
+const files = new Set(['README.md','LICENSE','LICENSE.md','AGENTS.md','.gitattributes','.gitignore','.branch-scan.json','.project-ci-audit.json','.design-audit.json','.wiki-master.json',
   'run.ps1','cad-showcase.json','highlights.json','project-layout.json','package.json','package-lock.json','pyproject.toml',
   'requirements.txt','pytest.ini','settings.gradle','build.gradle','gradlew','gradlew.bat']);
 const toolFolders = new Set(['iterations','.github','.vscode','.wpilib','src','gradle','vendordeps']);
@@ -125,8 +125,9 @@ export function inspect(root) {
   const problems = new Set();
   for (const file of paths) {
     const [first] = file.split('/');
-    if (first === 'artifacts') problems.add('Generated artifact in project inventory: ' + file);
-    else if (file.includes('/') ? !folders.includes(first) && !toolFolders.has(first) && !evidence.has(first) && !exceptions.has(file)
+    if (first === 'artifacts') {
+      if (file !== 'artifacts/.gitkeep') problems.add('Generated artifact in project inventory: ' + file);
+    } else if (file.includes('/') ? !folders.includes(first) && !toolFolders.has(first) && !evidence.has(first) && !exceptions.has(file)
       : !files.has(file) && !exceptions.has(file)) problems.add('Unexpected root entry: ' + first);
   }
   if (existsSync(path.join(root,indexPath))) {
@@ -137,21 +138,51 @@ export function inspect(root) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const [mode, directory] = process.argv.slice(2);
-  if (!['init','check','agents'].includes(mode) || !directory) throw Error('Usage: project-layout.mjs init|check|agents PROJECT');
-  const root = path.resolve(directory);
-  const checkout = execFileSync('git',['-C',root,'rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();
-  if (path.relative(root,checkout) || !statSync(root).isDirectory()) throw Error('Select the project checkout root');
-  if (mode === 'init') {
-    for (const name of folders) mkdirSync(path.join(root,name),{recursive:true});
-    // Existing design and kickoff evidence keeps its explicitly chosen or historical outline.
-    const newRobot=['cad','kickoff'].every(folder=>readdirSync(path.join(root,folder)).every(n=>n==='.gitkeep'));
-    if(newRobot)writeFileSync(path.join(root,'cad','frame-profile.json'),JSON.stringify(starterFrameProfile(),null,2)+'\n',{flag:'wx'});
-    if (!existsSync(path.join(root,indexPath))) writeFileSync(path.join(root,indexPath),indexTemplate,{flag:'wx'});
+  const usage = 'Usage: node scripts/project-layout.mjs init|check|agents PROJECT';
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(usage);
+    process.exitCode = 0;
+  } else {
+    try {
+      const [mode, directory] = args;
+      if (!['init','check','agents'].includes(mode) || !directory) throw Error(usage);
+      const root = path.resolve(directory);
+      const checkout = execFileSync('git',['-C',root,'rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();
+      if (path.relative(root,checkout) || !statSync(root).isDirectory()) throw Error('Select the project checkout root');
+      if (mode === 'init') {
+        for (const name of folders) mkdirSync(path.join(root,name),{recursive:true});
+        // Existing design and kickoff evidence keeps its explicitly chosen or historical outline.
+        const newRobot=['cad','kickoff'].every(folder=>readdirSync(path.join(root,folder)).every(n=>n==='.gitkeep'));
+        if(newRobot && !existsSync(path.join(root,'cad','frame-profile.json')))
+          writeFileSync(path.join(root,'cad','frame-profile.json'),JSON.stringify(starterFrameProfile(),null,2)+'\n',{flag:'wx'});
+        if (!existsSync(path.join(root,indexPath))) writeFileSync(path.join(root,indexPath),indexTemplate,{flag:'wx'});
+        for (const name of folders) {
+          const dir = path.join(root, name);
+          if (readdirSync(dir).length === 0) writeFileSync(path.join(dir, '.gitkeep'), '', {flag: 'wx'});
+        }
+        if (!existsSync(path.join(root, 'project-layout.json')))
+          writeFileSync(path.join(root, 'project-layout.json'), JSON.stringify({toolchainFiles: [], evidenceFolders: []}, null, 2) + '\n', {flag: 'wx'});
+        if (!existsSync(path.join(root, '.gitattributes')))
+          writeFileSync(path.join(root, '.gitattributes'), '* text=auto eol=lf\n', {flag: 'wx'});
+        if (!existsSync(path.join(root, '.gitignore')))
+          writeFileSync(path.join(root, '.gitignore'), '/artifacts/*\n!/artifacts/.gitkeep\n', {flag: 'wx'});
+        if (!existsSync(path.join(root, 'README.md')) && !existsSync(path.join(root, 'readme.md')))
+          writeFileSync(path.join(root, 'README.md'), '# Robot Project\n\nSee [Project workflow](docs/workflow.md).\n', {flag: 'wx'});
+      }
+      // The project's standing instruction on what to run for which change, kept current by init and by agents.
+      if (mode !== 'check') console.log('Design checks block in AGENTS.md: ' + writeDesignChecks(root) + '.');
+      const issues = mode === 'agents' ? [] : inspect(root).filter(issue => mode !== 'init' || issue !== 'Track the project workflow index at '+indexPath);
+      if (issues.length) {
+        console.error(issues.join('\n'));
+        if (issues.some(line => line.startsWith('Unexpected root entry: '))) {
+          console.error('Hint: list permitted root toolchain files in project-layout.json toolchainFiles, or top-level evidence folders in evidenceFolders.');
+        }
+        process.exitCode = 1;
+      } else if (mode !== 'agents') console.log('Project layout passed.');
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 2;
+    }
   }
-  // The project's standing instruction on what to run for which change, kept current by init and by agents.
-  if (mode !== 'check') console.log('Design checks block in AGENTS.md: ' + writeDesignChecks(root) + '.');
-  const issues = mode === 'agents' ? [] : inspect(root).filter(issue => mode !== 'init' || issue !== 'Track the project workflow index at '+indexPath);
-  if (issues.length) { console.error(issues.join('\n')); process.exitCode = 1; }
-  else if (mode !== 'agents') console.log('Project layout passed.');
 }

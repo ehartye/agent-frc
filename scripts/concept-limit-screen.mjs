@@ -2,6 +2,7 @@ import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
+import {toSI} from './concept-bot.mjs';
 import {evidenceReader, label, readStudy} from './study-evidence.mjs';
 
 const posix = file => file.split(path.sep).join('/');
@@ -97,12 +98,36 @@ function assumedMass(document, scopes, reading) {
   };
 }
 
+export function deriveDesignIntent(document) {
+  if (!document || typeof document !== 'object' || !document.body) return null;
+  const b = document.body;
+  const len = (q, field) => (q && Number.isFinite(q.value) && typeof q.unit === 'string') ? toSI(q.value, field, q.unit) : null;
+  const fl = len(b.frameLength, 'body.frameLength');
+  const fw = len(b.frameWidth, 'body.frameWidth');
+  const sh = len(b.stowedHeight, 'body.stowedHeight');
+  const mh = len(b.maxHeight, 'body.maxHeight');
+  const mr = len(b.maxReach, 'body.maxReach');
+  let massMaxKg = null;
+  if (document.mass && typeof document.mass === 'object' && typeof document.mass.unit === 'string') {
+    const rawMax = Number.isFinite(document.mass.max) ? document.mass.max : document.mass.value;
+    if (Number.isFinite(rawMax)) massMaxKg = toSI(rawMax, 'mass', document.mass.unit);
+  }
+  const out = {};
+  if (fl !== null && fw !== null) out.perimeterM = Number((2 * (fl + fw)).toFixed(6));
+  if (sh !== null) out.stowedHeightM = Number(sh.toFixed(6));
+  if (mh !== null) out.maxHeightM = Number(mh.toFixed(6));
+  if (mr !== null) out.maxReachM = Number(mr.toFixed(6));
+  if (massMaxKg !== null) out.massMaxKg = Number(massMaxKg.toFixed(6));
+  return Object.keys(out).length ? out : null;
+}
+
 /** Keep native claim evaluation and evidence coverage side by side. Coverage never changes a kernel finding. */
 export function screenConceptLimits(document, {runtime, selection, edition, reading, root, claimInput, limitEvidence}) {
   const claims=input(root,claimInput), evidence=input(root,limitEvidence);
   if(!Array.isArray(claims.value) || claims.value.some(claim=>!claim || typeof claim!=='object' || Array.isArray(claim)))
     throw Error('Robot claims must be a file containing an array of native kernel Claims.');
   const attestations=evidenceRows(evidence.value,claims.value.length);
+  const designIntentSpec=deriveDesignIntent(document);
   const temporary=mkdtempSync(path.join(tmpdir(),'native-robot-limit-'));
   const claimsFile=path.join(temporary,'claims.json'), evidenceFile=path.join(temporary,'evidence.json');
 
@@ -111,22 +136,33 @@ export function screenConceptLimits(document, {runtime, selection, edition, read
     writeFileSync(claimsFile,JSON.stringify(claims.value));
     writeFileSync(evidenceFile,JSON.stringify(attestations));
     reply=runtime.robot(selection,claimsFile);
-    scopes=runtime.robotScope(selection,claimsFile,evidenceFile);
+    scopes=runtime.robotScope({...selection, ...(designIntentSpec?{designIntent:designIntentSpec}:{})},claimsFile,evidenceFile);
   } finally {
     rmSync(temporary,{recursive:true,force:true});
   }
   if(reading!==undefined && !reply.readings.some(row=>row.reading===reading))
-    throw Error('Choose a modeled reading returned by the selected native game.');
+    throw Error('Choose a modeled reading returned by the selected native game (available: '+
+      reply.readings.map(row=>JSON.stringify(row.reading)).join(', ')+').');
   const selectedReading=reading===undefined && reply.readings.length===1?reply.readings[0].reading:reading;
+  const namedOnly=reply.readings.length>0 && reply.readings.every(row=>row.reading!==null);
   const coverage=reply.readings.map(group=>{
     const scoped=new Map((scopes.find(row=>row.reading===group.reading)?.scopes??[]).map(row=>[row.rule,row]));
     return {
       reading:group.reading,
       findings:group.findings.map(finding=>{
-        const index=attestations.findIndex(row=>key(row)===key({...finding,reading:group.reading}));
+        let index=attestations.findIndex(row=>key(row)===key({...finding,reading:group.reading}));
+        if(index<0 && namedOnly) index=attestations.findIndex(row=>key(row)===key({...finding,reading:null}));
         return {rule:finding.rule,...coverageFor(finding,scoped.get(finding.rule),attestations[index],claims.value,
           selection.events,{file:evidence.file,pointer:pointer(index)})};
       }),
+    };
+  });
+  const designIntent=scopes.map(group=>{
+    const list=Array.isArray(group.designIntent)?group.designIntent:[];
+    return {
+      reading:group.reading,
+      findings:list,
+      summary:{pass:list.filter(f=>f.status==='PASS').length,fail:list.filter(f=>f.status==='FAIL').length},
     };
   });
   return {
@@ -136,6 +172,7 @@ export function screenConceptLimits(document, {runtime, selection, edition, read
     claims:claims.value.map((claim,index)=>({claim,source:{file:claims.file,pointer:pointer(index)}})),
     reply,
     coverage,
+    designIntent,
     massBudget:assumedMass(document,scopes,selectedReading),
   };
 }

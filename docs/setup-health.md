@@ -32,7 +32,7 @@ Compare the recorded input hashes and toolchain versions separately. For a self-
 
 ## Prepare the private game runtime
 
-From the Agent FRC plugin root, use Node 22 or later and Python 3.14 or later. The check reports the prepared kernel revision, native contract versions and available seasons. It runs offline after preparation.
+From the Agent FRC plugin root, use Node 22 or later and Python 3.14 or later. The check reports the plugin's declared version (`plugin.version`, `plugin.tag`, and `plugin.commitsBehindMain` when `origin/main` is reachable in a git checkout), the prepared kernel revision, native contract versions and available seasons. It runs offline after preparation. Pass `--help` to print the usage and valid `--task` names.
 
 ```sh
 node scripts/check-environment.mjs --task game-model

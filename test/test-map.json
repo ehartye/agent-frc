@@ -21,6 +21,7 @@
       "cad-readme-still.test.mjs",
       "camera-reference.test.mjs",
       "checked-placement.test.mjs",
+      "cli-help.test.mjs",
       "combined-setup.test.mjs",
       "component-palette.test.mjs",
       "concept-arc.test.mjs",
@@ -32,6 +33,7 @@
       "concept-select.test.mjs",
       "concept-study.test.mjs",
       "concept-tournament.test.mjs",
+      "concept-wave3.test.mjs",
       "contact-convergence.test.mjs",
       "context.test.mjs",
       "coupled-support.test.mjs",
@@ -92,6 +94,7 @@
       "test-map.test.mjs",
       "throughput-cohort.test.mjs",
       "trace-diagnostics.test.mjs",
+      "version-bump.test.mjs",
       "workflow-preflight.test.mjs"
     ],
     "docs": [

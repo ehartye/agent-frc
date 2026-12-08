@@ -1,7 +1,36 @@
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
+import path from 'node:path';
 import {GameRuntimeError, gameRuntimeRoot, recovery, resolveGameRuntime, validGameNode, validGamePython} from './game-runtime.mjs';
+
+const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export function inspectPluginVersion({root = PLUGIN_ROOT, run = spawnSync} = {}) {
+ let version = null;
+ try {
+  version = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version ?? null;
+ } catch {
+  return {version: null, tag: null, commitsBehindMain: null, status: 'unknown'};
+ }
+ const tag = version ? `v${version}` : null;
+ const git = args => run('git', args, {cwd: root, encoding: 'utf8', timeout: 5000, windowsHide: true, shell: false});
+ const hasMain = git(['rev-parse', '-q', '--verify', 'origin/main']);
+ if (hasMain?.error || hasMain?.status !== 0) {
+  return {version, tag, commitsBehindMain: null, status: 'unknown'};
+ }
+ const hasTag = tag ? git(['rev-parse', '-q', '--verify', `refs/tags/${tag}`]) : null;
+ const baseRef = hasTag && !hasTag.error && hasTag.status === 0 ? `refs/tags/${tag}` : 'HEAD';
+ const count = git(['rev-list', '--count', `${baseRef}..origin/main`]);
+ if (count?.error || count?.status !== 0) {
+  return {version, tag, commitsBehindMain: null, status: 'unknown'};
+ }
+ const behind = Number(String(count.stdout ?? '').trim());
+ if (!Number.isInteger(behind) || behind < 0) {
+  return {version, tag, commitsBehindMain: null, status: 'unknown'};
+ }
+ return {version, tag, commitsBehindMain: behind, status: behind === 0 ? 'current' : 'behind-main'};
+}
 // The robot-code library runs everything for robot code (build, test, simulate, reach a robot); the plugin only calls it.
 export const robotCodeLibrary={distribution:'frc-dev-kernel',module:'frc_dev',install:'pip install --upgrade "frc-dev-kernel[robot,nt] @ git+https://github.com/ehartye/frc-dev-kernel"'};
 const profiles={core:[],'robot-code':[{distribution:robotCodeLibrary.distribution,module:robotCodeLibrary.module,required:true},{distribution:'pyntcore',module:'ntcore',required:false},{distribution:'paramiko',module:'paramiko',required:false}],physics:[{distribution:'mujoco',module:'mujoco',required:true},{distribution:'numpy',module:'numpy',required:true},{distribution:'matplotlib',module:'matplotlib',required:false}], 'native-cad':[{distribution:'cadquery-ocp',module:'OCP',required:true},{distribution:'numpy',module:'numpy',required:false},{distribution:'vtk',module:'vtk',required:false}]};
@@ -46,7 +75,7 @@ export function inspectEnvironment({task='core',python,expected={},project,expec
  // Loading VTK can initialize native graphics libraries. Geometry-only callers do not need it.
  const selected=selectable.filter(library=>library.distribution!=='vtk'||library.required);
  const [major,minor]=process.versions.node.split('.').map(Number);const nodeOkay=major>20||(major===20&&minor>=11);
- const report={schema:'agent-frc/environment-health@1',task,node:{version:process.versions.node,supported:nodeOkay},python:null,libraries:[],ready:nodeOkay,limitations:['Installed/importable is not physics calibration or runtime compatibility proof.','No native renderer, GPU, Fusion session, robot hardware or plugin installation is tested.','No software is installed or updated. Reports may contain private executable/module paths; review before sharing.']};
+ const report={schema:'agent-frc/environment-health@1',task,plugin:run===spawnSync?inspectPluginVersion():{version:JSON.parse(readFileSync(path.join(PLUGIN_ROOT,'package.json'),'utf8')).version??null,tag:null,commitsBehindMain:null,status:'unknown'},node:{version:process.versions.node,supported:nodeOkay},python:null,libraries:[],ready:nodeOkay,limitations:['Installed/importable is not physics calibration or runtime compatibility proof.','No native renderer, GPU, Fusion session, robot hardware or plugin installation is tested.','No software is installed or updated. Reports may contain private executable/module paths; review before sharing.']};
  if(!selected.length){report.pythonStatus='not-needed-for-core';return report;}
  python??='python';
  if(typeof python!=='string'||!python.trim()||python.startsWith('-'))throw Error('Choose an explicit Python executable or command name, not shell arguments');
@@ -69,7 +98,7 @@ export function inspectEnvironment({task='core',python,expected={},project,expec
 
 function inspectGameEnvironment({python, root, run}) {
  const directory=gameRuntimeRoot(root);
- const report={schema:'agent-frc/environment-health@1',task:'game-model',node:{version:process.versions.node,supported:validGameNode()},
+ const report={schema:'agent-frc/environment-health@1',task:'game-model',plugin:run===spawnSync?inspectPluginVersion():{version:JSON.parse(readFileSync(path.join(PLUGIN_ROOT,'package.json'),'utf8')).version??null,tag:null,commitsBehindMain:null,status:'unknown'},node:{version:process.versions.node,supported:validGameNode()},
   python:null,libraries:[],ready:false,nextSteps:[]};
  try {
   const runtime=resolveGameRuntime({root:directory,python,run});
@@ -93,11 +122,16 @@ function projectDoctor({python,project,expectedJava,run,library}){
  try{const doctor=JSON.parse(child.stdout);if(doctor?.format!=='frc-dev/doctor@1')throw Error();return {status:'ran',doctor,warnings:doctor.warnings??[]};}
  catch{return {status:'failed',diagnostic:'invalid-doctor-output'};}
 }
+export const ENVIRONMENT_USAGE =
+ 'Usage: node scripts/check-environment.mjs [--task core|robot-code|physics|native-cad|cad-physics|game-model] ' +
+ '[--python PATH] [--prepare-game-runtime] [--game-runtime DIR] [--kernel-ref REF] ' +
+ '[--expect DIST=VERSION]... [--project DIR] [--expect-java VERSION] [--cwd DIR] [--append-path DIR]...';
 export function parseArgs(args){
  const opts={};
  const pins=new Map();
  for(let i=0;i<args.length;i++){
   const key=args[i];
+  if(key==='--help'||key==='-h'){opts.help=true;return {...opts,expected:{}};}
   if(key==='--prepare-game-runtime'){opts.prepareGameRuntime=true;continue;}
   const value=args[++i];
   if(!value)throw Error('Missing option value');
