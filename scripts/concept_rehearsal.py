@@ -447,6 +447,25 @@ def _load_scenario_and_run(
         target_id, dot_path = lhs.split(":", 1)
         overrides.append((target_id, dot_path, parse_scalar(val_str)))
 
+    def _filter_policy_for_caps(raw_pol: dict[str, Any], caps: set[str], rid_label: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        from frc_design_kernel.trials.role_types import MODULE_CAPABILITIES
+
+        behs = list(raw_pol.get("behaviors") or ())
+        kept: list[dict[str, Any]] = []
+        skipped: list[dict[str, Any]] = []
+        for b in behs:
+            mod = str(b.get("module") or "")
+            req = MODULE_CAPABILITIES.get(mod, frozenset())
+            missing = sorted(req - caps)
+            if missing:
+                skipped.append({"robot": rid_label, "module": mod, "missingCapabilities": missing})
+            else:
+                kept.append(b)
+        if not skipped:
+            return raw_pol, []
+        return {**raw_pol, "behaviors": kept}, skipped
+
+    skipped_modules: list[dict[str, Any]] = []
     robots: list[RobotEntry] = []
     resolved_raw: dict[str, tuple[dict[str, Any], Path]] = {}
     for row in cfg["robots"]:
@@ -485,7 +504,9 @@ def _load_scenario_and_run(
             beh_path = base_dir / row["behavior"]
         pol_raw = _remap_policy_for_alliance(json.loads(beh_path.read_text(encoding="utf-8")), alliance_name, native_areas)
         caps = {"drive", "intake", "output"} | ({"climber"} if spec.endgame.enabled else set())
-        policy = load_role_policy(pol_raw, native_areas=native_areas, capabilities=caps, base_dir=beh_path.parent)
+        pol_filtered, sk = _filter_policy_for_caps(pol_raw, caps, rid)
+        skipped_modules.extend(sk)
+        policy = load_role_policy(pol_filtered, native_areas=native_areas, capabilities=caps, base_dir=beh_path.parent)
         resolved_raw[rid] = (pol_raw, beh_path.parent)
 
         if rid in drv_swaps:
@@ -525,7 +546,9 @@ def _load_scenario_and_run(
                 if r.alliance == focal_ref.alliance and r.id != focal_ref.id and r.id not in bot_swaps:
                     remapped = _remap_policy_for_alliance(raw_pol, r.alliance, native_areas)
                     caps = {"drive", "intake", "output"} | ({"climber"} if focal_ref.spec.endgame.enabled else set())
-                    cloned_pol = load_role_policy(remapped, native_areas=native_areas, capabilities=caps, base_dir=pol_dir)
+                    remapped_f, sk = _filter_policy_for_caps(remapped, caps, r.id)
+                    skipped_modules.extend(sk)
+                    cloned_pol = load_role_policy(remapped_f, native_areas=native_areas, capabilities=caps, base_dir=pol_dir)
                     cloned.append(RobotEntry(
                         id=r.id, alliance=r.alliance, slot=r.slot, spec=focal_ref.spec, policy=cloned_pol,
                         start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=eco_drv, preload_ids=r.preload_ids,
@@ -545,7 +568,9 @@ def _load_scenario_and_run(
                 raw_pol, pol_dir = resolved_raw[src_id]
                 remapped = _remap_policy_for_alliance(raw_pol, r.alliance, native_areas)
                 caps = {"drive", "intake", "output"} | ({"climber"} if src.spec.endgame.enabled else set())
-                mirrored_pol = load_role_policy(remapped, native_areas=native_areas, capabilities=caps, base_dir=pol_dir)
+                remapped_f, sk = _filter_policy_for_caps(remapped, caps, r.id)
+                skipped_modules.extend(sk)
+                mirrored_pol = load_role_policy(remapped_f, native_areas=native_areas, capabilities=caps, base_dir=pol_dir)
                 mirrored.append(RobotEntry(
                     id=r.id, alliance=r.alliance, slot=r.slot, spec=src.spec, policy=mirrored_pol,
                     start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=src.driver, preload_ids=r.preload_ids,
@@ -672,6 +697,8 @@ def _load_scenario_and_run(
     else:
         res = run_kinematic_concept_match(season, field, scenario, seconds=seconds, save_frames=save_frames)
     res["summary"] = attach_coaching_hints(res["summary"])
+    if skipped_modules:
+        res["summary"]["skippedModules"] = skipped_modules
     return res
 
 

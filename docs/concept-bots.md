@@ -55,7 +55,8 @@ Each number must lie inside its range. Capacities are whole numbers. These range
 | `storage.capacity.*` | 1 to 200, whole |
 | `storage.transferS` | 0 to 60 |
 | `outputs[].successFraction`, `outputs[].ranged.firesWhileMoving.successFraction` | 0 to 1 |
-| `outputs[].place.standOffIn`, `outputs[].place.releaseHeightIn`, `outputs[].ranged.releaseHeightIn` | 0 to 300 |
+| `outputs[].place.standOff`, `outputs[].place.releaseHeight`, `outputs[].ranged.releaseHeight` | 0 to 7.62 m (0 to 300 in) |
+| `outputs[].place.liftRate` *(optional)* | 0.05 to 12.0 m/s (`m/s`, `ft/s`, `in/s`); adds `max(0, targetZ - stowedHeight) / liftRate` to placement dwell |
 | `outputs[].place.headingToleranceDeg`, `outputs[].ranged.aimToleranceDeg` | 0 to 180 |
 | `outputs[].ranged.launchSpeedInS` | 1 to 2000 |
 | `outputs[].ranged.elevationDeg` | −90 to 90 |
