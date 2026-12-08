@@ -1,0 +1,285 @@
+/** @lane merge
+ * @subject templates/concept-replay/index.html
+ * @subject templates/concept-replay/replay.css
+ * @subject templates/concept-replay/replay.js
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+const REPLAY_DIR = path.join(ROOT, 'templates', 'concept-replay');
+
+const html = readFileSync(path.join(REPLAY_DIR, 'index.html'), 'utf8');
+const css = readFileSync(path.join(REPLAY_DIR, 'replay.css'), 'utf8');
+const js = readFileSync(path.join(REPLAY_DIR, 'replay.js'), 'utf8');
+
+test('WP2 HTML/CSS contracts preserve Field Lab slicing, required IDs, progressive disclosure and season neutrality', () => {
+  // Practice.mjs slicing contract
+  assert.match(html, /<main class="wrap replay-shell">[\s\S]*<p id="scope" class="scope" role="status"><\/p>[\s\S]*<\/main>/);
+
+  // Every required existing + new DOM ID
+  const requiredIds = [
+    'run', 'scope', 'run-why', 'run-candidates', 'viewer-caption', 'field', 'robot-labels',
+    'overlay-toggles', 'toggle-ai', 'toggle-zone', 'toggle-rules',
+    'orbit', 'top', 'reset-cam', 'maximize', 'max-hud', 'max-run', 'max-blue', 'max-red', 'max-bot', 'max-ai',
+    'load-error', 'play', 'back', 'next', 'clock', 'speed', 'timeline', 'phases', 'phase',
+    'blue', 'red', 'project-scoreboard', 'project-score-label', 'project-score-basis', 'project-blue', 'project-red',
+    'concept-panel', 'bot-picker-wrap', 'inspect-bot', 'target-window', 'rule-badge', 'driver-badge', 'fault-badge',
+    'concept-summary', 'mode-summary', 'ai-module', 'ai-state', 'ai-held', 'rule-status', 'ai-bottleneck',
+    'custom-provenance', 'events', 'focus-heading', 'detail',
+    'referee-drawer', 'referee-panel', 'referee-heading', 'referee-complete',
+    'referee-credits', 'referee-violations', 'referee-open-heading', 'referee-open',
+    'frame-time', 'raw', 'native',
+  ];
+  for (const id of requiredIds) {
+    assert.ok(html.includes(`id="${id}"`), `index.html missing id="${id}"`);
+  }
+
+  // Collapsible <details> drawer wrapping #referee-panel below #events and .inspection
+  assert.match(html, /<details[^>]*class="referee-drawer"[^>]*id="referee-drawer"[^>]*>[\s\S]*id="referee-panel"[\s\S]*<\/details>/);
+  assert.ok(html.indexOf('id="events"') < html.indexOf('id="referee-drawer"'), '#events should appear before #referee-drawer');
+  assert.ok(html.indexOf('class="inspection"') < html.indexOf('id="referee-drawer"'), '.inspection should appear before #referee-drawer');
+
+  // CSS preservation contracts for field-lab.html and theme-fonts.test.mjs
+  assert.match(css, /^@import url\("fonts\/fonts\.css"\);/);
+  assert.ok(css.includes('body:not(.site-embedded)'), 'replay.css must keep body:not(.site-embedded)');
+  assert.ok(css.includes('body.site-embedded.site-lab .replay-shell'), 'replay.css must keep site-embedded .replay-shell');
+  assert.ok(css.includes('header.site-header.standalone-bar'), 'replay.css must keep standalone-bar');
+  assert.ok(css.includes('.referee-drawer'), 'replay.css must style .referee-drawer');
+  assert.ok(css.includes('.inspection'), 'replay.css must style .inspection');
+  assert.ok(css.includes('.event[aria-pressed="true"]'), 'replay.css must style active .event row');
+
+  // JS literal token preservation contracts
+  for (const tok of [
+    "BASE_URL = new URL('.'",
+    'pushExtrudedBox',
+    'pushExtrudedPolygon',
+    'quatToMat',
+    'fieldBoundary',
+    'INCOMPLETE:',
+    'PAID SCORE COMPLETE',
+    'Judge-only / witness checks',
+    'URLSearchParams',
+  ]) {
+    assert.ok(js.includes(tok), `replay.js missing required token: ${tok}`);
+  }
+
+  // Season-neutrality check (constructed via split strings so this test file stays 100% season-neutral)
+  const forbiddenWords = [
+    ['bu', 'mp'], ['hu', 'b'], ['fu', 'el'], ['tow', 'er'], ['tre', 'nch'],
+    ['no', 'te'], ['cor', 'al'], ['alg', 'ae'], ['spea', 'ker'], ['re', 'ef'],
+    ['bar', 'ge'], ['am', 'p'],
+  ].map(parts => parts.join(''));
+  const forbiddenYears = ['20' + '22', '20' + '23', '20' + '24', '20' + '25', '20' + '26'];
+  for (const [label, text] of [['index.html', html], ['replay.css', css], ['replay.js', js]]) {
+    const scrubbed = label === 'index.html' ? text.replace(/&amp;/g, ' ') : text;
+    for (const word of forbiddenWords) {
+      const re = new RegExp(`\\b${word}\\b`, 'i');
+      assert.equal(re.test(scrubbed), false, `${label} must not contain season-specific term`);
+    }
+    for (const yr of forbiddenYears) {
+      assert.equal(text.includes(yr), false, `${label} must not contain season year ${yr}`);
+    }
+  }
+});
+
+test('WP2 replay.js imports cleanly in Node and exposes pure __conceptReplayHelpers', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const h = globalThis.__conceptReplayHelpers;
+  assert.ok(h && typeof h === 'object', 'globalThis.__conceptReplayHelpers must be exposed');
+  for (const fn of [
+    'buildRampPrismMesh',
+    'classifyWorldGroup',
+    'lookupScoreTimeline',
+    'scoringZoneLines',
+    'interpolatePose',
+    'interpolatePiece',
+    'computeDeliveryArc',
+    'resolvePhaseLimit',
+  ]) {
+    assert.equal(typeof h[fn], 'function', `missing helper ${fn}`);
+  }
+});
+
+test('WP2 lookupScoreTimeline starts at 0 at t=0 (failing control against static final score) and steps monotonically', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { lookupScoreTimeline } = globalThis.__conceptReplayHelpers;
+  const timeline = [
+    [0.0, 0, 0],
+    [12.5, 4, 0],
+    [25.0, 4, 8],
+    [150.0, 42, 37],
+  ];
+  const fallback = { blueMatchPoints: 42, redMatchPoints: 37 };
+
+  // Failing control: at t = 0, must NOT return static final score (42, 37)
+  assert.deepEqual(lookupScoreTimeline(timeline, 0.0, fallback), { blue: 0, red: 0 });
+  assert.deepEqual(lookupScoreTimeline(timeline, 10.0, fallback), { blue: 0, red: 0 });
+  assert.deepEqual(lookupScoreTimeline(timeline, 12.5, fallback), { blue: 4, red: 0 });
+  assert.deepEqual(lookupScoreTimeline(timeline, 30.0, fallback), { blue: 4, red: 8 });
+  assert.deepEqual(lookupScoreTimeline(timeline, 150.0, fallback), { blue: 42, red: 37 });
+
+  // Legacy trace without scoreTimeline falls back to summary
+  assert.deepEqual(lookupScoreTimeline(null, 0.0, fallback), { blue: 42, red: 37 });
+  assert.deepEqual(lookupScoreTimeline([], 5.0, fallback), { blue: 42, red: 37 });
+});
+
+test('WP2 buildRampPrismMesh extrudes symmetric double-sloped 3D ridge with accurate outward unit normals', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { buildRampPrismMesh } = globalThis.__conceptReplayHelpers;
+  // Ramp: long axis along Y (length 2.4 m), short axis along X (width 1.2 m), height 0 -> 0.18 m, 22 deg slope
+  const plan = [
+    [-0.6, -1.2],
+    [0.6, -1.2],
+    [0.6, 1.2],
+    [-0.6, 1.2],
+  ];
+  const out = [];
+  buildRampPrismMesh(out, plan, [0.0, 0.18], 22);
+  assert.ok(out.length >= 6 * 3 * 6, 'ramp prism must emit multiple 3D triangles');
+  assert.equal(out.length % 18, 0, 'output must be stride-6 triangle vertices');
+
+  let minZ = Infinity, maxZ = -Infinity;
+  let negXSloped = 0, posXSloped = 0;
+  for (let i = 0; i < out.length; i += 6) {
+    const z = out[i + 2];
+    const nx = out[i + 3], ny = out[i + 4], nz = out[i + 5];
+    const len = Math.hypot(nx, ny, nz);
+    assert.ok(Math.abs(len - 1) < 1e-4, `normal must be unit length, got ${len}`);
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+    // Sloped faces on short axis X have non-zero nx and positive nz
+    if (nz > 0.1 && nx < -0.1) negXSloped++;
+    if (nz > 0.1 && nx > 0.1) posXSloped++;
+  }
+  assert.ok(Math.abs(minZ - 0.0) < 1e-5, `expected base z=0, got ${minZ}`);
+  assert.ok(Math.abs(maxZ - 0.18) < 1e-5, `expected peak z=0.18, got ${maxZ}`);
+  // Failing control: a flat rectangular extrusion has 0 sloped normals; symmetric prism has both +X and -X slopes
+  assert.ok(negXSloped >= 6 && posXSloped >= 6, `expected symmetric sloped faces on both sides, got -X:${negXSloped} +X:${posXSloped}`);
+  assert.equal(negXSloped, posXSloped, 'opposing ramp slopes must be symmetric');
+});
+
+test('WP2 classifyWorldGroup classifies ramps via traversable, targets via targetAlliance, and rejects legacy substring', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { classifyWorldGroup } = globalThis.__conceptReplayHelpers;
+
+  assert.equal(classifyWorldGroup({ thing: 'thing.crossing', alliance: 'BLUE', traversable: true }), 'rampBlue');
+  assert.equal(classifyWorldGroup({ thing: 'thing.crossing', alliance: 'RED', traversable: true }), 'rampRed');
+  assert.equal(classifyWorldGroup({ thing: 'thing.crossing', traversable: true }), 'rampNeutral');
+  assert.equal(classifyWorldGroup({ thing: 'thing.goal', targetAlliance: 'BLUE' }), 'targetBlue');
+  assert.equal(classifyWorldGroup({ thing: 'thing.goal', targetAlliance: 'RED' }), 'targetRed');
+  assert.equal(classifyWorldGroup({ thing: 'thing.perimeter-wall' }), 'wall');
+  assert.equal(classifyWorldGroup({ thing: 'thing.supply-chute' }), 'chute');
+  assert.equal(classifyWorldGroup({ thing: 'thing.pillar', alliance: 'BLUE' }), 'structBlue');
+  assert.equal(classifyWorldGroup({ thing: 'thing.pillar', alliance: 'RED' }), 'structRed');
+  assert.equal(classifyWorldGroup({ thing: 'thing.divider' }), 'steel');
+
+  // Failing control: non-traversable mesh with legacy word must NOT be classified as a ramp
+  const legacyWord = ['bu', 'mp'].join('');
+  assert.equal(classifyWorldGroup({ name: `thing.${legacyWord}`, traversable: false }), 'steel');
+});
+
+test('WP2 scoringZoneLines clips arcs and radial spokes to clipPolys and falls back to fieldBoundary', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { scoringZoneLines } = globalThis.__conceptReplayHelpers;
+
+  const clipPoly = [
+    [-8.0, -4.0],
+    [0.0, -4.0],
+    [0.0, 4.0],
+    [-8.0, 4.0],
+  ];
+  const ring = {
+    centerXY: [-2.0, 0.0],
+    minRadiusM: 1.5,
+    maxRadiusM: 3.5,
+    clipPolys: [clipPoly],
+  };
+  const verts = scoringZoneLines(ring);
+  assert.ok(verts.length > 0, 'clipped scoringZoneLines should emit visible segments');
+  assert.equal(verts.length % 12, 0, 'LINES output must be pairs of stride-6 vertices');
+
+  // Failing control: every emitted vertex must lie inside x <= 0 (clipped to left half)
+  for (let i = 0; i < verts.length; i += 6) {
+    const x = verts[i], y = verts[i + 1];
+    assert.ok(x <= 1e-6 && x >= -8.0 - 1e-6, `vertex x=${x} escaped clipPoly`);
+    assert.ok(y <= 4.0 + 1e-6 && y >= -4.0 - 1e-6, `vertex y=${y} escaped clipPoly`);
+  }
+
+  // Fallback to fieldBoundary when clipPolys is absent
+  const fallbackVerts = scoringZoneLines({ centerXY: [-2.0, 0.0], minRadiusM: 1.5, maxRadiusM: 3.5 }, clipPoly);
+  assert.ok(fallbackVerts.length > 0, 'fallbackBoundary clipping should emit segments');
+  for (let i = 0; i < fallbackVerts.length; i += 6) {
+    assert.ok(fallbackVerts[i] <= 1e-6, `fallback vertex x=${fallbackVerts[i]} escaped fieldBoundary`);
+  }
+});
+
+test('WP2 interpolatePose flips antipodal quaternions and interpolatePiece skips >1.5m teleports', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { interpolatePose, interpolatePiece } = globalThis.__conceptReplayHelpers;
+
+  // Failing control: antipodal quaternions [1,0,0,0] and [-1,0,0,0] represent the same rotation
+  const p0 = [1.0, 2.0, 0.0, 1, 0, 0, 0];
+  const p1 = [3.0, 4.0, 0.0, -1, 0, 0, 0];
+  const mid = interpolatePose(p0, p1, 0.5);
+  assert.ok(Math.abs(mid[0] - 2.0) < 1e-6 && Math.abs(mid[1] - 3.0) < 1e-6);
+  const qNorm = Math.hypot(mid[3], mid[4], mid[5], mid[6]);
+  assert.ok(Math.abs(qNorm - 1.0) < 1e-5, `interpolated quaternion must be unit length, got ${qNorm}`);
+  assert.ok(Math.abs(Math.abs(mid[3]) - 1.0) < 1e-5, `antipodal midpoint should remain identity rotation, got qw=${mid[3]}`);
+
+  // Smooth piece lerp when dist <= 1.5 m
+  const smooth = interpolatePiece([1.0, 0.0, 0.1], [2.0, 0.0, 0.3], 0.5);
+  assert.deepEqual(smooth.map(v => Number(v.toFixed(4))), [1.5, 0.0, 0.2]);
+
+  // Failing control: teleport > 1.5 m must NOT lerp across the field
+  const teleport = interpolatePiece([0.0, 0.0, 0.1], [5.0, 0.0, 0.1], 0.5);
+  assert.deepEqual(teleport, [0.0, 0.0, 0.1]);
+});
+
+test('WP2 computeDeliveryArc and resolvePhaseLimit produce valid arc geometry and phase-scoped limits', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { computeDeliveryArc, resolvePhaseLimit } = globalThis.__conceptReplayHelpers;
+
+  const arc = computeDeliveryArc([1.0, 0.0, 0.6], [4.0, 0.0], 1.4, 10);
+  assert.equal(arc.length, 11);
+  assert.deepEqual(arc[0], [1.0, 0.0, 0.6]);
+  assert.ok(Math.abs(arc[10][0] - 4.0) < 1e-6 && Math.abs(arc[10][2] - 1.4) < 1e-6);
+  assert.ok(arc[5][2] > Math.max(0.6, 1.4), `arc apex ${arc[5][2]} should rise above endpoints`);
+
+  const limits = [
+    { when: ['period.auto'], mostM: 0.762 },
+    { when: ['period.teleop'], mostM: 1.219 },
+  ];
+  assert.equal(resolvePhaseLimit(limits, 'period.auto'), 0.762);
+  assert.equal(resolvePhaseLimit(limits, 'period.teleop'), 1.219);
+  assert.equal(resolvePhaseLimit([], 'period.auto'), null);
+  // Failing control (R1 #3): non-matching phase without WHOLE_MATCH/global returns null instead of limitEntries[0]
+  assert.equal(resolvePhaseLimit([{ when: ['period.main'], mostM: 1.219 }], 'period.opening'), null);
+  // WHOLE_MATCH acts as global fallback without being shadowed by an earlier phase-specific entry
+  const mixedLimits = [
+    { when: ['period.main'], mostM: 1.219 },
+    { when: ['WHOLE_MATCH'], mostM: 0.762 },
+  ];
+  assert.equal(resolvePhaseLimit(mixedLimits, 'period.main'), 1.219);
+  assert.equal(resolvePhaseLimit(mixedLimits, 'period.opening'), 0.762);
+});
+
+test('WP2 polyLines respects closed=false for open multi-segment floor markings and closed=true for polygons', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { polyLines } = globalThis.__conceptReplayHelpers;
+  assert.equal(typeof polyLines, 'function', 'polyLines helper must be exposed');
+
+  const lShape = [[0, 0], [1, 0], [1, 1]];
+  // Failing control (R1 #5): open 3-point polyline must emit 2 segments (24 floats), not a spurious 3rd closing edge
+  const openVerts = polyLines(lShape, 0.004, false);
+  assert.equal(openVerts.length, 24);
+  // Closed polygon emits all 3 edges (36 floats)
+  const closedVerts = polyLines(lShape, 0.004, true);
+  assert.equal(closedVerts.length, 36);
+  // Verify buildSceneGL passes closed=false for native fieldMarkings lines
+  assert.match(js, /polyLines\(pl,\s*0\.004,\s*false\)/);
+  assert.match(js, /polyLines\(pl,\s*0\.005,\s*false\)/);
+});

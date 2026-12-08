@@ -519,18 +519,19 @@ export function selectConsequentialTrials(results) {
   return picks;
 }
 
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--append] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--season-label TEXT] [--append] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
 
 // The command line. Returns the exit code; io injects the clock and output for tests.
 export async function main(args,{now,log=console.log,error=console.error}={}) {
   if(args.some(a=>a==='--help'||a==='-h')){log(USAGE);return 0;}
-  let study,out,html,packReplays,appendReplays=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
+  let study,out,html,packReplays,seasonLabel,appendReplays=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
   for(let i=0;i<args.length;i++){
     const arg=args[i], value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
     try{
       if(arg==='--out' && out===undefined)out=value();
       else if(arg==='--html' && html===undefined)html=value();
       else if(arg==='--pack-replays' && packReplays===undefined)packReplays=value();
+      else if(arg==='--season-label' && seasonLabel===undefined)seasonLabel=value();
       else if(arg==='--append')appendReplays=true;
       else if(arg==='--game-runtime' && gameRuntime===undefined)gameRuntime=value();
       else if(arg==='--workers'){workers=Number(value());if(!Number.isInteger(workers) || workers<1)throw Error('--workers takes a positive whole number.');}
@@ -569,13 +570,29 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
       const picks=selectConsequentialTrials(run.results);
       const rehearsalScript=fileURLToPath(new URL('./concept-rehearsal.mjs',import.meta.url));
       const replayDir=path.resolve(packReplays);
+      const effectiveSeasonLabel=seasonLabel ?? studyDoc.title ?? studyDoc.id ?? 'Concept study';
+      const sideLower=String(studyDoc.side ?? 'blue').toLowerCase();
       let packed=0;
       for(let k=0;k<picks.length;k++){
         const pick=picks[k];
         const roleDoc=(studyDoc.roles??[]).find(r=>r.id===pick.candidateId);
         const baseCtxId=pick.contextId.split('@')[0];
+        const partnerMatch=pick.contextId.match(/@partner:([^@]+)/);
+        const psId=partnerMatch?partnerMatch[1]:null;
+        const scenarioMatch=pick.contextId.match(/@scenario:([^=@]+)=([^@]+)/);
+        const swId=scenarioMatch?scenarioMatch[1]:null;
+        const swRawVal=scenarioMatch?scenarioMatch[2]:null;
+        const swVal=swRawVal!==null?Number(swRawVal):null;
         const ctxDoc=(studyDoc.contexts??[]).find(c=>c.id===baseCtxId) ?? studyDoc.contexts?.[0];
+        const psDoc=psId?(studyDoc.partnerSets??[]).find(p=>p.id===psId) ?? null:null;
+        const swDoc=swId?(studyDoc.scenarioSweeps??[]).find(s=>s.id===swId) ?? null:null;
         if(!roleDoc?.concept?.file || !ctxDoc?.scenario)continue;
+        const tagParts=[];
+        if(psId)tagParts.push(psId);
+        if(swId && swRawVal!==null)tagParts.push(`${swId}-${swRawVal}`);
+        const runId=tagParts.length?`${pick.candidateId}-${tagParts.join('-')}-s${pick.seed}`:`${pick.candidateId}-s${pick.seed}`;
+        const partnerTag=psId?` [partners: ${psId}]`:'';
+        const runTitle=`#${pick.rank} ${pick.candidateId}${partnerTag} (seed ${pick.seed}, ${pick.score.blue}-${pick.score.red})`;
         const cmdArgs=[
           rehearsalScript,'match',
           '--scenario',path.resolve(studyDir,ctxDoc.scenario),
@@ -583,15 +600,41 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
           '--seed',String(pick.seed),
           '--swap-bot',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.concept.file)}`,
           '--pack-viewer',replayDir,
-          '--run-id',`${pick.candidateId}-s${pick.seed}`,
-          '--run-title',`#${pick.rank} ${pick.candidateId} (seed ${pick.seed}, ${pick.score.blue}-${pick.score.red})`,
+          '--season-label',effectiveSeasonLabel,
+          '--run-id',runId,
+          '--run-title',runTitle,
           '--why',pick.why,
         ];
         if(roleDoc.behavior?.file)cmdArgs.push('--swap-behavior',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.behavior.file)}`);
-        if(ctxDoc.ecosystem?.file)cmdArgs.push('--ecosystem',path.resolve(studyDir,ctxDoc.ecosystem.file));
+        const ecoFile=psDoc?.ecosystem?.file ?? (typeof psDoc?.ecosystem==='string'?psDoc.ecosystem:null) ?? ctxDoc?.ecosystem?.file ?? (typeof ctxDoc?.ecosystem==='string'?ctxDoc.ecosystem:null);
+        if(ecoFile)cmdArgs.push('--ecosystem',path.resolve(studyDir,ecoFile));
+        const allianceFile=psDoc?.alliance?.file ?? (typeof psDoc?.alliance==='string'?psDoc.alliance:null);
+        const blueAllianceFile=(sideLower==='blue'?allianceFile:null) ?? ctxDoc?.blueAlliance?.file ?? (typeof ctxDoc?.blueAlliance==='string'?ctxDoc.blueAlliance:null);
+        const redAllianceFile=(sideLower==='red'?allianceFile:null) ?? ctxDoc?.redAlliance?.file ?? (typeof ctxDoc?.redAlliance==='string'?ctxDoc.redAlliance:null);
+        if(blueAllianceFile)cmdArgs.push('--blue-alliance',path.resolve(studyDir,blueAllianceFile));
+        if(redAllianceFile)cmdArgs.push('--red-alliance',path.resolve(studyDir,redAllianceFile));
+        if(Boolean(psDoc?.sameAsFocal || ctxDoc?.sameAsFocal))cmdArgs.push('--same-as-focal','--focal-slot',pick.focalSlot);
+        const mirrorList=[];
+        if(typeof ctxDoc.mirrorSlot==='string' && ctxDoc.mirrorSlot.trim())mirrorList.push(ctxDoc.mirrorSlot.trim());
+        if(Array.isArray(ctxDoc.mirrorSlots)){
+          for(const m of ctxDoc.mirrorSlots)if(typeof m==='string' && m.trim())mirrorList.push(m.trim());
+        } else if(ctxDoc.mirrorSlots && typeof ctxDoc.mirrorSlots==='object'){
+          for(const [src,dst] of Object.entries(ctxDoc.mirrorSlots))mirrorList.push(`${src}=${dst}`);
+        }
+        for(const m of mirrorList)cmdArgs.push('--mirror-slot',m);
+        const mergedRateLimits={...(studyDoc.rateLimits??{}),...(ctxDoc.rateLimits??{})};
+        if(swDoc && Number.isFinite(swVal)){
+          if(swDoc.kind==='rateLimitFirePerS')mergedRateLimits.firePerS=swVal;
+          else if(swDoc.kind==='rateLimitIntakePerS')mergedRateLimits.intakePerS=swVal;
+          else if(swDoc.kind==='staffedSupplyInterval')cmdArgs.push('--staffed-supply-interval',String(swVal));
+          else if(swDoc.kind==='staffedSupplyCount')cmdArgs.push('--staffed-supply-count',String(Math.max(1,Math.round(swVal))));
+        }
+        if(Number.isFinite(mergedRateLimits.firePerS))cmdArgs.push('--rate-limit-fire',String(mergedRateLimits.firePerS));
+        if(Number.isFinite(mergedRateLimits.intakePerS))cmdArgs.push('--rate-limit-intake',String(mergedRateLimits.intakePerS));
         if(studyDoc.seconds)cmdArgs.push('--seconds',String(studyDoc.seconds));
         if(gameRuntime)cmdArgs.push('--game-runtime',gameRuntime);
         if(appendReplays || k>0)cmdArgs.push('--append');
+        log(`[concept:study] Packing replay ${k + 1}/${picks.length}: ${runId} (${pick.contextId}, seed ${pick.seed})...`);
         const child=spawnSync(process.execPath,cmdArgs,{encoding:'utf8',windowsHide:true,maxBuffer:32*1024*1024});
         if(child.status===0)packed++;
         else log(`Warning: failed to pack replay for ${pick.candidateId}: ${String(child.stderr||'').trim()}`);

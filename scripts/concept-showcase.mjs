@@ -118,7 +118,13 @@ export function renderConceptShowcaseHtml({
       const matchCand = (r.candidates || []).find(rc => rc.id === c.id || rc.name === c.name);
       const slot = matchCand?.slots?.[0] || 'B1';
       const href = `${replayHrefBase}?run=${encodeURIComponent(r.id)}&bot=${encodeURIComponent(slot)}`;
-      const scoreTxt = r.score && r.score.blue != null && r.score.red != null ? ` (${r.score.blue}–${r.score.red})` : '';
+      const hasScore = r.score && r.score.blue != null && r.score.red != null;
+      const titleStr = String(r.title || '');
+      const scoreInTitle = hasScore && (
+        titleStr.includes(`${r.score.blue}-${r.score.red}`) ||
+        titleStr.includes(`${r.score.blue}–${r.score.red}`)
+      );
+      const scoreTxt = hasScore && !scoreInTitle ? ` (${r.score.blue}–${r.score.red})` : '';
       return `<li><a class="match-link" href="${esc(href)}"><strong>Watch: ${esc(r.title)}${esc(scoreTxt)}</strong>${r.why ? `<small>${esc(r.why)}</small>` : ''}</a></li>`;
     }).join('\n');
 
@@ -215,26 +221,78 @@ export function buildConceptShowcase({
   }
 
   const candMap = new Map();
-  for (const sf of studyFiles) {
-    const doc = JSON.parse(readFileSync(path.resolve(sf), 'utf8'));
-    for (const row of doc.ranking || []) {
-      if (!candMap.has(row.id)) {
-        candMap.set(row.id, {
-          id: row.id,
-          name: row.id,
-          concept: row.concept ?? row.id,
-          rank: row.rank,
-          meanMargin: row.meanMargin,
-          worstMargin: row.worstMargin,
-          massLbMax: row.costSignals?.massLbMax ?? null,
-        });
+  const meanAccum = new Map();
+  if (studyFiles.length > 0) {
+    for (const sf of studyFiles) {
+      const doc = JSON.parse(readFileSync(path.resolve(sf), 'utf8'));
+      for (const row of doc.ranking || []) {
+        const existing = candMap.get(row.id);
+        if (!existing) {
+          candMap.set(row.id, {
+            id: row.id,
+            name: row.id,
+            concept: row.concept ?? row.id,
+            rank: row.rank,
+            meanMargin: row.meanMargin,
+            worstMargin: row.worstMargin,
+            massLbMax: row.costSignals?.massLbMax ?? null,
+          });
+          if (Number.isFinite(row.meanMargin)) {
+            meanAccum.set(row.id, {sum: row.meanMargin, count: 1});
+          }
+        } else {
+          if (Number.isFinite(row.rank)) {
+            existing.rank = Number.isFinite(existing.rank) ? Math.min(existing.rank, row.rank) : row.rank;
+          }
+          if (Number.isFinite(row.worstMargin)) {
+            existing.worstMargin = Number.isFinite(existing.worstMargin)
+              ? Math.min(existing.worstMargin, row.worstMargin)
+              : row.worstMargin;
+          }
+          if (Number.isFinite(row.meanMargin)) {
+            const acc = meanAccum.get(row.id) ?? {sum: 0, count: 0};
+            acc.sum += row.meanMargin;
+            acc.count += 1;
+            meanAccum.set(row.id, acc);
+            existing.meanMargin = acc.sum / acc.count;
+          }
+          if (existing.massLbMax == null && row.costSignals?.massLbMax != null) {
+            existing.massLbMax = row.costSignals.massLbMax;
+          }
+        }
       }
     }
-  }
-  for (const run of manifest.runs || []) {
-    for (const c of run.candidates || []) {
-      if (!candMap.has(c.id)) {
-        candMap.set(c.id, {id: c.id, name: c.name || c.id, concept: c.id, rank: null, meanMargin: null, worstMargin: null, massLbMax: null});
+    if (studyFiles.length > 1) {
+      const sorted = [...candMap.values()].sort((a, b) => {
+        const aMean = Number.isFinite(a.meanMargin) ? a.meanMargin : -Infinity;
+        const bMean = Number.isFinite(b.meanMargin) ? b.meanMargin : -Infinity;
+        if (bMean !== aMean) return bMean - aMean;
+        const aWorst = Number.isFinite(a.worstMargin) ? a.worstMargin : -Infinity;
+        const bWorst = Number.isFinite(b.worstMargin) ? b.worstMargin : -Infinity;
+        if (bWorst !== aWorst) return bWorst - aWorst;
+        const aRank = Number.isFinite(a.rank) ? a.rank : Infinity;
+        const bRank = Number.isFinite(b.rank) ? b.rank : Infinity;
+        if (aRank !== bRank) return aRank - bRank;
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      });
+      sorted.forEach((cand, idx) => {
+        cand.rank = idx + 1;
+      });
+    }
+    for (const run of manifest.runs || []) {
+      for (const c of run.candidates || []) {
+        const existing = candMap.get(c.id);
+        if (existing && existing.name === existing.id && typeof c.name === 'string' && c.name.trim() && c.name.trim() !== c.id) {
+          existing.name = c.name.trim();
+        }
+      }
+    }
+  } else {
+    for (const run of manifest.runs || []) {
+      for (const c of run.candidates || []) {
+        if (!candMap.has(c.id)) {
+          candMap.set(c.id, {id: c.id, name: c.name || c.id, concept: c.id, rank: null, meanMargin: null, worstMargin: null, massLbMax: null});
+        }
       }
     }
   }
