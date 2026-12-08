@@ -21,7 +21,7 @@ Keep the project build where its toolchain expects it. In a GradleRIO Java proje
 | `src/main/deploy/` | Robot runtime assets, such as autonomous trajectories or configuration files |
 | `sim/` and `experiments/` | Authored simulation scenarios and engineering studies, with their inputs and references |
 | `tests/` and `scripts/` | Project-wide checks and commands outside the WPILib source sets |
-| `docs/` and `artifacts/` | Versioned decisions and selected evidence, and ignored scratch outputs respectively |
+| `docs/` and `artifacts/` | Versioned decisions and selected committed evidence (`docs/`, `experiments/<study>/`, or a top-level folder declared in `project-layout.json` `evidenceFolders`), and ignored scratch outputs (`artifacts/`) respectively |
 
 Create folders when they have work to hold. Keep existing compiler, IDE and runtime paths that tools require. Record exact tool paths or top-level evidence exceptions using the layout checker where needed. Before moving a study, identify its loaders and pinned evidence paths, then rerun its original entry point after the move. Configure simulators to write generated output and logs to ignored locations.
 

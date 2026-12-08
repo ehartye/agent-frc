@@ -1,12 +1,12 @@
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const kernelRepository = 'https://github.com/ehartye/frc-design-kernel.git';
-export const pinnedKernelRevision = '8bd82dfef428e8c203dbe37a765f139448c4a141';
+export const pinnedKernelRevision = '719ec9488ef75b2b0a23c9102868a253b4443a9a';
 export const supportedKernelFormats = Object.freeze({model: 33, answers: 3});
 export const runtimeFormat = 'agent-frc/game-runtime@1';
 export const recovery = 'Run node scripts/check-environment.mjs --task game-model --prepare-game-runtime with Node 22+. Use --python PYTHON_EXECUTABLE for a Python 3.14 or later bootstrap and reuse --game-runtime DIRECTORY if supplied.';
@@ -17,9 +17,24 @@ const robotScopeCheck = fileURLToPath(new URL('./robot-limit-scope.py', import.m
 // These are the native formats this client understands, paired with pinnedKernelRevision.
 const supported = supportedKernelFormats;
 
-export function gameRuntimeRoot(root = process.env.FRC_GAME_RUNTIME || path.join(homedir(), '.agent-frc', 'game-runtime')) {
-  if (typeof root !== 'string' || !root.trim()) throw Error('Choose a game runtime directory');
-  return path.resolve(root);
+function projectConfiguredRuntime(cwd = process.cwd()) {
+  try {
+    const file = path.join(cwd, 'project-layout.json');
+    if (!existsSync(file)) return undefined;
+    const configured = JSON.parse(readFileSync(file, 'utf8'))?.gameRuntime;
+    if (typeof configured === 'string' && configured.trim()) {
+      return path.resolve(cwd, configured.trim());
+    }
+  } catch {
+    // Ignore malformed or unreadable layout files when resolving the default runtime root.
+  }
+  return undefined;
+}
+
+export function gameRuntimeRoot(root) {
+  const chosen = root ?? (process.env.FRC_GAME_RUNTIME || projectConfiguredRuntime() || path.join(homedir(), '.agent-frc', 'game-runtime'));
+  if (typeof chosen !== 'string' || !chosen.trim()) throw Error('Choose a game runtime directory');
+  return path.resolve(chosen);
 }
 
 export const validGameNode = (version = process.versions.node) => Number(version.split('.')[0]) >= 22;

@@ -19,7 +19,12 @@ export function workflowRows(root, ref) {
   const tracked = new Set(execFileSync('git',['-C',root,...listing],{encoding:'utf8',maxBuffer:64*1024*1024}).split('\0'));
   const read = relative => ref ? execFileSync('git',['-C',root,'show',ref+':'+relative],{encoding:'utf8'}) :
     readFileSync(path.join(root,relative),'utf8');
-  if (!tracked.has(indexPath)) throw Error('Track the project workflow index at '+indexPath);
+  if (!tracked.has(indexPath)) {
+    if (!ref && existsSync(path.join(root, indexPath))) {
+      throw Error('Commit the uncommitted project workflow index at ' + indexPath + ' (git add && git commit)');
+    }
+    throw Error('Track the project workflow index at ' + indexPath);
+  }
   const links = (cell,required) => {
     if (!required && ['—','-',''].includes(cell)) return [];
     const parsed = [...cell.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)];
@@ -32,8 +37,14 @@ export function workflowRows(root, ref) {
       }
       if (/[\\:#?]/.test(href) || href.startsWith('/')) throw Error('Expected a local workflow document: '+href);
       const file = path.posix.normalize(path.posix.join('docs',href));
-      if (file.startsWith('../') || file.startsWith('artifacts/') || !tracked.has(file))
+      if (file.startsWith('../') || file.startsWith('artifacts/'))
         throw Error('Workflow document is unavailable in this checkout: '+file);
+      if (!tracked.has(file)) {
+        if (!ref && existsSync(path.join(root, file))) {
+          throw Error('Workflow document exists on disk but is uncommitted: ' + file);
+        }
+        throw Error('Workflow document is unavailable in this checkout: '+file);
+      }
       if (!ref && path.relative(realpathSync(root),realpathSync(path.join(root,file))).startsWith('..'))
         throw Error('Workflow link leaves the project: '+file);
       return {label,file};
@@ -87,7 +98,7 @@ export const designChecksBlock = [blockStart,
   '| The physics of an effective design | Do not edit it in place. Open the next minor version as a draft |',
   '',
   '- The design tool belongs to the agent. The project never runs it: the project\'s CI is the project\'s own files, and a push only publishes.',
-  '- The project\'s CI scans for personal paths and secrets, checks that the published site is whole and publishes it. It runs no design check.',
+  '- When the project has CI configured, it scans for personal paths and secrets, checks that the published site is whole and publishes it. It runs no design check.',
   '- Run the publication check before every push. It never runs the layout check.',
   '- Time guidelines: about 1 minute while editing, 5 before merging, 15 at a stage gate.',
   '- When a run is heading past its guideline, stop and tell the owner what is slow and why. Agree a budget before going on.',
@@ -126,7 +137,9 @@ export function inspect(root) {
   for (const file of paths) {
     const [first] = file.split('/');
     if (first === 'artifacts') {
-      if (file !== 'artifacts/.gitkeep') problems.add('Generated artifact in project inventory: ' + file);
+      if (file !== 'artifacts/.gitkeep') {
+        problems.add('Generated artifact in project inventory: ' + file + ' (keep artifacts/ ignored; commit durable evidence under docs/, experiments/<study>/, or a top-level folder listed in project-layout.json evidenceFolders)');
+      }
     } else if (file.includes('/') ? !folders.includes(first) && !toolFolders.has(first) && !evidence.has(first) && !exceptions.has(file)
       : !files.has(file) && !exceptions.has(file)) problems.add('Unexpected root entry: ' + first);
   }
@@ -166,20 +179,29 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
         if (!existsSync(path.join(root, '.gitattributes')))
           writeFileSync(path.join(root, '.gitattributes'), '* text=auto eol=lf\n', {flag: 'wx'});
         if (!existsSync(path.join(root, '.gitignore')))
-          writeFileSync(path.join(root, '.gitignore'), '/artifacts/*\n!/artifacts/.gitkeep\n', {flag: 'wx'});
+          writeFileSync(path.join(root, '.gitignore'), '/artifacts/*\n!/artifacts/.gitkeep\n/.wiki-master.json\n', {flag: 'wx'});
         if (!existsSync(path.join(root, 'README.md')) && !existsSync(path.join(root, 'readme.md')))
           writeFileSync(path.join(root, 'README.md'), '# Robot Project\n\nSee [Project workflow](docs/workflow.md).\n', {flag: 'wx'});
       }
       // The project's standing instruction on what to run for which change, kept current by init and by agents.
       if (mode !== 'check') console.log('Design checks block in AGENTS.md: ' + writeDesignChecks(root) + '.');
-      const issues = mode === 'agents' ? [] : inspect(root).filter(issue => mode !== 'init' || issue !== 'Track the project workflow index at '+indexPath);
+      const uncommittedIndexMsg = 'Commit the uncommitted project workflow index at ' + indexPath + ' (git add && git commit)';
+      const issues = mode === 'agents' ? [] : inspect(root).filter(issue => mode !== 'init' || (issue !== 'Track the project workflow index at '+indexPath && issue !== uncommittedIndexMsg));
       if (issues.length) {
         console.error(issues.join('\n'));
         if (issues.some(line => line.startsWith('Unexpected root entry: '))) {
           console.error('Hint: list permitted root toolchain files in project-layout.json toolchainFiles, or top-level evidence folders in evidenceFolders.');
         }
         process.exitCode = 1;
-      } else if (mode !== 'agents') console.log('Project layout passed.');
+      } else if (mode !== 'agents') {
+        console.log('Project layout passed.');
+        if (mode === 'init') {
+          console.log('Next: commit the initialized scaffold (git add -A && git commit) before running project-layout.mjs check.');
+          if (!existsSync(path.join(root, '.github', 'workflows'))) {
+            console.log('Optional CI: copy templates/project-ci/ci.yml (see the frc-project-ci skill) when the repository uses GitHub Actions.');
+          }
+        }
+      }
     } catch (error) {
       console.error(error.message);
       process.exitCode = 2;

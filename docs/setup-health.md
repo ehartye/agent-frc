@@ -38,11 +38,13 @@ From the Agent FRC plugin root, use Node 22 or later and Python 3.14 or later. T
 node scripts/check-environment.mjs --task game-model
 ```
 
-When the runtime is missing or needs to be refreshed, explicitly prepare the kernel revision pinned by this Agent FRC release (`pinnedKernelRevision` in `scripts/game-runtime.mjs`). Add `--python PYTHON_EXECUTABLE` to choose a Python 3.14 or later bootstrap. If you use `--game-runtime DIRECTORY`, use the same directory for the prepare and check commands. The default is `~/.agent-frc/game-runtime`. Pass `--kernel-ref main` (or `--kernel-ref FULL_COMMIT`) only when explicitly testing another compatible kernel revision.
+When the runtime is missing or needs to be refreshed, explicitly prepare the kernel revision pinned by this Agent FRC release (`pinnedKernelRevision` in `scripts/game-runtime.mjs`). Add `--python PYTHON_EXECUTABLE` to choose a Python 3.14 or later bootstrap. The default runtime root is `~/.agent-frc/game-runtime`; set `FRC_GAME_RUNTIME`, pass `--game-runtime DIRECTORY`, or record `"gameRuntime": "path/to/runtime"` in `project-layout.json` to give a project its own isolated runtime root. Pass `--kernel-ref main` (or `--kernel-ref FULL_COMMIT`) only when explicitly testing another compatible kernel revision.
 
 ```sh
 node scripts/check-environment.mjs --task game-model --prepare-game-runtime
 ```
+
+If a prepared runtime is format-compatible but at an older revision than `pinnedKernelRevision`, `--task game-model` reports `ready: true` with `gameModel.status: "stale-kernel"`, names both revisions, and includes the prepare command in `nextSteps`. Preparing a newer revision carries previously installed season packs forward automatically, serializes concurrent prepares with a lockfile, and prunes superseded generations older than 15 minutes (keeping the current generation plus one fallback). Pass `--prune-game-runtime` to prune superseded generations immediately.
 
 The core kernel wheel contains no bundled historical season data. Install only the season pack(s) your project selects on demand (each pack is verified against `MODEL_VERSION`, `ANSWERS_VERSION`, and SHA-256 digests), or point directly at a local project season-pack directory holding `snapshot.json` and `field/`:
 

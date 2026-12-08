@@ -1,13 +1,13 @@
 import {ENVIRONMENT_USAGE,inspectEnvironment,parseArgs} from './setup-health.mjs';
 try {
-  const {help, prepareGameRuntime: prepare, kernelRef, installSeasons, seasonPacks, ...options} = parseArgs(process.argv.slice(2));
+  const {help, prepareGameRuntime: prepare, pruneGameRuntime: prune, kernelRef, installSeasons, seasonPacks, ...options} = parseArgs(process.argv.slice(2));
   if (help) {
     console.log(ENVIRONMENT_USAGE);
     process.exitCode = 0;
   } else {
     if (prepare) {
       if (Object.keys(options.expected).length || options.project !== undefined || options.expectedJava !== undefined ||
-          options.cwd !== undefined || options.appendPaths?.length) throw Error('Game runtime preparation takes only --python, --game-runtime, --kernel-ref, --install-season and --season-pack options.');
+          options.cwd !== undefined || options.appendPaths?.length) throw Error('Game runtime preparation takes only --python, --game-runtime, --kernel-ref, --install-season, --season-pack and --prune-game-runtime options.');
       const {prepareGameRuntime} = await import('./prepare-game-runtime.mjs');
       prepareGameRuntime({root: options.gameRuntime, python: options.python, kernelRef});
       delete options.python;
@@ -16,7 +16,13 @@ try {
       const {installSeasonPacks} = await import('./prepare-game-runtime.mjs');
       installSeasonPacks({root: options.gameRuntime, seasons: installSeasons, packPaths: seasonPacks, kernelRef});
     }
+    let pruned;
+    if (prune) {
+      const {pruneGameRuntime} = await import('./prepare-game-runtime.mjs');
+      pruned = pruneGameRuntime({root: options.gameRuntime, keep: 0, minAgeMs: 0});
+    }
     const report = inspectEnvironment(options);
+    if (pruned) report.gameModel = {...report.gameModel, prunedGenerations: pruned.pruned};
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.ready ? 0 : 2;
   }

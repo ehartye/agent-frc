@@ -1,35 +1,53 @@
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
-import {GameRuntimeError, gameRuntimeRoot, recovery, resolveGameRuntime, validGameNode, validGamePython} from './game-runtime.mjs';
+import {GameRuntimeError, gameRuntimeRoot, pinnedKernelRevision, recovery, resolveGameRuntime, validGameNode, validGamePython} from './game-runtime.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+export function inspectPluginCleanliness(root = PLUGIN_ROOT) {
+ const warnings = [];
+ if (existsSync(path.join(root, 'node_modules'))) {
+  warnings.push('Plugin root contains node_modules/. Install from GitHub or a clean staged export (npm run plugin:stage) so ignored files are not copied into a local host cache.');
+ }
+ const artifactsDir = path.join(root, 'artifacts');
+ if (existsSync(artifactsDir)) {
+  try {
+   const entries = readdirSync(artifactsDir).filter(name => name !== '.gitkeep');
+   if (entries.length) {
+    warnings.push('Plugin root contains local files under artifacts/. Install from GitHub or npm run plugin:stage instead of a working checkout.');
+   }
+  } catch { /* ignore */ }
+ }
+ return warnings;
+}
+
 export function inspectPluginVersion({root = PLUGIN_ROOT, run = spawnSync} = {}) {
  let version = null;
+ const warnings = inspectPluginCleanliness(root);
  try {
   version = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version ?? null;
  } catch {
-  return {version: null, tag: null, commitsBehindMain: null, status: 'unknown'};
+  return {version: null, tag: null, commitsBehindMain: null, status: 'unknown', ...(warnings.length ? {warnings} : {})};
  }
  const tag = version ? `v${version}` : null;
  const git = args => run('git', args, {cwd: root, encoding: 'utf8', timeout: 5000, windowsHide: true, shell: false});
  const hasMain = git(['rev-parse', '-q', '--verify', 'origin/main']);
  if (hasMain?.error || hasMain?.status !== 0) {
-  return {version, tag, commitsBehindMain: null, status: 'unknown'};
+  return {version, tag, commitsBehindMain: null, status: 'unknown', ...(warnings.length ? {warnings} : {})};
  }
  const hasTag = tag ? git(['rev-parse', '-q', '--verify', `refs/tags/${tag}`]) : null;
  const baseRef = hasTag && !hasTag.error && hasTag.status === 0 ? `refs/tags/${tag}` : 'HEAD';
  const count = git(['rev-list', '--count', `${baseRef}..origin/main`]);
  if (count?.error || count?.status !== 0) {
-  return {version, tag, commitsBehindMain: null, status: 'unknown'};
+  return {version, tag, commitsBehindMain: null, status: 'unknown', ...(warnings.length ? {warnings} : {})};
  }
  const behind = Number(String(count.stdout ?? '').trim());
  if (!Number.isInteger(behind) || behind < 0) {
-  return {version, tag, commitsBehindMain: null, status: 'unknown'};
+  return {version, tag, commitsBehindMain: null, status: 'unknown', ...(warnings.length ? {warnings} : {})};
  }
- return {version, tag, commitsBehindMain: behind, status: behind === 0 ? 'current' : 'behind-main'};
+ return {version, tag, commitsBehindMain: behind, status: behind === 0 ? 'current' : 'behind-main', ...(warnings.length ? {warnings} : {})};
 }
 // The robot-code library runs everything for robot code (build, test, simulate, reach a robot); the plugin only calls it.
 export const robotCodeLibrary={distribution:'frc-dev-kernel',module:'frc_dev',install:'pip install --upgrade "frc-dev-kernel[robot,nt] @ git+https://github.com/ehartye/frc-dev-kernel"'};
@@ -96,6 +114,14 @@ export function inspectEnvironment({task='core',python,expected={},project,expec
  return report;
 }
 
+function countGenerations(directory) {
+ try {
+  return readdirSync(directory, {withFileTypes: true}).filter(e => e.isDirectory() && /^runtime-[\w-]+$/.test(e.name)).length;
+ } catch {
+  return 0;
+ }
+}
+
 function inspectGameEnvironment({python, root, run}) {
  const directory=gameRuntimeRoot(root);
  const report={schema:'agent-frc/environment-health@1',task:'game-model',plugin:run===spawnSync?inspectPluginVersion():{version:JSON.parse(readFileSync(path.join(PLUGIN_ROOT,'package.json'),'utf8')).version??null,tag:null,commitsBehindMain:null,status:'unknown'},node:{version:process.versions.node,supported:validGameNode()},
@@ -104,11 +130,18 @@ function inspectGameEnvironment({python, root, run}) {
   const runtime=resolveGameRuntime({root:directory,python,run});
   report.python={...runtime.interpreter,supported:true};
   report.pythonStatus='probed';
-  report.gameModel={status:'available',directory,provenance:runtime.provenance,seasons:runtime.seasons};
+  const stale = runtime.provenance.revision !== pinnedKernelRevision;
+  report.gameModel={status:stale?'stale-kernel':'available',directory,pinnedRevision:pinnedKernelRevision,generations:countGenerations(directory),provenance:runtime.provenance,seasons:runtime.seasons};
   report.ready=true;
+  if (stale) {
+   report.nextSteps.push({required:false,action:`Prepared runtime is at kernel revision ${runtime.provenance.revision}, while this plugin release pins ${pinnedKernelRevision}. ${recovery}`});
+  }
+  if (!runtime.seasons.length) {
+   report.nextSteps.push({required:false,action:'No season packs are installed yet. Install a season pack with: node scripts/check-environment.mjs --task game-model --install-season <SEASON_ID>'});
+  }
  } catch(error) {
   if(!(error instanceof GameRuntimeError))throw error;
-  report.gameModel={status:error.code,directory,detail:error.detail};
+  report.gameModel={status:error.code,directory,pinnedRevision:pinnedKernelRevision,generations:countGenerations(directory),detail:error.detail};
   report.nextSteps.push({required:true,action:error.recovery ?? recovery});
  }
  return report;
@@ -124,7 +157,7 @@ function projectDoctor({python,project,expectedJava,run,library}){
 }
 export const ENVIRONMENT_USAGE =
  'Usage: node scripts/check-environment.mjs [--task core|robot-code|physics|native-cad|cad-physics|game-model] ' +
- '[--python PATH] [--prepare-game-runtime] [--game-runtime DIR] [--kernel-ref REF] ' +
+ '[--python PATH] [--prepare-game-runtime] [--prune-game-runtime] [--game-runtime DIR] [--kernel-ref REF] ' +
  '[--install-season ID]... [--season-pack PATH]... ' +
  '[--expect DIST=VERSION]... [--project DIR] [--expect-java VERSION] [--cwd DIR] [--append-path DIR]...';
 export function parseArgs(args){
@@ -134,6 +167,7 @@ export function parseArgs(args){
   const key=args[i];
   if(key==='--help'||key==='-h'){opts.help=true;return {...opts,expected:{}};}
   if(key==='--prepare-game-runtime'){opts.prepareGameRuntime=true;continue;}
+  if(key==='--prune-game-runtime'){opts.pruneGameRuntime=true;continue;}
   const value=args[++i];
   if(!value)throw Error('Missing option value');
   if(key==='--expect'){
@@ -155,6 +189,7 @@ export function parseArgs(args){
   else throw Error('Unknown option '+key);
  }
  if(opts.prepareGameRuntime&&opts.task!=='game-model')throw Error('--prepare-game-runtime requires --task game-model');
+ if(opts.pruneGameRuntime&&opts.task!=='game-model')throw Error('--prune-game-runtime requires --task game-model');
  if((opts.installSeasons?.length||opts.seasonPacks?.length)&&opts.task!=='game-model')throw Error('--install-season and --season-pack require --task game-model');
  if(opts.kernelRef!==undefined&&!opts.prepareGameRuntime&&!opts.installSeasons?.length)throw Error('--kernel-ref requires --prepare-game-runtime');
  return {...opts,expected:Object.fromEntries(pins)};
