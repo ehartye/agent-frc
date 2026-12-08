@@ -37,7 +37,8 @@ jobs:
           git -C "$RUNNER_TEMP/frc-design-kernel" checkout -q FETCH_HEAD
           echo "PYTHONPATH=$RUNNER_TEMP/frc-design-kernel" >> "$GITHUB_ENV"
       - name: Verify Python kernel imports against pinned design kernel
-        run: node --input-type=module -e "import {verifyPythonKernelImports} from './scripts/check-version-pins.mjs'; const r = verifyPythonKernelImports('.', 'python'); if (r.issues.length) { for (const i of r.issues) console.error(i.path + ': ' + i.code + ': ' + i.reason); process.exit(1); } console.log(JSON.stringify(r));"
+        run: |
+          node --input-type=module -e "import {verifyPythonKernelImports} from './scripts/check-version-pins.mjs'; const r = verifyPythonKernelImports('.', 'python'); if (r.issues.length) { for (const i of r.issues) console.error(i.path + ': ' + i.code + ': ' + i.reason); process.exit(1); } console.log(JSON.stringify(r));"
       - name: Prepare the workflow syntax checker used by the regression
         env:
           ARCHIVE_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
