@@ -29,7 +29,7 @@ jobs:
           python-version: '3.14'
           cache: pip
           cache-dependency-path: .github/workflows/workflow-guide.yml # the pinned versions are in this file
-      - run: python -m pip install Pillow==11.3.0 numpy==2.5.3
+      - run: python -m pip install Pillow==11.3.0 "cadquery-ocp==8.0.1.0.0" numpy==2.5.3
       - name: Fetch pinned design kernel for portable kernel tests and import checks
         run: |
           git init -q "$RUNNER_TEMP/frc-design-kernel"
