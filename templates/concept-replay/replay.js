@@ -294,7 +294,7 @@
     ]);
   }
 
-  function poseMatrix(x, y, z, qw, qx, qy, qz) {
+  function quatToMat(x, y, z, qw, qx, qy, qz) {
     const n = Math.hypot(qw, qx, qy, qz) || 1;
     const w = qw / n, i = qx / n, j = qy / n, k = qz / n;
     return new Float32Array([
@@ -592,7 +592,7 @@
       const rm = sceneGL.robotMeshes[rid];
       if (!rm) continue;
       const [px, py, pz = 0, qw = 1, qx = 0, qy = 0, qz = 0] = pose;
-      const model = poseMatrix(px, py, pz, qw, qx, qy, qz);
+      const model = quatToMat(px, py, pz, qw, qx, qy, qz);
       const st = aiFrame?.robots?.[rid] || {};
 
       for (const part of rm.parts) {
