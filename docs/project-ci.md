@@ -184,6 +184,7 @@ npm run test:changed
 | One Python class | `npm test -- mechanical-readiness --name FreePath` | One class of the mechanical-review controls |
 | Full portable | `npm run test:portable` | Everything that runs without the CAD kernel or a renderer |
 | Full station | `npm test` | Before a release tag, or when asked. It adds the native STEP render and the full mechanical-review controls at the qualified desktop station |
+| Release pins | `npm run pins:check -- --release` | Before a release PR or tag: checks every manifest, workflow, Python, archive and kernel commit pin, remote kernel reachability, prepared runtime formats and Python kernel imports |
 
 Add `--portable` to skip the tests that need the CAD kernel, `--lane NAME` to run one lane, `--jobs N` to change how many test files run at once (default: half the cores) and `--list` to see the selection without running it.
 

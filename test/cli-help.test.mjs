@@ -19,6 +19,7 @@ test('every skill-named script and key CLI prints usage without a stack trace on
     'scripts/stage-local-plugin.mjs',
     'scripts/bump-version.mjs',
     'scripts/check-version-bump.mjs',
+    'scripts/check-version-pins.mjs',
   ]);
   for (const dir of readdirSync(path.join(ROOT, 'skills'))) {
     const skillPath = path.join(ROOT, 'skills', dir, 'SKILL.md');

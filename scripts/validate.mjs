@@ -1,5 +1,6 @@
 import {checkDesignReferences} from './check-design-references.mjs';
 import {checkInstallManifests, checkPackagedReferences} from './install-manifests.mjs';
+import {checkVersionPins} from './check-version-pins.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -37,9 +38,10 @@ const season = scanSeasonTree(root);
 const seasonIssues = season.findings.map(f => ({path: f.file + ':' + f.line, code: f.kind, reason: 'Keep season-specific language in the owning season project: ' + f.text}));
 // Text read as Windows-1252 and saved again shows as two or three wrong characters where one was meant.
 const encodingIssues = scanMojibakeTree(root).map(f => ({path: f.file + ':' + f.line, code: 'damaged-encoding', reason: 'Restore the intended character; the text was read as Windows-1252 and saved again: ' + f.text}));
-const issues = [...schemaIssues, ...checked.issues, ...install.issues, ...packaged.issues, ...seasonIssues, ...encodingIssues];
+const pinCheck = checkVersionPins(root);
+const issues = [...schemaIssues, ...checked.issues, ...install.issues, ...packaged.issues, ...seasonIssues, ...encodingIssues, ...pinCheck.issues];
 if (issues.length) {
   for (const issue of issues) console.error(`${issue.path}: ${issue.code}: ${issue.reason}`);
   process.exit(1);
 }
-console.log(JSON.stringify({manifest:'valid',designReferences:checkDesignReferences(root),seasonNeutralFiles:season.files,skills:checked.skills.length,compatibilityManifests:2,marketplaces:2,marketplaceName:install.marketplace,packagedSkillLinks:packaged.links,cleanCloneChecked:tracked!==null,hostInstallationTested:false}));
+console.log(JSON.stringify({manifest:'valid',versionPins:'valid',designReferences:checkDesignReferences(root),seasonNeutralFiles:season.files,skills:checked.skills.length,compatibilityManifests:2,marketplaces:2,marketplaceName:install.marketplace,packagedSkillLinks:packaged.links,cleanCloneChecked:tracked!==null,hostInstallationTested:false}));

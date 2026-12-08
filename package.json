@@ -1,6 +1,6 @@
 {
   "name": "agent-frc",
-  "version": "0.174.0",
+  "version": "0.174.1",
   "private": true,
   "type": "module",
   "description": "Season-aware high-school FRC engineering guidance with explicit evidence and optional local vault grounding.",
@@ -14,6 +14,7 @@
     "test:changed": "node scripts/test-suite.mjs --changed",
     "test:quick": "node scripts/test-suite.mjs --quick",
     "validate": "node scripts/validate.mjs",
+    "pins:check": "node scripts/check-version-pins.mjs",
     "version:bump": "node scripts/bump-version.mjs",
     "version:check": "node scripts/check-version-bump.mjs",
     "assembly:check": "node scripts/assembly-accounting.mjs",
