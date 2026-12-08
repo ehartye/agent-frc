@@ -1,16 +1,20 @@
 import {ENVIRONMENT_USAGE,inspectEnvironment,parseArgs} from './setup-health.mjs';
 try {
-  const {help, prepareGameRuntime: prepare, kernelRef, ...options} = parseArgs(process.argv.slice(2));
+  const {help, prepareGameRuntime: prepare, kernelRef, installSeasons, seasonPacks, ...options} = parseArgs(process.argv.slice(2));
   if (help) {
     console.log(ENVIRONMENT_USAGE);
     process.exitCode = 0;
   } else {
     if (prepare) {
       if (Object.keys(options.expected).length || options.project !== undefined || options.expectedJava !== undefined ||
-          options.cwd !== undefined || options.appendPaths?.length) throw Error('Game runtime preparation takes only --python, --game-runtime and --kernel-ref options.');
+          options.cwd !== undefined || options.appendPaths?.length) throw Error('Game runtime preparation takes only --python, --game-runtime, --kernel-ref, --install-season and --season-pack options.');
       const {prepareGameRuntime} = await import('./prepare-game-runtime.mjs');
       prepareGameRuntime({root: options.gameRuntime, python: options.python, kernelRef});
       delete options.python;
+    }
+    if (installSeasons?.length || seasonPacks?.length) {
+      const {installSeasonPacks} = await import('./prepare-game-runtime.mjs');
+      installSeasonPacks({root: options.gameRuntime, seasons: installSeasons, packPaths: seasonPacks, kernelRef});
     }
     const report = inspectEnvironment(options);
     console.log(JSON.stringify(report, null, 2));

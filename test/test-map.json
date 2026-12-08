@@ -82,6 +82,7 @@
       "rotary-holding.test.mjs",
       "route-inventory.test.mjs",
       "runtime-identity.test.mjs",
+      "season-packs.test.mjs",
       "sensor-observability.test.mjs",
       "setup-health.test.mjs",
       "showcase-evidence.test.mjs",

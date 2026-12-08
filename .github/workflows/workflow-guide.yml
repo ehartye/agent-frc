@@ -123,7 +123,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ehartye/frc-design-kernel
-          ref: dbd2b83a954c62191ba79463ee7b7ec03381f11c
+          ref: 8bd82dfef428e8c203dbe37a765f139448c4a141
           path: .kernel-practice-source
           persist-credentials: false
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c

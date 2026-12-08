@@ -41,10 +41,24 @@ def _scenario_basis(scenario_path: Path, ctx_id: str) -> dict[str, Any]:
     base_dir = scenario_path.parent
     if cfg.get("season") and not cfg.get("seasonSnapshot"):
         season_name = str(cfg["season"])
-        ans = gm_answers(load_installed(season_name))
-        game_input: dict[str, Any] = {"season": season_name}
-        season_ref: str | None = season_name
-        snapshot_path: str | None = None
+        local_pack = (base_dir / season_name).resolve()
+        if local_pack.is_dir() and (local_pack / "snapshot.json").is_file():
+            snap = local_pack / "snapshot.json"
+            fdir = (base_dir / cfg["fieldGeometryDir"]).resolve() if cfg.get("fieldGeometryDir") else (local_pack / "field")
+            season_obj = read_snapshot(snap)
+            ans = gm_answers(season_obj)
+            game_input = {
+                "snapshotSha256": _sha256(snap),
+                "extractedSha256": _sha256(fdir / "extracted.json"),
+                "authoredSha256": _sha256(fdir / "authored.json"),
+            }
+            season_ref = None
+            snapshot_path = str(snap)
+        else:
+            ans = gm_answers(load_installed(season_name))
+            game_input = {"season": season_name}
+            season_ref = season_name
+            snapshot_path = None
     else:
         snap = (base_dir / cfg["seasonSnapshot"]).resolve()
         fdir = (base_dir / cfg["fieldGeometryDir"]).resolve()

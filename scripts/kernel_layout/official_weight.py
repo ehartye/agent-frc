@@ -31,7 +31,7 @@ PART_GROUP_ROLES = {PartRole.BATTERY: "battery", PartRole.BUMPERS: "bumper"}
 def verify_running_kernel():
     """The active layout process must import the same installed packages as the setup probe."""
     packages = Path(sysconfig.get_path("purelib")).resolve()
-    for package in ("frc_design_kernel", "game_model", "game_model_seasons"):
+    for package in ("frc_design_kernel", "game_model"):
         spec = util.find_spec(package)
         expected = (packages / package).resolve()
         actual = [] if spec is None else [Path(path).resolve() for path in spec.submodule_search_locations or ()]
@@ -60,7 +60,7 @@ def prepared_revision(expected):
 
 
 def has_selection(doc):
-    return isinstance(doc, dict) and sum(named(doc.get(key)) for key in ("season", "snapshot")) == 1
+    return isinstance(doc, dict) and sum(named(doc.get(key)) for key in ("season", "snapshot", "seasonPack")) == 1
 
 
 def prepare(inputs):
@@ -77,6 +77,16 @@ def prepare(inputs):
         authority["kernelRevision"] = prepared_revision(selection.get("kernelRevision"))
         game = load_installed(selection["season"])
         authority["season"] = game.name
+    elif named(selection.get("seasonPack")):
+        local = Path(selection["seasonPack"])
+        pack_dir = (inputs.game_file.parent / local).resolve()
+        snapshot = pack_dir / "snapshot.json"
+        require(not local.is_absolute() and pack_dir.is_relative_to(inputs.root) and snapshot.is_file(),
+                "Name the local seasonPack directory relative to the kickoff game selection, inside the project, holding snapshot.json.")
+        game = read_snapshot(snapshot)
+        authority["seasonPack"] = pack_dir.relative_to(inputs.root).as_posix()
+        revision = selection.get("kernelRevision")
+        authority["kernelRevision"] = prepared_revision(revision) if revision is not None else None
     else:
         local = Path(selection["snapshot"])
         snapshot = (inputs.game_file.parent / local).resolve()
