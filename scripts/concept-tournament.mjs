@@ -31,6 +31,31 @@ function sampleSE(values) {
   return Math.sqrt(variance/values.length);
 }
 
+// Two-sided 95% Student-t critical value for df = n - 1.
+const T_CRIT_95={
+  1:12.706, 2:4.303, 3:3.182, 4:2.776, 5:2.571, 6:2.447, 7:2.365, 8:2.306, 9:2.262, 10:2.228,
+  11:2.201, 12:2.179, 13:2.160, 14:2.145, 15:2.131, 16:2.120, 17:2.110, 18:2.101, 19:2.093, 20:2.086,
+  25:2.060, 30:2.042, 40:2.021, 60:2.000, 120:1.980,
+};
+export function tCritical95(df) {
+  if(!Number.isFinite(df) || df<1)return 1.96;
+  const k=Math.floor(df);
+  if(T_CRIT_95[k]!==undefined)return T_CRIT_95[k];
+  if(k>120)return 1.96;
+  const keys=Object.keys(T_CRIT_95).map(Number).sort((a,b)=>a-b);
+  const hi=keys.find(x=>x>=k)??120;
+  const lo=[...keys].reverse().find(x=>x<=k)??1;
+  if(lo===hi)return T_CRIT_95[lo];
+  return T_CRIT_95[lo]+(T_CRIT_95[hi]-T_CRIT_95[lo])*(k-lo)/(hi-lo);
+}
+
+function interpolateCrossing(xComp, yComp, xFail, yFail, targetY) {
+  const dy=yComp-yFail;
+  if(!Number.isFinite(dy) || Math.abs(dy)<1e-12)return tidy((xComp+xFail)/2);
+  const frac=Math.max(0, Math.min(1, (yComp-targetY)/dy));
+  return tidy(xComp+(xFail-xComp)*frac);
+}
+
 function popSD(values) {
   if(values.length<2)return 0;
   const mean=values.reduce((a,b)=>a+b,0)/values.length;
@@ -127,6 +152,8 @@ export function analyzeTournament({
   const margin=new Map(cells.map(c=>[c.role+'\u0000'+c.context,c.margin]));
   const baseContexts=contexts.filter(c=>!c.scenarioAxis);
   const activeContexts=baseContexts.length?baseContexts:contexts;
+  const variantContextsList=activeContexts.filter(c=>!c.baseOnly);
+  const variantContexts=variantContextsList.length?variantContextsList:activeContexts;
   const standing=(id,ctxList=activeContexts)=>{
     const margins=ctxList.map(c=>margin.get(id+'\u0000'+c.id));
     if(margins.some(m=>!Number.isFinite(m)))return null;
@@ -144,7 +171,8 @@ export function analyzeTournament({
     const s=signals[b.id]??null;
     const paired=pairedMarginsFor(b.id,activeContexts,cellMap,side);
     const se=paired?round3(sampleSE(paired)):0;
-    const ci=paired&&paired.length>=2?[round3(b.meanMargin-1.96*se),round3(b.meanMargin+1.96*se)]:null;
+    const tCrit=paired&&paired.length>=2?tCritical95(paired.length-1):null;
+    const ci=tCrit!==null?[round3(b.meanMargin-tCrit*se),round3(b.meanMargin+tCrit*se)]:null;
     return {rank:i+1,id:b.id,concept:b.concept,meanMargin:b.meanMargin,worstMargin:b.worstMargin,
       pairedSE:se,marginCI95:ci,
       maximumRegret:tidy(Math.max(...b.margins.map((m,j)=>best[j]-m))),
@@ -161,40 +189,104 @@ export function analyzeTournament({
   // What puts the leader ahead of second place: the mean margin, the worst margin, or only the ID order.
   const leaderDecidedBy=!second || ranking[0].meanMargin>second.meanMargin?'meanMargin':
     ranking[0].worstMargin>second.worstMargin?'worstMargin':'id';
+  let leaderSeparatedFromRunnerUp=null;
+  if(second){
+    const lp=pairedMarginsFor(leader,activeContexts,cellMap,side);
+    const sp=pairedMarginsFor(second.id,activeContexts,cellMap,side);
+    if(lp && sp && lp.length===sp.length && lp.length>=2){
+      const diffs=lp.map((v,k)=>v-sp[k]);
+      const gap=diffs.reduce((a,b)=>a+b,0)/diffs.length;
+      const gapSe=sampleSE(diffs);
+      leaderSeparatedFromRunnerUp=Math.abs(gap) > tCritical95(diffs.length-1)*gapSe;
+    }
+  }
 
-  const played=new Map(variants.filter(v=>v.status==='ok').map(v=>[v.id,standing(v.id,activeContexts)]).filter(([,row])=>row));
+  const baseForVariants=baseRoles.map(role=>{
+    const row=standing(role.id,variantContexts);
+    return row?{...row,concept:role.concept??null}:base.find(b=>b.id===role.id);
+  });
+  const variantLeader=firstOf(baseForVariants).id;
+  const played=new Map(variants.filter(v=>v.status==='ok').map(v=>[v.id,standing(v.id,variantContexts)]).filter(([,row])=>row));
   const axisOf=v=>axes.find(a=>a.baseRole===v.baseRole && a.pointer===v.pointer);
   // A flip: one assumed variant, standing in for its base candidate, puts a different candidate first.
+  // Separate confirmed flips (exceeding paired t-interval) from within-noise flips.
   const flips=[];
+  const withinNoiseFlips=[];
   for(const v of variants){
     if(!played.has(v.id) || axisOf(v)?.label!=='assumed')continue;
-    const next=firstOf(base.map(b=>b.id===v.baseRole?{...played.get(v.id),id:b.id}:b)).id;
-    if(next!==leader)flips.push({variant:v.id,pointer:v.pointer,value:v.value,newLeader:next});
+    const substituted=baseForVariants.map(b=>b.id===v.baseRole?{...played.get(v.id),id:b.id}:b);
+    const next=firstOf(substituted).id;
+    if(next!==variantLeader){
+      const hasMultiSeedTrials=variantContexts.some(c=>{
+        const vc=cellMap.get(v.id+'\u0000'+c.id);
+        return Array.isArray(vc?.trials) && vc.trials.length>=2;
+      });
+      const vPaired=hasMultiSeedTrials?pairedMarginsFor(v.id,variantContexts,cellMap,side):null;
+      const lPaired=hasMultiSeedTrials?pairedMarginsFor(next===v.baseRole?variantLeader:next,variantContexts,cellMap,side):null;
+      let pairedSE=null, withinNoise=false;
+      if(vPaired && lPaired && vPaired.length===lPaired.length && vPaired.length>=2){
+        const diffs=vPaired.map((val,k)=>val-lPaired[k]);
+        const meanDiff=diffs.reduce((a,b)=>a+b,0)/diffs.length;
+        const se=sampleSE(diffs);
+        pairedSE=round3(se);
+        withinNoise=se>0 && Math.abs(meanDiff) <= tCritical95(diffs.length-1)*se;
+      }
+      const flipRow={variant:v.id,pointer:v.pointer,value:v.value,newLeader:next,...(pairedSE!==null?{pairedSE,withinNoise}:{})};
+      if(withinNoise)withinNoiseFlips.push(flipRow);
+      else flips.push(flipRow);
+    }
   }
 
   const competitiveRanges=axes.map(axis=>{
-    const role=axis.baseRole, runnerUp=firstOf(base.filter(b=>b.id!==role));
-    const runnerUpPaired=pairedMarginsFor(runnerUp.id,activeContexts,cellMap,side);
+    const role=axis.baseRole, runnerUp=firstOf(baseForVariants.filter(b=>b.id!==role));
+    const runnerUpPaired=pairedMarginsFor(runnerUp.id,variantContexts,cellMap,side);
     const points=[];
     const pointPaired=[];
+    const pointFocalSigs=[];
     for(const value of axis.values){
       const isBase=value===tidy(axis.base);
       const vid=isBase?role:variants.find(v=>v.baseRole===role && v.pointer===axis.pointer && v.value===value && v.status==='ok')?.id;
-      const row=isBase?base.find(b=>b.id===role):played.get(vid);
+      const row=isBase?baseForVariants.find(b=>b.id===role):played.get(vid);
       if(!row)continue;
       points.push({value,meanMargin:row.meanMargin,worstMargin:row.worstMargin,competitive:row.meanMargin>=runnerUp.meanMargin});
-      pointPaired.push(vid?pairedMarginsFor(vid,activeContexts,cellMap,side):null);
+      pointPaired.push(vid?pairedMarginsFor(vid,variantContexts,cellMap,side):null);
+      const sig=variantContexts.map(c=>{
+        const cell=cellMap.get((vid??role)+'\u0000'+c.id);
+        return (cell?.trials??[]).map(t=>t.focalSummary?`${t.focalSummary.captured}/${t.focalSummary.shot}/${t.focalSummary.placed}`:'').join(',');
+      }).join('|');
+      pointFocalSigs.push(sig);
     }
     const at=points.findIndex(p=>p.value===tidy(axis.base));
     const entry={role,pointer:axis.pointer,label:axis.label,base:axis.base,runnerUp:runnerUp.id,
       runnerUpMeanMargin:runnerUp.meanMargin,competitiveAtBase:points[at].competitive};
+    if(points.length>=2){
+      const mMin=Math.min(...points.map(p=>p.meanMargin)), mMax=Math.max(...points.map(p=>p.meanMargin));
+      const sameFocal=new Set(pointFocalSigs).size===1;
+      if(Math.abs(mMax-mMin)<1e-9 && sameFocal){
+        entry.unusedAxis=true;
+        entry.unusedHint='All swept values produced identical margins and focal counts; this premise may be unused by the robot or behavior (for example stationary successFraction on a robot that always fires while moving).';
+      }
+    }
     if(entry.competitiveAtBase){
       let lo=at,hi=at;
       while(lo>0 && points[lo-1].competitive)lo--;
       while(hi<points.length-1 && points[hi+1].competitive)hi++;
       const interval=bootstrapBreakEvenInterval(pointPaired,runnerUpPaired,at,points.map(p=>p.value));
+      const beLow=lo>0?points[lo-1].value:null;
+      const beHigh=hi<points.length-1?points[hi+1].value:null;
+      const interpLow=lo>0?interpolateCrossing(points[lo].value,points[lo].meanMargin,points[lo-1].value,points[lo-1].meanMargin,runnerUp.meanMargin):null;
+      const interpHigh=hi<points.length-1?interpolateCrossing(points[hi].value,points[hi].meanMargin,points[hi+1].value,points[hi+1].meanMargin,runnerUp.meanMargin):null;
+      const unboundedSides=[];
+      if(lo===0)unboundedSides.push('low');
+      if(hi===points.length-1)unboundedSides.push('high');
       Object.assign(entry,{range:[points[lo].value,points[hi].value],
-        breakEven:{low:lo>0?points[lo-1].value:null,high:hi<points.length-1?points[hi+1].value:null},
+        breakEven:{low:beLow,high:beHigh},
+        breakEvenBracket:{
+          low:lo>0?{competitive:points[lo].value,failing:points[lo-1].value}:null,
+          high:hi<points.length-1?{competitive:points[hi].value,failing:points[hi+1].value}:null,
+        },
+        interpolatedBreakEven:{low:interpLow,high:interpHigh},
+        ...(unboundedSides.length?{unboundedSides}:{}),
         ...(interval?{breakEvenInterval:interval}:{})});
     } else {
       // Not competitive at base: the nearest swept value on each side where it would match or overtake runnerUp.
@@ -251,13 +343,18 @@ export function analyzeTournament({
   }
 
   // Partner versatility summary across named partnerSets.
+  // Headline stats (meanLift, liftSpread, betweenSetSD, signalToNoiseRatio, worstPartnerSet) cover
+  // single-slot (!sameAsFocal) sets; sameAsFocal sets are summarized separately in sameRoleSummary.
   let partnerVersatility=null;
   if(partnerSets.length){
-    const refId=referenceCandidate && baseRoles.some(r=>r.id===referenceCandidate)?referenceCandidate:baseRoles[0].id;
+    if(referenceCandidate && !baseRoles.some(r=>r.id===referenceCandidate)){
+      throw Error('referenceCandidate "' + referenceCandidate + '" does not match any study candidate (' + baseRoles.map(r=>r.id).join(', ') + ').');
+    }
+    const refId=referenceCandidate ?? baseRoles[0].id;
     const byCandidate=baseRoles.map(role=>{
       const byPartnerSet={};
-      const lifts=[];
-      const ses=[];
+      const singleLifts=[], singleSes=[];
+      const sameRoleBySet={};
       let worst=null;
       for(const ps of partnerSets){
         const ctxList=activeContexts.filter(c=>c.partnerSet===ps.id);
@@ -269,24 +366,45 @@ export function analyzeTournament({
         const pairedLifts=candPaired.map((v,i)=>v-refPaired[i]);
         const lift=round3(pairedLifts.reduce((a,b)=>a+b,0)/pairedLifts.length);
         const se=round3(sampleSE(pairedLifts));
-        byPartnerSet[ps.id]={meanMargin:meanM,liftOverReference:lift,pairedSE:se,matches:candPaired.length};
-        lifts.push(lift);
-        ses.push(se);
-        if(!worst || lift<worst.liftOverReference || (lift===worst.liftOverReference && meanM<worst.meanMargin)){
-          worst={id:ps.id,meanMargin:meanM,liftOverReference:lift};
+        const tCrit=pairedLifts.length>=2?tCritical95(pairedLifts.length-1):null;
+        const liftCI95=tCrit!==null?[round3(lift-tCrit*se),round3(lift+tCrit*se)]:null;
+        const resolved=tCrit!==null?Math.abs(lift)>tCrit*se:null;
+        const cellRec={meanMargin:meanM,liftOverReference:lift,pairedSE:se,liftCI95,resolved,matches:candPaired.length,sameAsFocal:Boolean(ps.sameAsFocal)};
+        byPartnerSet[ps.id]=cellRec;
+        if(ps.sameAsFocal){
+          sameRoleBySet[ps.id]=cellRec;
+        } else {
+          singleLifts.push(lift);
+          singleSes.push(se);
+          if(!worst || lift<worst.liftOverReference || (lift===worst.liftOverReference && meanM<worst.meanMargin)){
+            worst={id:ps.id,meanMargin:meanM,liftOverReference:lift};
+          }
         }
       }
-      const meanLift=lifts.length?round3(lifts.reduce((a,b)=>a+b,0)/lifts.length):0;
-      const liftSpread=lifts.length?round3(Math.max(...lifts)-Math.min(...lifts)):0;
-      const betweenSetSD=round3(popSD(lifts));
-      const withinSetSeedSE=ses.length?round3(Math.sqrt(ses.reduce((a,b)=>a+b*b,0)/ses.length)):0;
+      const statLifts=singleLifts.length?singleLifts:Object.values(byPartnerSet).map(v=>v.liftOverReference);
+      const statSes=singleSes.length?singleSes:Object.values(byPartnerSet).map(v=>v.pairedSE);
+      const meanLift=statLifts.length?round3(statLifts.reduce((a,b)=>a+b,0)/statLifts.length):0;
+      const liftSpread=statLifts.length?round3(Math.max(...statLifts)-Math.min(...statLifts)):0;
+      const betweenSetSD=round3(popSD(statLifts));
+      const withinSetSeedSE=statSes.length?round3(Math.sqrt(statSes.reduce((a,b)=>a+b*b,0)/statSes.length)):0;
       const signalToNoiseRatio=withinSetSeedSE>0?round3(betweenSetSD/withinSetSeedSE):null;
-      return {id:role.id,referenceCandidate:refId,meanLift,liftSpread,betweenSetSD,withinSetSeedSE,signalToNoiseRatio,worstPartnerSet:worst,byPartnerSet};
+      const sameRoleEntries=Object.values(sameRoleBySet);
+      const sameRoleSummary=sameRoleEntries.length?{
+        sets:sameRoleBySet,
+        meanLift:round3(sameRoleEntries.reduce((a,v)=>a+v.liftOverReference,0)/sameRoleEntries.length),
+      }:null;
+      return {
+        id:role.id,referenceCandidate:refId,meanLift,liftSpread,betweenSetSD,withinSetSeedSE,signalToNoiseRatio,
+        worstPartnerSet:worst,byPartnerSet,
+        ...(sameRoleSummary?{sameRoleSummary}:{}),
+      };
     });
     partnerVersatility={referenceCandidate:refId,partnerSets:partnerSets.map(ps=>({id:ps.id,basis:ps.basis,sameAsFocal:Boolean(ps.sameAsFocal)})),candidates:byCandidate};
   }
 
-  return {leader,leaderDecidedBy,ranking,fragility:{fragile:flips.length>0,flips},competitiveRanges,
+  return {leader,leaderDecidedBy,
+    ...(leaderSeparatedFromRunnerUp!==null?{leaderSeparatedFromRunnerUp}:{}),
+    ranking,fragility:{fragile:flips.length>0,flips,...(withinNoiseFlips.length?{withinNoiseFlips}:{})},competitiveRanges,
     ...(scenarioBreakEvens.length?{scenarioBreakEvens}:{}),
     ...(partnerVersatility?{partnerVersatility}:{}),
     invalidVariants:variants.filter(v=>v.status==='invalid').map(({id,baseRole,pointer,value,error})=>({id,baseRole,pointer,value,error}))};
@@ -336,10 +454,11 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   const played=await compareKernelConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,workers,budgetSeconds,outPath,log});
   if(played.status!=='ok')return played;
   const {comparison,axes,variants,openAxes,partnerSets=[],referenceCandidate=null,scenarioSweeps=[],openRefereeTests=[],incompleteScoreNotes=[],rules,officialLimits}=played;
-  const contexts=comparison.contexts.map(({id,basis,baseContext,partnerSet,scenarioAxis,scenarioValue})=>({
+  const contexts=comparison.contexts.map(({id,basis,baseContext,partnerSet,baseOnly,scenarioAxis,scenarioValue})=>({
     id,basis,
     ...(baseContext?{baseContext}:{}),
     ...(partnerSet?{partnerSet}:{}),
+    ...(baseOnly?{baseOnly}:{}),
     ...(scenarioAxis?{scenarioAxis,scenarioValue}:{}),
   }));
   const signals=Object.fromEntries([...documents].map(([id,document])=>[id,costSignals(document)]));

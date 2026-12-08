@@ -102,8 +102,22 @@ def bottleneck_hint_from_buckets(
     *,
     refused_corridors: list[dict[str, Any]] | None = None,
     rate_limited: list[str] | None = None,
+    output_kinds: set[str] | None = None,
+    activity_count: int | None = None,
+    decline_reasons: list[str] | None = None,
 ) -> str:
     """Turn kernel numeric timeBuckets and solver diagnostics into one concise, season-neutral coaching hint."""
+    idle_s = float(buckets.get("idleOrDisabledS", 0.0))
+    w_wait = float(buckets.get("windowWaitS", 0.0))
+    t_empty = float(buckets.get("travelEmptyS", 0.0))
+    t_loaded = float(buckets.get("travelLoadedS", 0.0))
+    t_acq = float(buckets.get("acquireS", 0.0))
+    t_del = float(buckets.get("deliverS", 0.0))
+    t_end = float(buckets.get("endgameS", 0.0))
+    total_s = idle_s + w_wait + t_empty + t_loaded + t_acq + t_del + t_end
+    if (total_s > 0.0 and idle_s >= 0.5 * total_s) or (activity_count == 0 and idle_s >= 10.0):
+        why = "; ".join(decline_reasons[:2]) if decline_reasons else "no eligible behavior or compatible scoring target"
+        return f"Idle ({idle_s:.0f}s): {why}"
     no_sol = int(buckets.get("noSolutions", 0))
     lz_ref = int(buckets.get("launchZoneRefusals", 0))
     rl_blk = int(buckets.get("routeLimitBlocks", 0))
@@ -116,8 +130,12 @@ def bottleneck_hint_from_buckets(
         return f"Route-budget idle ({rl_blk} ticks): every reachable stock target exceeded max_route_m/max_route_s; raise route limit or add a nearer supply"
     if obs_ov >= 3:
         return f"Field obstacle overlap ({obs_ov} frames): robot footprint intersected a field solid; adjust approach poses or corridor nodes"
-    if refused_corridors:
-        first = refused_corridors[0]
+    actionable_refusals = [
+        rc for rc in (refused_corridors or ())
+        if float(rc.get("limitM", 1.0)) > 0.10
+    ]
+    if actionable_refusals:
+        first = actionable_refusals[0]
         r_m = float(first.get("robotM", 0.0))
         m_m = float(first.get("marginM", 0.0))
         l_m = float(first.get("limitM", 0.0))
@@ -134,12 +152,6 @@ def bottleneck_hint_from_buckets(
         return f"Choke-point denial ({c_blocks} corridor blocks): test alternate passage envelope, ferrying over traffic, or ranged output"
     if hesitations >= 5:
         return f"Driver hesitation loss ({hesitations} mode-switch stalls): simplify behavior stack or increase arbiter commitment_s"
-    w_wait = float(buckets.get("windowWaitS", 0.0))
-    t_empty = float(buckets.get("travelEmptyS", 0.0))
-    t_loaded = float(buckets.get("travelLoadedS", 0.0))
-    t_acq = float(buckets.get("acquireS", 0.0))
-    t_del = float(buckets.get("deliverS", 0.0))
-    t_end = float(buckets.get("endgameS", 0.0))
     if rate_limited:
         cap_str = "/".join(rate_limited)
         return f"Capped by scenario rateLimits ({cap_str}): robot port rate exceeds the active study/scenario ceiling"
@@ -148,7 +160,10 @@ def bottleneck_hint_from_buckets(
     if t_empty > t_loaded + 18.0 and t_empty >= 30.0:
         return f"Empty-travel bound ({t_empty:.0f}s): test dual-face intake or higher drive.topSpeed"
     if t_loaded >= 32.0:
-        return f"Loaded-return bound ({t_loaded:.0f}s): test low-clearance corridor envelope or shoot-on-the-move"
+        has_ranged = output_kinds is None or ("ranged" in output_kinds)
+        if has_ranged:
+            return f"Loaded-return bound ({t_loaded:.0f}s): test low-clearance corridor envelope or shoot-on-the-move"
+        return f"Loaded-return bound ({t_loaded:.0f}s): test higher drive.topSpeed, nearer supply, or faster placement liftRate"
     if t_acq >= 24.0:
         return f"Acquisition bound ({t_acq:.0f}s): test wider intake or faster secondsPerPiece"
     if t_end >= 12.0 and latched_s is None:
@@ -156,24 +171,99 @@ def bottleneck_hint_from_buckets(
     return f"Balanced loop ({t_del:.0f}s scoring, {t_empty + t_loaded:.0f}s travel, {w_wait:.0f}s window-wait)"
 
 
-def attach_coaching_hints(summary: dict[str, Any]) -> dict[str, Any]:
+def _check_graph_connectivity(graph_raw: dict[str, Any]) -> list[str]:
+    nodes = [str(n.get("id")) for n in (graph_raw.get("nodes") or ()) if isinstance(n, dict) and n.get("id")]
+    if len(nodes) <= 1:
+        return []
+    adj: dict[str, set[str]] = {n: set() for n in nodes}
+    for e in graph_raw.get("edges") or ():
+        if not isinstance(e, dict):
+            continue
+        u = str(e.get("a") or e.get("from") or "")
+        v = str(e.get("b") or e.get("to") or "")
+        if u in adj and v in adj:
+            adj[u].add(v)
+            adj[v].add(u)
+    visited: set[str] = set()
+    components = 0
+    for n in nodes:
+        if n in visited:
+            continue
+        components += 1
+        stack = [n]
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            stack.extend(adj[cur] - visited)
+    if components > 1:
+        return [f"Corridor graph has {components} disconnected components across {len(nodes)} nodes; robots may stall with route_blocked."]
+    return []
+
+
+def _infer_decline_reasons(
+    robots: list[Any],
+    scoring: dict[str, Any],
+    stock_list: list[Any],
+    staffed_supplies: tuple[Any, ...],
+) -> dict[str, list[str]]:
+    reasons_by_bot: dict[str, list[str]] = {}
+    stock_areas = {str(s.area) for s in stock_list if getattr(s, "area", "")} | {str(s.area) for s in staffed_supplies if getattr(s, "area", "")}
+    for r in robots:
+        reasons: list[str] = []
+        t_raw = scoring.get(r.alliance)
+        targets = list(t_raw) if isinstance(t_raw, tuple) else ([t_raw] if t_raw is not None else [])
+        target_kinds = {getattr(t, "kind", "ranged") for t in targets}
+        bot_out_kinds = {getattr(o, "kind", "ranged") for o in getattr(r.spec, "outputs", ())}
+        if targets and bot_out_kinds and not (bot_out_kinds & target_kinds):
+            reasons.append(
+                f"score_target: robot outputs {sorted(bot_out_kinds)} do not match any {r.alliance} target kind {sorted(target_kinds)}"
+            )
+        elif not targets:
+            reasons.append(f"score_target: no scoringTargets defined for {r.alliance}")
+        sel_areas = set(getattr(r.policy.stock_selector, "areas", {}).keys()) if getattr(r.policy, "stock_selector", None) else set()
+        if sel_areas and stock_areas and not (sel_areas & stock_areas):
+            reasons.append(f"collect_stock: behavior stock_selector areas {sorted(sel_areas)[:3]} match none of the scenario stock areas")
+        if reasons:
+            reasons_by_bot[r.id] = reasons
+    return reasons_by_bot
+
+
+def attach_coaching_hints(
+    summary: dict[str, Any],
+    *,
+    output_kinds_by_robot: dict[str, set[str]] | None = None,
+    decline_reasons_by_robot: dict[str, list[str]] | None = None,
+) -> dict[str, Any]:
     """Attach season-neutral ``bottleneckHint`` entries onto a kernel summary's timeBuckets."""
     out = copy.deepcopy(summary)
     buckets_map = out.get("timeBuckets") or {}
     latched_map = out.get("latchedAtS") or {}
     refused_map = out.get("refusedCorridors") or {}
     limited_map = out.get("rateLimitedRobots") or {}
+    cap_map = out.get("capturedCounts") or {}
+    shot_map = out.get("shotCounts") or {}
+    placed_map = out.get("placedCounts") or {}
     diagnostics = {}
     for rid, b in buckets_map.items():
-        diagnostics[rid] = {
+        act = int(cap_map.get(rid, 0)) + int(shot_map.get(rid, 0)) + int(placed_map.get(rid, 0))
+        d_reasons = (decline_reasons_by_robot or {}).get(rid)
+        diag_row = {
             **b,
             "bottleneckHint": bottleneck_hint_from_buckets(
                 b,
                 latched_map.get(rid),
                 refused_corridors=refused_map.get(rid),
                 rate_limited=limited_map.get(rid),
+                output_kinds=(output_kinds_by_robot or {}).get(rid),
+                activity_count=act,
+                decline_reasons=d_reasons,
             ),
         }
+        if d_reasons:
+            diag_row["declineReasons"] = d_reasons
+        diagnostics[rid] = diag_row
     out["timeDiagnostics"] = diagnostics
     return out
 
@@ -349,11 +439,12 @@ def _parse_scoring_target(alliance: str, v: dict[str, Any], ScoringTargetSpec):
 def _parse_endgame_target(alliance: str, v: dict[str, Any], EndgameTargetSpec):
     poses = tuple((float(p[0]), float(p[1])) for p in (v.get("approachPosesXY") or ()))
     approach_xy = (float(v["approachXY"][0]), float(v["approachXY"][1])) if v.get("approachXY") else (poses[0] if poses else (0.0, 0.0))
+    t_xyz = v.get("targetXYZ") or v.get("centerXYZ") or [approach_xy[0], approach_xy[1], 1.0]
     return EndgameTargetSpec(
         alliance=alliance,
         key=str(v["key"]),
         approach_xy=approach_xy,
-        target_xyz=tuple(float(x) for x in v["targetXYZ"]),
+        target_xyz=tuple(float(x) for x in t_xyz),
         ends_xyz=tuple(tuple(float(c) for c in pt) for pt in v["endsXYZ"]) if v.get("endsXYZ") else None,
         approach_poses_xy=poses,
     )
@@ -380,6 +471,8 @@ def _load_scenario_and_run(
     corridor_speed_overrides: dict[str, float] | None = None,
     focal_robot_id: str | None = None,
     same_as_focal_override: bool = False,
+    staffed_supply_interval_s: float | None = None,
+    staffed_supply_count: int | None = None,
 ) -> dict[str, Any]:
     from frc_design_kernel.trials.concept_geometry import extract_season_supplies
     from frc_design_kernel.trials.concept_kinematic import run_kinematic_concept_match
@@ -448,7 +541,7 @@ def _load_scenario_and_run(
         overrides.append((target_id, dot_path, parse_scalar(val_str)))
 
     def _filter_policy_for_caps(raw_pol: dict[str, Any], caps: set[str], rid_label: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        from frc_design_kernel.trials.role_types import MODULE_CAPABILITIES
+        from frc_design_kernel.trials.role_ai import MODULE_CAPABILITIES
 
         behs = list(raw_pol.get("behaviors") or ())
         kept: list[dict[str, Any]] = []
@@ -602,6 +695,8 @@ def _load_scenario_and_run(
             StockSeed(str(s["id"]), str(s["kind"]), tuple(float(v) for v in s["at"]), str(s.get("area", "")))
             for s in (cfg.get("stock") if isinstance(cfg.get("stock"), list) else ())
         ]
+    for s in (cfg.get("extraStock") if isinstance(cfg.get("extraStock"), list) else ()):
+        stock_list.append(StockSeed(str(s["id"]), str(s["kind"]), tuple(float(v) for v in s["at"]), str(s.get("area", ""))))
 
     if cfg.get("preload") == "season" and season_sup and season_sup.get("preload"):
         p_kind, p_cap = season_sup["preload"]
@@ -640,6 +735,20 @@ def _load_scenario_and_run(
                 max_uncollected=int(s.get("maxUncollected", 3)),
             )
             for s in (cfg.get("staffedSupplies") if isinstance(cfg.get("staffedSupplies"), list) else ())
+        )
+    if staffed_supply_interval_s is not None or staffed_supply_count is not None:
+        staffed_supplies = tuple(
+            StaffedSupplySpec(
+                supply_id=sp.supply_id,
+                alliance=sp.alliance,
+                kind=sp.kind,
+                count=int(staffed_supply_count) if staffed_supply_count is not None else sp.count,
+                drop_xyz=sp.drop_xyz,
+                area=sp.area,
+                interval_s=float(staffed_supply_interval_s) if staffed_supply_interval_s is not None else sp.interval_s,
+                max_uncollected=sp.max_uncollected,
+            )
+            for sp in staffed_supplies
         )
 
     scoring: dict[str, Any] = {}
@@ -696,7 +805,42 @@ def _load_scenario_and_run(
             raise
     else:
         res = run_kinematic_concept_match(season, field, scenario, seconds=seconds, save_frames=save_frames)
-    res["summary"] = attach_coaching_hints(res["summary"])
+    output_kinds_by_robot = {
+        r.id: {getattr(o, "kind", "ranged") for o in getattr(r.spec, "outputs", ())}
+        for r in robots
+    }
+    decline_reasons_by_robot = _infer_decline_reasons(robots, scoring, stock_list, staffed_supplies)
+    res["summary"] = attach_coaching_hints(
+        res["summary"],
+        output_kinds_by_robot=output_kinds_by_robot,
+        decline_reasons_by_robot=decline_reasons_by_robot,
+    )
+    corridor_warnings = _check_graph_connectivity(graph_raw)
+    if corridor_warnings:
+        res["summary"]["corridorWarnings"] = corridor_warnings
+    graph_tags = {str(e.get("tag", "")) for e in (graph_raw.get("edges") or ()) if isinstance(e, dict) and e.get("tag")}
+    defender_warnings: list[str] = []
+    tb_all = res["summary"].get("timeBuckets") or {}
+    for r in robots:
+        for b_spec in getattr(r.policy, "behaviors", ()):
+            if b_spec.module in ("corridor_warden", "defend_zone"):
+                choke_tags = set(b_spec.params.get("choke_tags") or ())
+                if choke_tags and not (choke_tags & graph_tags):
+                    defender_warnings.append(
+                        f"{r.id} ({b_spec.module}): choke_tags {sorted(choke_tags)} match 0 corridor edges"
+                    )
+                else:
+                    opp_blocks = sum(
+                        int((tb_all.get(other.id) or {}).get("corridorBlocks", 0))
+                        for other in robots
+                        if other.alliance != r.alliance
+                    )
+                    if opp_blocks == 0:
+                        defender_warnings.append(
+                            f"{r.id} ({b_spec.module}): denied 0 opponent corridor crossings (verify corridor choke tags)"
+                        )
+    if defender_warnings:
+        res["summary"]["defenderWarnings"] = defender_warnings
     if skipped_modules:
         res["summary"]["skippedModules"] = skipped_modules
     return res
@@ -773,6 +917,8 @@ def _add_common_swap_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--rate-limit-basis", default="", help="Basis string for --rate-limit-fire / --rate-limit-intake")
     parser.add_argument("--clearance-margin", type=float, default=None, help="Override corridor clearance margin (m)")
     parser.add_argument("--use-season-stock", action="store_true", help="Load staged game pieces and staffed supplies from native season Supply/Route rows")
+    parser.add_argument("--staffed-supply-interval", type=float, default=None, help="Override staffed supply drop interval (seconds)")
+    parser.add_argument("--staffed-supply-count", type=int, default=None, help="Override staffed supply piece count per station")
 
 
 def _load_text_or_file(raw: str | None) -> str | None:
@@ -851,6 +997,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         rate_limits_override=rl_override,
         clearance_margin_override=args.clearance_margin,
         use_season_stock_override=bool(args.use_season_stock),
+        staffed_supply_interval_s=args.staffed_supply_interval,
+        staffed_supply_count=args.staffed_supply_count,
     )
     if args.cmd == "match":
         res = _load_scenario_and_run(

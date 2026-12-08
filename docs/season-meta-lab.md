@@ -19,6 +19,7 @@ Use the prepared game runtime from [Field Lab](kickoff-field-lab.md) with `npm r
 ```sh
 node "<plugin-root>/scripts/seed-cast.mjs" --season SEASON_ID --out-dir kickoff
 node "<plugin-root>/scripts/meta-discover.mjs" --scenario kickoff/scenario.json --alliances-dir kickoff/alliances --export-ecosystems kickoff/ecosystems --out kickoff/meta-matrix.json
+node "<plugin-root>/scripts/role-select.mjs" --role primary-cycler --rationale "Team selected primary-cycler after reviewing meta-matrix.json." --evidence kickoff/meta-matrix.json --out kickoff/role-selection.json
 ```
 
 Each trial preserves physical actions, native credits and paid match points. Read the score under its modeled reading. An undecided match-point test keeps the comparison open, and its numeric receipt remains available for inspection. Check recovery and later access with the physical evidence. Use measured or assumed rate evidence separately when carrying a team-selected role into a hardware demand.

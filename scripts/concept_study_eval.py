@@ -128,6 +128,8 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
         corridor_speed_overrides=task.get("corridorSpeedOverrides"),
         focal_robot_id=task["focalId"],
         same_as_focal_override=bool(task.get("sameAsFocal", False)),
+        staffed_supply_interval_s=task.get("staffedSupplyIntervalS"),
+        staffed_supply_count=task.get("staffedSupplyCount"),
     )
     readings = res.get("nativeOutcome", {}).get("readings") or []
     wanted_reading = task["reading"]
@@ -155,18 +157,34 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
             ticks = 1
         undecided_counts[key] = undecided_counts.get(key, 0) + ticks
 
+    summary = res.get("summary") or {}
+    fid = task["focalId"]
+    tb = (summary.get("timeBuckets") or {}).get(fid) or {}
+    focal_summary = {
+        "slot": fid,
+        "captured": int((summary.get("capturedCounts") or {}).get(fid, 0)),
+        "shot": int((summary.get("shotCounts") or {}).get(fid, 0)),
+        "placed": int((summary.get("placedCounts") or {}).get(fid, 0)),
+        "latchedAtS": (summary.get("latchedAtS") or {}).get(fid),
+        "confirmTimeouts": int(tb.get("confirmTimeouts", 0)),
+        "noSolutions": int(tb.get("noSolutions", 0)),
+        "idleS": round(float(tb.get("idleOrDisabledS", 0.0)), 2),
+        "creditCounts": dict((summary.get("creditCountsByRobot") or {}).get(fid) or {}),
+    }
+
     return {
         "ctxId": task["ctxId"],
         "cid": task["cid"],
         "seed": int(task["seed"]),
         "status": "complete" if is_complete else "open",
         "score": {"blue": float(blue_pts), "red": float(red_pts)} if (blue_pts is not None and red_pts is not None) else None,
-        "violationCount": int(res.get("summary", {}).get("violationCount", 0)),
+        "violationCount": int(summary.get("violationCount", 0)),
         "scoreError": str(score_error) if score_error else None,
         "incompleteRows": incomplete_rows,
         "undecidedSummary": [[k[0], k[1], k[2], v] for k, v in undecided_counts.items()],
-        "rateLimitsInEffect": res.get("summary", {}).get("rateLimitsInEffect"),
-        "focalRateLimited": bool((res.get("summary", {}).get("rateLimitedRobots") or {}).get(task["focalId"])),
+        "rateLimitsInEffect": summary.get("rateLimitsInEffect"),
+        "focalRateLimited": bool((summary.get("rateLimitedRobots") or {}).get(fid)),
+        "focalSummary": focal_summary,
     }
 
 
@@ -244,8 +262,13 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
             ctx_rate_limits = ctx.get("rateLimits") if isinstance(ctx.get("rateLimits"), dict) else rate_limits
             ctx_corridor_speeds = ctx.get("corridorSpeedOverrides") if isinstance(ctx.get("corridorSpeedOverrides"), dict) else None
             ctx_same_as_focal = bool(ctx.get("sameAsFocal", False))
+            ctx_base_only = bool(ctx.get("baseOnly", False))
+            ctx_staffed_interval = ctx.get("staffedSupplyIntervalS")
+            ctx_staffed_count = ctx.get("staffedSupplyCount")
             focal_id, _focal_slot = focal_by_ctx[ctx_id]
             for cand in candidates:
+                if ctx_base_only and bool(cand.get("isVariant", False)):
+                    continue
                 cid = str(cand["id"])
                 swap_bots = [f"{focal_id}={cand_files[cid]}"]
                 swap_beh = [f"{focal_id}={cand['behaviorPath']}"] if cand.get("behaviorPath") else []
@@ -268,6 +291,8 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                         "rateLimits": ctx_rate_limits,
                         "corridorSpeedOverrides": ctx_corridor_speeds,
                         "sameAsFocal": ctx_same_as_focal,
+                        "staffedSupplyIntervalS": ctx_staffed_interval,
+                        "staffedSupplyCount": ctx_staffed_count,
                     })
 
         results_list: list[dict[str, Any]] = []
@@ -369,6 +394,8 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
         ctx_id = str(ctx["id"])
         focal_id, focal_slot = focal_by_ctx[ctx_id]
         for cand in candidates:
+            if bool(ctx.get("baseOnly", False)) and bool(cand.get("isVariant", False)):
+                continue
             cid = str(cand["id"])
             raw_trials = sorted(by_cell.get((ctx_id, cid), ()), key=lambda r: seeds.index(r["seed"]))
             trials = [
@@ -377,9 +404,21 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                     "status": r["status"],
                     "score": r["score"],
                     "violationCount": r["violationCount"],
+                    **({"focalSummary": r["focalSummary"]} if r.get("focalSummary") else {}),
                 }
                 for r in raw_trials
             ]
+            cell_warnings: list[str] = []
+            tot_timeouts = sum(int((t.get("focalSummary") or {}).get("confirmTimeouts", 0)) for t in trials)
+            if tot_timeouts > 0:
+                cell_warnings.append(f"confirmTimeouts ({tot_timeouts} across {len(trials)} trial(s))")
+            if trials and all(
+                int((t.get("focalSummary") or {}).get("captured", 0)) == 0
+                and int((t.get("focalSummary") or {}).get("shot", 0)) == 0
+                and int((t.get("focalSummary") or {}).get("placed", 0)) == 0
+                for t in trials
+            ):
+                cell_warnings.append("focal robot recorded 0 captures/shots/placements in every trial")
             if trials and all(t["status"] == "complete" and t["score"] is not None for t in trials):
                 avg_blue = sum(t["score"]["blue"] for t in trials) / len(trials)
                 avg_red = sum(t["score"]["red"] for t in trials) / len(trials)
@@ -405,6 +444,7 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                 "margin": margin,
                 "marginSpread": margin_spread,
                 "trials": trials,
+                **({"warnings": cell_warnings} if cell_warnings else {}),
             })
 
     all_complete = all(c["score"] is not None for c in cells)
@@ -426,6 +466,7 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                 "focalRobotId": focal_by_ctx[str(c["id"])][0],
                 **({"baseContext": c["baseContext"]} if c.get("baseContext") else {}),
                 **({"partnerSet": c["partnerSet"]} if c.get("partnerSet") else {}),
+                **({"baseOnly": True} if c.get("baseOnly") else {}),
                 **({"scenarioAxis": c["scenarioAxis"], "scenarioValue": c["scenarioValue"]} if c.get("scenarioAxis") else {}),
             }
             for c in contexts

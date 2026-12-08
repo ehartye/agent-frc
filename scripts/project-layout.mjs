@@ -25,31 +25,40 @@ export function workflowRows(root, ref) {
     }
     throw Error('Track the project workflow index at ' + indexPath);
   }
-  const links = (cell,required) => {
+  const links = (cell, required, rowLabel = '') => {
     if (!required && ['—','-',''].includes(cell)) return [];
     const parsed = [...cell.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)];
-    if (!parsed.length && required) throw Error('Expected a project document link in '+indexPath);
+    if (!parsed.length && required) {
+      throw Error('Expected a project document link in ' + indexPath + (rowLabel ? ` (row: ${rowLabel})` : ''));
+    }
     const items=parsed.map(([,label,href]) => {
       if (/^https:\/\//i.test(href)) {
         const url=new URL(href);
         if(url.username || url.password)throw Error('Expected public supporting URL');
         return {label,url:url.href};
       }
-      if (/[\\:#?]/.test(href) || href.startsWith('/')) throw Error('Expected a local workflow document: '+href);
-      const file = path.posix.normalize(path.posix.join('docs',href));
-      if (file.startsWith('../') || file.startsWith('artifacts/'))
-        throw Error('Workflow document is unavailable in this checkout: '+file);
-      if (!tracked.has(file)) {
+      const [rawTarget, fragment] = href.split('#', 2);
+      if (!rawTarget || /[\\:?]/.test(rawTarget) || rawTarget.startsWith('/')) {
+        throw Error('Expected a local workflow document: '+href);
+      }
+      const normalized = path.posix.normalize(path.posix.join('docs', rawTarget));
+      const file = normalized.replace(/\/+$/, '');
+      if (file.startsWith('../') || file.startsWith('artifacts/') || file === 'artifacts')
+        throw Error('Workflow document is unavailable in this checkout: '+normalized);
+      const isTrackedDir = [...tracked].some(t => t.startsWith(file + '/'));
+      if (!tracked.has(file) && !isTrackedDir) {
         if (!ref && existsSync(path.join(root, file))) {
-          throw Error('Workflow document exists on disk but is uncommitted: ' + file);
+          throw Error('Workflow document exists on disk but is uncommitted: ' + normalized);
         }
-        throw Error('Workflow document is unavailable in this checkout: '+file);
+        throw Error('Workflow document is unavailable in this checkout: '+normalized);
       }
       if (!ref && path.relative(realpathSync(root),realpathSync(path.join(root,file))).startsWith('..'))
-        throw Error('Workflow link leaves the project: '+file);
-      return {label,file};
+        throw Error('Workflow link leaves the project: '+normalized);
+      return {label,file,...(fragment?{anchor:fragment}:{})};
     });
-    if(required && !items.some(item=>item.file)) throw Error('Expected a committed project output in '+indexPath);
+    if(required && !items.some(item=>item.file)) {
+      throw Error('Expected a committed project output in ' + indexPath + (rowLabel ? ` (row: ${rowLabel})` : ''));
+    }
     return items;
   };
   const rows = [];
@@ -70,8 +79,8 @@ export function workflowRows(root, ref) {
     const description=/^Agent FRC (.+)$/i.exec(skillCell);
     if (!names.length && description) for(const part of description[1].toLowerCase().split(' and ')) names.push('frc-'+part.trim().replaceAll(' ','-'));
     if (!names.length) throw Error('Name the skill in the project workflow row: '+line);
-    const supporting=links(evidence,false);
-    rows.push({skill:names.join(', '),output:links(output,true),evidence:supporting,
+    const supporting=links(evidence,false,skillCell);
+    rows.push({skill:names.join(', '),output:links(output,true,skillCell),evidence:supporting,
       evidenceNote:supporting.length || ['—','-'].includes(evidence) ? '' : evidence});
   }
   if(!found) throw Error('Missing project workflow table in '+indexPath);
