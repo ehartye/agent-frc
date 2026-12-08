@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from game_model import Basis, Blank, EventKind, Limit, Measure, Per, Requirement, Thing
+from game_model import Basis, Blank, EventKind, Limit, Measure, Per, Requirement, Thing, ThingKind
 from game_model.batch import resolve_roles, variants
 from game_model.comply import Claim, check_robot, is_robot_rule, read_claims, tied, times_named
 from game_model.field import Period
@@ -34,6 +34,16 @@ def covers(times, required):
     ) or required in times
 
 
+def _claim_name(x):
+    if hasattr(x, "of") and hasattr(x, "side"):
+        return f"{x.of.id}:{x.side.name}"
+    return x.id if hasattr(x, "id") else x.name
+
+
+def _is_bumper_exclude(e) -> bool:
+    return "bumper" in _claim_name(e).lower() or any(r.name == "BUMPERS" for r in getattr(e, "roles", ()))
+
+
 def inspection_budget(season, events):
     need = next(need for need in NEEDS if need.what == "robot mass")
     rows = answering(season, need)
@@ -41,6 +51,15 @@ def inspection_budget(season, events):
     if not events and any(row.events for row in rows):
         return None
     applicable = [row for row in rows if not row.events or set(row.events).intersection(events)]
+    if len(applicable) > 1:
+        narrowed = [
+            row for row in applicable
+            if getattr(row.subject, "kind", None) is ThingKind.ROBOT
+            and any(_is_bumper_exclude(e) for e in row.excludes)
+            and not any("console" in _claim_name(e).lower() for e in row.excludes)
+        ]
+        if len(narrowed) == 1:
+            applicable = narrowed
     if len(applicable) != 1:
         return None
     row, = applicable
@@ -103,38 +122,72 @@ def _design_intent_findings(model, events, design_intent, budget):
         (t.id for t in model.of_type(Thing) if any(r.name == "PERIMETER" for r in getattr(t, "roles", ()))),
         "NOT_APPLICABLE",
     )
+    robot_limits = [r for r in model.of_type(Limit) if is_robot_rule(model, r)]
+    mass_rows = [
+        r for r in robot_limits
+        if getattr(r.subject, "kind", None) is ThingKind.ROBOT
+        and r.measure is Measure.MASS
+        and r.basis is Basis.MEASURED
+        and any(_is_bumper_exclude(e) for e in r.excludes)
+        and not any("console" in _claim_name(e).lower() for e in r.excludes)
+    ]
+    ext_rows = [
+        r for r in robot_limits
+        if getattr(r.subject, "kind", None) is ThingKind.ROBOT
+        and r.measure is Measure.EXTENSION
+        and not r.excludes
+    ]
     derived = []
+    target_rule_ids: set[str] = set()
     if isinstance(design_intent.get("perimeterM"), (int, float)) and design_intent["perimeterM"] > 0:
         derived.append(Claim(
             subject="PERIMETER", measure=Measure.PERIMETER, basis=Basis.MEASURED,
             value=Length(Fraction(str(round(float(design_intent["perimeterM"]), 6))), "m"),
             when=("MATCH_START",),
         ))
+        target_rule_ids.update(r.id for r in robot_limits if r.measure is Measure.PERIMETER)
     if isinstance(design_intent.get("stowedHeightM"), (int, float)) and design_intent["stowedHeightM"] > 0:
         derived.append(Claim(
             subject="ROBOT", measure=Measure.HEIGHT, basis=Basis.MEASURED,
             value=Length(Fraction(str(round(float(design_intent["stowedHeightM"]), 6))), "m"),
             when=("MATCH_START",),
         ))
+        target_rule_ids.update(r.id for r in robot_limits if r.measure is Measure.HEIGHT and getattr(r.subject, "kind", None) is ThingKind.ROBOT)
     if isinstance(design_intent.get("maxHeightM"), (int, float)) and design_intent["maxHeightM"] > 0:
         derived.append(Claim(
             subject="ROBOT", measure=Measure.HEIGHT, basis=Basis.MEASURED,
             value=Length(Fraction(str(round(float(design_intent["maxHeightM"]), 6))), "m"),
             when=("INSPECTION", "WHOLE_MATCH"),
         ))
+        target_rule_ids.update(r.id for r in robot_limits if r.measure is Measure.HEIGHT and getattr(r.subject, "kind", None) is ThingKind.ROBOT)
     if isinstance(design_intent.get("maxReachM"), (int, float)) and design_intent["maxReachM"] >= 0:
-        derived.append(Claim(
-            subject="ROBOT", measure=Measure.EXTENSION, basis=Basis.MEASURED,
-            value=Length(Fraction(str(round(float(design_intent["maxReachM"]), 6))), "m"),
-            when=(), reference=perim_id,
-        ))
+        ext_scopes = list(dict.fromkeys(
+            (_claim_name(r.reference), tuple(_claim_name(p) for p in r.per))
+            for r in ext_rows
+        )) or [(f"{perim_id}:OWN" if perim_id != "NOT_APPLICABLE" else "NOT_APPLICABLE", ("EACH_ITEM",))]
+        for ref_str, per_tup in ext_scopes:
+            derived.append(Claim(
+                subject="ROBOT", measure=Measure.EXTENSION, basis=Basis.MEASURED,
+                value=Length(Fraction(str(round(float(design_intent["maxReachM"]), 6))), "m"),
+                when=(), per=per_tup, reference=ref_str,
+            ))
+        target_rule_ids.update(r.id for r in ext_rows)
     if isinstance(design_intent.get("massMaxKg"), (int, float)) and design_intent["massMaxKg"] > 0:
-        excl = tuple(budget["excludes"]) if isinstance(budget, dict) and budget.get("excludes") else ()
-        derived.append(Claim(
-            subject="ROBOT", measure=Measure.MASS, basis=Basis.MEASURED,
-            value=Mass(Fraction(str(round(float(design_intent["massMaxKg"]), 6))), "kg"),
-            when=("INSPECTION",), excludes=excl,
+        mass_scopes = list(dict.fromkeys(
+            (tuple(_claim_name(e) for e in r.excludes), tuple(_claim_name(p) for p in r.per))
+            for r in mass_rows
         ))
+        if not mass_scopes:
+            raw_excl = budget.get("excludes") if isinstance(budget, dict) and budget.get("excludes") else ()
+            norm_excl = tuple(e["ref"] if isinstance(e, dict) and "ref" in e else str(e) for e in raw_excl)
+            mass_scopes = [(norm_excl, ("EACH_ITEM",))]
+        for excl_tup, per_tup in mass_scopes:
+            derived.append(Claim(
+                subject="ROBOT", measure=Measure.MASS, basis=Basis.MEASURED,
+                value=Mass(Fraction(str(round(float(design_intent["massMaxKg"]), 6))), "kg"),
+                when=("INSPECTION",), per=per_tup, excludes=excl_tup,
+            ))
+        target_rule_ids.update(r.id for r in mass_rows)
     if not derived:
         return []
     resolved = resolve_roles(model, derived)
@@ -146,7 +199,7 @@ def _design_intent_findings(model, events, design_intent, budget):
             "detail": f.detail,
         }
         for f in check_robot(model, resolved, events)
-        if f.status in ("PASS", "FAIL")
+        if f.status in ("PASS", "FAIL") or (f.rule in target_rule_ids and f.status != "DOES_NOT_APPLY")
     ]
 
 

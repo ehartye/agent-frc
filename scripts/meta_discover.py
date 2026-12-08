@@ -10,10 +10,12 @@ casts for B1 conceptual design, and optionally packs the top championship 3D rep
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import json
 import os
 from pathlib import Path
 import sys
+from time import perf_counter
 from typing import Any
 
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
@@ -229,9 +231,31 @@ def export_balanced_ecosystems(
     written = []
     for fname, payload in casts.items():
         dst = export_dir / fname
-        dst.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        dst.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
         written.append(fname)
     return written
+
+
+def _run_meta_match_task(task: dict[str, Any]) -> dict[str, Any]:
+    """Run one independent meta-discovery match in a picklable top-level worker."""
+    from concept_rehearsal import _load_scenario_and_run
+
+    r = _load_scenario_and_run(
+        Path(task["scenarioPath"]), "kinematic", task["seconds"], task["overrides"], [], task["seed"],
+        [], task["swapDrivers"], None,
+        blue_alliance_path=Path(task["bluePath"]), red_alliance_path=Path(task["redPath"]), save_frames=False,
+    )
+    summary = r["summary"]
+    return {
+        "pIdx": task["pIdx"],
+        "kind": task["kind"],
+        "i": task["i"],
+        "j": task["j"],
+        "seed": task["seed"],
+        "bluePts": float(summary["blueMatchPoints"]),
+        "redPts": float(summary["redMatchPoints"]),
+        "timeBuckets": summary.get("timeBuckets") or {},
+    }
 
 
 def discover_meta(
@@ -242,13 +266,14 @@ def discover_meta(
     pressures_raw: str | None = None,
     seeds: int = 1,
     seconds: float | None = None,
+    workers: int | None = None,
+    max_matches: int = 2000,
+    budget_seconds: float = 300.0,
+    allow_long: bool = False,
     export_ecosystems_dir: Path | None = None,
     pack_top_replays_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Run the folder-driven K x K alliance tournament across pressure slices."""
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from concept_rehearsal import _load_scenario_and_run, pack_replay_viewer
 
     entries = discover_alliance_files(alliances_dir, explicit_alliances)
@@ -257,16 +282,97 @@ def discover_meta(
     meta_by_id = {aid: doc for aid, _, doc in entries}
     pressures = parse_pressures(pressures_raw)
     n = len(entries)
+    n_seeds = max(1, int(seeds))
+
+    tasks: list[dict[str, Any]] = []
+    for p_idx, pres in enumerate(pressures):
+        for i in range(n):
+            for j in range(i, n):
+                _, ai_path, _ = entries[i]
+                _, aj_path, _ = entries[j]
+                if i == j:
+                    tasks.append({
+                        "pIdx": p_idx, "kind": "self", "i": i, "j": j, "seed": 1,
+                        "scenarioPath": str(scenario_path), "seconds": seconds,
+                        "overrides": pres["overrides"], "swapDrivers": pres["swap_drivers"],
+                        "bluePath": str(ai_path), "redPath": str(ai_path),
+                    })
+                else:
+                    for seed in range(1, n_seeds + 1):
+                        tasks.append({
+                            "pIdx": p_idx, "kind": "fwd", "i": i, "j": j, "seed": seed,
+                            "scenarioPath": str(scenario_path), "seconds": seconds,
+                            "overrides": pres["overrides"], "swapDrivers": pres["swap_drivers"],
+                            "bluePath": str(ai_path), "redPath": str(aj_path),
+                        })
+                        tasks.append({
+                            "pIdx": p_idx, "kind": "rev", "i": i, "j": j, "seed": seed,
+                            "scenarioPath": str(scenario_path), "seconds": seconds,
+                            "overrides": pres["overrides"], "swapDrivers": pres["swap_drivers"],
+                            "bluePath": str(aj_path), "redPath": str(ai_path),
+                        })
+
+    total_planned = len(tasks)
+    if total_planned > max(1, int(max_matches)):
+        raise ValueError(
+            f"meta:discover planned {total_planned} matches, exceeding --max-matches {max_matches}. "
+            "Reduce alliances, pressures, or seeds, or raise --max-matches."
+        )
+    default_workers = min(os.cpu_count() or 4, 8)
+    eff_workers = max(1, min(int(workers) if workers is not None else default_workers, max(1, total_planned)))
+    print(
+        f"[meta:discover] Planned {total_planned} kinematic matches across {len(pressures)} pressure(s) on {eff_workers} worker(s).",
+        file=sys.stderr, flush=True,
+    )
+
+    completed: list[dict[str, Any]] = []
+    t0 = perf_counter()
+    probe_n = min(max(eff_workers, 2), total_planned)
+
+    def _run_slice(sub: list[dict[str, Any]], pool: ProcessPoolExecutor | None) -> None:
+        it = pool.imap_unordered(_run_meta_match_task, sub) if pool is not None else (_run_meta_match_task(t) for t in sub)
+        for res in it:
+            completed.append(res)
+            print(f"[meta:discover] {len(completed)}/{total_planned} matches complete", file=sys.stderr, flush=True)
+
+    if eff_workers == 1 or total_planned <= 1:
+        _run_slice(tasks[:probe_n], None)
+        if probe_n < total_planned and not allow_long:
+            elapsed = perf_counter() - t0
+            projected = (elapsed / probe_n) * total_planned
+            if projected > budget_seconds:
+                raise RuntimeError(
+                    f"meta:discover stopped after {probe_n} probe matches: projected {projected:.1f}s exceeds "
+                    f"--budget-seconds {budget_seconds:.0f}s (pass --allow-long, --budget-seconds, or --workers)."
+                )
+        if probe_n < total_planned:
+            _run_slice(tasks[probe_n:], None)
+    else:
+        with ProcessPoolExecutor(max_workers=eff_workers) as pool:
+            _run_slice(tasks[:probe_n], pool)
+            if probe_n < total_planned and not allow_long:
+                elapsed = perf_counter() - t0
+                projected = (elapsed / probe_n) * total_planned
+                if projected > budget_seconds:
+                    raise RuntimeError(
+                        f"meta:discover stopped after {probe_n} probe matches: projected {projected:.1f}s exceeds "
+                        f"--budget-seconds {budget_seconds:.0f}s (pass --allow-long, --budget-seconds, or --workers)."
+                    )
+            if probe_n < total_planned:
+                _run_slice(tasks[probe_n:], pool)
+
+    by_pressure: dict[int, list[dict[str, Any]]] = {idx: [] for idx in range(len(pressures))}
+    for row in completed:
+        by_pressure[row["pIdx"]].append(row)
 
     pressure_reports = []
-    for pres in pressures:
+    for p_idx, pres in enumerate(pressures):
         matrix = [[0.0] * n for _ in range(n)]
         wins = [[0] * n for _ in range(n)]
         ties = [[0] * n for _ in range(n)]
         diag_acc = {aid: {"windowWaitS": 0.0, "defendS": 0.0, "doubleCommits": 0.0, "corridorBlocks": 0.0, "n": 0} for aid in alliance_ids}
 
-        def _acc_diag(aid: str, summary: dict[str, Any], prefix: str) -> None:
-            buckets = summary.get("timeBuckets") or {}
+        def _acc_diag(aid: str, buckets: dict[str, Any], prefix: str) -> None:
             acc = diag_acc[aid]
             for rid, b in buckets.items():
                 if rid.startswith(prefix):
@@ -276,39 +382,27 @@ def discover_meta(
                     acc["corridorBlocks"] += float(b.get("corridorBlocks", 0.0))
                     acc["n"] += 1
 
+        pair_sides: dict[tuple[int, int, int], dict[str, float]] = {}
+        for row in by_pressure[p_idx]:
+            i, j, kind = row["i"], row["j"], row["kind"]
+            ai_id, aj_id = alliance_ids[i], alliance_ids[j]
+            if kind == "self":
+                _acc_diag(ai_id, row["timeBuckets"], "B")
+            elif kind == "fwd":
+                _acc_diag(ai_id, row["timeBuckets"], "B")
+                _acc_diag(aj_id, row["timeBuckets"], "R")
+                pair_sides.setdefault((i, j, row["seed"]), {})["fwd"] = row["bluePts"] - row["redPts"]
+            else:
+                _acc_diag(ai_id, row["timeBuckets"], "R")
+                _acc_diag(aj_id, row["timeBuckets"], "B")
+                pair_sides.setdefault((i, j, row["seed"]), {})["rev"] = row["redPts"] - row["bluePts"]
+
         for i in range(n):
-            for j in range(i, n):
-                ai_id, ai_path, _ = entries[i]
-                aj_id, aj_path, _ = entries[j]
-                if i == j:
-                    r = _load_scenario_and_run(
-                        scenario_path, "kinematic", seconds, pres["overrides"], [], 1,
-                        [], pres["swap_drivers"], None,
-                        blue_alliance_path=ai_path, red_alliance_path=ai_path, save_frames=False,
-                    )
-                    _acc_diag(ai_id, r["summary"], "B")
-                    continue
+            for j in range(i + 1, n):
                 margins = []
-                for seed in range(1, max(1, seeds) + 1):
-                    r_fwd = _load_scenario_and_run(
-                        scenario_path, "kinematic", seconds, pres["overrides"], [], seed,
-                        [], pres["swap_drivers"], None,
-                        blue_alliance_path=ai_path, red_alliance_path=aj_path, save_frames=False,
-                    )
-                    m_fwd = float(r_fwd["summary"]["blueMatchPoints"] - r_fwd["summary"]["redMatchPoints"])
-                    _acc_diag(ai_id, r_fwd["summary"], "B")
-                    _acc_diag(aj_id, r_fwd["summary"], "R")
-
-                    r_rev = _load_scenario_and_run(
-                        scenario_path, "kinematic", seconds, pres["overrides"], [], seed,
-                        [], pres["swap_drivers"], None,
-                        blue_alliance_path=aj_path, red_alliance_path=ai_path, save_frames=False,
-                    )
-                    m_rev = float(r_rev["summary"]["redMatchPoints"] - r_rev["summary"]["blueMatchPoints"])
-                    _acc_diag(ai_id, r_rev["summary"], "R")
-                    _acc_diag(aj_id, r_rev["summary"], "B")
-
-                    pair_m = 0.5 * (m_fwd + m_rev)
+                for seed in range(1, n_seeds + 1):
+                    sides = pair_sides.get((i, j, seed), {})
+                    pair_m = 0.5 * (sides.get("fwd", 0.0) + sides.get("rev", 0.0))
                     margins.append(pair_m)
                     if pair_m > 1e-6:
                         wins[i][j] += 1
@@ -386,6 +480,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pressures", default="default", help="Pressure sweep: default | driver=rookie,veteran,elite | speed=3.5,4.2,5.0")
     parser.add_argument("--seeds", type=int, default=1)
     parser.add_argument("--seconds", type=float, default=None)
+    parser.add_argument("--workers", type=int, default=None, help="Parallel worker processes (default: min(cpu_count, 8))")
+    parser.add_argument("--max-matches", type=int, default=2000, help="Maximum planned matches allowed (default: 2000)")
+    parser.add_argument("--budget-seconds", type=float, default=300.0, help="Probe-projected time budget in seconds (default: 300)")
+    parser.add_argument("--allow-long", action="store_true", help="Continue even when the probe projection exceeds --budget-seconds")
     parser.add_argument("--export-ecosystems", type=Path, default=None, help="Directory to write balanced agent-frc/concept-ecosystem@1 casts")
     parser.add_argument("--pack-top-replays", type=Path, default=None, help="Directory to pack the featured championship 3D replay viewer")
     parser.add_argument("--text", action="store_true", help="Print human-readable tournament leaderboard instead of JSON")
@@ -396,14 +494,16 @@ def main(argv: list[str] | None = None) -> int:
     report = discover_meta(
         args.scenario, args.alliances_dir, args.alliances,
         pressures_raw=args.pressures, seeds=args.seeds, seconds=args.seconds,
+        workers=args.workers, max_matches=args.max_matches,
+        budget_seconds=args.budget_seconds, allow_long=args.allow_long,
         export_ecosystems_dir=args.export_ecosystems, pack_top_replays_dir=args.pack_top_replays,
     )
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     if args.markdown_out is not None:
         args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
-        args.markdown_out.write_text(format_report_text(report) + "\n", encoding="utf-8")
+        args.markdown_out.write_text(format_report_text(report) + "\n", encoding="utf-8", newline="\n")
     print(format_report_text(report) if args.text else json.dumps(report, indent=2))
     return 0
 

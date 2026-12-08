@@ -302,8 +302,8 @@ def pack_replay_viewer(
         trace_file = f"{run_id}.trace.json"
         native_file = f"{run_id}.native.json"
         payload = {k: v for k, v in trace.items() if k != "nativeOutcome"}
-        (output_dir / trace_file).write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
-        (output_dir / native_file).write_text(json.dumps({"nativeOutcome": trace.get("nativeOutcome")}, indent=2) + "\n", encoding="utf-8")
+        (output_dir / trace_file).write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
+        (output_dir / native_file).write_text(json.dumps({"nativeOutcome": trace.get("nativeOutcome")}, indent=2) + "\n", encoding="utf-8", newline="\n")
         runs.append({
             "id": run_id,
             "title": trace.get("title", run_id),
@@ -316,7 +316,7 @@ def pack_replay_viewer(
         manifest["caption"] = str(caption)
     if project_score is not None:
         manifest["projectScore"] = project_score
-    (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     return output_dir
 
 
@@ -583,6 +583,9 @@ def _load_scenario_and_run(
         updated_robots: list[RobotEntry] = []
         for r in robots:
             if r.preload_ids:
+                updated_robots.append(r)
+                continue
+            if not (r.spec.can_hold_piece(p_kind, ()) and r.spec.can_output_piece(p_kind)):
                 updated_robots.append(r)
                 continue
             n_pre = min(p_cap, r.spec.capacity)

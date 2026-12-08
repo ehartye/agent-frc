@@ -76,8 +76,10 @@ A flat sweep is a finding. A short route may exercise acceleration and rotation 
 From the team project, run the installed plugin's script. In the plugin checkout, `npm run concept:study --` runs the same script.
 
 ```sh
-node "<plugin-root>/scripts/concept-tournament.mjs" study.json --out results.json [--html page.html] [--workers N] [--allow-long] [--max-matches N] [--full]
+node "<plugin-root>/scripts/concept-tournament.mjs" study.json --out results.json [--html page.html] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]
 ```
+
+Official robot limits are screened before matches begin so invalid limit or claim inputs fail fast. Completed trials are checkpointed incrementally to `<results.json>.partial.jsonl` while the study runs; if a long run is interrupted or exceeds `--budget-seconds`, rerunning the same command resumes from the saved trials and removes the partial file once `results.json` is written.
 
 The runner plays independent `(context, candidate, seed)` matches in parallel (up to `--workers N`, defaulting to up to 8 local CPU workers). It times the first probe wave to project total wall time and stops before play exceeds 5 minutes unless `--allow-long` is passed; when `--allow-long` is passed, the worker process timeout scales with the planned match count and mode instead of cutting off at 5 minutes. A study may also declare optional `rateLimits: {firePerS, intakePerS, basis}` to cap every robot's firing/intake ceiling across all contexts without editing individual concept bots; `native.rateLimitsInEffect` and `native.rateLimitedCandidates` record the active ceiling and any capped candidates on the results file and HTML page. A trial is complete when its paid match points are complete; judge-only undecided observations and non-match-point notes (such as ranking points when event kinds are omitted) are grouped under `native.openRefereeTests` and `native.incompleteScoreNotes` beside the ranking. Record open and failed findings when choosing what to check in preliminary design.
 

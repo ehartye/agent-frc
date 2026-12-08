@@ -97,6 +97,7 @@
       "trace-diagnostics.test.mjs",
       "version-bump.test.mjs",
       "wave5-hygiene.test.mjs",
+      "wave6-unblock-and-speed.test.mjs",
       "workflow-preflight.test.mjs"
     ],
     "docs": [

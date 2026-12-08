@@ -39,10 +39,15 @@ npm run meta:discover -- \
   --scenario kickoff/scenario.json \
   --alliances-dir kickoff/seeded-cast/alliances \
   --pressures driver=rookie,veteran,elite \
+  --workers 6 \
+  --budget-seconds 300 \
+  --max-matches 2000 \
   --export-ecosystems kickoff/ecosystems \
   --pack-top-replays kickoff/tournament-replay \
   --text
 ```
+
+`meta:discover` prints the planned match count up front, runs matches in parallel (`--workers N`, default `min(cpu_count, 8)`), streams per-match progress to stderr, checks the probe-batch projection against `--budget-seconds` (override with `--allow-long`), and writes LF-only JSON and Markdown files so SHA-256 ecosystem pins stay stable across operating systems.
 
 ### Running a Kickoff Day Student-Pod Alliance Tournament
 
