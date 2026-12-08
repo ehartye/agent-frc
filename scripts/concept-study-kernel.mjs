@@ -109,7 +109,14 @@ export function resolveStudyRuntime({gameRuntime, expectedRevision, runtimeResol
   return {python, runtime: directPythonRuntime(python), revision: null};
 }
 
-function invokeEval(python, cmd, request) {
+export function computeEvalTimeoutMs({planned = 1, mode = 'kinematic', budgetSeconds = 300, allowLong = false} = {}) {
+  const budgetMs = (Math.max(60, Number(budgetSeconds) || 300) + 120) * 1000;
+  const perMatchMs = mode === 'physics3d' ? 15000 : 4000;
+  const longMs = allowLong ? Math.max(900000, Math.max(1, Number(planned) || 1) * perMatchMs) : 300000;
+  return Math.max(300000, budgetMs, longMs);
+}
+
+function invokeEval(python, cmd, request, {timeoutMs = 300000, planned = 0, mode = 'kinematic'} = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-study-eval-'));
   const reqFile = path.join(dir, 'request.json');
   try {
@@ -117,9 +124,15 @@ function invokeEval(python, cmd, request) {
     const res = spawnSync(python, ['-B', evalScript, cmd, '--request', reqFile], {
       encoding: 'utf8',
       windowsHide: true,
-      timeout: 300000,
+      timeout: timeoutMs,
       maxBuffer: 32 * 1024 * 1024,
     });
+    if (res.error?.code === 'ETIMEDOUT') {
+      throw Error(
+        `concept_study_eval timed out after ${Math.round(timeoutMs / 1000)}s while running ${planned} ${mode} matches ` +
+        '(increase --workers, --budget-seconds, or pass --allow-long).',
+      );
+    }
     if (res.error || res.status !== 0) {
       throw Error(String(res.stderr || res.error?.message || `concept_study_eval exited ${res.status}`).trim());
     }
@@ -144,6 +157,20 @@ export async function compareKernelConcepts(
   const mode = study.mode ?? 'kinematic';
   if (!['kinematic', 'physics3d'].includes(mode)) {
     throw Error('study.mode must be kinematic or physics3d.');
+  }
+  if (study.rateLimits !== undefined && study.rateLimits !== null) {
+    const rl = study.rateLimits;
+    if (typeof rl !== 'object' || Array.isArray(rl)) {
+      throw Error('study.rateLimits must be an object with positive firePerS and/or intakePerS.');
+    }
+    for (const key of ['firePerS', 'intakePerS']) {
+      if (rl[key] !== undefined && rl[key] !== null && (!Number.isFinite(rl[key]) || rl[key] <= 0)) {
+        throw Error(`study.rateLimits.${key} must be a positive number.`);
+      }
+    }
+    if (rl.basis !== undefined && typeof rl.basis !== 'string') {
+      throw Error('study.rateLimits.basis must be a string.');
+    }
   }
   const seeds = study.seeds ?? [1];
   if (!Array.isArray(seeds) || !seeds.length || !seeds.every(s => Number.isSafeInteger(s) && s >= 1)) {
@@ -212,6 +239,7 @@ export async function compareKernelConcepts(
     runtimeResolver,
   });
 
+  const timeoutMs = computeEvalTimeoutMs({planned, mode, budgetSeconds: budgetSeconds ?? 300, allowLong: Boolean(allowLong)});
   const evalOut = invokeEval(python, 'evaluate', {
     studyId: study.id,
     side: study.side,
@@ -221,13 +249,14 @@ export async function compareKernelConcepts(
     workers: workers ?? study.workers ?? null,
     allowLong: Boolean(allowLong),
     budgetSeconds: budgetSeconds ?? 300,
+    rateLimits: study.rateLimits ?? null,
     contexts,
     candidates: candidates.map(role => ({
       id: role.id,
       conceptDoc: expandedDocs.get(role.id),
       behaviorPath: behaviorByRole.get(role.id) ?? behaviorByRole.get(role.id.split('@')[0]) ?? null,
     })),
-  });
+  }, {timeoutMs, planned, mode});
 
   if (evalOut.status === 'stopped') {
     log('Stopped after probe batch: projected ' + evalOut.projectedSeconds + 's exceeds budget (use --allow-long to continue).');
@@ -267,6 +296,8 @@ export async function compareKernelConcepts(
       ...(complete ? {} : {reason: evalOut.openReason || 'At least one kernel trial has an incomplete match-point score.'}),
       plannedMatches: evalOut.plannedMatches,
       workers: evalOut.workers ?? 1,
+      ...(evalOut.rateLimitsInEffect ? {rateLimitsInEffect: evalOut.rateLimitsInEffect} : {}),
+      ...(evalOut.rateLimitedCandidates?.length ? {rateLimitedCandidates: evalOut.rateLimitedCandidates} : {}),
       scope: 'Paired native match points across matched kernel contexts and seeds.',
     },
     axes,

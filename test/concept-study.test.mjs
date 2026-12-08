@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { validateConceptBot } from '../scripts/concept-bot.mjs';
 import { expandConceptStudy } from '../scripts/concept-study.mjs';
+import { computeEvalTimeoutMs } from '../scripts/concept-study-kernel.mjs';
+import { resultsPage } from '../scripts/concept-results-page.mjs';
 
 const names=['front-intake-placer','turret-shooter','fixed-shooter'];
 const documents=Object.fromEntries(await Promise.all(names.map(async name=>
@@ -113,6 +115,20 @@ test('a concept study needs 2 to 8 base roles',()=>{
   const docs=Object.fromEntries(nine.roles.map((r,i)=>[r.id,documents[study.roles[i%3].id]]));
   assert.throws(()=>expandConceptStudy(nine,docs),/2.8 base roles/);
   assert.equal(expandConceptStudy(edit(nine,s=>{s.roles=s.roles.slice(0,8);}),docs).baseRoles.length,8);
+});
+
+test('computeEvalTimeoutMs scales with allowLong/planned matches and resultsPage renders rateLimitsInEffect',()=>{
+  const shortMs=computeEvalTimeoutMs({planned:6,mode:'kinematic',budgetSeconds:300,allowLong:false});
+  const longMs=computeEvalTimeoutMs({planned:300,mode:'kinematic',budgetSeconds:300,allowLong:true});
+  const physMs=computeEvalTimeoutMs({planned:100,mode:'physics3d',budgetSeconds:300,allowLong:true});
+  assert.ok(longMs>shortMs,'allowLong with 300 matches must exceed the default budget timeout');
+  assert.ok(physMs>=1500000,'physics3d with allowLong must scale above 15s/match');
+  const html=resultsPage({
+    study:{file:'study.json'},side:'blue',plannedMatches:12,
+    native:{rateLimitsInEffect:{firePerS:10,intakePerS:8,basis:'early-event'},rateLimitedCandidates:['fast-bot']},
+    ranking:[],contexts:[],fragility:{fragile:false,flips:[]},competitiveRanges:[],
+  });
+  assert.match(html,/Rate limits in effect:.*fire ≤ 10\/s.*intake ≤ 8\/s.*early-event.*fast-bot/);
 });
 
 test('endgame.climbTime is discovered as a sweepable quantity',()=>{

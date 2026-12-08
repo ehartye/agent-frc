@@ -23,6 +23,22 @@
   }
 
   function computeArenaBounds() {
+    if (Array.isArray(trace?.fieldBoundary) && trace.fieldBoundary.length >= 3) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const pt of trace.fieldBoundary) {
+        if (!Array.isArray(pt) || pt.length < 2) continue;
+        const x = Number(pt[0]), y = Number(pt[1]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      if (Number.isFinite(minX) && Number.isFinite(maxX) && maxX > minX && maxY > minY) {
+        arenaBounds = { minX: minX - 0.35, maxX: maxX + 0.35, minY: minY - 0.35, maxY: maxY + 0.35 };
+        return;
+      }
+    }
     let minX = -5.0, maxX = 5.0, minY = -3.1, maxY = 3.1;
     const extend = (x, y) => {
       if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -33,9 +49,13 @@
     };
     if (Array.isArray(trace?.viewerMeshes)) {
       for (const m of trace.viewerMeshes) {
-        if (m.body !== 'world' || !m.pos || !m.size) continue;
-        extend(m.pos[0] - m.size[0], m.pos[1] - m.size[1]);
-        extend(m.pos[0] + m.size[0], m.pos[1] + m.size[1]);
+        if (m.body !== 'world') continue;
+        if (Array.isArray(m.plan)) {
+          for (const pt of m.plan) extend(pt[0], pt[1]);
+        } else if (m.pos && m.size) {
+          extend(m.pos[0] - m.size[0], m.pos[1] - m.size[1]);
+          extend(m.pos[0] + m.size[0], m.pos[1] + m.size[1]);
+        }
       }
     }
     const first = trace?.frames?.[0];
@@ -118,12 +138,32 @@
     }
   }
 
+  function pushExtrudedPolygon(queue, plan, band, palette, lineWidth = 1.1) {
+    if (!Array.isArray(plan) || plan.length < 3 || !Array.isArray(band) || band.length < 2) return;
+    const z0 = Number(band[0]) || 0;
+    const z1 = Math.max(z0 + 0.015, Number(band[1]) || 0.05);
+    const bot = plan.map(([x, y]) => project3D(x, y, z0));
+    const top = plan.map(([x, y]) => project3D(x, y, z1));
+    const n = plan.length;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const pts = [bot[i], bot[j], top[j], top[i]];
+      const depth = (pts[0][2] + pts[1][2] + pts[2][2] + pts[3][2]) * 0.25;
+      queue.push({ kind: 'poly', depth, pts, fill: i % 2 === 0 ? palette.sideA : palette.sideB, stroke: palette.stroke, lineWidth });
+    }
+    const topDepth = top.reduce((s, p) => s + p[2], 0) / n;
+    queue.push({ kind: 'poly', depth: topDepth + 0.005, pts: top, fill: palette.top, stroke: palette.stroke, lineWidth });
+  }
+
   function drawArenaFloor() {
     const { minX, maxX, minY, maxY } = arenaBounds;
-    const floorPts = [[minX, minY, 0], [maxX, minY, 0], [maxX, maxY, 0], [minX, maxY, 0]].map(p => project3D(...p));
+    const hasBoundary = Array.isArray(trace?.fieldBoundary) && trace.fieldBoundary.length >= 3;
+    const floorPts = hasBoundary
+      ? trace.fieldBoundary.map(([x, y]) => project3D(x, y, 0))
+      : [[minX, minY, 0], [maxX, minY, 0], [maxX, maxY, 0], [minX, maxY, 0]].map(p => project3D(...p));
     ctx.fillStyle = '#142038';
-    ctx.strokeStyle = '#3b4e6e';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = hasBoundary ? 2.4 : 2;
     ctx.beginPath();
     floorPts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
     ctx.closePath();
@@ -131,12 +171,14 @@
     ctx.stroke();
 
     // Subtle alliance zone washes (Red left, Blue right)
+    const midX = (minX < 0 && maxX > 0) ? 0 : (minX + maxX) * 0.5;
     const zones = [
-      { x0: minX, x1: (minX + maxX) * 0.5 - 0.6, fill: 'rgba(220, 38, 38, 0.08)' },
-      { x0: (minX + maxX) * 0.5 + 0.6, x1: maxX, fill: 'rgba(37, 99, 235, 0.08)' },
+      { x0: minX + 0.35, x1: midX - 0.6, fill: 'rgba(220, 38, 38, 0.07)' },
+      { x0: midX + 0.6, x1: maxX - 0.35, fill: 'rgba(37, 99, 235, 0.07)' },
     ];
     for (const z of zones) {
-      const zPts = [[z.x0, minY, 0.002], [z.x1, minY, 0.002], [z.x1, maxY, 0.002], [z.x0, maxY, 0.002]].map(p => project3D(...p));
+      if (z.x1 <= z.x0) continue;
+      const zPts = [[z.x0, minY + 0.35, 0.002], [z.x1, minY + 0.35, 0.002], [z.x1, maxY - 0.35, 0.002], [z.x0, maxY - 0.35, 0.002]].map(p => project3D(...p));
       ctx.fillStyle = z.fill;
       ctx.beginPath();
       zPts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
@@ -163,7 +205,6 @@
     }
 
     // Centerline
-    const midX = (minX + maxX) * 0.5;
     const [m0, m1] = [project3D(midX, minY, 0.006), project3D(midX, maxY, 0.006)];
     ctx.strokeStyle = 'rgba(226, 232, 240, 0.34)';
     ctx.lineWidth = 1.6;
@@ -231,19 +272,27 @@
     // Depth-sorted 3D geometry queue
     const queue = [];
 
-    // 1. World static 3D obstacles / goals / ledges
+    // 1. World static 3D obstacles / goals / ledges (exact polygons when type===7, else boxes)
     for (const m of trace.viewerMeshes || []) {
-      if (m.body !== 'world' || !m.pos || !m.size) continue;
-      if (m.type === 6) {
-        const isTall = m.size[2] > 0.45;
-        const isLow = m.size[2] <= 0.16;
-        const palette = isTall
-          ? { top: 'rgba(100, 116, 139, 0.72)', sideA: 'rgba(71, 85, 105, 0.68)', sideB: 'rgba(51, 65, 85, 0.72)', stroke: 'rgba(203, 213, 225, 0.55)' }
-          : isLow
-            ? { top: 'rgba(45, 212, 191, 0.45)', sideA: 'rgba(20, 184, 166, 0.42)', sideB: 'rgba(13, 148, 136, 0.46)', stroke: 'rgba(153, 246, 228, 0.65)' }
-            : { top: 'rgba(148, 163, 184, 0.62)', sideA: 'rgba(100, 116, 139, 0.58)', sideB: 'rgba(71, 85, 105, 0.64)', stroke: 'rgba(226, 232, 240, 0.45)' };
+      if (m.body !== 'world') continue;
+      const hz = m.size ? m.size[2] : (Array.isArray(m.band) ? (m.band[1] - m.band[0]) * 0.5 : 0.25);
+      const isTall = hz > 0.45;
+      const isLow = hz <= 0.16;
+      const al = m.alliance;
+      const palette = al === 'red'
+        ? { top: 'rgba(220, 38, 38, 0.58)', sideA: 'rgba(185, 28, 28, 0.54)', sideB: 'rgba(153, 27, 27, 0.60)', stroke: 'rgba(254, 202, 202, 0.55)' }
+        : al === 'blue'
+          ? { top: 'rgba(37, 99, 235, 0.58)', sideA: 'rgba(29, 78, 216, 0.54)', sideB: 'rgba(30, 64, 175, 0.60)', stroke: 'rgba(191, 219, 254, 0.55)' }
+          : isTall
+            ? { top: 'rgba(100, 116, 139, 0.72)', sideA: 'rgba(71, 85, 105, 0.68)', sideB: 'rgba(51, 65, 85, 0.72)', stroke: 'rgba(203, 213, 225, 0.55)' }
+            : isLow
+              ? { top: 'rgba(45, 212, 191, 0.45)', sideA: 'rgba(20, 184, 166, 0.42)', sideB: 'rgba(13, 148, 136, 0.46)', stroke: 'rgba(153, 246, 228, 0.65)' }
+              : { top: 'rgba(148, 163, 184, 0.62)', sideA: 'rgba(100, 116, 139, 0.58)', sideB: 'rgba(71, 85, 105, 0.64)', stroke: 'rgba(226, 232, 240, 0.45)' };
+      if (m.type === 7 && Array.isArray(m.plan) && m.plan.length >= 3 && Array.isArray(m.band)) {
+        pushExtrudedPolygon(queue, m.plan, m.band, palette, 1.0);
+      } else if (m.type === 6 && m.pos && m.size) {
         pushExtrudedBox(queue, m.pos[0], m.pos[1], m.pos[2], m.size[0], m.size[1], m.size[2], null, palette, 1.1);
-      } else if (m.type === 2 || m.type === 5) {
+      } else if ((m.type === 2 || m.type === 5) && m.pos && m.size) {
         const p = project3D(m.pos[0], m.pos[1], m.pos[2]);
         queue.push({ kind: 'orb', depth: p[2], x: p[0], y: p[1], r: Math.max(4, (m.size[0] || 0.1) * 24 * zoom), fill: '#94a3b8', stroke: '#e2e8f0' });
       }
@@ -285,10 +334,41 @@
       labelQueue.push({ rid, x: topCenter[0], y: topCenter[1], isRed, isSelected, held: ai.heldCount ?? 0, fault: ai.fault, latched: ai.latched });
     }
 
-    // 3. 3D game pieces
-    for (const pt of frame.centersM || []) {
-      const p = project3D(pt[0], pt[1], pt[2] || 0.08);
-      queue.push({ kind: 'orb', depth: p[2], x: p[0], y: p[1], r: Math.max(3.6, 5.4 * zoom), fill: '#facc15', stroke: '#fef08a' });
+    // 3. 3D game pieces (typed by trace.pieceShapes + trace.stockKinds)
+    const centers = frame.centersM || [];
+    for (let idx = 0; idx < centers.length; idx++) {
+      const pt = centers[idx];
+      const kind = trace.stockKinds?.[idx];
+      const pSpec = (kind && trace.pieceShapes?.[kind]) || null;
+      const shape = pSpec?.shape || 'ball';
+      const pz = pt[2] || 0.08;
+      if (shape === 'ring') {
+        const p = project3D(pt[0], pt[1], pz);
+        queue.push({ kind: 'ring', depth: p[2], x: p[0], y: p[1], r: Math.max(5.5, 8.2 * zoom), stroke: '#f97316', inner: '#fdba74' });
+      } else if (shape === 'cube') {
+        const r = pSpec?.radiusM || 0.12;
+        pushExtrudedBox(queue, pt[0], pt[1], pz, r, r, r, null, { top: '#a855f7', sideA: '#9333ea', sideB: '#7e22ce', stroke: '#e9d5ff' }, 1.0);
+      } else if (shape === 'cylinder') {
+        const r = Math.min(0.14, pSpec?.radiusM || 0.06);
+        const h = Math.min(0.32, pSpec?.heightM || 0.24);
+        pushExtrudedBox(queue, pt[0], pt[1], pz, r, r * 0.55, h * 0.5, null, { top: '#f8fafc', sideA: '#cbd5e1', sideB: '#94a3b8', stroke: '#ffffff' }, 1.0);
+      } else if (shape === 'cone') {
+        const r = pSpec?.radiusM || 0.11;
+        const apex = project3D(pt[0], pt[1], pz + r * 1.4);
+        const base = [
+          project3D(pt[0] - r, pt[1] - r, Math.max(0.01, pz - r * 0.5)),
+          project3D(pt[0] + r, pt[1] - r, Math.max(0.01, pz - r * 0.5)),
+          project3D(pt[0] + r, pt[1] + r, Math.max(0.01, pz - r * 0.5)),
+          project3D(pt[0] - r, pt[1] + r, Math.max(0.01, pz - r * 0.5)),
+        ];
+        for (let k = 0; k < 4; k++) {
+          const pts = [base[k], base[(k + 1) % 4], apex];
+          queue.push({ kind: 'poly', depth: (pts[0][2] + pts[1][2] + pts[2][2]) / 3, pts, fill: k % 2 ? '#eab308' : '#facc15', stroke: '#fef08a', lineWidth: 1.0 });
+        }
+      } else {
+        const p = project3D(pt[0], pt[1], pz);
+        queue.push({ kind: 'orb', depth: p[2], x: p[0], y: p[1], r: Math.max(3.6, 5.4 * zoom), fill: '#facc15', stroke: '#fef08a' });
+      }
     }
 
     queue.sort((a, b) => a.depth - b.depth);
@@ -308,6 +388,17 @@
         ctx.beginPath();
         ctx.moveTo(item.a[0], item.a[1]);
         ctx.lineTo(item.b[0], item.b[1]);
+        ctx.stroke();
+      } else if (item.kind === 'ring') {
+        ctx.strokeStyle = item.stroke;
+        ctx.lineWidth = Math.max(2.6, item.r * 0.42);
+        ctx.beginPath();
+        ctx.arc(item.x, item.y, item.r * 0.72, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = item.inner;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.arc(item.x, item.y, item.r * 0.92, 0, Math.PI * 2);
         ctx.stroke();
       } else if (item.kind === 'orb') {
         ctx.fillStyle = item.fill;
@@ -358,7 +449,9 @@
     const untold = Array.isArray(score.untold) ? score.untold : [];
     const hasOpen = !score.complete || undecided.length > 0 || incomplete.length > 0 || untold.length > 0;
     if (completeEl) {
-      completeEl.textContent = hasOpen ? 'OPEN CHECKS' : 'COMPLETE';
+      completeEl.textContent = hasOpen
+        ? (undecided.length > 0 ? `INCOMPLETE: ${undecided.length} UNDECIDED` : 'INCOMPLETE')
+        : 'OFFICIAL · COMPLETE';
       completeEl.className = `chip ${hasOpen ? 'warn' : 'pass'}`;
     }
 
@@ -526,6 +619,27 @@
       if (!resp.ok) throw Error(`HTTP ${resp.status} loading manifest.json`);
       manifest = await resp.json();
       if (manifest.seasonLabel) $('season-eyebrow').textContent = manifest.seasonLabel;
+      const capEl = $('viewer-caption');
+      if (capEl) {
+        if (manifest.caption) {
+          capEl.hidden = false;
+          capEl.textContent = String(manifest.caption);
+        } else {
+          capEl.hidden = true;
+        }
+      }
+      const projBox = $('project-scoreboard');
+      if (projBox) {
+        if (manifest.projectScore && typeof manifest.projectScore === 'object') {
+          projBox.hidden = false;
+          if ($('project-score-label')) $('project-score-label').textContent = manifest.projectScore.label || 'Project score';
+          if ($('project-score-basis')) $('project-score-basis').textContent = manifest.projectScore.basis || '';
+          if ($('project-blue')) $('project-blue').textContent = String(manifest.projectScore.blue ?? 0);
+          if ($('project-red')) $('project-red').textContent = String(manifest.projectScore.red ?? 0);
+        } else {
+          projBox.hidden = true;
+        }
+      }
       const sel = $('run');
       sel.innerHTML = manifest.runs.map((r, i) => `<option value="${i}">${r.title}</option>`).join('');
       sel.addEventListener('change', () => loadRun(Number(sel.value)));
