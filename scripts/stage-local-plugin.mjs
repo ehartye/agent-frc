@@ -3,6 +3,12 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 
+const USAGE = 'Usage: node scripts/stage-local-plugin.mjs';
+if (process.argv.slice(2).some(arg => arg === '--help' || arg === '-h')) {
+  console.log(USAGE);
+  process.exit(0);
+}
+
 const root = path.resolve(import.meta.dirname, '..');
 const artifacts = path.join(root, 'artifacts');
 const target = path.join(artifacts, 'local-plugin');

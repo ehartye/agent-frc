@@ -254,9 +254,10 @@ class GameRuntime {
     return this.#query('robot', season, [path.resolve(claimsFile), ...eventArgs], snapshot);
   }
 
-  robotScope({season, snapshot, events = []}, claimsFile, evidenceFile) {
+  robotScope({season, snapshot, events = [], designIntent}, claimsFile, evidenceFile) {
     const game = snapshot === undefined ? {season} : {snapshot:nativeSnapshot(snapshot)};
-    const child = invoke(this.python, [robotScopeCheck, JSON.stringify({...game, events}), claimsFile, evidenceFile], this.#run);
+    const payload = {...game, events, ...(designIntent ? {designIntent} : {})};
+    const child = invoke(this.python, [robotScopeCheck, JSON.stringify(payload), claimsFile, evidenceFile], this.#run);
     if (child.status !== 0 || child.error) throw new GameRuntimeError('kernel-query-failed', failure(child));
     return json(child, 'robot rule scope');
   }

@@ -209,6 +209,8 @@ def _make_concept(
     turret: bool,
     fires_while_moving: bool,
     endgame: bool,
+    out_cadence_s: float | None = None,
+    out_success: float | None = None,
 ) -> dict[str, Any]:
     stowed_m = lim["stowed_height_m"]
     max_h_m = lim["max_height_m"]
@@ -235,9 +237,9 @@ def _make_concept(
             "face": "front",
             "kind": "ranged",
             "pieces": [lim["piece_key"]],
-            "secondsPerPiece": _qty(0.32, "s", "Seeded ranged cadence"),
+            "secondsPerPiece": _qty(out_cadence_s if out_cadence_s is not None else 0.32, "s", "Seeded ranged cadence"),
             "requiresStop": not fires_while_moving,
-            "successFraction": _qty(0.94, "1", "Seeded stationary accuracy"),
+            "successFraction": _qty(out_success if out_success is not None else 0.94, "1", "Seeded stationary accuracy"),
             "ranged": ranged_cfg,
         }
     else:
@@ -246,9 +248,9 @@ def _make_concept(
             "face": "front",
             "kind": "place",
             "pieces": [lim["piece_key"]],
-            "secondsPerPiece": _qty(0.45, "s", "Seeded placement cadence"),
+            "secondsPerPiece": _qty(out_cadence_s if out_cadence_s is not None else 0.45, "s", "Seeded placement cadence"),
             "requiresStop": True,
-            "successFraction": _qty(0.96, "1", "Seeded placement reliability"),
+            "successFraction": _qty(out_success if out_success is not None else 0.96, "1", "Seeded placement reliability"),
             "place": {
                 "standOff": _rng(0.05, 0.25, "m", "Seeded placement standoff"),
                 "headingTolerance": _qty(12.0, "deg", "Seeded placement heading tolerance"),
@@ -350,6 +352,13 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
             "Mid-pack multi-piece swerve cycler seeded from native season limits and piece volume.",
             lim, mass_frac=(0.82, 0.92), top_speed_mps=4.4, accel_mps2=4.5,
             capacity=lim["cycler_cap"], ranged=True, turret=True, fires_while_moving=True, endgame=True,
+        ),
+        "bots/strong-cycler.json": _make_concept(
+            "strong-cycler", "Strong Championship Cycler (Seeded Reference)",
+            "High-tempo swerve cycler seeded from native season limits for strong-partner versatility sweeps.",
+            lim, mass_frac=(0.86, 0.96), top_speed_mps=5.1, accel_mps2=5.2,
+            capacity=lim["cycler_cap"], ranged=True, turret=True, fires_while_moving=True, endgame=True,
+            out_cadence_s=0.18, out_success=0.96,
         ),
         "behaviors/independent-cycler.json": _role_policy(
             "Independent Cycler",
@@ -455,6 +464,65 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
             ("median-cycler.json", "independent-cycler.json", "veteran"),
         ],
     )
+
+    def _partner_ecosystem(pid: str, name: str, basis: str, specs: list[tuple[str, str, str]]) -> dict[str, Any]:
+        slots: dict[str, Any] = {}
+        for idx in range(1, n):
+            bot_f, beh_f, drv = specs[min(idx - 1, len(specs) - 1)]
+            for prefix in ("B", "R"):
+                slots[f"{prefix}{idx + 1}"] = {
+                    "bot": f"../bots/{bot_f}",
+                    "behavior": f"../behaviors/{beh_f}",
+                    "driver": drv,
+                }
+        return {
+            "schema": "agent-frc/concept-ecosystem@1",
+            "id": pid,
+            "name": name,
+            "basis": basis,
+            "slots": slots,
+        }
+
+    files["partners/weak.json"] = _partner_ecosystem(
+        "weak", "Weak Partners (Kit + Rookie)",
+        "Two conservative kit-workhorse partners with rookie drivers.",
+        [("kit-workhorse.json", "independent-cycler.json", "rookie")],
+    )
+    files["partners/mid.json"] = _partner_ecosystem(
+        "mid", "Mid Partners (Regional Cyclers + Veteran)",
+        "Two median regional cyclers with veteran drivers.",
+        [("median-cycler.json", "independent-cycler.json", "veteran")],
+    )
+    files["partners/strong.json"] = _partner_ecosystem(
+        "strong", "Strong Partners (Championship Cyclers + Elite)",
+        "Two high-tempo championship cyclers with elite drivers.",
+        [("strong-cycler.json", "independent-cycler.json", "elite")],
+    )
+    files["partners/mixed.json"] = _partner_ecosystem(
+        "mixed", "Mixed Partners (One Strong + One Weak)",
+        "One strong championship cycler (elite) paired with one kit workhorse (rookie).",
+        [
+            ("strong-cycler.json", "independent-cycler.json", "elite"),
+            ("kit-workhorse.json", "independent-cycler.json", "rookie"),
+        ],
+    )
+    files["partners/ferry.json"] = _partner_ecosystem(
+        "ferry", "Ferry + Mid Partners",
+        "One ferry feeder paired with one median regional scorer (veteran).",
+        [
+            ("median-cycler.json", "ferry-feeder.json", "veteran"),
+            ("median-cycler.json", "independent-cycler.json", "veteran"),
+        ],
+    )
+    files["partners/same-role.json"] = {
+        "schema": "agent-frc/concept-ecosystem@1",
+        "id": "same-role",
+        "name": "Same-Role Overlap Partners",
+        "basis": "Fills non-focal partner slots on the focal alliance with the focal candidate's own concept and behavior.",
+        "sameAsFocal": True,
+        "driver": "veteran",
+        "slots": {},
+    }
     return files
 
 

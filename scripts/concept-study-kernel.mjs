@@ -77,9 +77,9 @@ function directPythonRuntime(python) {
       const ev = events.length ? ['--event', ...events] : [];
       return execPy(['-m', 'game_model', 'robot', ...game, path.resolve(claimsFile), ...ev, '--json']);
     },
-    robotScope({season, snapshot, events = []}, claimsFile, evidenceFile) {
+    robotScope({season, snapshot, events = [], designIntent}, claimsFile, evidenceFile) {
       const game = snapshot === undefined ? {season} : {snapshot: path.resolve(snapshot)};
-      return execPy([robotScopeScript, JSON.stringify({...game, events}), claimsFile, evidenceFile]);
+      return execPy([robotScopeScript, JSON.stringify({...game, events, ...(designIntent ? {designIntent} : {})}), claimsFile, evidenceFile]);
     },
   };
 }
@@ -198,7 +198,7 @@ export async function compareKernelConcepts(
   }
 
   const rawContexts = studyRows(study.contexts, 'context', 1, 16);
-  const contexts = rawContexts.map(ctx => {
+  const baseContexts = rawContexts.map(ctx => {
     const validSlot = (Number.isSafeInteger(ctx.slot) && ctx.slot >= 1) || label(ctx.slot);
     if (!label(ctx.basis) || !label(ctx.scenario) || path.isAbsolute(ctx.scenario) || !validSlot) {
       throw Error('Give each context a relative concept-rehearsal scenario, focal slot and basis.');
@@ -211,9 +211,108 @@ export async function compareKernelConcepts(
       scenarioPath: path.resolve(dir, ctx.scenario),
       slot: ctx.slot,
       ecosystemPath,
+      blueAlliancePath: null,
+      redAlliancePath: null,
       mirrorSlots,
+      sameAsFocal: false,
+      corridorSpeedOverrides: null,
+      rateLimits: study.rateLimits ?? null,
     };
   });
+
+  // Optional partner-versatility sweep: study.partnerSets (array of {id, basis, ecosystem?, alliance?, sameAsFocal?}).
+  const partnerSets = [];
+  if (study.partnerSets !== undefined) {
+    for (const ps of studyRows(study.partnerSets, 'partnerSet', 1, 12)) {
+      if (!label(ps.basis)) throw Error('Give partnerSet ' + ps.id + ' a basis.');
+      const ecoPath = ps.ecosystem !== undefined ? checkPin(dir, ps.ecosystem, 'partnerSet ' + ps.id + ' ecosystem') : null;
+      const alPath = ps.alliance !== undefined ? checkPin(dir, ps.alliance, 'partnerSet ' + ps.id + ' alliance') : null;
+      const sameAsFocal = Boolean(ps.sameAsFocal);
+      if (!ecoPath && !alPath && !sameAsFocal) {
+        throw Error('Give partnerSet ' + ps.id + ' an ecosystem pin, alliance pin, or sameAsFocal: true.');
+      }
+      partnerSets.push({id: ps.id, basis: ps.basis, ecosystemPath: ecoPath, alliancePath: alPath, sameAsFocal});
+    }
+  }
+  const referenceCandidate = study.referenceCandidate ?? null;
+  if (referenceCandidate !== null && !expansion.baseRoles.some(r => r.id === referenceCandidate)) {
+    throw Error('study.referenceCandidate must name one of the study roles (' + referenceCandidate + ' not found).');
+  }
+
+  // Optional scenario-level sweep axes (e.g. corridorSpeedFactor, rateLimitFirePerS, rateLimitIntakePerS).
+  const SCENARIO_SWEEP_KINDS = new Set(['corridorSpeedFactor', 'rateLimitFirePerS', 'rateLimitIntakePerS']);
+  const scenarioSweeps = [];
+  if (study.scenarioSweeps !== undefined) {
+    for (const sw of studyRows(study.scenarioSweeps, 'scenarioSweep', 1, 8)) {
+      if (!SCENARIO_SWEEP_KINDS.has(sw.kind)) {
+        throw Error('scenarioSweep ' + sw.id + ' kind must be one of: ' + [...SCENARIO_SWEEP_KINDS].join(', ') + '.');
+      }
+      if (sw.kind === 'corridorSpeedFactor' && !label(sw.target)) {
+        throw Error('scenarioSweep ' + sw.id + ' (corridorSpeedFactor) requires a corridor edge id or tag in target.');
+      }
+      if (!Number.isFinite(sw.base) || sw.base <= 0) {
+        throw Error('scenarioSweep ' + sw.id + ' requires a positive numeric base.');
+      }
+      if (!Array.isArray(sw.values) || !sw.values.length || !sw.values.every(v => Number.isFinite(v) && v > 0)) {
+        throw Error('scenarioSweep ' + sw.id + ' requires a nonempty array of positive numeric values.');
+      }
+      const uniqueValues = [...new Set([sw.base, ...sw.values])].sort((a, b) => a - b);
+      scenarioSweeps.push({
+        id: sw.id,
+        basis: label(sw.basis) ? sw.basis : 'Scenario sweep axis',
+        kind: sw.kind,
+        target: sw.target ?? null,
+        base: sw.base,
+        values: uniqueValues,
+      });
+    }
+  }
+
+  let contexts = [];
+  if (partnerSets.length) {
+    for (const ctx of baseContexts) {
+      for (const ps of partnerSets) {
+        contexts.push({
+          ...ctx,
+          id: `${ctx.id}@partner:${ps.id}`,
+          basis: `${ctx.basis} [partners: ${ps.id}]`,
+          baseContext: ctx.id,
+          partnerSet: ps.id,
+          ecosystemPath: ps.ecosystemPath ?? ctx.ecosystemPath,
+          blueAlliancePath: study.side === 'blue' ? (ps.alliancePath ?? ctx.blueAlliancePath) : ctx.blueAlliancePath,
+          redAlliancePath: study.side === 'red' ? (ps.alliancePath ?? ctx.redAlliancePath) : ctx.redAlliancePath,
+          sameAsFocal: ps.sameAsFocal || ctx.sameAsFocal,
+        });
+      }
+    }
+  } else {
+    contexts = [...baseContexts];
+  }
+
+  const baseEvalContexts = [...contexts];
+  for (const sw of scenarioSweeps) {
+    for (const val of sw.values) {
+      if (val === sw.base) continue;
+      for (const ctx of baseEvalContexts) {
+        const next = {
+          ...ctx,
+          id: `${ctx.id}@scenario:${sw.id}=${val}`,
+          basis: `${ctx.basis} [${sw.id}=${val}]`,
+          baseContext: ctx.baseContext ?? ctx.id,
+          scenarioAxis: sw.id,
+          scenarioValue: val,
+        };
+        if (sw.kind === 'corridorSpeedFactor') {
+          next.corridorSpeedOverrides = {...(ctx.corridorSpeedOverrides ?? {}), [sw.target]: val};
+        } else if (sw.kind === 'rateLimitFirePerS') {
+          next.rateLimits = {...(ctx.rateLimits ?? {}), firePerS: val};
+        } else if (sw.kind === 'rateLimitIntakePerS') {
+          next.rateLimits = {...(ctx.rateLimits ?? {}), intakePerS: val};
+        }
+        contexts.push(next);
+      }
+    }
+  }
 
   const axes = expansion.axes.filter(a => supportedSweeps.test(a.pointer));
   const variants = expansion.variants.filter(v => supportedSweeps.test(v.pointer));
@@ -303,6 +402,9 @@ export async function compareKernelConcepts(
     axes,
     variants,
     openAxes,
+    partnerSets: partnerSets.map(({id, basis, sameAsFocal}) => ({id, basis, sameAsFocal})),
+    referenceCandidate: referenceCandidate ?? expansion.baseRoles[0]?.id ?? null,
+    scenarioSweeps,
     openRefereeTests: evalOut.openRefereeTests ?? [],
     incompleteScoreNotes: evalOut.incompleteScoreNotes ?? [],
     rules,

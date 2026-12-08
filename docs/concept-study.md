@@ -124,11 +124,19 @@ For each candidate and each swept quantity:
 - the **runner-up** is the best other base candidate by mean margin;
 - the candidate is **competitive** at a value when its mean margin there is at least the runner-up's;
 - the **competitive range** is the run of swept values around the base value where it stays competitive;
-- the **break-even** on each side is the first swept value where it is no longer competitive, or `null` when the sweep ends first.
+- the **break-even** on each side is the first swept value where it is no longer competitive, or `null` when the sweep ends first;
+- **`breakEvenInterval`** reports paired bootstrap 95% intervals (`lo`, `hi`, and `noBreakEvenShare`) over matched `(context, seed)` trials whenever two or more paired observations exist, alongside each candidate's `pairedSE` and `marginCI95`.
 
 A candidate that is not competitive at its base value has no range. Its `overtakes` gives the nearest swept value on each side where it would match or overtake the runner-up, or `null`.
 
 Every range holds the other quantities at their base values, and each result says so. The study does not test two assumptions moving together.
+
+### Scenario sweeps and partner versatility
+
+A study can also sweep scenario-level assumptions and alliance partner casts natively:
+
+- **`scenarioSweeps`**: list `{id, basis, kind, target?, base, values}` where `kind` is `corridorSpeedFactor` (with corridor edge id or tag in `target`), `rateLimitFirePerS`, or `rateLimitIntakePerS`. Results report per-candidate competitive ranges, `breakEven`, and `breakEvenInterval` under `scenarioBreakEvens`.
+- **`partnerSets`**: list `{id, basis, ecosystem?, alliance?, sameAsFocal?}` (such as the `partners/{weak,mid,strong,mixed,ferry,same-role}.json` files emitted by `kickoff:seed-cast`) with optional `referenceCandidate`. Results report `partnerVersatility`: per-partner `meanMargin`, paired `liftOverReference`, `pairedSE`, plus across-set `liftSpread`, `betweenSetSD`, `withinSetSeedSE`, `signalToNoiseRatio`, and `worstPartnerSet`. For quick single-candidate checks, `concept-rehearsal.mjs study --scenario <file> --partners p1.json,p2.json --focal-slot B1` sweeps partner files directly.
 
 ## The results page
 
