@@ -75,6 +75,9 @@ test('invalid concepts name the offending field',()=>{
   rejects(edit(turret,d=>{d.outputs[0].successFraction.value=1.5;}),/outputs\[0\]\.successFraction/);
   rejects(edit(turret,d=>{d.drive.topSpeed.value=600;}),/drive\.topSpeed/);
   rejects(edit(turret,d=>{d.storage.capacity.tile.value=2.5;}),/storage\.capacity\.tile/);
+  assert.equal(compileConceptBot(edit(turret,d=>{d.storage.capacity.tile.value=70;})).concept.storage.capacity.tile,70);
+  assert.equal(compileConceptBot(edit(turret,d=>{d.storage.capacity.tile.value=200;})).concept.storage.capacity.tile,200);
+  rejects(edit(turret,d=>{d.storage.capacity.tile.value=201;}),/storage\.capacity\.tile/);
   rejects(edit(turret,d=>delete d.storage.capacity.tile),/storage\.capacity/);
   rejects(edit(turret,d=>{d.outputs[0].pieces.push('disc');}),/storage\.capacity\.disc.*outputs\[0\]/);
   rejects(edit(turret,d=>{d.inputs[0].face='top';}),/inputs\[0\]\.face/);

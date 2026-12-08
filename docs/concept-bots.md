@@ -52,7 +52,7 @@ Each number must lie inside its range. Capacities are whole numbers. These range
 | `inputs[].extensionIn`, `inputs[].acquireHeightIn` | 0 to 300 |
 | `inputs[].headingToleranceDeg` | 0 to 180 |
 | `inputs[].secondsPerPiece`, `outputs[].secondsPerPiece` | 0.01 to 60 |
-| `storage.capacity.*` | 1 to 50, whole |
+| `storage.capacity.*` | 1 to 200, whole |
 | `storage.transferS` | 0 to 60 |
 | `outputs[].successFraction`, `outputs[].ranged.firesWhileMoving.successFraction` | 0 to 1 |
 | `outputs[].place.standOffIn`, `outputs[].place.releaseHeightIn`, `outputs[].ranged.releaseHeightIn` | 0 to 300 |

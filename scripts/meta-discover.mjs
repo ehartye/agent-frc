@@ -2,11 +2,15 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { extractGameRuntimeArg, resolveKernelCliPython, withPythonImportHint } from './game-runtime.mjs';
 
 const PY_SCRIPT = fileURLToPath(new URL('./meta_discover.py', import.meta.url));
 
-export function runMetaDiscover(args, { python = process.env.PYTHON || 'python', env = process.env } = {}) {
-  return spawnSync(python, [PY_SCRIPT, ...args], { encoding: 'utf8', env });
+export function runMetaDiscover(args, { python, gameRuntime, env = process.env } = {}) {
+  const { gameRuntime: cliRuntime, forwardedArgs } = extractGameRuntimeArg(args);
+  const exe = resolveKernelCliPython({ python, gameRuntime: gameRuntime ?? cliRuntime, env });
+  const res = spawnSync(exe, ['-B', PY_SCRIPT, ...forwardedArgs], { encoding: 'utf8', env, windowsHide: true });
+  return withPythonImportHint(res, exe);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

@@ -1,0 +1,215 @@
+{
+  "id": "corridor-arena-example",
+  "title": "Synthetic Corridor Arena (Season-Neutral Example)",
+  "scope": "Invented teaching scenario exercising concept-rehearsal.mjs on a two-corridor arena.",
+  "seasonSnapshot": "snapshot.json",
+  "fieldGeometryDir": "field",
+  "corridorGraph": "corridor-graph.json",
+  "nativeAreas": [
+    "zone.yard blue 1",
+    "zone.yard red 1"
+  ],
+  "matchLevel": "QUALIFICATION",
+  "physicalEvents": [],
+  "pieceRadiusM": 0.08,
+  "pieceMassKg": 0.22,
+  "fieldSeed": 1,
+  "robots": [
+    {
+      "id": "B1",
+      "alliance": "BLUE",
+      "slot": 1,
+      "bot": "../concept-bots/turret-shooter.json",
+      "behavior": "../concept-behaviors/window-banker.json",
+      "driver": "veteran",
+      "startXY": [
+        2.2,
+        0.9
+      ],
+      "startYawRad": 3.14159
+    },
+    {
+      "id": "B2",
+      "alliance": "BLUE",
+      "slot": 2,
+      "bot": "../concept-bots/fixed-shooter.json",
+      "behavior": "../concept-behaviors/window-banker.json",
+      "driver": "veteran",
+      "startXY": [
+        2.2,
+        -0.9
+      ],
+      "startYawRad": 3.14159
+    },
+    {
+      "id": "R1",
+      "alliance": "RED",
+      "slot": 1,
+      "bot": "../concept-bots/turret-shooter.json",
+      "behavior": "../concept-behaviors/window-banker.json",
+      "driver": "veteran",
+      "startXY": [
+        -2.2,
+        0.9
+      ],
+      "startYawRad": 0.0
+    },
+    {
+      "id": "R2",
+      "alliance": "RED",
+      "slot": 2,
+      "bot": "../concept-bots/fixed-shooter.json",
+      "behavior": "../concept-behaviors/window-banker.json",
+      "driver": "veteran",
+      "startXY": [
+        -2.2,
+        -0.9
+      ],
+      "startYawRad": 0.0
+    }
+  ],
+  "stock": [
+    {
+      "id": "orb-b1",
+      "kind": "piece.orb",
+      "at": [
+        1.6,
+        1.8,
+        0.08
+      ],
+      "area": "zone.yard blue 1"
+    },
+    {
+      "id": "orb-b2",
+      "kind": "piece.orb",
+      "at": [
+        1.6,
+        -1.8,
+        0.08
+      ],
+      "area": "zone.yard blue 1"
+    },
+    {
+      "id": "orb-b3",
+      "kind": "piece.orb",
+      "at": [
+        0.9,
+        0.6,
+        0.08
+      ],
+      "area": "zone.yard blue 1"
+    },
+    {
+      "id": "orb-b4",
+      "kind": "piece.orb",
+      "at": [
+        0.9,
+        -0.6,
+        0.08
+      ],
+      "area": "zone.yard blue 1"
+    },
+    {
+      "id": "orb-r1",
+      "kind": "piece.orb",
+      "at": [
+        -1.6,
+        1.8,
+        0.08
+      ],
+      "area": "zone.yard red 1"
+    },
+    {
+      "id": "orb-r2",
+      "kind": "piece.orb",
+      "at": [
+        -1.6,
+        -1.8,
+        0.08
+      ],
+      "area": "zone.yard red 1"
+    },
+    {
+      "id": "orb-r3",
+      "kind": "piece.orb",
+      "at": [
+        -0.9,
+        0.6,
+        0.08
+      ],
+      "area": "zone.yard red 1"
+    },
+    {
+      "id": "orb-r4",
+      "kind": "piece.orb",
+      "at": [
+        -0.9,
+        -0.6,
+        0.08
+      ],
+      "area": "zone.yard red 1"
+    }
+  ],
+  "scoringTargets": {
+    "BLUE": {
+      "openingKey": "thing.goal-mouth blue 1",
+      "centerXYZ": [
+        4.05,
+        0.0,
+        1.32
+      ],
+      "shootXY": [
+        2.35,
+        0.0
+      ],
+      "ferryXY": [
+        1.5,
+        0.0
+      ],
+      "returnXM": 0.8
+    },
+    "RED": {
+      "openingKey": "thing.goal-mouth red 1",
+      "centerXYZ": [
+        -4.05,
+        0.0,
+        1.32
+      ],
+      "shootXY": [
+        -2.35,
+        0.0
+      ],
+      "ferryXY": [
+        -1.5,
+        0.0
+      ],
+      "returnXM": -0.8
+    }
+  },
+  "endgameTargets": {
+    "BLUE": {
+      "key": "thing.ledge blue 1",
+      "approachXY": [
+        3.0,
+        2.0
+      ],
+      "targetXYZ": [
+        3.5,
+        2.0,
+        0.18
+      ]
+    },
+    "RED": {
+      "key": "thing.ledge red 1",
+      "approachXY": [
+        -3.0,
+        -2.0
+      ],
+      "targetXYZ": [
+        -3.5,
+        -2.0,
+        0.18
+      ]
+    }
+  }
+}

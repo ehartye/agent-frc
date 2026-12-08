@@ -9,6 +9,10 @@ import sys
 from time import perf_counter
 from itertools import combinations, product
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 from mechanical_readiness import named,number,pinned,project_path,read,require,digest,fill_digests
 from showcase_contacts import load_solids,box_gap
 import payload_compression

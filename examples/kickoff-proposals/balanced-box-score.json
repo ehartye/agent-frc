@@ -9,6 +9,7 @@
     "efficiencyFactor": 0.72,
     "defaultRoundTripM": 6.0,
     "defaultHandlingS": 1.6,
+    "piecesPerTrip": 2,
     "recycledStock": true
   },
   "matchLog": {

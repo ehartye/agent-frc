@@ -76,10 +76,10 @@ A flat sweep is a finding. A short route may exercise acceleration and rotation 
 From the team project, run the installed plugin's script. In the plugin checkout, `npm run concept:study --` runs the same script.
 
 ```sh
-node "<plugin-root>/scripts/concept-tournament.mjs" study.json --out results.json [--html page.html] [--allow-long] [--max-matches N] [--full]
+node "<plugin-root>/scripts/concept-tournament.mjs" study.json --out results.json [--html page.html] [--workers N] [--allow-long] [--max-matches N] [--full]
 ```
 
-The runner limits the number of base and variant candidates × contexts × shared samples. It uses the first three plays to project runtime. Use explicit axes to limit the deciding comparison, and review the projection before using `--allow-long`. The official findings stay alongside the ranking. Record open and failed findings when choosing what to check in preliminary design.
+The runner plays independent `(context, candidate, seed)` matches in parallel (up to `--workers N`, defaulting to up to 8 local CPU workers). It times the first probe wave to project total wall time and stops before play exceeds 5 minutes unless `--allow-long` is passed. A trial is complete when its paid match points are complete; judge-only undecided observations and non-match-point notes (such as ranking points when event kinds are omitted) are grouped under `native.openRefereeTests` and `native.incompleteScoreNotes` beside the ranking. Record open and failed findings when choosing what to check in preliminary design.
 
 | Exit | Meaning |
 | --- | --- |
@@ -171,6 +171,6 @@ The Preliminary Review page displays the **Conceptual North Star** scorecard and
 ## What the study leaves out
 
 - One quantity at a time. No interaction between swept quantities, no full-factorial grid and no generated feature combinations. Candidates are whole, hand-authored concepts.
-- A deterministic rehearsal. Variation comes from the contexts and the swept assumptions. There are no random seeds and no win probability.
+- Seeded stochastic draws: `seeds` (`[1, 2, ...]`) vary shot outcomes and piece returns across matched plays. Each cell records `marginSpread` (`min`, `max`, `range`, `stdDev`) and each ranking row carries `seedSpread` (`meanRange`, `maxRange`). A single-seed sweep step smaller than the observed seed spread is noise; use multiple seeds when candidates are close.
 - No weighted single score, and no automatic selection or promotion.
 - Swerve only, and every limit of the rehearsal itself. [What the model leaves out](concept-bots.md#what-the-model-leaves-out)

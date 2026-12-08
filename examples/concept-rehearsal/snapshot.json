@@ -1,0 +1,1533 @@
+{
+ "format": "game_model snapshot",
+ "model_version": 33,
+ "rows": [
+  {
+   "type": "Document",
+   "id": "doc.arena",
+   "label": "invented corridor arena rule book",
+   "kind": {
+    "word": "DocKind",
+    "name": "MANUAL"
+   },
+   "version": "1",
+   "issued": {
+    "date": "2000-01-01"
+   },
+   "location": ".github/pages/build_field_lab_replays.py",
+   "sha256": "0e1f9be2a4f8d9bea64a0d5feee0988ea9b2fa91fcf9b1867d83740da5e9d7a1"
+  },
+  {
+   "type": "Source",
+   "id": "src.arena",
+   "label": "arena rule book",
+   "key": "A1",
+   "kind": {
+    "word": "SourceKind",
+    "name": "NUMBERED_RULE"
+   },
+   "document": {
+    "ref": "doc.arena"
+   },
+   "page": 1,
+   "quote": "invented corridor arena rule book",
+   "coverage": {
+    "word": "Coverage",
+    "name": "COVERED"
+   }
+  },
+  {
+   "type": "Game",
+   "id": "game",
+   "label": "synthetic corridor match",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "alliances": {
+    "q": "Count",
+    "si": 2.0,
+    "num": 2,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "robots_per_alliance": {
+    "q": "Count",
+    "si": 2.0,
+    "num": 2,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "teams_per_alliance": {
+    "q": "Count",
+    "si": 2.0,
+    "num": 2,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "match_end": {
+    "q": "Instant",
+    "si": 14.0,
+    "num": 14,
+    "den": 1,
+    "base": "s",
+    "shown": "s"
+   },
+   "momentary_under": {
+    "q": "Duration",
+    "si": 3.0,
+    "num": 3,
+    "den": 1,
+    "base": "s",
+    "shown": "s"
+   },
+   "continuous_over": {
+    "q": "Duration",
+    "si": 10.0,
+    "num": 10,
+    "den": 1,
+    "base": "s",
+    "shown": "s"
+   },
+   "evidence_cutoff": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "year": 2000,
+   "name": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   }
+  },
+  {
+   "type": "Period",
+   "id": "period.opening",
+   "label": "Opening",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "kind": {
+    "word": "PeriodKind",
+    "name": "PHASE"
+   },
+   "start": {
+    "q": "Instant",
+    "si": 0.0,
+    "num": 0,
+    "den": 1,
+    "base": "s",
+    "shown": "s"
+   },
+   "end": {
+    "q": "Instant",
+    "si": 4.0,
+    "num": 4,
+    "den": 1,
+    "base": "s",
+    "shown": "s"
+   },
+   "control": {
+    "word": "Control",
+    "name": "AUTONOMOUS"
+   }
+  },
+  {
+   "type": "Period",
+   "id": "period.main",
+   "label": "Main",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "kind": {
+    "word": "PeriodKind",
+    "name": "PHASE"
+   },
+   "start": {
+    "q": "Instant",
+    "si": 4.0,
+    "num": 4,
+    "den": 1,
+    "base": "s",
+    "shown": "s"
+   },
+   "end": {
+    "q": "Instant",
+    "si": 14.0,
+    "num": 14,
+    "den": 1,
+    "base": "s",
+    "shown": "s"
+   },
+   "control": {
+    "word": "Control",
+    "name": "DRIVER_OPERATED"
+   }
+  },
+  {
+   "type": "Thing",
+   "id": "thing.field",
+   "label": "field",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "kind": {
+    "word": "ThingKind",
+    "name": "FIELD"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "SHARED"
+   },
+   "copies": {
+    "q": "Count",
+    "si": 1.0,
+    "num": 1,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "part_of": [],
+   "members": [],
+   "leaves_out": [],
+   "roles": [],
+   "ordered_by": []
+  },
+  {
+   "type": "Thing",
+   "id": "thing.robot",
+   "label": "robot",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "kind": {
+    "word": "ThingKind",
+    "name": "ROBOT"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "EACH_ALLIANCE"
+   },
+   "copies": {
+    "q": "Count",
+    "si": 2.0,
+    "num": 2,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "part_of": [],
+   "members": [],
+   "leaves_out": [],
+   "roles": [],
+   "ordered_by": []
+  },
+  {
+   "type": "Thing",
+   "id": "thing.bumpers",
+   "label": "bumpers",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "kind": {
+    "word": "ThingKind",
+    "name": "ROBOT_PART"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "EACH_ROBOT"
+   },
+   "copies": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   },
+   "part_of": [
+    {
+     "ref": "thing.robot"
+    }
+   ],
+   "members": [],
+   "leaves_out": [],
+   "roles": [
+    {
+     "word": "PartRole",
+     "name": "BUMPERS"
+    }
+   ],
+   "ordered_by": []
+  },
+  {
+   "type": "Thing",
+   "id": "thing.spine",
+   "label": "center spine",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "kind": {
+    "word": "ThingKind",
+    "name": "FIXED_STRUCTURE"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "SHARED"
+   },
+   "copies": {
+    "q": "Count",
+    "si": 1.0,
+    "num": 1,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "part_of": [
+    {
+     "ref": "thing.field"
+    }
+   ],
+   "members": [],
+   "leaves_out": [],
+   "roles": [],
+   "ordered_by": []
+  },
+  {
+   "type": "Thing",
+   "id": "thing.curb",
+   "label": "perimeter curb",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "kind": {
+    "word": "ThingKind",
+    "name": "FIXED_STRUCTURE"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "SHARED"
+   },
+   "copies": {
+    "q": "Count",
+    "si": 4.0,
+    "num": 4,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "part_of": [
+    {
+     "ref": "thing.field"
+    }
+   ],
+   "members": [],
+   "leaves_out": [],
+   "roles": [],
+   "ordered_by": []
+  },
+  {
+   "type": "Thing",
+   "id": "thing.goal",
+   "label": "goal frame",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "kind": {
+    "word": "ThingKind",
+    "name": "FIXED_STRUCTURE"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "EACH_ALLIANCE"
+   },
+   "copies": {
+    "q": "Count",
+    "si": 1.0,
+    "num": 1,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "part_of": [
+    {
+     "ref": "thing.field"
+    }
+   ],
+   "members": [],
+   "leaves_out": [],
+   "roles": [],
+   "ordered_by": []
+  },
+  {
+   "type": "Thing",
+   "id": "thing.goal-mouth",
+   "label": "goal mouth",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "kind": {
+    "word": "ThingKind",
+    "name": "FEATURE"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "EACH_ALLIANCE"
+   },
+   "copies": {
+    "q": "Count",
+    "si": 1.0,
+    "num": 1,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "part_of": [
+    {
+     "ref": "thing.goal"
+    }
+   ],
+   "members": [],
+   "leaves_out": [],
+   "roles": [],
+   "ordered_by": []
+  },
+  {
+   "type": "Thing",
+   "id": "thing.ledge",
+   "label": "endgame ledge",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "kind": {
+    "word": "ThingKind",
+    "name": "FIXED_STRUCTURE"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "EACH_ALLIANCE"
+   },
+   "copies": {
+    "q": "Count",
+    "si": 1.0,
+    "num": 1,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "part_of": [
+    {
+     "ref": "thing.field"
+    }
+   ],
+   "members": [],
+   "leaves_out": [],
+   "roles": [],
+   "ordered_by": []
+  },
+  {
+   "type": "Zone",
+   "id": "zone.yard",
+   "label": "yard",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "form": {
+    "word": "ZoneForm",
+    "name": "VOLUME"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "EACH_ALLIANCE"
+   },
+   "copies": {
+    "q": "Count",
+    "si": 1.0,
+    "num": 1,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "top": {
+    "word": "Unbounded",
+    "name": "UNBOUNDED"
+   },
+   "tape": {
+    "word": "Tape",
+    "name": "INCLUDED"
+   },
+   "part_of": [
+    {
+     "ref": "thing.field"
+    }
+   ]
+  },
+  {
+   "type": "Zone",
+   "id": "zone.switch",
+   "label": "switch",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "form": {
+    "word": "ZoneForm",
+    "name": "VOLUME"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "EACH_ALLIANCE"
+   },
+   "copies": {
+    "q": "Count",
+    "si": 1.0,
+    "num": 1,
+    "den": 1,
+    "base": "items",
+    "shown": "items"
+   },
+   "top": {
+    "word": "Unbounded",
+    "name": "UNBOUNDED"
+   },
+   "tape": {
+    "word": "Tape",
+    "name": "INCLUDED"
+   },
+   "part_of": [
+    {
+     "ref": "thing.field"
+    }
+   ]
+  },
+  {
+   "type": "Piece",
+   "id": "piece.orb",
+   "label": "orb",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "shape": {
+    "word": "Shape",
+    "name": "BALL"
+   },
+   "firmness": {
+    "word": "Firmness",
+    "name": "RIGID"
+   },
+   "belongs": {
+    "word": "Belonging",
+    "name": "SHARED"
+   }
+  },
+  {
+   "type": "Achievement",
+   "id": "ach.in-yard",
+   "label": "in-yard",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "actor": {
+    "word": "Actor",
+    "name": "ROBOT"
+   },
+   "test": {
+    "value": "Observed",
+    "nature": {
+     "word": "Nature",
+     "name": "STATE"
+    },
+    "judged_by": {
+     "word": "Judge",
+     "name": "OFFICIALS"
+    },
+    "involves": [],
+    "conditions": [
+     {
+      "value": "InZone",
+      "robot": {
+       "word": "Tested",
+       "name": "ACTOR"
+      },
+      "part": {
+       "ref": "thing.robot"
+      },
+      "test": {
+       "word": "ZoneTest",
+       "name": "PARTLY_IN"
+      },
+      "zones": [
+       {
+        "value": "Copy",
+        "of": {
+         "ref": "zone.yard"
+        },
+        "side": {
+         "word": "Side",
+         "name": "OWN"
+        }
+       }
+      ]
+     }
+    ],
+    "begun_by": [],
+    "pauses": [],
+    "decided_at": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "when": [],
+    "ever_in": [],
+    "ended_by": [],
+    "one_alliance": false,
+    "passage": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "person_custody": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "credit_lead": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    }
+   }
+  },
+  {
+   "type": "Achievement",
+   "id": "ach.on-ledge",
+   "label": "on-ledge",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "actor": {
+    "word": "Actor",
+    "name": "ROBOT"
+   },
+   "test": {
+    "value": "Observed",
+    "nature": {
+     "word": "Nature",
+     "name": "STATE"
+    },
+    "judged_by": {
+     "word": "Judge",
+     "name": "OFFICIALS"
+    },
+    "involves": [],
+    "conditions": [
+     {
+      "value": "Touches",
+      "robot": {
+       "word": "Tested",
+       "name": "ACTOR"
+      },
+      "part": {
+       "ref": "thing.robot"
+      },
+      "things": [
+       {
+        "value": "Copy",
+        "of": {
+         "ref": "thing.ledge"
+        },
+        "side": {
+         "word": "Side",
+         "name": "OWN"
+        }
+       }
+      ],
+      "excludes": [],
+      "via": [],
+      "within": [],
+      "touching": true,
+      "support": {
+       "word": "Support",
+       "name": "SOME"
+      }
+     }
+    ],
+    "begun_by": [],
+    "pauses": [],
+    "decided_at": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "when": [],
+    "ever_in": [],
+    "ended_by": [],
+    "one_alliance": false,
+    "passage": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "person_custody": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "credit_lead": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    }
+   }
+  },
+  {
+   "type": "Achievement",
+   "id": "ach.on-switch",
+   "label": "on-switch",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "actor": {
+    "word": "Actor",
+    "name": "ROBOT"
+   },
+   "test": {
+    "value": "Observed",
+    "nature": {
+     "word": "Nature",
+     "name": "STATE"
+    },
+    "judged_by": {
+     "word": "Judge",
+     "name": "OFFICIALS"
+    },
+    "involves": [],
+    "conditions": [
+     {
+      "value": "InZone",
+      "robot": {
+       "word": "Tested",
+       "name": "ACTOR"
+      },
+      "part": {
+       "ref": "thing.robot"
+      },
+      "test": {
+       "word": "ZoneTest",
+       "name": "PARTLY_IN"
+      },
+      "zones": [
+       {
+        "value": "Copy",
+        "of": {
+         "ref": "zone.switch"
+        },
+        "side": {
+         "word": "Side",
+         "name": "OWN"
+        }
+       }
+      ]
+     }
+    ],
+    "begun_by": [],
+    "pauses": [],
+    "decided_at": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "when": [],
+    "ever_in": [],
+    "ended_by": [],
+    "one_alliance": false,
+    "passage": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "person_custody": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "credit_lead": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    }
+   }
+  },
+  {
+   "type": "Achievement",
+   "id": "ach.lit",
+   "label": "lit",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "actor": {
+    "word": "Actor",
+    "name": "ALLIANCE"
+   },
+   "test": {
+    "value": "Observed",
+    "nature": {
+     "word": "Nature",
+     "name": "STATE"
+    },
+    "judged_by": {
+     "word": "Judge",
+     "name": "FIELD_SYSTEM"
+    },
+    "involves": [],
+    "conditions": [
+     {
+      "value": "Measured",
+      "subject": {
+       "ref": "ach.on-switch"
+      },
+      "measure": {
+       "word": "Measure",
+       "name": "COUNT"
+      },
+      "basis": {
+       "word": "Basis",
+       "name": "MEASURED"
+      },
+      "per": [
+       {
+        "word": "Per",
+        "name": "EACH_ALLIANCE"
+       }
+      ],
+      "least": {
+       "q": "Count",
+       "si": 1.0,
+       "num": 1,
+       "den": 1,
+       "base": "items",
+       "shown": "items"
+      },
+      "most": {
+       "word": "Unbounded",
+       "name": "UNBOUNDED"
+      },
+      "edges": {
+       "word": "Edges",
+       "name": "ALLOWED"
+      },
+      "groups": {
+       "word": "Groups",
+       "name": "WHOLE"
+      }
+     }
+    ],
+    "begun_by": [],
+    "pauses": [],
+    "decided_at": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "when": [],
+    "ever_in": [],
+    "ended_by": [],
+    "one_alliance": false,
+    "passage": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "person_custody": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "credit_lead": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    }
+   }
+  },
+  {
+   "type": "Achievement",
+   "id": "ach.orb-in-goal",
+   "label": "orb-in-goal",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "actor": {
+    "word": "Actor",
+    "name": "ALLIANCE"
+   },
+   "test": {
+    "value": "Observed",
+    "nature": {
+     "word": "Nature",
+     "name": "EVENT"
+    },
+    "judged_by": {
+     "word": "Judge",
+     "name": "FIELD_SYSTEM"
+    },
+    "involves": [
+     {
+      "ref": "piece.orb"
+     },
+     {
+      "value": "Copy",
+      "of": {
+       "ref": "thing.goal"
+      },
+      "side": {
+       "word": "Side",
+       "name": "OWN"
+      }
+     }
+    ],
+    "conditions": [],
+    "begun_by": [],
+    "pauses": [],
+    "decided_at": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "when": [],
+    "ever_in": [],
+    "ended_by": [],
+    "one_alliance": false,
+    "passage": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "person_custody": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "credit_lead": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    }
+   }
+  },
+  {
+   "type": "Achievement",
+   "id": "ach.orb-lit-goal",
+   "label": "orb-lit-goal",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "actor": {
+    "word": "Actor",
+    "name": "ALLIANCE"
+   },
+   "test": {
+    "value": "Observed",
+    "nature": {
+     "word": "Nature",
+     "name": "EVENT"
+    },
+    "judged_by": {
+     "word": "Judge",
+     "name": "FIELD_SYSTEM"
+    },
+    "involves": [
+     {
+      "ref": "piece.orb"
+     },
+     {
+      "value": "Copy",
+      "of": {
+       "ref": "thing.goal"
+      },
+      "side": {
+       "word": "Side",
+       "name": "OWN"
+      }
+     }
+    ],
+    "conditions": [
+     {
+      "value": "InState",
+      "robot": {
+       "word": "Tested",
+       "name": "ACTOR"
+      },
+      "state": {
+       "ref": "ach.lit"
+      },
+      "holds": true
+     }
+    ],
+    "begun_by": [],
+    "pauses": [],
+    "decided_at": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "when": [],
+    "ever_in": [],
+    "ended_by": [],
+    "one_alliance": false,
+    "passage": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "person_custody": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "credit_lead": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    }
+   }
+  },
+  {
+   "type": "Award",
+   "id": "award.opening-goal",
+   "label": "opening-goal",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "achievement": {
+    "ref": "ach.orb-in-goal"
+   },
+   "value": {
+    "q": "Points",
+    "si": 2.0,
+    "num": 2,
+    "den": 1,
+    "base": "match points",
+    "shown": "match points"
+   },
+   "during": [
+    {
+     "ref": "period.opening"
+    }
+   ],
+   "assessed": {
+    "value": "CountedUntil",
+    "until": {
+     "q": "Instant",
+     "si": 4.0,
+     "num": 4,
+     "den": 1,
+     "base": "s",
+     "shown": "s"
+    }
+   },
+   "levels": [
+    {
+     "word": "MatchLevel",
+     "name": "QUALIFICATION"
+    },
+    {
+     "word": "MatchLevel",
+     "name": "PLAYOFF"
+    }
+   ],
+   "each_beyond": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   },
+   "credit_event": {
+    "word": "CreditEvent",
+    "name": "SENSED"
+   },
+   "competition": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   }
+  },
+  {
+   "type": "Award",
+   "id": "award.main-goal",
+   "label": "main-goal",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "achievement": {
+    "ref": "ach.orb-in-goal"
+   },
+   "value": {
+    "q": "Points",
+    "si": 1.0,
+    "num": 1,
+    "den": 1,
+    "base": "match points",
+    "shown": "match points"
+   },
+   "during": [
+    {
+     "ref": "period.main"
+    }
+   ],
+   "assessed": {
+    "value": "CountedUntil",
+    "until": {
+     "q": "Instant",
+     "si": 14.0,
+     "num": 14,
+     "den": 1,
+     "base": "s",
+     "shown": "s"
+    }
+   },
+   "levels": [
+    {
+     "word": "MatchLevel",
+     "name": "QUALIFICATION"
+    },
+    {
+     "word": "MatchLevel",
+     "name": "PLAYOFF"
+    }
+   ],
+   "each_beyond": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   },
+   "credit_event": {
+    "word": "CreditEvent",
+    "name": "SENSED"
+   },
+   "competition": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   }
+  },
+  {
+   "type": "Award",
+   "id": "award.lit-bonus",
+   "label": "lit-bonus",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "achievement": {
+    "ref": "ach.orb-lit-goal"
+   },
+   "value": {
+    "q": "Points",
+    "si": 2.0,
+    "num": 2,
+    "den": 1,
+    "base": "match points",
+    "shown": "match points"
+   },
+   "during": [
+    {
+     "ref": "period.opening"
+    },
+    {
+     "ref": "period.main"
+    }
+   ],
+   "assessed": {
+    "value": "CountedUntil",
+    "until": {
+     "q": "Instant",
+     "si": 14.0,
+     "num": 14,
+     "den": 1,
+     "base": "s",
+     "shown": "s"
+    }
+   },
+   "levels": [
+    {
+     "word": "MatchLevel",
+     "name": "QUALIFICATION"
+    },
+    {
+     "word": "MatchLevel",
+     "name": "PLAYOFF"
+    }
+   ],
+   "each_beyond": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   },
+   "credit_event": {
+    "word": "CreditEvent",
+    "name": "SENSED"
+   },
+   "competition": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   }
+  },
+  {
+   "type": "Award",
+   "id": "award.yard-finish",
+   "label": "yard-finish",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "achievement": {
+    "ref": "ach.in-yard"
+   },
+   "value": {
+    "q": "Points",
+    "si": 2.0,
+    "num": 2,
+    "den": 1,
+    "base": "match points",
+    "shown": "match points"
+   },
+   "during": [
+    {
+     "ref": "period.main"
+    }
+   ],
+   "assessed": {
+    "value": "CheckedAt",
+    "at": {
+     "q": "Instant",
+     "si": 14.0,
+     "num": 14,
+     "den": 1,
+     "base": "s",
+     "shown": "s"
+    },
+    "reached_by": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "any_moment": false,
+    "rest_from": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    }
+   },
+   "levels": [
+    {
+     "word": "MatchLevel",
+     "name": "QUALIFICATION"
+    },
+    {
+     "word": "MatchLevel",
+     "name": "PLAYOFF"
+    }
+   ],
+   "each_beyond": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   },
+   "credit_event": {
+    "word": "CreditEvent",
+    "name": "CHECKED"
+   },
+   "competition": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   }
+  },
+  {
+   "type": "Award",
+   "id": "award.ledge-finish",
+   "label": "ledge-finish",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "achievement": {
+    "ref": "ach.on-ledge"
+   },
+   "value": {
+    "q": "Points",
+    "si": 5.0,
+    "num": 5,
+    "den": 1,
+    "base": "match points",
+    "shown": "match points"
+   },
+   "during": [
+    {
+     "ref": "period.main"
+    }
+   ],
+   "assessed": {
+    "value": "CheckedAt",
+    "at": {
+     "q": "Instant",
+     "si": 14.0,
+     "num": 14,
+     "den": 1,
+     "base": "s",
+     "shown": "s"
+    },
+    "reached_by": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    },
+    "any_moment": false,
+    "rest_from": {
+     "word": "Blank",
+     "name": "NOT_APPLICABLE"
+    }
+   },
+   "levels": [
+    {
+     "word": "MatchLevel",
+     "name": "QUALIFICATION"
+    },
+    {
+     "word": "MatchLevel",
+     "name": "PLAYOFF"
+    }
+   ],
+   "each_beyond": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   },
+   "credit_event": {
+    "word": "CreditEvent",
+    "name": "CHECKED"
+   },
+   "competition": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   }
+  },
+  {
+   "type": "Penalty",
+   "id": "pen.minor",
+   "label": "minor foul",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "term": {
+    "word": "Blank",
+    "name": "NOT_ENTERED"
+   },
+   "points_to_opponent": {
+    "q": "Points",
+    "si": 3.0,
+    "num": 3,
+    "den": 1,
+    "base": "match points",
+    "shown": "match points"
+   },
+   "effect": {
+    "word": "PenaltyEffect",
+    "name": "POINTS_TO_OPPONENT"
+   }
+  },
+  {
+   "type": "Limit",
+   "id": "limit.main-height",
+   "label": "at most 1.05 m in Main",
+   "sources": [
+    {
+     "ref": "src.arena"
+    }
+   ],
+   "subject": {
+    "ref": "thing.robot"
+   },
+   "measure": {
+    "word": "Measure",
+    "name": "HEIGHT"
+   },
+   "basis": {
+    "word": "Basis",
+    "name": "MEASURED"
+   },
+   "per": [
+    {
+     "word": "Per",
+     "name": "EACH_ITEM"
+    }
+   ],
+   "least": {
+    "word": "Unbounded",
+    "name": "UNBOUNDED"
+   },
+   "most": {
+    "q": "Length",
+    "si": 1.05,
+    "num": 21,
+    "den": 20,
+    "base": "m",
+    "shown": "m"
+   },
+   "edges": {
+    "word": "Edges",
+    "name": "ALLOWED"
+   },
+   "or_meets": [],
+   "only": [],
+   "reference": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   },
+   "tolerance": {
+    "word": "Blank",
+    "name": "NOT_APPLICABLE"
+   },
+   "events": [],
+   "excludes": [],
+   "when": [
+    {
+     "ref": "period.main"
+    }
+   ],
+   "conditions": [],
+   "judged_by": {
+    "word": "Judge",
+    "name": "OFFICIALS"
+   },
+   "allowance": [],
+   "consequences": [
+    {
+     "value": "Tier",
+     "when": [],
+     "applies_if": [],
+     "stated": "",
+     "combine": {
+      "word": "Combine",
+      "name": "REPLACE"
+     },
+     "effects": [
+      {
+       "value": "Sanction",
+       "penalty": {
+        "ref": "pen.minor"
+       },
+       "times": {
+        "word": "Times",
+        "name": "ONCE"
+       },
+       "whom": {
+        "word": "Whom",
+        "name": "VIOLATING_ROBOT"
+       }
+      }
+     ],
+     "officials_choose": false
+    }
+   ]
+  }
+ ]
+}

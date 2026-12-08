@@ -1,5 +1,6 @@
 /** @lane merge
  * @subject scripts/meta_discover.py
+ * @subject examples/concept-rehearsal/
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { checkWindowProposals, runProposalCheck } from '../scripts/proposal-check.mjs';
+import { validateConceptBot } from '../scripts/concept-bot.mjs';
 import { runSeedCast } from '../scripts/seed-cast.mjs';
 import { runMetaDiscover } from '../scripts/meta-discover.mjs';
 import { runConceptRehearsal } from '../scripts/concept-rehearsal.mjs';
@@ -290,5 +292,163 @@ auth["items"].append({
     assert.equal(matchJson.summary.driverProfiles.R1, 'elite');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('proposal_check piecesPerTrip, seed_cast role/volume/height selection, and scenario validation work with controls', () => {
+  const script = `
+import sys
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from proposal_check import check_proposal_against_answers, format_report_text
+from seed_cast import seed_cast_from_answers
+from concept_rehearsal import validate_scenario_dict, ScenarioConfigError, _remap_policy_for_alliance
+
+# 1. proposal_check piecesPerTrip divides trip time across carried pieces; 1 piece/trip fails, 40 passes
+answers = {
+    "clock": {
+        "robots_per_alliance": {"si": 3.0},
+        "match_end": {"si": 160.0},
+        "phases": [
+            {"term": "Opening", "start": {"si": 0.0}, "end": {"si": 20.0}, "control": "AUTONOMOUS", "trace": {"rows": ["period.opening"]}},
+            {"term": "Main", "start": {"si": 20.0}, "end": {"si": 160.0}, "control": "DRIVER_OPERATED", "trace": {"rows": ["period.main"]}},
+        ],
+    },
+    "limits": {
+        "mass": [
+            {"subject": {"term": "BATTERY", "roles": ["BATTERY"]}, "excludes": [], "most": {"si": 6.58}, "trace": {"rows": ["limit.battery"]}},
+            {"subject": {"term": "ROBOT", "roles": ["ROBOT"]}, "excludes": [{"roles": ["BUMPERS"]}], "most": {"si": 52.16}, "trace": {"rows": ["limit.robot-mass"]}},
+            {"subject": {"term": "ROBOT", "roles": ["ROBOT"]}, "excludes": [], "most": {"si": 61.23}, "trace": {"rows": ["limit.robot-with-bumpers"]}},
+        ],
+        "envelope": [
+            {"measure": "PERIMETER", "stage": "MATCH_START", "limits": [{"when": ["MATCH_START"], "most": {"si": 2.794}}]},
+            {"measure": "HEIGHT", "stage": "MATCH_START", "limits": [{"when": ["MATCH_START"], "most": {"si": 1.067}}]},
+            {"measure": "HEIGHT", "stage": "WHOLE_MATCH", "limits": []},
+        ],
+        "piece_counts": [
+            {"per": ["EACH_ROBOT"], "when": ["MATCH_START"], "most": {"si": 8.0}},
+            {"per": [{"term": "OPERATOR", "roles": []}], "when": ["WHOLE_MATCH"], "most": {"si": 2.0}},
+        ],
+    },
+    "supply": {
+        "pieces": [
+            {"term": "alpha", "sizes": [{"measure": "DIAMETER", "value": {"nominal": {"si": 0.40}}}]},
+            {"term": "beta", "sizes": [{"measure": "DIAMETER", "value": {"nominal": {"si": 0.15}}}]},
+        ],
+        "supplies": [{"total": True, "whose": "EACH_ALLIANCE", "most": {"si": 400.0}}],
+        "routes": [{"id": "route.return"}],
+    },
+    "scoring": {
+        "awards": [
+            {"pieces": [{"term": "alpha"}], "trace": {"rows": ["award.a", "ach.alpha"]}},
+            {"pieces": [{"term": "beta"}], "trace": {"rows": ["award.b1", "ach.beta"]}},
+            {"pieces": [{"term": "beta"}], "trace": {"rows": ["award.b2", "ach.beta"]}},
+            {"pieces": [{"term": "beta"}], "trace": {"rows": ["award.b3", "ach.beta"]}},
+        ],
+    },
+    "field": {"zones": [{"term": "Alliance Zone"}]},
+}
+
+high_vol = {
+    "feasibilityAssumptions": {"freeSpeedMps": 4.4, "efficiencyFactor": 0.72, "defaultRoundTripM": 7.0, "defaultHandlingS": 1.6},
+    "matchLog": {
+        "level": "QUALIFICATION",
+        "alliances": [
+            {"alliance": "BLUE", "happened": [{"achievement": "ach.beta", "period": "period.main", "robot": None, "count": 260}]},
+            {"alliance": "RED", "happened": [{"achievement": "ach.beta", "period": "period.main", "robot": None, "count": 180}]},
+        ],
+    },
+}
+assert check_proposal_against_answers(answers, high_vol)["verdict"] == "FAIL"
+high_vol_batch = {**high_vol, "feasibilityAssumptions": {**high_vol["feasibilityAssumptions"], "piecesPerTrip": 40}}
+assert check_proposal_against_answers(answers, high_vol_batch)["verdict"] == "PASS"
+
+# Undecided RP formatting does not crash on None
+txt = format_report_text({
+    "title": "T", "proposalId": "p", "verdict": "PASS", "season": "s", "level": "QUALIFICATION",
+    "officialScore": {"BLUE": {"matchPoints": 64.0, "rankingPoints": None, "result": "WIN"}},
+    "incompleteRules": ["ach.bonus-rp (missing events)"],
+    "conservation": {"alliances": {"BLUE": {"proposedPieces": 6, "clockUtilization": 0.2}}, "findings": []},
+})
+assert "undecided RP" in txt and "[INCOMPLETE] ach.bonus-rp" in txt, txt
+
+# 2. seed_cast handles dict per entries, picks ROBOT+BUMPERS-excluded mass, fits perimeter, reaches high when play height unbounded, picks award-leading piece, and guards defenders to DRIVER_OPERATED
+seeded = seed_cast_from_answers(answers)
+cycler = seeded["bots/median-cycler.json"]
+workhorse = seeded["bots/kit-workhorse.json"]
+assert cycler["mass"]["max"] > 40.0 and "limit.robot-mass" in cycler["mass"]["basis"], cycler["mass"]
+assert 2 * (cycler["body"]["frameLength"]["value"] + cycler["body"]["frameWidth"]["value"]) <= 2.794, cycler["body"]
+assert cycler["body"]["maxHeight"]["value"] >= 1.85, cycler["body"]["maxHeight"]
+assert "beta" in cycler["storage"]["capacity"] and cycler["storage"]["capacity"]["beta"]["value"] > 8, cycler["storage"]
+assert "beta" in workhorse["storage"]["capacity"], workhorse["storage"]
+assert seeded["behaviors/corridor-warden.json"]["behaviors"][0]["when"]["phases"] == ["DRIVER_OPERATED"]
+
+# 3. Bare seeded zone names remap to alliance-qualified native areas
+remapped = _remap_policy_for_alliance(
+    {"stock_selector": {"module": "nearest", "areas": {"zone.alliance-zone": {"priority": 2.0, "max_route_m": 12.0}}}},
+    "BLUE",
+    {"zone.alliance-zone blue 1", "zone.alliance-zone red 1"},
+)
+assert "zone.alliance-zone blue 1" in remapped["stock_selector"]["areas"], remapped
+
+# 4. Retired planar scenario is refused with a clean migration message
+try:
+    validate_scenario_dict({"id": "old", "supplies": [], "targets": []}, Path("old.json"))
+    raise AssertionError("expected ScenarioConfigError")
+except ScenarioConfigError as exc:
+    assert "retired planar" in str(exc)
+
+print("WAVE1_UNIT_CHECKS_OK")
+`;
+  const res = spawnSync(PYTHON, ['-B', '-c', script], { encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /WAVE1_UNIT_CHECKS_OK/);
+});
+
+test('shipped example concept-rehearsal scenario runs cleanly and invalid proposals/scenarios exit 2 without traceback', {
+  skip: !hasKernel() && 'installed frc_design_kernel + game_model not available',
+}, t => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-wave1-cli-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+
+  // 1. Shipped season-neutral example scenario runs end-to-end
+  const exampleScenario = path.join(REPO_ROOT, 'examples/concept-rehearsal/scenario.json');
+  const exRes = runConceptRehearsal(['match', '--scenario', exampleScenario, '--mode', 'kinematic', '--seconds', '12'], { python: PYTHON });
+  assert.equal(exRes.status, 0, exRes.stderr);
+  const exJson = JSON.parse(exRes.stdout);
+  assert.equal(exJson.scenarioId, 'corridor-arena-example');
+
+  // 2. Retired planar scenario exits 2 with clean stderr and no Traceback
+  const oldScenario = path.join(tmp, 'old.json');
+  writeFileSync(oldScenario, JSON.stringify({ id: 'old', supplies: [], targets: [] }));
+  const oldRes = runConceptRehearsal(['match', '--scenario', oldScenario], { python: PYTHON });
+  assert.equal(oldRes.status, 2);
+  assert.match(oldRes.stderr, /retired planar/i);
+  assert.doesNotMatch(oldRes.stderr, /Traceback/);
+
+  // 3. Invalid proposal exits 2 with clean stderr and no Traceback
+  const badProp = path.join(tmp, 'bad-proposal.json');
+  writeFileSync(badProp, JSON.stringify({ matchLog: { level: 'QUALIFICATION', alliances: [{ alliance: 'BLUE', happened: [] }] } }));
+  const badPropRes = runProposalCheck(['--season', path.join(REPO_ROOT, 'examples/concept-rehearsal/snapshot.json'), '--proposal', badProp], { python: PYTHON });
+  assert.equal(badPropRes.status, 2);
+  assert.match(badPropRes.stderr, /proposal-check:/);
+  assert.doesNotMatch(badPropRes.stderr, /Traceback/);
+
+  // 4. Every installed season (dynamically discovered) seeds valid LF-only concept@1 bots with robot mass (never battery mass)
+  const seasonsProbe = spawnSync(PYTHON, ['-B', '-m', 'game_model', 'seasons'], { encoding: 'utf8' });
+  if (seasonsProbe.status === 0 && seasonsProbe.stdout.trim()) {
+    const installedSeasons = seasonsProbe.stdout.trim().split(/\r?\n/).filter(Boolean);
+    for (const seasonId of installedSeasons) {
+      const outDir = path.join(tmp, `cast-${seasonId}`);
+      const seedRes = runSeedCast(['--season', seasonId, '--out-dir', outDir], { python: PYTHON });
+      assert.equal(seedRes.status, 0, `${seasonId}: ${seedRes.stderr}`);
+      for (const botFile of ['bots/kit-workhorse.json', 'bots/median-cycler.json']) {
+        const rawText = readFileSync(path.join(outDir, botFile), 'utf8');
+        assert.equal(rawText.includes('\r\n'), false, `${seasonId} ${botFile} must use LF`);
+        const bot = JSON.parse(rawText);
+        validateConceptBot(bot);
+        assert.ok(bot.mass.max > 35, `${seasonId} ${botFile} mass.max ${bot.mass.max} must not be battery mass`);
+      }
+    }
   }
 });
