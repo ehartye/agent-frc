@@ -30,6 +30,8 @@
       "concept-check.test.mjs",
       "concept-promote.test.mjs",
       "concept-rehearsal.test.mjs",
+      "concept-replay-parity-trace.test.mjs",
+      "concept-replay-parity-ui.test.mjs",
       "concept-select.test.mjs",
       "concept-study.test.mjs",
       "concept-tournament.test.mjs",

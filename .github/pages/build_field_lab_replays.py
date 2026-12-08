@@ -21,7 +21,7 @@ import time
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from concept_rehearsal import pack_replay_viewer  # noqa: E402
+from concept_rehearsal import attach_coaching_hints, enrich_replay_trace, pack_replay_viewer  # noqa: E402
 from frc_design_kernel.trials.concept_mujoco import run_mujoco_concept_match  # noqa: E402
 from frc_design_kernel.trials.concept_spec import (  # noqa: E402
     ConceptMatchScenario,
@@ -538,10 +538,17 @@ def build_public_replays(output_dir: Path, seconds: float = 14.0) -> dict:
 
     with tempfile.TemporaryDirectory(prefix="agent-frc-field-lab-") as tmp:
         field = _build_synthetic_geometry(Path(tmp))
-        traces = [
-            run_mujoco_concept_match(season, field, sc, seconds=seconds, step_dt=0.004, sample_dt=0.10, verify_replay=True, save_frames=True)
-            for sc in runs_spec
-        ]
+        traces = []
+        for sc in runs_spec:
+            res = run_mujoco_concept_match(
+                season, field, sc, seconds=seconds, step_dt=0.004, sample_dt=0.10, verify_replay=True, save_frames=True
+            )
+            res["summary"] = attach_coaching_hints(
+                res["summary"],
+                output_kinds_by_robot={r.id: {str(o.kind) for o in r.spec.outputs} for r in sc.robots},
+            )
+            enrich_replay_trace(res, season, field, sc)
+            traces.append(res)
 
     pack_replay_viewer(output_dir, traces, season_label="Public 3D rehearsal · Synthetic corridor arena")
     return {

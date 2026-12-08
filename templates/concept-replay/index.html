@@ -36,8 +36,9 @@
           <canvas id="field" tabindex="0" aria-label="3D field. Drag to orbit, scroll to zoom, Shift plus drag to pan."></canvas>
           <div id="robot-labels" aria-hidden="true"></div>
           <div class="overlay-toggles" id="overlay-toggles">
-            <label><input type="checkbox" id="toggle-ai" checked> AI paths</label>
-            <label><input type="checkbox" id="toggle-rules" checked> Rule limits</label>
+            <label><input type="checkbox" id="toggle-ai" checked> AI paths &amp; arcs</label>
+            <label id="toggle-zone-wrap"><input type="checkbox" id="toggle-zone" checked> Scoring zone</label>
+            <label><input type="checkbox" id="toggle-rules" checked> Rule limit box</label>
           </div>
           <div class="camera-controls" aria-label="Camera">
             <button type="button" id="orbit" class="camera active" aria-pressed="true">3D</button>
@@ -99,34 +100,44 @@
             <span id="fault-badge" class="chip fail" hidden></span>
           </div>
           <dl class="telemetry">
-            <div><dt>Mode</dt><dd id="mode-summary">-</dd></div>
-            <div><dt>Module</dt><dd id="ai-module">-</dd></div>
-            <div><dt>AI Goal</dt><dd id="ai-state">-</dd></div>
-            <div><dt>Held</dt><dd id="ai-held">-</dd></div>
-            <div><dt>Limits</dt><dd id="rule-status">-</dd></div>
-            <div><dt>Insight</dt><dd id="ai-bottleneck">-</dd></div>
+            <div><dt>Concept</dt><dd id="concept-summary">—</dd></div>
+            <div><dt>Mode</dt><dd id="mode-summary">—</dd></div>
+            <div><dt>Module</dt><dd id="ai-module">—</dd></div>
+            <div><dt>AI Goal</dt><dd id="ai-state">—</dd></div>
+            <div><dt>Held</dt><dd id="ai-held">—</dd></div>
+            <div><dt>Limits</dt><dd id="rule-status">—</dd></div>
+            <div><dt>Insight</dt><dd id="ai-bottleneck">—</dd></div>
           </dl>
           <p id="custom-provenance" class="provenance" hidden></p>
         </section>
-        <section class="referee-panel" id="referee-panel" aria-labelledby="referee-heading">
-          <div class="referee-head">
-            <h3 id="referee-heading">Native referee receipt</h3>
+        <ul class="events" id="events" aria-label="Observed match events"></ul>
+        <div class="inspection">
+          <h3 id="focus-heading">Inspect an event</h3>
+          <p id="detail">Select a shot, placement, or violation to follow the recorded piece.</p>
+        </div>
+        <details class="referee-drawer" id="referee-drawer">
+          <summary class="referee-summary">
+            <span class="referee-summary-title">Native referee receipt</span>
             <span id="referee-complete" class="chip pass">PAID SCORE COMPLETE</span>
-          </div>
-          <div class="referee-group">
-            <h4>Paid match credits</h4>
-            <ul class="ledger" id="referee-credits" aria-label="Paid match credits"></ul>
-          </div>
-          <div class="referee-group">
-            <h4>Rule violations</h4>
-            <ul class="ledger" id="referee-violations" aria-label="Rule violations"></ul>
-          </div>
-          <div class="referee-group">
-            <h4 id="referee-open-heading">Judge-only &amp; witness checks</h4>
-            <ul class="ledger" id="referee-open" aria-label="Open and undecided observations"></ul>
-          </div>
-        </section>
-        <ul class="events" id="events" aria-label="Observed scoring releases"></ul>
+          </summary>
+          <section class="referee-panel" id="referee-panel" aria-labelledby="referee-heading">
+            <div class="referee-head">
+              <h3 id="referee-heading">Native referee receipt</h3>
+            </div>
+            <div class="referee-group">
+              <h4>Paid match credits</h4>
+              <ul class="ledger" id="referee-credits" aria-label="Paid match credits"></ul>
+            </div>
+            <div class="referee-group">
+              <h4>Rule violations</h4>
+              <ul class="ledger" id="referee-violations" aria-label="Rule violations"></ul>
+            </div>
+            <div class="referee-group">
+              <h4 id="referee-open-heading">Judge-only &amp; witness checks</h4>
+              <ul class="ledger" id="referee-open" aria-label="Open and undecided observations"></ul>
+            </div>
+          </section>
+        </details>
       </aside>
     </div>
     <div class="basis">

@@ -382,53 +382,270 @@ def _parse_slot_swaps(items: list[str]) -> dict[str, str]:
     return out
 
 
-def _extract_viewer_field_assets(field: Any, season: Any) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
-    """Build always-on Level-1 3D field meshes, floor/opening markings, and typed piece shape from native geometry."""
-    from game_model.geometry import GeometryKind
+def _poly_area_abs(plan: list[Any] | tuple[Any, ...]) -> float:
+    n = len(plan)
+    if n < 3:
+        return 0.0
+    s = 0.0
+    for i in range(n):
+        x0, y0 = float(plan[i][0]), float(plan[i][1])
+        x1, y1 = float(plan[(i + 1) % n][0]), float(plan[(i + 1) % n][1])
+        s += x0 * y1 - x1 * y0
+    return 0.5 * abs(s)
 
-    world_meshes: list[dict[str, Any]] = []
+
+def _poly_centroid(plan: list[Any] | tuple[Any, ...]) -> tuple[float, float]:
+    n = max(1, len(plan))
+    return (
+        sum(float(p[0]) for p in plan) / n,
+        sum(float(p[1]) for p in plan) / n,
+    )
+
+
+def _point_in_poly(xy: tuple[float, float], poly: list[tuple[float, float]] | tuple[tuple[float, float], ...]) -> bool:
+    if len(poly) < 3:
+        return True
+    x, y = float(xy[0]), float(xy[1])
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x0, y0 = float(poly[i][0]), float(poly[i][1])
+        x1, y1 = float(poly[(i + 1) % n][0]), float(poly[(i + 1) % n][1])
+        if ((y0 > y) != (y1 > y)) and (x < (x1 - x0) * (y - y0) / (y1 - y0 + 1e-18) + x0):
+            inside = not inside
+    return inside
+
+
+def _closed_loop(plan: list[Any] | tuple[Any, ...]) -> list[list[float]]:
+    pts = [[round(float(p[0]), 4), round(float(p[1]), 4)] for p in plan]
+    if pts and pts[0] != pts[-1]:
+        pts.append(list(pts[0]))
+    return pts
+
+
+def _build_scoring_target_map(season: Any, scenario: Any) -> dict[tuple[str, str], str]:
+    """Map ``(thing_id, item_alliance)`` to scoring alliance (``BLUE``/``RED``) using ``Thing.part_of`` ancestry."""
+    from game_model.vocab import ThingKind
+
+    rows = getattr(season, "rows", {}) if season is not None else {}
+    mapping: dict[tuple[str, str], str] = {}
+    if scenario is None:
+        return mapping
+    for al in ("BLUE", "RED"):
+        targets = scenario.alliance_scoring_targets(al) if hasattr(scenario, "alliance_scoring_targets") else ()
+        for tgt in targets:
+            for key_attr in ("opening_key", "sensor_key", "support_key", "zone_key"):
+                raw_key = str(getattr(tgt, key_attr, "") or "").strip()
+                if not raw_key:
+                    continue
+                parts = raw_key.split()
+                tid = parts[0]
+                item_al = parts[1].upper() if len(parts) > 1 and parts[1].upper() in ("BLUE", "RED", "NONE") else al
+                mapping[(tid, item_al)] = al
+                # Walk Thing.part_of upward (excluding ThingKind.FIELD) to tag parent scoring structures.
+                stack = list(getattr(rows.get(tid), "part_of", ()))
+                seen: set[str] = {tid}
+                while stack:
+                    parent = stack.pop()
+                    pid = getattr(parent, "id", None)
+                    if not pid or pid in seen:
+                        continue
+                    seen.add(pid)
+                    if getattr(parent, "kind", None) is ThingKind.FIELD:
+                        continue
+                    mapping.setdefault((pid, item_al), al)
+                    stack.extend(getattr(parent, "part_of", ()))
+    return mapping
+
+
+def _resolve_target_alliance(
+    thing_id: str,
+    item_al: str,
+    season: Any,
+    target_map: dict[tuple[str, str], str],
+) -> str | None:
+    if not target_map:
+        return None
+    if (thing_id, item_al) in target_map:
+        return target_map[(thing_id, item_al)]
+    rows = getattr(season, "rows", {}) if season is not None else {}
+    stack = list(getattr(rows.get(thing_id), "part_of", ()))
+    seen: set[str] = {thing_id}
+    while stack:
+        parent = stack.pop()
+        pid = getattr(parent, "id", None)
+        if not pid or pid in seen:
+            continue
+        seen.add(pid)
+        if (pid, item_al) in target_map:
+            return target_map[(pid, item_al)]
+        stack.extend(getattr(parent, "part_of", ()))
+    return None
+
+
+def _extract_viewer_field_assets(
+    field: Any,
+    season: Any,
+    scenario: Any = None,
+    boundary_override: list[Any] | tuple[Any, ...] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+    """Build season-neutral 3D field meshes, filtered floor markings, openings, and typed piece shape."""
+    from frc_design_kernel.trials.concept_season_env import extract_traversable_ramps
+    from game_model.field import Thing, Zone
+    from game_model.geometry import GeometryKind
+    from game_model.vocab import Tape, ThingKind
+
+    raw_boundary = getattr(field, "boundary", ()) if field is not None else ()
+    if not raw_boundary and boundary_override:
+        raw_boundary = boundary_override
+    boundary = [(float(p[0]), float(p[1])) for p in raw_boundary if len(p) >= 2]
+    boundary_area = _poly_area_abs(boundary)
+
+    white_lines: list[list[list[float]]] = []
+    blue_lines: list[list[list[float]]] = []
+    red_lines: list[list[list[float]]] = []
     zones: list[dict[str, Any]] = []
     openings: list[dict[str, Any]] = []
+    world_meshes: list[dict[str, Any]] = []
+
+    if len(boundary) >= 3:
+        white_lines.append(_closed_loop(boundary))
+        bxs = [p[0] for p in boundary]
+        bys = [p[1] for p in boundary]
+        cx = round(0.5 * (min(bxs) + max(bxs)), 4)
+        white_lines.append([[cx, round(min(bys), 4)], [cx, round(max(bys), 4)]])
+
+    ramps = extract_traversable_ramps(field) if field is not None else ()
+    ramps_by_key: dict[str, list[Any]] = {}
+    for rm in ramps:
+        ramps_by_key.setdefault(rm.key, []).append(rm)
+
+    target_map = _build_scoring_target_map(season, scenario)
+    rows = getattr(season, "rows", {}) if season is not None else {}
+
+    def _add_floor_line(al_name: str, loop: list[list[float]]) -> None:
+        if al_name == "BLUE":
+            blue_lines.append(loop)
+        elif al_name == "RED":
+            red_lines.append(loop)
+        else:
+            white_lines.append(loop)
+
     items = getattr(field, "items", ()) if field is not None else ()
     for it in items:
         al = getattr(getattr(it, "alliance", None), "name", "NONE")
+        item_key = f"{it.of} {al.lower()} {it.copy}"
+        row = rows.get(it.of)
         if it.kind == GeometryKind.SHAPE:
             pcs = list(getattr(it, "pieces", ())) or (
                 list(it.configurations[0].pieces) if getattr(it, "configurations", ()) else []
             )
             if it.of.startswith("zone."):
-                for pc in pcs:
-                    if len(getattr(pc, "plan", ())) >= 3:
+                if isinstance(row, Zone) and row.tape is Tape.INCLUDED:
+                    for pc in pcs:
+                        if len(getattr(pc, "plan", ())) < 3:
+                            continue
+                        z0 = float(pc.band[0])
+                        if not math.isfinite(z0) or z0 > 0.02:
+                            continue
+                        centroid = _poly_centroid(pc.plan)
+                        if boundary and not _point_in_poly(centroid, boundary):
+                            continue
+                        area = _poly_area_abs(pc.plan)
+                        if boundary_area > 0.0 and area >= 0.48 * boundary_area:
+                            continue
+                        _add_floor_line(al, _closed_loop(pc.plan))
                         zones.append({
-                            "name": f"{it.of} {al.lower()} {it.copy}",
+                            "name": item_key,
                             "alliance": al,
                             "plan": [[round(float(p[0]), 4), round(float(p[1]), 4)] for p in pc.plan],
                         })
                 continue
+
+            is_marking = (isinstance(row, Thing) and row.kind is ThingKind.MARKING) or (
+                row is None and ("mark" in it.of.lower() or "tape" in it.of.lower())
+            )
+            if is_marking:
+                for pc in pcs:
+                    if len(getattr(pc, "plan", ())) < 3:
+                        continue
+                    z0 = float(pc.band[0])
+                    if not math.isfinite(z0) or z0 > 0.05:
+                        continue
+                    if boundary and not _point_in_poly(_poly_centroid(pc.plan), boundary):
+                        continue
+                    _add_floor_line(al, _closed_loop(pc.plan))
+                continue
+
+            is_carpet_or_floor = "carpet" in it.of.lower() or it.of.lower().endswith(".floor")
+            if is_carpet_or_floor:
+                continue
+
+            if isinstance(row, Thing) and row.kind is ThingKind.FIXED_STRUCTURE and al in ("BLUE", "RED"):
+                for pc in pcs:
+                    if len(getattr(pc, "plan", ())) < 3:
+                        continue
+                    z0, z1 = float(pc.band[0]), float(pc.band[1])
+                    if math.isfinite(z0) and math.isfinite(z1) and z0 <= 0.02 and z1 <= 0.06:
+                        area = _poly_area_abs(pc.plan)
+                        if (boundary_area <= 0.0 or area < 0.25 * boundary_area) and (
+                            not boundary or _point_in_poly(_poly_centroid(pc.plan), boundary)
+                        ):
+                            _add_floor_line(al, _closed_loop(pc.plan))
+
+            target_al = _resolve_target_alliance(it.of, al, season, target_map)
             for pc in pcs:
                 if len(getattr(pc, "plan", ())) < 3:
                     continue
                 z0, z1 = float(pc.band[0]), float(pc.band[1])
-                if not (math.isfinite(z0) and math.isfinite(z1)) or z1 - z0 < 0.01:
+                if not (math.isfinite(z0) and math.isfinite(z1)) or z1 <= 0.015 or z1 > 8.0 or (z1 - z0) < 0.01:
                     continue
-                is_ramp = z0 <= 0.05 and 0.06 <= z1 <= 0.25 and any(
-                    tok in it.of.lower() for tok in ("ramp", "bump", "bridge", "station")
-                )
-                world_meshes.append({
+                xs = [float(p[0]) for p in pc.plan]
+                ys = [float(p[1]) for p in pc.plan]
+                hx = 0.5 * (max(xs) - min(xs))
+                hy = 0.5 * (max(ys) - min(ys))
+                hz = 0.5 * (z1 - z0)
+                if hx > 10.0 and hy > 5.0:
+                    continue
+                cx, cy = _poly_centroid(pc.plan)
+                matched_ramp = None
+                for rm in ramps_by_key.get(item_key, ()):
+                    rcx, rcy = _poly_centroid(rm.plan)
+                    if math.hypot(cx - rcx, cy - rcy) < 0.08 and abs(z1 - float(rm.height_m)) < 0.025:
+                        matched_ramp = rm
+                        break
+                mesh_entry: dict[str, Any] = {
                     "body": "world",
-                    "name": f"{it.of} {al.lower()} {it.copy}",
+                    "thing": str(it.of),
+                    "name": item_key,
                     "alliance": al,
-                    "traversable": is_ramp,
+                    "traversable": matched_ramp is not None,
+                    "targetAlliance": target_al,
                     "plan": [[round(float(p[0]), 4), round(float(p[1]), 4)] for p in pc.plan],
                     "band": [round(z0, 4), round(z1, 4)],
-                })
+                    "pos": [round(0.5 * (min(xs) + max(xs)), 4), round(0.5 * (min(ys) + max(ys)), 4), round(0.5 * (z0 + z1), 4)],
+                    "size": [round(max(0.015, hx), 4), round(max(0.015, hy), 4), round(max(0.015, hz), 4)],
+                }
+                if matched_ramp is not None:
+                    mesh_entry["slopeDeg"] = round(float(matched_ramp.slope_deg), 3)
+                world_meshes.append(mesh_entry)
         elif it.kind == GeometryKind.OPENING:
             outline = getattr(it, "outline", None)
-            if outline and len(outline) >= 3:
+            if outline and len(outline) >= 3 and all(
+                len(p) >= 3 and all(math.isfinite(float(c)) for c in p[:3]) for p in outline
+            ):
+                pts3 = [[round(float(p[0]), 4), round(float(p[1]), 4), round(float(p[2]), 4)] for p in outline]
+                center = [
+                    round(sum(p[0] for p in pts3) / len(pts3), 4),
+                    round(sum(p[1] for p in pts3) / len(pts3), 4),
+                    round(sum(p[2] for p in pts3) / len(pts3), 4),
+                ]
                 openings.append({
-                    "name": f"{it.of} {al.lower()} {it.copy}",
+                    "name": item_key,
                     "alliance": al,
-                    "outline": [[round(float(p[0]), 4), round(float(p[1]), 4), round(float(p[2]), 4)] for p in outline],
+                    "targetAlliance": _resolve_target_alliance(it.of, al, season, target_map),
+                    "outline": pts3,
+                    "center": center,
                 })
 
     # Infer a season-neutral 3D game-piece shape from piece dimensions/metadata (no hard-coded season names).
@@ -447,7 +664,873 @@ def _extract_viewer_field_assets(field: Any, season: Any) -> tuple[list[dict[str
         if any(tok in desc for tok in ("cube", "box", "block")):
             piece_shape = "box"
             break
-    return world_meshes, {"zones": zones, "openings": openings}, piece_shape
+    field_markings = {
+        "whiteLines": white_lines,
+        "blueLines": blue_lines,
+        "redLines": red_lines,
+        "openings": openings,
+        "zones": zones,
+    }
+    return world_meshes, field_markings, piece_shape
+
+
+def _extract_phases(season: Any, duration_s: float) -> list[dict[str, Any]]:
+    from game_model.field import Period
+    from game_model.vocab import PeriodKind
+
+    phases: list[dict[str, Any]] = []
+    if season is not None and hasattr(season, "of_type"):
+        raw_periods = [p for p in season.of_type(Period) if getattr(p, "kind", None) is PeriodKind.PHASE]
+        raw_periods.sort(key=lambda p: (float(p.start.si), float(p.end.si)))
+        for p in raw_periods:
+            ctrl = p.control.name if hasattr(p.control, "name") else str(p.control)
+            phases.append({
+                "id": str(p.id),
+                "label": str(getattr(p, "label", p.id)),
+                "start": round(float(p.start.si), 4),
+                "end": round(float(p.end.si), 4),
+                "control": ctrl,
+            })
+    if phases and duration_s > phases[-1]["end"] + 1e-6:
+        phases.append({
+            "id": "period.assess",
+            "label": "Assessment",
+            "start": phases[-1]["end"],
+            "end": round(float(duration_s), 4),
+            "control": "ASSESS",
+        })
+    return phases
+
+
+def _extract_season_limits(season: Any, phases: list[dict[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "maxHeightM": [],
+        "maxExtensionM": [],
+        "singleSideExtension": False,
+    }
+    if season is None:
+        return out
+    try:
+        from game_model.answers import answers
+        ans = answers(season)
+    except Exception:
+        return out
+
+    def _map_when(when_list: Any) -> list[str]:
+        mapped: list[str] = []
+        for item in when_list or ():
+            if isinstance(item, str):
+                mapped.append(item)
+            elif isinstance(item, dict):
+                s_val = (item.get("start") or {}).get("si")
+                e_val = (item.get("end") or {}).get("si")
+                if isinstance(s_val, (int, float)) and isinstance(e_val, (int, float)):
+                    matched = [
+                        p["id"] for p in phases
+                        if abs(p["start"] - float(s_val)) < 1e-3 and abs(p["end"] - float(e_val)) < 1e-3
+                    ]
+                    if matched:
+                        mapped.extend(matched)
+                    else:
+                        mapped.append(f"{round(float(s_val), 3)}-{round(float(e_val), 3)}")
+        return mapped or ["WHOLE_MATCH"]
+
+    env_list = (ans.get("limits") or {}).get("envelope") or ()
+    seen_h: set[tuple[tuple[str, ...], float]] = set()
+    seen_e: set[tuple[tuple[str, ...], float]] = set()
+    for need_entry in env_list:
+        if not isinstance(need_entry, dict):
+            continue
+        meas = need_entry.get("measure")
+        stage = need_entry.get("stage")
+        if stage == "MATCH_START":
+            continue
+        for lim in need_entry.get("limits") or ():
+            if not isinstance(lim, dict):
+                continue
+            most = lim.get("most")
+            if not isinstance(most, dict) or not isinstance(most.get("si"), (int, float)):
+                continue
+            most_m = round(float(most["si"]), 4)
+            when = _map_when(lim.get("when"))
+            key = (tuple(when), most_m)
+            if meas == "HEIGHT" and key not in seen_h:
+                seen_h.add(key)
+                out["maxHeightM"].append({"when": when, "mostM": most_m})
+            elif meas == "EXTENSION" and key not in seen_e:
+                seen_e.add(key)
+                out["maxExtensionM"].append({"when": when, "mostM": most_m})
+                trace_labels = " ".join(str(x) for x in ((lim.get("trace") or {}).get("labels") or ())).lower()
+                if "one side" in trace_labels or "single side" in trace_labels:
+                    out["singleSideExtension"] = True
+    return out
+
+
+def _build_ordered_stock(res: dict[str, Any], scenario: Any) -> list[str]:
+    ordered = [str(getattr(s, "piece_id", getattr(s, "id", ""))) for s in getattr(scenario, "stock", ())]
+    frames = res.get("frames") or ()
+    n_centers = len(frames[0].get("centersM") or ()) if frames and isinstance(frames[0], dict) else len(ordered)
+    if n_centers > len(ordered):
+        for sup in getattr(scenario, "staffed_supplies", ()):
+            for k in range(max(0, int(getattr(sup, "count", 0)))):
+                ordered.append(f"{sup.supply_id}-{k + 1}")
+    if len(ordered) > n_centers and frames:
+        ordered = ordered[:n_centers]
+    while len(ordered) < n_centers:
+        ordered.append(f"piece-{len(ordered) + 1}")
+    return ordered
+
+
+def _award_points_for_achievement(season: Any, ach_id: str, at_s: float) -> float:
+    if season is None or not hasattr(season, "of_type"):
+        return 0.0
+    from game_model.scoring import Award
+    total = 0.0
+    for aw in season.of_type(Award):
+        if getattr(getattr(aw, "achievement", None), "id", None) != ach_id:
+            continue
+        during = getattr(aw, "during", ())
+        in_period = not during or any(float(p.start.si) - 1e-6 <= at_s <= float(p.end.si) + 3.0 for p in during)
+        if in_period and hasattr(getattr(aw, "value", None), "si"):
+            total = max(total, float(aw.value.si))
+    return total
+
+
+def _reconstruct_custody(
+    frames: list[dict[str, Any]],
+    ai_frames: list[dict[str, Any]],
+    stock_idx: int | None,
+    robot_id: str | None,
+    at_s: float,
+    entry_at: float | None,
+) -> tuple[float | None, float | None]:
+    if stock_idx is None or not robot_id or not frames:
+        return None, None
+    upper_t = entry_at if entry_at is not None else at_s
+    upper_t = min(upper_t, at_s)
+    # Find latest frame index <= upper_t
+    end_idx = 0
+    for i, fr in enumerate(frames):
+        if float(fr.get("t", 0.0)) <= upper_t + 1e-6:
+            end_idx = i
+        else:
+            break
+    release_idx: int | None = None
+    for i in range(end_idx, -1, -1):
+        fr = frames[i]
+        rpose = (fr.get("robotPoses") or {}).get(robot_id)
+        centers = fr.get("centersM") or ()
+        if rpose is None or stock_idx >= len(centers):
+            continue
+        ai_r = ((ai_frames[i].get("robots") or {}).get(robot_id) if i < len(ai_frames) else None) or {}
+        held_cnt = int(ai_r.get("heldCount", 1))
+        pc = centers[stock_idx]
+        dist = math.hypot(float(pc[0]) - float(rpose[0]), float(pc[1]) - float(rpose[1]))
+        if held_cnt > 0 and dist <= 0.72:
+            release_idx = i
+            break
+    if release_idx is None:
+        return None, None
+    capture_idx = release_idx
+    for i in range(release_idx - 1, -1, -1):
+        fr = frames[i]
+        rpose = (fr.get("robotPoses") or {}).get(robot_id)
+        centers = fr.get("centersM") or ()
+        if rpose is None or stock_idx >= len(centers):
+            break
+        ai_r = ((ai_frames[i].get("robots") or {}).get(robot_id) if i < len(ai_frames) else None) or {}
+        held_cnt = int(ai_r.get("heldCount", 1))
+        pc = centers[stock_idx]
+        dist = math.hypot(float(pc[0]) - float(rpose[0]), float(pc[1]) - float(rpose[1]))
+        if held_cnt > 0 and dist <= 0.72:
+            capture_idx = i
+        else:
+            break
+    cap_t = round(float(frames[capture_idx].get("t", 0.0)), 4)
+    rel_t = round(float(frames[release_idx].get("t", 0.0)), 4)
+    rel_t = min(rel_t, round(upper_t, 4))
+    cap_t = min(cap_t, rel_t)
+    return cap_t, rel_t
+
+
+def _violation_time(v: dict[str, Any]) -> float | None:
+    for key in ("t", "at", "begin"):
+        raw = v.get(key)
+        if raw is not None:
+            try:
+                val = float(raw)
+                if math.isfinite(val):
+                    return val
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _build_replay_events(
+    res: dict[str, Any],
+    season: Any,
+    scenario: Any,
+    ordered_stock: list[str],
+) -> list[dict[str, Any]]:
+    reading = ((res.get("nativeOutcome") or {}).get("readings") or [{}])[0] or {}
+    frames = res.get("frames") or []
+    ai_frames = res.get("aiFrames") or []
+    stock_idx_map = {pid: i for i, pid in enumerate(ordered_stock)}
+    robot_al = {r.id: r.alliance for r in getattr(scenario, "robots", ())}
+    rows = getattr(season, "rows", {}) if season is not None else {}
+    events_out: list[dict[str, Any]] = []
+
+    def _infer_al(raw_al: Any, robot: str | None, key_text: str) -> str | None:
+        if isinstance(raw_al, str) and raw_al.upper() in ("BLUE", "RED"):
+            return raw_al.upper()
+        if robot and robot in robot_al:
+            return robot_al[robot]
+        padded = f" {key_text.lower()} "
+        if " blue " in padded:
+            return "BLUE"
+        if " red " in padded:
+            return "RED"
+        return None
+
+    for ev in reading.get("events") or ():
+        if not isinstance(ev, dict):
+            continue
+        at_s = round(float(ev.get("at", 0.0)), 4)
+        credited = [str(c) for c in (ev.get("credited") or ())]
+        piece = str(ev["piece"]) if ev.get("piece") is not None else None
+        robot = str(ev["robot"]) if ev.get("robot") is not None else None
+        key_text = str(ev.get("key") or "")
+        al = _infer_al(ev.get("alliance"), robot, key_text)
+        entry_raw = ev.get("entry")
+        entry_at = round(float(entry_raw["at"]), 4) if isinstance(entry_raw, dict) and entry_raw.get("at") is not None else None
+        s_idx = stock_idx_map.get(piece) if piece else None
+        cap_at, rel_at = _reconstruct_custody(frames, ai_frames, s_idx, robot, at_s, entry_at)
+        pts = round(sum(_award_points_for_achievement(season, cid, at_s) for cid in credited), 3)
+        lbl = str(getattr(rows.get(credited[0]), "label", credited[0])) if credited else (key_text or "detection")
+        events_out.append({
+            "kind": "score" if credited else "detection",
+            "at": at_s,
+            "entryAt": entry_at,
+            "releaseAt": rel_at,
+            "captureAt": cap_at,
+            "piece": piece,
+            "stockIndex": s_idx,
+            "robot": robot,
+            "alliance": al,
+            "credited": credited,
+            "points": pts,
+            "label": lbl,
+            "rule": None,
+        })
+
+    # Timeline-backed credited placements / states
+    credited_states: dict[str, set[str]] = {}
+    for cr in reading.get("credits") or ():
+        if isinstance(cr, dict) and cr.get("achievement"):
+            credited_states.setdefault(str(cr["achievement"]), set()).add(str(cr.get("alliance") or "").upper())
+    for tl in reading.get("timeline") or ():
+        if not isinstance(tl, dict) or tl.get("change") != "BEGIN":
+            continue
+        sid = str(tl.get("state") or "")
+        if sid not in credited_states:
+            continue
+        at_s = round(float(tl.get("at", 0.0)), 4)
+        holder = str(tl.get("holder") or "")
+        robot = holder if holder in robot_al else None
+        piece = holder if holder in stock_idx_map else None
+        s_idx = stock_idx_map.get(piece) if piece else None
+        al = _infer_al(holder if holder in ("BLUE", "RED") else None, robot, holder)
+        if al is None and len(credited_states[sid]) == 1:
+            al = next(iter(credited_states[sid]))
+        pts = round(_award_points_for_achievement(season, sid, at_s), 3)
+        lbl = str(getattr(rows.get(sid), "label", sid))
+        events_out.append({
+            "kind": "placement",
+            "at": at_s,
+            "entryAt": None,
+            "releaseAt": None,
+            "captureAt": None,
+            "piece": piece,
+            "stockIndex": s_idx,
+            "robot": robot,
+            "alliance": al,
+            "credited": [sid],
+            "points": pts,
+            "label": lbl,
+            "rule": None,
+        })
+
+    # Violations
+    seen_viol: set[tuple[float, str | None, str | None, str | None]] = set()
+    raw_viols = list(res.get("liveViolations") or ()) + list(reading.get("violations") or ())
+    for v in raw_viols:
+        if not isinstance(v, dict):
+            continue
+        vt = _violation_time(v)
+        at_s = round(vt if vt is not None else 0.0, 4)
+        rule = str(v.get("rule") or v.get("limit") or v.get("id") or "") or None
+        cand_rob = str(v.get("robot") or v.get("holder") or "")
+        robot = cand_rob if cand_rob in robot_al else None
+        al = _infer_al(v.get("alliance"), robot, cand_rob)
+        sig = (round(at_s, 3), rule, robot, al)
+        if sig in seen_viol:
+            continue
+        seen_viol.add(sig)
+        lbl = str(v.get("label") or v.get("reason") or rule or "violation")
+        events_out.append({
+            "kind": "violation",
+            "at": at_s,
+            "entryAt": None,
+            "releaseAt": None,
+            "captureAt": None,
+            "piece": None,
+            "stockIndex": None,
+            "robot": robot,
+            "alliance": al,
+            "credited": [],
+            "points": 0.0,
+            "label": lbl,
+            "rule": rule,
+        })
+
+    kind_order = {"score": 0, "placement": 1, "detection": 2, "violation": 3}
+    events_out.sort(key=lambda e: (e["at"], kind_order.get(e["kind"], 9)))
+    return events_out
+
+
+def _parse_check_time(raw: Any) -> float | None:
+    from fractions import Fraction
+    if isinstance(raw, (int, float)):
+        return float(raw) if math.isfinite(float(raw)) else None
+    if isinstance(raw, str):
+        try:
+            return float(Fraction(raw.strip()))
+        except (ValueError, ZeroDivisionError):
+            return None
+    return None
+
+
+def _build_score_timeline(
+    res: dict[str, Any],
+    season: Any,
+    scenario: Any,
+    phases: list[dict[str, Any]],
+) -> list[list[float]]:
+    from game_model.matchlog import LogError, log_from_json
+    from game_model.score import score as score_match
+    from game_model.vocab import Alliance, Nature
+
+    duration_s = round(float(res.get("durationS", 0.0)), 4)
+    summary = res.get("summary") or {}
+    final_blue = round(float(summary.get("blueMatchPoints", 0.0)), 4)
+    final_red = round(float(summary.get("redMatchPoints", 0.0)), 4)
+
+    reading = ((res.get("nativeOutcome") or {}).get("readings") or [{}])[0] or {}
+    full_log = reading.get("log")
+    if not isinstance(full_log, dict) or season is None:
+        return [[0.0, 0.0, 0.0], [duration_s, final_blue, final_red]]
+
+    robot_al = {r.id: r.alliance for r in getattr(scenario, "robots", ())}
+    robot_slot = {r.id: int(r.slot) for r in getattr(scenario, "robots", ())}
+    rows = getattr(season, "rows", {}) if hasattr(season, "rows") else {}
+
+    # Collect sorted unique score-affecting timestamps
+    ts_set: set[float] = set()
+    for ev in reading.get("events") or ():
+        if isinstance(ev, dict) and ev.get("at") is not None:
+            t = round(float(ev["at"]), 4)
+            if 0.0 < t <= duration_s + 1e-6:
+                ts_set.add(min(t, duration_s))
+    for tl in reading.get("timeline") or ():
+        if isinstance(tl, dict) and tl.get("at") is not None:
+            t = round(float(tl["at"]), 4)
+            if 0.0 < t <= duration_s + 1e-6:
+                ts_set.add(min(t, duration_s))
+    for cr in reading.get("credits") or ():
+        if isinstance(cr, dict):
+            for c_raw in cr.get("checks") or ():
+                ct = _parse_check_time(c_raw)
+                if ct is not None and 0.0 < ct <= duration_s + 1e-6:
+                    ts_set.add(min(round(ct, 4), duration_s))
+    for v in list(res.get("liveViolations") or ()) + list(reading.get("violations") or ()):
+        if isinstance(v, dict):
+            vt = _violation_time(v)
+            if vt is not None:
+                t = round(vt, 4)
+                if 0.0 < t <= duration_s + 1e-6:
+                    ts_set.add(min(t, duration_s))
+    ts_set.add(duration_s)
+    sorted_ts = sorted(ts_set)
+
+    # Index check times & timeline BEGIN times for state achievements
+    check_time_by_key: dict[tuple[str, str, str | None, int | None], float] = {}
+    for cr in reading.get("credits") or ():
+        if not isinstance(cr, dict) or not cr.get("checks"):
+            continue
+        cts = [ct for ct in (_parse_check_time(c) for c in cr["checks"]) if ct is not None]
+        if not cts:
+            continue
+        rob_id = cr.get("robot")
+        slot = robot_slot.get(rob_id) if rob_id else None
+        key = (str(cr.get("alliance") or "").upper(), str(cr.get("achievement") or ""), cr.get("period"), slot)
+        check_time_by_key[key] = min(cts)
+
+    begin_time_by_state: dict[tuple[str, str], float] = {}
+    for tl in reading.get("timeline") or ():
+        if not isinstance(tl, dict) or tl.get("change") != "BEGIN":
+            continue
+        sid = str(tl.get("state") or "")
+        holder = str(tl.get("holder") or "")
+        al = holder if holder in ("BLUE", "RED") else robot_al.get(holder)
+        if al is None:
+            padded = f" {holder.lower()} "
+            al = "BLUE" if " blue " in padded else ("RED" if " red " in padded else "")
+        if al:
+            t = float(tl.get("at", 0.0))
+            k = (al, sid)
+            begin_time_by_state[k] = min(begin_time_by_state.get(k, t), t)
+
+    # Pre-index events for fast slicing
+    indexed_events: list[tuple[float, str, str, int | None]] = []
+    for ev in reading.get("events") or ():
+        if not isinstance(ev, dict) or not ev.get("credited"):
+            continue
+        at_s = float(ev.get("at", 0.0))
+        rob = ev.get("robot")
+        key_text = str(ev.get("key") or "")
+        al = (ev.get("alliance") or robot_al.get(rob or "") or "").upper()
+        if al not in ("BLUE", "RED"):
+            padded = f" {key_text.lower()} "
+            al = "BLUE" if " blue " in padded else ("RED" if " red " in padded else "")
+        slot = robot_slot.get(rob) if rob else None
+        for ach_id in ev.get("credited") or ():
+            indexed_events.append((at_s, al, str(ach_id), slot))
+
+    # Pre-index violations for penalty slicing (deduplicated across liveViolations and reading.violations)
+    indexed_viols: list[tuple[float, str, int | None]] = []
+    seen_viols_idx: set[tuple[float, str | None, str, int | None]] = set()
+    for v in list(res.get("liveViolations") or ()) + list(reading.get("violations") or ()):
+        if not isinstance(v, dict):
+            continue
+        vt = _violation_time(v)
+        if vt is None:
+            continue
+        rule = str(v.get("rule") or v.get("limit") or v.get("id") or "") or None
+        rob = v.get("robot") or v.get("holder")
+        al = (v.get("alliance") or robot_al.get(rob or "") or "").upper()
+        slot = robot_slot.get(rob) if rob else None
+        if al in ("BLUE", "RED"):
+            sig = (round(vt, 3), rule, al, slot)
+            if sig not in seen_viols_idx:
+                seen_viols_idx.add(sig)
+                indexed_viols.append((vt, al, slot))
+
+    # Pre-compute period bounds for assigning events to periods
+    period_bounds = {p["id"]: (p["start"], p["end"]) for p in phases}
+
+    # Linear fallback map from reading["score"]
+    score_doc = reading.get("score") if isinstance(reading.get("score"), dict) else {}
+    full_counts: dict[tuple[str, str], int] = {}
+    for al_entry in full_log.get("alliances") or ():
+        al_name = str(al_entry.get("alliance") or "").upper()
+        for h in al_entry.get("happened") or ():
+            k = (al_name, str(h.get("achievement") or ""))
+            full_counts[k] = full_counts.get(k, 0) + int(h.get("count", 1))
+
+    def _linear_fallback(partial_log: dict[str, Any]) -> tuple[float, float]:
+        pts = {"BLUE": 0.0, "RED": 0.0}
+        al_scores = score_doc.get("alliances") or ()
+        if not isinstance(al_scores, list):
+            return 0.0, 0.0
+        part_counts: dict[tuple[str, str], int] = {}
+        for al_entry in partial_log.get("alliances") or ():
+            al_name = str(al_entry.get("alliance") or "").upper()
+            for h in al_entry.get("happened") or ():
+                k = (al_name, str(h.get("achievement") or ""))
+                part_counts[k] = part_counts.get(k, 0) + int(h.get("count", 1))
+        for al_sc in al_scores:
+            al_name = str(al_sc.get("alliance") or "").upper()
+            if al_name not in pts:
+                continue
+            for line in al_sc.get("lines") or ():
+                if not isinstance(line, dict):
+                    continue
+                val = float((line.get("amount") or {}).get("si", 0.0)) if isinstance(line.get("amount"), dict) else 0.0
+                if val <= 0.0:
+                    continue
+                # Scale proportionally by total happened ratio for that alliance
+                tot_full = sum(v for (a, _), v in full_counts.items() if a == al_name)
+                tot_part = sum(v for (a, _), v in part_counts.items() if a == al_name)
+                if tot_full > 0:
+                    pts[al_name] += val * min(1.0, tot_part / tot_full)
+        return round(pts["BLUE"], 4), round(pts["RED"], 4)
+
+    timeline_pts: list[list[float]] = [[0.0, 0.0, 0.0]]
+    for t_i in sorted_ts:
+        partial_alliances = []
+        for al_entry in full_log.get("alliances") or ():
+            al_name = str(al_entry.get("alliance") or "").upper()
+            part_happened = []
+            for h in al_entry.get("happened") or ():
+                ach_id = str(h.get("achievement") or "")
+                per_id = h.get("period")
+                rob_slot = h.get("robot")
+                ach_row = rows.get(ach_id)
+                is_event = getattr(getattr(ach_row, "test", None), "nature", None) is Nature.EVENT
+                if is_event:
+                    p_lo, p_hi = period_bounds.get(per_id, (0.0, duration_s)) if per_id else (0.0, duration_s)
+                    cnt = 0
+                    for ev_t, ev_al, ev_ach, ev_slot in indexed_events:
+                        if ev_t <= t_i + 1e-6 and ev_al == al_name and ev_ach == ach_id:
+                            if rob_slot is not None and ev_slot != rob_slot:
+                                continue
+                            if per_id and not (p_lo - 1e-6 <= ev_t <= p_hi + 3.0):
+                                continue
+                            cnt += 1
+                    cnt = min(int(h.get("count", 1)), cnt)
+                    if cnt > 0:
+                        part_happened.append({**h, "count": cnt})
+                else:
+                    ct = check_time_by_key.get((al_name, ach_id, per_id, rob_slot))
+                    if ct is None:
+                        ct = begin_time_by_state.get((al_name, ach_id), duration_s)
+                    if t_i >= ct - 1e-6:
+                        part_happened.append(dict(h))
+            part_penalties = []
+            for p in al_entry.get("penalties") or ():
+                p_slot = p.get("robot")
+                v_cnt = sum(
+                    1 for vt, val, vslot in indexed_viols
+                    if vt <= t_i + 1e-6 and val == al_name and (p_slot is None or vslot == p_slot)
+                )
+                v_cnt = min(int(p.get("count", 1)), v_cnt)
+                if v_cnt > 0:
+                    part_penalties.append({**p, "count": v_cnt})
+            partial_alliances.append({
+                "alliance": al_name,
+                "happened": part_happened,
+                "penalties": part_penalties,
+            })
+        partial_log = {
+            "level": full_log.get("level", "QUALIFICATION"),
+            "events": list(full_log.get("events") or ()),
+            "alliances": partial_alliances,
+        }
+        try:
+            ms = score_match(season, log_from_json(partial_log))
+            b_pts = round(float(ms.alliances[Alliance.BLUE].match_points.si), 4)
+            r_pts = round(float(ms.alliances[Alliance.RED].match_points.si), 4)
+        except (LogError, KeyError, ValueError, TypeError):
+            b_pts, r_pts = _linear_fallback(partial_log)
+        if b_pts != timeline_pts[-1][1] or r_pts != timeline_pts[-1][2]:
+            timeline_pts.append([round(t_i, 4), b_pts, r_pts])
+
+    if timeline_pts[-1][0] < duration_s - 1e-6:
+        timeline_pts.append([duration_s, final_blue, final_red])
+    else:
+        timeline_pts[-1] = [duration_s, final_blue, final_red]
+    return timeline_pts
+
+
+def _build_robot_specs_and_candidates(
+    season: Any,
+    field: Any,
+    scenario: Any,
+    boundary: list[tuple[float, float]] | tuple[tuple[float, float], ...] = (),
+    *,
+    compute_ring: bool = True,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    from frc_design_kernel.trials.concept_field import extract_launch_zone_guards
+    from frc_design_kernel.trials.concept_spec import face_normal, solve_ballistic_lead
+
+    guards = extract_launch_zone_guards(season, field) if (compute_ring and season is not None and field is not None) else {}
+    boundary_poly = [[round(float(x), 4), round(float(y), 4)] for x, y in boundary] if len(boundary) >= 3 else []
+
+    robot_specs: dict[str, Any] = {}
+    cand_groups: dict[str, dict[str, Any]] = {}
+    for r in getattr(scenario, "robots", ()):
+        spec = r.spec
+        cid = str(getattr(spec, "concept_id", "") or getattr(spec, "id", "") or r.id)
+        cname = str(getattr(spec, "name", "") or cid)
+        fx = float(getattr(spec, "frame_x_m", None) or getattr(spec, "frame_length_m", 0.72))
+        fy = float(getattr(spec, "frame_y_m", None) or getattr(spec, "frame_width_m", 0.72))
+        pol = getattr(r, "policy", None)
+        role_label = str(getattr(pol, "name", "") or getattr(pol, "id", "") or "")
+        if not role_label and getattr(pol, "behaviors", ()):
+            role_label = str(pol.behaviors[0].module)
+
+        inputs_out = []
+        for inp in getattr(spec, "inputs", ()):
+            nx, ny = face_normal(inp.face)
+            inputs_out.append({
+                "id": str(inp.id),
+                "face": str(inp.face),
+                "widthM": round(float(inp.width_m), 4),
+                "extensionM": round(float(inp.extension_m), 4),
+                "axis": [float(nx), float(ny), 0.0],
+            })
+
+        outputs_out = []
+        turret_out = None
+        ranged_out = None
+        for out_p in getattr(spec, "outputs", ()):
+            nx, ny = face_normal(out_p.face)
+            has_t = bool(getattr(out_p, "has_turret", False))
+            if has_t and turret_out is None:
+                turret_out = out_p
+            if getattr(out_p, "kind", "") == "ranged" and ranged_out is None:
+                ranged_out = out_p
+            outputs_out.append({
+                "id": str(out_p.id),
+                "face": str(out_p.face),
+                "kind": str(out_p.kind),
+                "hasTurret": has_t,
+                "releaseHeightM": round(float(getattr(out_p, "release_height_m", 0.5)), 4),
+                "axis": [float(nx), float(ny), 0.0],
+            })
+
+        turret_pivot = [0.0, 0.0, round(float(turret_out.release_height_m), 4)] if turret_out is not None else None
+        eg_spec = getattr(spec, "endgame", None)
+        has_endgame = bool(getattr(eg_spec, "enabled", False))
+        stowed_h = round(float(getattr(spec, "stowed_height_m", 0.52)), 4)
+        hook_spec = (
+            {
+                "homeM": [round(fx * 0.35, 4), 0.0, stowed_h],
+                "extensionAxis": [0.0, 0.0, 1.0],
+                "reachAxis": [1.0, 0.0, 0.0],
+            }
+            if has_endgame
+            else None
+        )
+
+        scoring_ring = None
+        if compute_ring and ranged_out is not None:
+            targets = scenario.alliance_scoring_targets(r.alliance) if hasattr(scenario, "alliance_scoring_targets") else ()
+            ranged_tgt = next((t for t in targets if getattr(t, "mode", "ranged") == "ranged"), targets[0] if targets else None)
+            if ranged_tgt is not None:
+                tz = float(ranged_tgt.center_xyz[2])
+                mz = float(ranged_out.release_height_m)
+                feasible = []
+                for step_k in range(2, 81):
+                    d_m = step_k * 0.15
+                    if solve_ballistic_lead((0.0, 0.0, mz), (d_m, 0.0, tz), ranged_out) is not None:
+                        feasible.append(d_m)
+                if feasible:
+                    clip_polys: list[list[list[float]]] = []
+                    place_id = str(getattr(ranged_tgt, "opening_key", "") or "").split(" ", 1)[0]
+                    reqs = guards.get((r.alliance.upper(), place_id)) if place_id else None
+                    if reqs:
+                        for _, z_polys in reqs:
+                            for zp in z_polys:
+                                ring_pts = getattr(zp, "ring", zp)
+                                if len(ring_pts) >= 3:
+                                    clip_polys.append([[round(float(x), 4), round(float(y), 4)] for x, y in ring_pts])
+                    elif boundary_poly:
+                        clip_polys.append(boundary_poly)
+                    scoring_ring = {
+                        "centerXY": [round(float(ranged_tgt.center_xyz[0]), 4), round(float(ranged_tgt.center_xyz[1]), 4)],
+                        "minRadiusM": round(min(feasible), 3),
+                        "maxRadiusM": round(max(feasible), 3),
+                        "clipPolys": clip_polys,
+                    }
+
+        robot_specs[r.id] = {
+            "id": cid,
+            "name": cname,
+            "alliance": r.alliance,
+            "roleLabel": role_label,
+            "frameHalfXM": round(fx * 0.5, 4),
+            "frameHalfYM": round(fy * 0.5, 4),
+            "bumperM": round(float(getattr(spec, "bumper_m", 0.08)), 4),
+            "stowedHeightM": stowed_h,
+            "maxHeightM": round(float(getattr(spec, "max_height_m", 0.76)), 4),
+            "capacity": int(getattr(spec, "capacity", 1)),
+            "hasRanged": ranged_out is not None,
+            "hasEndgame": has_endgame,
+            "inputs": inputs_out,
+            "outputs": outputs_out,
+            "turretPivotM": turret_pivot,
+            "hook": hook_spec,
+            "scoringRing": scoring_ring,
+        }
+        grp = cand_groups.setdefault(cid, {"id": cid, "name": cname, "slots": []})
+        grp["slots"].append(r.id)
+    return robot_specs, list(cand_groups.values())
+
+
+def _enrich_ai_frames(
+    res: dict[str, Any],
+    scenario: Any,
+    ordered_stock: list[str],
+    phases: list[dict[str, Any]],
+) -> None:
+    from frc_design_kernel.trials.concept_spec import face_angle, heading_error
+
+    ai_frames = res.get("aiFrames") or ()
+    frames = res.get("frames") or ()
+    if not ai_frames:
+        return
+    stock_idx_map = {pid: i for i, pid in enumerate(ordered_stock)}
+    active_windows = res.get("activeCreditWindows") or ()
+    auto_end = next((float(p["end"]) for p in phases if p.get("control") == "AUTONOMOUS"), 0.0)
+
+    def _window_open(alliance: str, t_s: float) -> bool:
+        if not active_windows or t_s < auto_end:
+            return True
+        for w in active_windows:
+            if not isinstance(w, dict):
+                continue
+            if str(w.get("alliance", "")).upper() != alliance:
+                continue
+            if w.get("eligible") is False:
+                continue
+            if float(w.get("start", 0.0)) - 1e-6 <= t_s <= float(w.get("end", 0.0)) + 1e-6:
+                return True
+        return False
+
+    robots = getattr(scenario, "robots", ())
+    for i, af in enumerate(ai_frames):
+        if not isinstance(af, dict):
+            continue
+        t_s = float(af.get("t", 0.0))
+        fr = frames[i] if i < len(frames) and isinstance(frames[i], dict) else {}
+        rposes = fr.get("robotPoses") or {}
+        centers = fr.get("centersM") or ()
+        ai_robots = af.get("robots") or {}
+        for r in robots:
+            info = ai_robots.get(r.id)
+            if not isinstance(info, dict):
+                continue
+            info.pop("shotArcXYZ", None)
+            pose = rposes.get(r.id) or [r.start_xy[0], r.start_xy[1], 0.05, 1.0, 0.0, 0.0, 0.0]
+            px, py = float(pose[0]), float(pose[1])
+            qw, qx, qy, qz = float(pose[3]), float(pose[4]), float(pose[5]), float(pose[6])
+            yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+
+            spec = r.spec
+            action = str(info.get("action") or "")
+            goal = info.get("goal")
+            held_cnt = int(info.get("heldCount", 0))
+
+            # Per-input intake extension on the port facing target stock during collect/drive_to_stock
+            intake_exts = [0.0] * len(spec.inputs)
+            if action in ("collect", "drive_to_stock") and held_cnt < spec.capacity and spec.inputs:
+                goal_xy = None
+                if isinstance(goal, str) and goal in stock_idx_map and stock_idx_map[goal] < len(centers):
+                    pc = centers[stock_idx_map[goal]]
+                    goal_xy = (float(pc[0]), float(pc[1]))
+                elif info.get("pathXY"):
+                    last_pt = info["pathXY"][-1]
+                    goal_xy = (float(last_pt[0]), float(last_pt[1]))
+                if goal_xy is not None:
+                    want_a = math.atan2(goal_xy[1] - py, goal_xy[0] - px)
+                    best_k = min(
+                        range(len(spec.inputs)),
+                        key=lambda k: abs(heading_error(want_a - face_angle(spec.inputs[k].face), yaw)),
+                    )
+                    intake_exts[best_k] = round(float(spec.inputs[best_k].extension_m), 4)
+                else:
+                    intake_exts[0] = round(float(spec.inputs[0].extension_m), 4)
+
+            # Target XY
+            targets = scenario.alliance_scoring_targets(r.alliance) if hasattr(scenario, "alliance_scoring_targets") else ()
+            tgt = next((t for t in targets if goal in (t.resolved_id, t.opening_key)), targets[0] if targets else None)
+            eg_targets = scenario.alliance_endgame_targets(r.alliance) if hasattr(scenario, "alliance_endgame_targets") else ()
+            eg_tgt = eg_targets[0] if eg_targets else None
+
+            target_xy = None
+            if action in ("deliver", "drive_to_score") and tgt is not None:
+                target_xy = [round(float(tgt.center_xyz[0]), 4), round(float(tgt.center_xyz[1]), 4)]
+            elif action == "ferry_release":
+                ftgt = next((t for t in targets if getattr(t, "ferry_xy", None) is not None), None)
+                if ftgt is not None and ftgt.ferry_xy is not None:
+                    target_xy = [round(float(ftgt.ferry_xy[0]), 4), round(float(ftgt.ferry_xy[1]), 4)]
+            elif action == "climb" and eg_tgt is not None:
+                target_xy = [round(float(eg_tgt.target_xyz[0]), 4), round(float(eg_tgt.target_xyz[1]), 4)]
+
+            # Turret yaw
+            turret_out = next((o for o in spec.outputs if getattr(o, "has_turret", False)), None)
+            turret_yaw = 0.0
+            if turret_out is not None and target_xy is not None and action in ("deliver", "drive_to_score", "ferry_release"):
+                rel = heading_error(math.atan2(target_xy[1] - py, target_xy[0] - px), yaw + face_angle(turret_out.face))
+                rel = max(float(turret_out.turret_min_rad), min(float(turret_out.turret_max_rad), rel))
+                turret_yaw = round(rel, 4)
+
+            # Lift & hook articulation
+            lift_ext = 0.0
+            hook_reach = 0.0
+            max_lift = max(0.0, float(spec.max_height_m) - float(spec.stowed_height_m))
+            if (action == "climb" or info.get("latched")) and getattr(getattr(spec, "endgame", None), "enabled", False):
+                lift_ext = round(max(0.0, min(max_lift, float(spec.endgame.reach_height_m) - float(spec.stowed_height_m))), 4)
+                hook_reach = 0.18 if action == "climb" else 0.12
+            elif action == "deliver" and tgt is not None and (
+                getattr(tgt, "mode", "") == "place" or any(getattr(o, "kind", "") == "place" for o in spec.outputs)
+            ):
+                lift_ext = round(max(0.0, min(max_lift, float(tgt.center_xyz[2]) - float(spec.stowed_height_m))), 4)
+
+            upright_h = round(float(spec.stowed_height_m) + lift_ext, 4)
+            max_ext = round(max([0.0, *intake_exts, hook_reach]), 4)
+            extending_sides = sum(1 for v in intake_exts if v > 1e-4) + (1 if hook_reach > 1e-4 else 0)
+
+            info["intakeExtsM"] = intake_exts
+            info["turretYawRad"] = turret_yaw
+            info["liftExtM"] = lift_ext
+            info["hookReachM"] = hook_reach
+            info["uprightHeightM"] = upright_h
+            info["maxExtensionM"] = max_ext
+            info["extendingSides"] = extending_sides
+            info["windowOpen"] = _window_open(r.alliance, t_s)
+            info["targetXY"] = target_xy
+
+
+def enrich_replay_trace(res: dict[str, Any], season: Any, field: Any, scenario: Any) -> dict[str, Any]:
+    """Enrich a kernel match trace with season-neutral viewer geometry, phases, limits, scoreTimeline, events, specs and AI telemetry."""
+    boundary_raw = getattr(field, "boundary", ()) if field is not None else ()
+    if not boundary_raw:
+        boundary_raw = res.get("fieldBoundary") or ()
+    boundary = [(float(p[0]), float(p[1])) for p in boundary_raw if len(p) >= 2]
+
+    world_meshes, field_markings, piece_shape = _extract_viewer_field_assets(
+        field, season, scenario=scenario, boundary_override=boundary,
+    )
+    existing_meshes = list(res.get("viewerMeshes") or ())
+    non_world = [m for m in existing_meshes if isinstance(m, dict) and m.get("body") != "world"]
+    existing_world = [m for m in existing_meshes if isinstance(m, dict) and m.get("body") == "world"]
+    if world_meshes:
+        res["viewerMeshes"] = world_meshes + non_world
+    elif existing_world:
+        res["viewerMeshes"] = [
+            {
+                **m,
+                "thing": m.get("thing") or m.get("name", ""),
+                "traversable": bool(m.get("traversable", False)),
+                "targetAlliance": m.get("targetAlliance", None),
+            }
+            for m in existing_world
+        ] + non_world
+    else:
+        res["viewerMeshes"] = non_world
+
+    res["fieldMarkings"] = field_markings
+    res.setdefault("pieceShape", piece_shape)
+    res.setdefault("pieceRadiusM", getattr(scenario, "piece_radius_m", 0.075))
+
+    duration_s = float(res.get("durationS", 0.0))
+    phases = _extract_phases(season, duration_s)
+    res["phases"] = phases
+    res["seasonLimits"] = _extract_season_limits(season, phases)
+
+    ordered_stock = _build_ordered_stock(res, scenario)
+    res["orderedStock"] = ordered_stock
+    res["replayEvents"] = _build_replay_events(res, season, scenario, ordered_stock)
+    res["scoreTimeline"] = _build_score_timeline(res, season, scenario, phases)
+
+    robot_specs, candidates = _build_robot_specs_and_candidates(season, field, scenario, boundary, compute_ring=True)
+    res["robotSpecs"] = robot_specs
+    res["candidates"] = candidates
+
+    _enrich_ai_frames(res, scenario, ordered_stock, phases)
+    return res
 
 
 def _sanitize_json(obj: Any) -> Any:
@@ -993,38 +2076,13 @@ def _load_scenario_and_run(
     if skipped_modules:
         res["summary"]["skippedModules"] = skipped_modules
 
-    # Attach swap-aware title, per-robot 3D specs, candidate map, and Level-1 native 3D field meshes.
+    # Attach swap-aware title, per-robot 3D specs, candidate map, and enriched 3D replay trace data.
     if save_frames:
-        existing_world = [m for m in (res.get("viewerMeshes") or ()) if m.get("body") == "world"]
-        world_meshes, field_markings, piece_shape = _extract_viewer_field_assets(field, season)
-        if not existing_world:
-            res["viewerMeshes"] = list(world_meshes) + list(res.get("viewerMeshes") or ())
-        res.setdefault("fieldMarkings", field_markings)
-        res.setdefault("pieceShape", piece_shape)
-        res.setdefault("pieceRadiusM", scenario.piece_radius_m)
-
-    robot_specs: dict[str, Any] = {}
-    cand_groups: dict[str, dict[str, Any]] = {}
-    for r in robots:
-        cid = str(getattr(r.spec, "concept_id", "") or getattr(r.spec, "id", "") or r.id)
-        cname = str(getattr(r.spec, "name", "") or cid)
-        robot_specs[r.id] = {
-            "id": cid,
-            "name": cname,
-            "alliance": r.alliance,
-            "frameHalfXM": round(float(getattr(r.spec, "frame_length_m", 0.72)) * 0.5, 4),
-            "frameHalfYM": round(float(getattr(r.spec, "frame_width_m", 0.72)) * 0.5, 4),
-            "bumperM": round(float(getattr(r.spec, "bumper_m", 0.08)), 4),
-            "stowedHeightM": round(float(getattr(r.spec, "stowed_height_m", 0.52)), 4),
-            "maxHeightM": round(float(getattr(r.spec, "max_height_m", 0.76)), 4),
-            "capacity": int(getattr(r.spec, "capacity", 1)),
-            "hasRanged": any(getattr(o, "kind", "") == "ranged" for o in getattr(r.spec, "outputs", ())),
-            "hasEndgame": bool(getattr(getattr(r.spec, "endgame", None), "enabled", False)),
-        }
-        grp = cand_groups.setdefault(cid, {"id": cid, "name": cname, "slots": []})
-        grp["slots"].append(r.id)
-    res["robotSpecs"] = robot_specs
-    res["candidates"] = list(cand_groups.values())
+        enrich_replay_trace(res, season, field, scenario)
+    else:
+        robot_specs, candidates = _build_robot_specs_and_candidates(season, None, scenario, (), compute_ring=False)
+        res["robotSpecs"] = robot_specs
+        res["candidates"] = candidates
 
     # Build a swap-aware default title when bots or ecosystems were swapped.
     title_tags: list[str] = []
@@ -1144,6 +2202,8 @@ def main(argv: list[str] | None = None) -> int:
     p_match.add_argument("--mode", choices=("kinematic", "physics3d"), default="kinematic")
     p_match.add_argument("--seconds", type=float, default=None)
     _add_common_swap_args(p_match)
+    p_match.add_argument("--same-as-focal", action="store_true", help="Clone the focal robot's bot and behavior onto alliance partners")
+    p_match.add_argument("--focal-slot", default="B1", help="Focal robot ID for --same-as-focal (default: B1)")
     p_match.add_argument("--seed", type=int, default=None)
     p_match.add_argument("--pack-viewer", type=Path, default=None)
     p_match.add_argument("--append", action="store_true", help="Append this run into an existing packed viewer directory instead of overwriting manifest.json")
@@ -1204,6 +2264,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         res = _load_scenario_and_run(
             args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed,
             args.swap_behaviors, args.swap_drivers, args.ecosystem,
+            focal_robot_id=args.focal_slot,
+            same_as_focal_override=bool(args.same_as_focal),
             **common_kw,
         )
         if args.pack_viewer is not None:
