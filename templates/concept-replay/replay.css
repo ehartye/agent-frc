@@ -553,6 +553,41 @@ canvas#field:focus-visible,
   color: var(--replay-muted);
 }
 
+.viewer-caption {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.10);
+  border-radius: 0 6px 6px 0;
+  font-size: 0.88rem;
+  color: inherit;
+}
+
+.project-scoreboard {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--replay-line);
+  border-radius: 8px;
+  background: rgba(59, 130, 246, 0.06);
+}
+
+.project-score-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.82rem;
+}
+
+.project-score-head small {
+  color: var(--replay-muted);
+}
+
+.scoreboard.compact .alliance {
+  padding: 4px 10px;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

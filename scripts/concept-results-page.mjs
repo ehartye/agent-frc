@@ -132,12 +132,19 @@ ${incompleteNotes.length?`<ul>${incompleteNotes.map(note=>`<li>${esc(note)}</li>
 ${openTests.length?`<details><summary>${openTests.length} grouped undecided referee test${openTests.length===1?'':'s'}</summary>
 <div class="scroll"><table><thead><tr><th>Rule / test</th><th>Fact</th><th>Missing observation</th><th>Trials</th><th>Ticks</th></tr></thead>
 <tbody>${openTests.map(row=>`<tr><td><code>${esc(row.test)}</code></td><td>${esc(row.fact)}</td><td>${esc(row.missing)}</td><td class="n">${row.trials}</td><td class="n">${row.ticks}</td></tr>`).join('\n')}</tbody></table></div></details>`:''}</section>`:'';
+  const rl=results.native?.rateLimitsInEffect;
+  const rlCapped=results.native?.rateLimitedCandidates??[];
+  const rateLimitLine=rl?`<p class="muted"><strong>Rate limits in effect:</strong> ${[
+    rl.firePerS!=null?`fire ≤ ${num(rl.firePerS)}/s`:null,
+    rl.intakePerS!=null?`intake ≤ ${num(rl.intakePerS)}/s`:null,
+  ].filter(Boolean).join(', ')}${rl.basis?` (${esc(rl.basis)})`:''}${rlCapped.length?` · Capped candidates: ${rlCapped.map(c=>`<code>${esc(c)}</code>`).join(', ')}`:''}</p>`:'';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Concept study results</title><style>${inlineThemeFonts()}${STYLE}</style></head>
 <body><main>
 <h1>Concept study results</h1>
 <p>Study <code>${esc(results.study?.file??'')}</code> · ${results.plannedMatches??'—'} matches · focal side ${esc(results.side??'')}</p>
+${rateLimitLine}
 ${heading}
 ${banner}
 <h2>Ranking</h2>

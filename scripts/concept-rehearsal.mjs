@@ -45,7 +45,24 @@ export function parseSlotSwapArg(spec) {
   return { slot: spec.slice(0, eq).trim(), value: spec.slice(eq + 1).trim() };
 }
 
-export function bottleneckHintFromBuckets(buckets = {}, latchedAtS = null) {
+export function bottleneckHintFromBuckets(buckets = {}, latchedAtS = null, { refusedCorridors = null, rateLimited = null } = {}) {
+  const noSol = Number(buckets.noSolutions ?? 0);
+  const lzRef = Number(buckets.launchZoneRefusals ?? 0);
+  const rlBlk = Number(buckets.routeLimitBlocks ?? 0);
+  const obsOv = Number(buckets.obstacleOverlapFrames ?? 0);
+  if (noSol >= 3)
+    return `Ballistic launch unsolvable (${noSol} ticks): check releaseHeight, launchSpeed band, elevation limits, or shooting poses`;
+  if (lzRef >= 3)
+    return `Launch-zone refusal (${lzRef} ticks): robot attempted to fire outside an allowed launch zone; move shootPosesXY inside the zone`;
+  if (rlBlk >= 3)
+    return `Route-budget idle (${rlBlk} ticks): every reachable stock target exceeded max_route_m/max_route_s; raise route limit or add a nearer supply`;
+  if (obsOv >= 3)
+    return `Field obstacle overlap (${obsOv} frames): robot footprint intersected a field solid; adjust approach poses or corridor nodes`;
+  if (Array.isArray(refusedCorridors) && refusedCorridors.length) {
+    const f = refusedCorridors[0];
+    if (['height_blocked', 'ceiling_zone_blocked', 'width_blocked'].includes(f.reason))
+      return `Corridor refused (${f.tag || f.id || 'corridor'}: ${f.reason}, ${Number(f.robotM || 0).toFixed(3)} + ${Number(f.marginM || 0).toFixed(3)} > ${Number(f.limitM || 0).toFixed(3)} m): lower stowed envelope or review clearanceMarginM`;
+  }
   const dCommits = Number(buckets.doubleCommits ?? 0);
   const cBlocks = Number(buckets.corridorBlocks ?? 0);
   const hesitations = Number(buckets.hesitations ?? 0);
@@ -61,6 +78,8 @@ export function bottleneckHintFromBuckets(buckets = {}, latchedAtS = null) {
   const tAcq = Number(buckets.acquireS ?? 0);
   const tDel = Number(buckets.deliverS ?? 0);
   const tEnd = Number(buckets.endgameS ?? 0);
+  if (Array.isArray(rateLimited) && rateLimited.length)
+    return `Capped by scenario rateLimits (${rateLimited.join('/')}): robot port rate exceeds the active study/scenario ceiling`;
   if (wWait >= 18) return `Window-wait bound (${wWait.toFixed(0)}s sitting full): test larger capacity or ferry_stock`;
   if (tEmpty > tLoaded + 18 && tEmpty >= 30)
     return `Empty-travel bound (${tEmpty.toFixed(0)}s): test dual-face intake or higher drive.topSpeed`;

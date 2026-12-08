@@ -180,7 +180,9 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   };
   const results={schema:RESULTS_SCHEMA,status:comparison.status,reason:comparison.reason,
     study:{file:refer(studyPath),sha256:hash(studyBytes)},concepts,side:study.side,contexts,
-    native:{rules,mode:study.mode??'kinematic',seeds:study.seeds??[1],workers:comparison.workers??1,openAxes,openRefereeTests,incompleteScoreNotes},officialLimits,plannedMatches:comparison.plannedMatches,
+    native:{rules,mode:study.mode??'kinematic',seeds:study.seeds??[1],workers:comparison.workers??1,openAxes,openRefereeTests,incompleteScoreNotes,
+      ...(comparison.rateLimitsInEffect?{rateLimitsInEffect:comparison.rateLimitsInEffect}:{}),
+      ...(comparison.rateLimitedCandidates?.length?{rateLimitedCandidates:comparison.rateLimitedCandidates}:{})},officialLimits,plannedMatches:comparison.plannedMatches,
     ...analysis,ranking:analysis.ranking.map(r=>({...r,massLb:officialLimits[r.id].massBudget,seedSpread:spreadFor(r.id)})),
     competitiveRanges:analysis.competitiveRanges.map(r=>({...r,betterDirection:betterDirection(r.pointer)})),
     axes:axes.map(a=>({...a,betterDirection:betterDirection(a.pointer)})),

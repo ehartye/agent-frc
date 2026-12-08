@@ -27,6 +27,7 @@
       </label>
     </div>
     <p id="scope" class="scope" role="status"></p>
+    <p id="viewer-caption" class="viewer-caption" hidden></p>
     <div class="layout">
       <section class="player" aria-label="3D match playback">
         <div class="arena">
@@ -65,8 +66,18 @@
           <p id="phase" class="phase-status"></p>
         </div>
         <div class="scoreboard" aria-label="Running match score from the native referee">
-          <div class="alliance blue"><span>Blue</span><output id="blue">0</output></div>
-          <div class="alliance red"><span>Red</span><output id="red">0</output></div>
+          <div class="alliance blue"><span>Blue (Native)</span><output id="blue">0</output></div>
+          <div class="alliance red"><span>Red (Native)</span><output id="red">0</output></div>
+        </div>
+        <div id="project-scoreboard" class="project-scoreboard" hidden aria-label="Project-scored match result">
+          <div class="project-score-head">
+            <strong id="project-score-label">Project score</strong>
+            <small id="project-score-basis"></small>
+          </div>
+          <div class="scoreboard compact">
+            <div class="alliance blue"><span>Blue</span><output id="project-blue">0</output></div>
+            <div class="alliance red"><span>Red</span><output id="project-red">0</output></div>
+          </div>
         </div>
         <section class="concept-panel" id="concept-panel">
           <label class="bot-picker" id="bot-picker-wrap">Inspect robot
@@ -90,7 +101,7 @@
         </section>
         <section class="referee-panel" id="referee-panel" aria-labelledby="referee-heading">
           <div class="referee-head">
-            <h3 id="referee-heading">Official referee receipt</h3>
+            <h3 id="referee-heading">Native referee receipt</h3>
             <span id="referee-complete" class="chip pass">COMPLETE</span>
           </div>
           <div class="referee-group">

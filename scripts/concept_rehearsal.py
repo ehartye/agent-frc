@@ -96,8 +96,35 @@ def apply_dot_override(doc: dict[str, Any], dot_path: str, raw_val: Any) -> dict
     return out
 
 
-def bottleneck_hint_from_buckets(buckets: dict[str, Any], latched_s: float | None = None) -> str:
-    """Turn kernel numeric timeBuckets into one concise, season-neutral coaching hint."""
+def bottleneck_hint_from_buckets(
+    buckets: dict[str, Any],
+    latched_s: float | None = None,
+    *,
+    refused_corridors: list[dict[str, Any]] | None = None,
+    rate_limited: list[str] | None = None,
+) -> str:
+    """Turn kernel numeric timeBuckets and solver diagnostics into one concise, season-neutral coaching hint."""
+    no_sol = int(buckets.get("noSolutions", 0))
+    lz_ref = int(buckets.get("launchZoneRefusals", 0))
+    rl_blk = int(buckets.get("routeLimitBlocks", 0))
+    obs_ov = int(buckets.get("obstacleOverlapFrames", 0))
+    if no_sol >= 3:
+        return f"Ballistic launch unsolvable ({no_sol} ticks): check releaseHeight, launchSpeed band, elevation limits, or shooting poses"
+    if lz_ref >= 3:
+        return f"Launch-zone refusal ({lz_ref} ticks): robot attempted to fire outside an allowed launch zone; move shootPosesXY inside the zone"
+    if rl_blk >= 3:
+        return f"Route-budget idle ({rl_blk} ticks): every reachable stock target exceeded max_route_m/max_route_s; raise route limit or add a nearer supply"
+    if obs_ov >= 3:
+        return f"Field obstacle overlap ({obs_ov} frames): robot footprint intersected a field solid; adjust approach poses or corridor nodes"
+    if refused_corridors:
+        first = refused_corridors[0]
+        r_m = float(first.get("robotM", 0.0))
+        m_m = float(first.get("marginM", 0.0))
+        l_m = float(first.get("limitM", 0.0))
+        tag = first.get("tag") or first.get("id") or "corridor"
+        why = first.get("reason", "envelope_blocked")
+        if why in ("height_blocked", "ceiling_zone_blocked", "width_blocked"):
+            return f"Corridor refused ({tag}: {why}, {r_m:.3f} + {m_m:.3f} > {l_m:.3f} m): lower stowed envelope or review clearanceMarginM"
     d_commits = int(buckets.get("doubleCommits", 0))
     c_blocks = int(buckets.get("corridorBlocks", 0))
     hesitations = int(buckets.get("hesitations", 0))
@@ -113,6 +140,9 @@ def bottleneck_hint_from_buckets(buckets: dict[str, Any], latched_s: float | Non
     t_acq = float(buckets.get("acquireS", 0.0))
     t_del = float(buckets.get("deliverS", 0.0))
     t_end = float(buckets.get("endgameS", 0.0))
+    if rate_limited:
+        cap_str = "/".join(rate_limited)
+        return f"Capped by scenario rateLimits ({cap_str}): robot port rate exceeds the active study/scenario ceiling"
     if w_wait >= 18.0:
         return f"Window-wait bound ({w_wait:.0f}s sitting full): test larger capacity or ferry_stock"
     if t_empty > t_loaded + 18.0 and t_empty >= 30.0:
@@ -131,9 +161,19 @@ def attach_coaching_hints(summary: dict[str, Any]) -> dict[str, Any]:
     out = copy.deepcopy(summary)
     buckets_map = out.get("timeBuckets") or {}
     latched_map = out.get("latchedAtS") or {}
+    refused_map = out.get("refusedCorridors") or {}
+    limited_map = out.get("rateLimitedRobots") or {}
     diagnostics = {}
     for rid, b in buckets_map.items():
-        diagnostics[rid] = {**b, "bottleneckHint": bottleneck_hint_from_buckets(b, latched_map.get(rid))}
+        diagnostics[rid] = {
+            **b,
+            "bottleneckHint": bottleneck_hint_from_buckets(
+                b,
+                latched_map.get(rid),
+                refused_corridors=refused_map.get(rid),
+                rate_limited=limited_map.get(rid),
+            ),
+        }
     out["timeDiagnostics"] = diagnostics
     return out
 
@@ -238,8 +278,15 @@ def _parse_slot_swaps(items: list[str]) -> dict[str, str]:
     return out
 
 
-def pack_replay_viewer(output_dir: Path, traces: list[dict[str, Any]], season_label: str = "Season rehearsal") -> Path:
-    """Copy the season-neutral WebGL2 replay viewer template and write ``manifest.json`` + traces."""
+def pack_replay_viewer(
+    output_dir: Path,
+    traces: list[dict[str, Any]],
+    season_label: str = "Season rehearsal",
+    *,
+    caption: str | None = None,
+    project_score: dict[str, Any] | None = None,
+) -> Path:
+    """Copy the season-neutral 3D replay viewer template and write ``manifest.json`` + traces."""
     output_dir.mkdir(parents=True, exist_ok=True)
     for asset in ("index.html", "replay.css", "replay.js"):
         src = VIEWER_TEMPLATE_DIR / asset
@@ -260,9 +307,52 @@ def pack_replay_viewer(output_dir: Path, traces: list[dict[str, Any]], season_la
             "trace": trace_file,
             "native": native_file,
         })
-    manifest = {"schema": "agent-frc/concept-replay-manifest@1", "seasonLabel": season_label, "runs": runs}
+    manifest: dict[str, Any] = {"schema": "agent-frc/concept-replay-manifest@1", "seasonLabel": season_label, "runs": runs}
+    if caption:
+        manifest["caption"] = str(caption)
+    if project_score is not None:
+        manifest["projectScore"] = project_score
     (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return output_dir
+
+
+def _parse_scoring_target(alliance: str, v: dict[str, Any], ScoringTargetSpec):
+    poses = tuple((float(p[0]), float(p[1])) for p in (v.get("shootPosesXY") or ()))
+    shoot_xy = (float(v["shootXY"][0]), float(v["shootXY"][1])) if v.get("shootXY") else (poses[0] if poses else (0.0, 0.0))
+    y_band = v.get("returnYBandM")
+    return ScoringTargetSpec(
+        alliance=alliance,
+        opening_key=str(v.get("openingKey", "")),
+        center_xyz=tuple(float(x) for x in v["centerXYZ"]),
+        shoot_xy=shoot_xy,
+        sensor_key=str(v.get("sensorKey", "")),
+        ferry_xy=(float(v["ferryXY"][0]), float(v["ferryXY"][1])) if v.get("ferryXY") else None,
+        return_x_m=float(v.get("returnXM", 0.0)),
+        shoot_zone_min_x_m=float(v["shootZoneMinXM"]) if v.get("shootZoneMinXM") is not None else None,
+        mode=str(v.get("mode", "ranged")),
+        support_key=str(v.get("supportKey", "")),
+        zone_key=str(v.get("zoneKey", "")),
+        piece_kinds=tuple(str(pk) for pk in (v.get("pieceKinds") or ())),
+        shoot_poses_xy=poses,
+        after_score=str(v.get("afterScore", "")),
+        return_y_band_m=(float(y_band[0]), float(y_band[1])) if y_band else (-1.1, 1.1),
+        max_pieces=int(v["maxPieces"]) if v.get("maxPieces") is not None else None,
+        priority=float(v.get("priority", 1.0)),
+        target_id=str(v.get("id", "")),
+    )
+
+
+def _parse_endgame_target(alliance: str, v: dict[str, Any], EndgameTargetSpec):
+    poses = tuple((float(p[0]), float(p[1])) for p in (v.get("approachPosesXY") or ()))
+    approach_xy = (float(v["approachXY"][0]), float(v["approachXY"][1])) if v.get("approachXY") else (poses[0] if poses else (0.0, 0.0))
+    return EndgameTargetSpec(
+        alliance=alliance,
+        key=str(v["key"]),
+        approach_xy=approach_xy,
+        target_xyz=tuple(float(x) for x in v["targetXYZ"]),
+        ends_xyz=tuple(tuple(float(c) for c in pt) for pt in v["endsXYZ"]) if v.get("endsXYZ") else None,
+        approach_poses_xy=poses,
+    )
 
 
 def _load_scenario_and_run(
@@ -280,14 +370,20 @@ def _load_scenario_and_run(
     red_alliance_path: Path | None = None,
     mirror_slots: list[str] | None = None,
     save_frames: bool = True,
+    rate_limits_override: dict[str, Any] | None = None,
+    clearance_margin_override: float | None = None,
+    use_season_stock_override: bool = False,
 ) -> dict[str, Any]:
+    from frc_design_kernel.trials.concept_geometry import extract_season_supplies
     from frc_design_kernel.trials.concept_kinematic import run_kinematic_concept_match
     from frc_design_kernel.trials.concept_mujoco import run_mujoco_concept_match
     from frc_design_kernel.trials.concept_spec import (
         ConceptMatchScenario,
         EndgameTargetSpec,
+        RateLimits,
         RobotEntry,
         ScoringTargetSpec,
+        StaffedSupplySpec,
         StockSeed,
     )
     from frc_design_kernel.trials.corridor_nav import load_corridor_graph
@@ -380,6 +476,7 @@ def _load_scenario_and_run(
             driver = _resolve_driver(row.get("driver"), base_dir)
 
         yaw = float(row.get("startYawRad", pi if alliance_name == "BLUE" else 0.0))
+        preload_ids = tuple(str(pid) for pid in (row.get("preloadIds") or ()))
         robots.append(RobotEntry(
             id=rid,
             alliance=alliance_name,
@@ -389,6 +486,7 @@ def _load_scenario_and_run(
             start_xy=(float(row["startXY"][0]), float(row["startXY"][1])),
             start_yaw_rad=yaw,
             driver=driver,
+            preload_ids=preload_ids,
         ))
 
     if mirrors:
@@ -405,44 +503,91 @@ def _load_scenario_and_run(
                 mirrored_pol = load_role_policy(remapped, native_areas=native_areas, capabilities=caps, base_dir=pol_dir)
                 mirrored.append(RobotEntry(
                     id=r.id, alliance=r.alliance, slot=r.slot, spec=src.spec, policy=mirrored_pol,
-                    start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=src.driver,
+                    start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=src.driver, preload_ids=r.preload_ids,
                 ))
             else:
                 mirrored.append(r)
         robots = mirrored
 
-    stock = tuple(
-        StockSeed(str(s["id"]), str(s["kind"]), tuple(float(v) for v in s["at"]), str(s.get("area", "")))
-        for s in cfg.get("stock", ())
-    )
-    scoring = {
-        k.upper(): ScoringTargetSpec(
-            alliance=k.upper(),
-            opening_key=str(v["openingKey"]),
-            center_xyz=tuple(float(x) for x in v["centerXYZ"]),
-            shoot_xy=(float(v["shootXY"][0]), float(v["shootXY"][1])),
-            sensor_key=str(v.get("sensorKey", "")),
-            ferry_xy=(float(v["ferryXY"][0]), float(v["ferryXY"][1])) if v.get("ferryXY") else None,
-            return_x_m=float(v.get("returnXM", 0.0)),
+    use_season_stock = use_season_stock_override or bool(cfg.get("useSeasonStock")) or cfg.get("stock") == "season"
+    use_season_staffed = cfg.get("staffedSupplies") == "season" or (use_season_stock and "staffedSupplies" not in cfg)
+    season_sup = extract_season_supplies(season, field) if (use_season_stock or use_season_staffed or cfg.get("preload") == "season") else None
+
+    if use_season_stock and season_sup is not None:
+        stock_list = list(season_sup["stock"])
+    else:
+        stock_list = [
+            StockSeed(str(s["id"]), str(s["kind"]), tuple(float(v) for v in s["at"]), str(s.get("area", "")))
+            for s in (cfg.get("stock") if isinstance(cfg.get("stock"), list) else ())
+        ]
+
+    if cfg.get("preload") == "season" and season_sup and season_sup.get("preload"):
+        p_kind, p_cap = season_sup["preload"]
+        updated_robots: list[RobotEntry] = []
+        for r in robots:
+            if r.preload_ids:
+                updated_robots.append(r)
+                continue
+            n_pre = min(p_cap, r.spec.capacity)
+            pids = []
+            for k in range(n_pre):
+                pid = f"preload-{r.id.lower()}-{k + 1}"
+                pids.append(pid)
+                stock_list.append(StockSeed(pid, p_kind, (r.start_xy[0], r.start_xy[1], 0.25), ""))
+            updated_robots.append(RobotEntry(
+                id=r.id, alliance=r.alliance, slot=r.slot, spec=r.spec, policy=r.policy,
+                start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=r.driver, preload_ids=tuple(pids),
+            ))
+        robots = updated_robots
+
+    if use_season_staffed and season_sup is not None:
+        staffed_supplies = tuple(season_sup["staffed_supplies"])
+    else:
+        staffed_supplies = tuple(
+            StaffedSupplySpec(
+                supply_id=str(s["id"]),
+                alliance=str(s["alliance"]).upper(),
+                kind=str(s["kind"]),
+                count=int(s.get("count", 24)),
+                drop_xyz=tuple(float(c) for c in s["dropXYZ"]),
+                area=str(s.get("area", "")),
+                interval_s=float(s.get("intervalS", 2.0)),
+                max_uncollected=int(s.get("maxUncollected", 3)),
+            )
+            for s in (cfg.get("staffedSupplies") if isinstance(cfg.get("staffedSupplies"), list) else ())
         )
-        for k, v in cfg.get("scoringTargets", {}).items()
-    }
-    endgame = {
-        k.upper(): EndgameTargetSpec(
-            alliance=k.upper(),
-            key=str(v["key"]),
-            approach_xy=(float(v["approachXY"][0]), float(v["approachXY"][1])),
-            target_xyz=tuple(float(x) for x in v["targetXYZ"]),
-            ends_xyz=tuple(tuple(float(c) for c in pt) for pt in v["endsXYZ"]) if v.get("endsXYZ") else None,
+
+    scoring: dict[str, Any] = {}
+    for k, v in cfg.get("scoringTargets", {}).items():
+        al = k.upper()
+        if isinstance(v, list):
+            scoring[al] = tuple(_parse_scoring_target(al, item, ScoringTargetSpec) for item in v)
+        else:
+            scoring[al] = _parse_scoring_target(al, v, ScoringTargetSpec)
+
+    endgame: dict[str, Any] = {}
+    for k, v in cfg.get("endgameTargets", {}).items():
+        al = k.upper()
+        if isinstance(v, list):
+            endgame[al] = tuple(_parse_endgame_target(al, item, EndgameTargetSpec) for item in v)
+        else:
+            endgame[al] = _parse_endgame_target(al, v, EndgameTargetSpec)
+
+    raw_rl = rate_limits_override if rate_limits_override is not None else cfg.get("rateLimits")
+    rate_limits = None
+    if isinstance(raw_rl, dict) and (raw_rl.get("firePerS") is not None or raw_rl.get("intakePerS") is not None):
+        rate_limits = RateLimits(
+            fire_per_s=float(raw_rl["firePerS"]) if raw_rl.get("firePerS") is not None else None,
+            intake_per_s=float(raw_rl["intakePerS"]) if raw_rl.get("intakePerS") is not None else None,
+            basis=str(raw_rl.get("basis", "")),
         )
-        for k, v in cfg.get("endgameTargets", {}).items()
-    }
+    clearance_m = float(clearance_margin_override if clearance_margin_override is not None else cfg.get("clearanceMarginM", 0.02))
     scenario = ConceptMatchScenario(
         id=str(cfg["id"]),
         title=str(cfg.get("title", cfg["id"])),
         scope=str(cfg.get("scope", "rehearsal")),
         robots=tuple(robots),
-        stock=stock,
+        stock=tuple(stock_list),
         piece_radius_m=float(cfg.get("pieceRadiusM", 0.075)),
         piece_mass_kg=float(cfg.get("pieceMassKg", 0.22)),
         graph=graph,
@@ -452,9 +597,18 @@ def _load_scenario_and_run(
         physical_events=tuple(cfg.get("physicalEvents") or cfg.get("events") or ()),
         field_seed=int(seed_override if seed_override is not None else cfg.get("fieldSeed", 1)),
         accuracy_scale=float(cfg.get("accuracyScale", 1.0)),
+        staffed_supplies=staffed_supplies,
+        clearance_margin_m=clearance_m,
+        rate_limits=rate_limits,
+        use_field_obstacles=bool(cfg.get("useFieldObstacles", True)),
     )
     if mode == "physics3d":
-        res = run_mujoco_concept_match(season, field, scenario, seconds=seconds, save_frames=save_frames)
+        try:
+            res = run_mujoco_concept_match(season, field, scenario, seconds=seconds, save_frames=save_frames)
+        except (ImportError, RuntimeError) as exc:
+            if "mujoco" in str(exc).lower():
+                raise ScenarioConfigError(f"physics3d unavailable: mujoco is not installed in the active game runtime ({exc})") from exc
+            raise
     else:
         res = run_kinematic_concept_match(season, field, scenario, seconds=seconds, save_frames=save_frames)
     res["summary"] = attach_coaching_hints(res["summary"])
@@ -527,6 +681,29 @@ def _add_common_swap_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--blue-alliance", type=Path, default=None, help="Load agent-frc/concept-alliance@1 JSON for BLUE slots")
     parser.add_argument("--red-alliance", type=Path, default=None, help="Load agent-frc/concept-alliance@1 JSON for RED slots")
     parser.add_argument("--mirror-slot", action="append", default=[], dest="mirror_slots", help="Mirror resolved bot/behavior/driver across slots: <srcId>=<dstId> (e.g. B1=R1)")
+    parser.add_argument("--rate-limit-fire", type=float, default=None, help="Optional match-wide max fire rate (pieces/s)")
+    parser.add_argument("--rate-limit-intake", type=float, default=None, help="Optional match-wide max intake rate (pieces/s)")
+    parser.add_argument("--rate-limit-basis", default="", help="Basis string for --rate-limit-fire / --rate-limit-intake")
+    parser.add_argument("--clearance-margin", type=float, default=None, help="Override corridor clearance margin (m)")
+    parser.add_argument("--use-season-stock", action="store_true", help="Load staged game pieces and staffed supplies from native season Supply/Route rows")
+
+
+def _load_text_or_file(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    if raw.startswith("@"):
+        return Path(raw[1:]).read_text(encoding="utf-8").strip()
+    return raw
+
+
+def _load_json_or_file(raw: str | None) -> dict[str, Any] | None:
+    text = _load_text_or_file(raw)
+    if not text:
+        return None
+    val = json.loads(text)
+    if not isinstance(val, dict):
+        raise ValueError("--project-score must be a JSON object")
+    return val
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -541,6 +718,8 @@ def main(argv: list[str] | None = None) -> int:
     p_match.add_argument("--seed", type=int, default=None)
     p_match.add_argument("--pack-viewer", type=Path, default=None)
     p_match.add_argument("--season-label", default="Season rehearsal")
+    p_match.add_argument("--caption", default=None, help="Optional viewer caption/caveat text (or @path/to/file)")
+    p_match.add_argument("--project-score", default=None, help="Optional project-scored JSON object (or @path/to/file) shown beside native receipt")
     p_match.add_argument("--json-out", type=Path, default=None)
 
     p_study = sub.add_parser("study", help="Run fast Tier-1 kinematic sweeps over one or more values.")
@@ -569,15 +748,35 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _dispatch(args: argparse.Namespace) -> int:
+    rl_override = None
+    if args.rate_limit_fire is not None or args.rate_limit_intake is not None:
+        rl_override = {
+            "firePerS": args.rate_limit_fire,
+            "intakePerS": args.rate_limit_intake,
+            "basis": args.rate_limit_basis,
+        }
+    common_kw = dict(
+        blue_alliance_path=args.blue_alliance,
+        red_alliance_path=args.red_alliance,
+        mirror_slots=args.mirror_slots,
+        rate_limits_override=rl_override,
+        clearance_margin_override=args.clearance_margin,
+        use_season_stock_override=bool(args.use_season_stock),
+    )
     if args.cmd == "match":
         res = _load_scenario_and_run(
             args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed,
             args.swap_behaviors, args.swap_drivers, args.ecosystem,
-            blue_alliance_path=args.blue_alliance, red_alliance_path=args.red_alliance,
-            mirror_slots=args.mirror_slots,
+            **common_kw,
         )
         if args.pack_viewer is not None:
-            pack_replay_viewer(args.pack_viewer, [res], args.season_label)
+            pack_replay_viewer(
+                args.pack_viewer,
+                [res],
+                args.season_label,
+                caption=_load_text_or_file(args.caption),
+                project_score=_load_json_or_file(args.project_score),
+            )
         payload = {"scenarioId": res["scenarioId"], "summary": res["summary"]}
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
@@ -589,8 +788,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         res = _load_scenario_and_run(
             args.scenario, "kinematic", args.seconds, args.overrides, args.swaps, args.seed,
             args.swap_behaviors, args.swap_drivers, args.ecosystem,
-            blue_alliance_path=args.blue_alliance, red_alliance_path=args.red_alliance,
-            mirror_slots=args.mirror_slots,
+            **common_kw,
         )
         report = build_behavior_timeline(res, args.robot)
         if args.json_out is not None:
@@ -609,8 +807,8 @@ def _dispatch(args: argparse.Namespace) -> int:
             r = _load_scenario_and_run(
                 args.scenario, "kinematic", args.seconds, [*args.overrides, f"{lhs}={raw_v}"],
                 args.swaps, seed, args.swap_behaviors, args.swap_drivers, args.ecosystem,
-                blue_alliance_path=args.blue_alliance, red_alliance_path=args.red_alliance,
-                mirror_slots=args.mirror_slots, save_frames=False,
+                save_frames=False,
+                **common_kw,
             )
             run_scores.append(r["summary"]["blueMatchPoints"])
             last_summary = r["summary"]

@@ -84,9 +84,15 @@ export function prepareGameRuntime({root, python = 'python', kernelRef, execRunn
     const wheels = readdirSync(generation).filter(name => name.endsWith('.whl'));
     if (wheels.length !== 1) throw Error('Expected exactly one wheel from the fetched kernel source.');
     const [wheel] = wheels;
-    pip(['install', path.join(generation, wheel)]);
+    let mujoco = true;
+    try {
+      pip(['install', `${path.join(generation, wheel)}[mujoco]`]);
+    } catch {
+      mujoco = false;
+      pip(['install', path.join(generation, wheel)]);
+    }
     const artifacts = {[wheel]: sha256File(path.join(generation, wheel))};
-    const receipt = {format: runtimeFormat, revision, wheel, artifacts};
+    const receipt = {format: runtimeFormat, revision, wheel, mujoco, artifacts};
     writeFileSync(path.join(generation, 'runtime.json'), JSON.stringify(receipt, null, 2) + '\n');
     generationInspector(generation);
     rmSync(source, {recursive: true});

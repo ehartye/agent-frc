@@ -49,4 +49,12 @@ Open the [public 3D Field Lab](https://ehartye.github.io/agent-frc/field-lab.htm
 
 ## From the field to a design decision
 
+## Scenario & Viewer Capabilities
+
+- **Multi-target & placement scoring (`scoringTargets`):** Each alliance entry may be a single target object or an array of targets. Both `"mode": "ranged"` (using `openingKey`, `shootXY` / `shootPosesXY`, and ballistic `releaseHeight`) and `"mode": "place"` (using a modeled `supportKey` solid in field geometry) are supported, along with optional `pieceKinds`, `afterScore` (`return`, `leave`, `rest`), `maxPieces`, and `priority`.
+- **Multi-pose endgame (`endgameTargets`):** Each alliance entry may list multiple climb targets or `approachPosesXY` so alliance partners can latch simultaneously without queuing at one spot.
+- **Season-derived supplies & preloads:** Set `"stock": "season"` (or `--use-season-stock`), `"staffedSupplies": "season"`, and `"preload": "season"` to materialize staged game pieces, human-player feeds, and per-robot preloads directly from the active season's native `Supply` and `Route` rows.
+- **Explicit clearance margin & rate ceilings:** Scenarios accept `clearanceMarginM` (default `0.02`), `useFieldObstacles` (default `true`, using exact plan polygons and field perimeter), and optional match-wide `rateLimits: {firePerS, intakePerS, basis}` (or `--rate-limit-fire`, `--rate-limit-intake`, `--rate-limit-basis`). Refused corridors, route-budget idles, unsolvable shots, and active rate ceilings appear in `timeDiagnostics`.
+- **Replay viewer annotations (`--pack-viewer`):** Pass `--caption <text-or-@file>` and `--project-score <json-or-@file>` to display a project-scored result and caveat beside the native referee receipt in `manifest.json` (`agent-frc/concept-replay-manifest@1`) without altering `nativeOutcome`. Incomplete native receipts are badged accordingly, and both kinematic and 3D traces render the season's `fieldBoundary`, polygon fixtures, and typed piece shapes.
+
 In [Strategy](season-meta-lab.md), validate whiteboard proposals with `proposal:check`, seed calibrated casts with `kickoff:seed-cast`, and discover emergent roles with `meta:discover`. In [Conceptual Design](concept-study.md), compare hand-authored concept bots against the accepted role and balanced peer ecosystems, then select one concept and promote it into Preliminary Design.

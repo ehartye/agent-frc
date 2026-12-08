@@ -108,6 +108,7 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
         ecosystem_path=Path(task["ecosystemPath"]) if task["ecosystemPath"] else None,
         mirror_slots=list(task["mirrorSlots"]),
         save_frames=False,
+        rate_limits_override=task.get("rateLimits"),
     )
     readings = res.get("nativeOutcome", {}).get("readings") or []
     wanted_reading = task["reading"]
@@ -145,6 +146,8 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
         "scoreError": str(score_error) if score_error else None,
         "incompleteRows": incomplete_rows,
         "undecidedSummary": [[k[0], k[1], k[2], v] for k, v in undecided_counts.items()],
+        "rateLimitsInEffect": res.get("summary", {}).get("rateLimitsInEffect"),
+        "focalRateLimited": bool((res.get("summary", {}).get("rateLimitedRobots") or {}).get(task["focalId"])),
     }
 
 
@@ -159,6 +162,7 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
     allow_long = bool(req.get("allowLong", False))
     budget_s = float(req.get("budgetSeconds") or 300.0)
     requested_workers = req.get("workers")
+    rate_limits = req.get("rateLimits") if isinstance(req.get("rateLimits"), dict) else None
 
     bases: list[dict[str, Any]] = []
     focal_by_ctx: dict[str, tuple[str, int]] = {}
@@ -219,6 +223,8 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                         "ecosystemPath": eco_path,
                         "mirrorSlots": mirror_slots,
                         "reading": first_basis["reading"],
+                        "focalId": focal_id,
+                        "rateLimits": rate_limits,
                     })
 
         default_workers = min(os.cpu_count() or 4, 8)
@@ -325,6 +331,8 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
         {"test": k[0], "fact": k[1], "missing": k[2], "trials": v[0], "ticks": v[1]}
         for k, v in sorted(open_tests.items())
     ]
+    rate_limits_in_effect = next((r.get("rateLimitsInEffect") for r in results_list if r.get("rateLimitsInEffect")), rate_limits)
+    rate_limited_candidates = sorted({r["cid"] for r in results_list if r.get("focalRateLimited")})
     return {
         "status": "complete" if all_complete else "open",
         "openReason": "; ".join(open_reasons) if open_reasons else None,
@@ -334,6 +342,8 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
         "cells": cells,
         "openRefereeTests": open_referee_tests,
         "incompleteScoreNotes": sorted(incomplete_notes),
+        "rateLimitsInEffect": rate_limits_in_effect,
+        "rateLimitedCandidates": rate_limited_candidates,
         "plannedMatches": len(tasks),
         "workers": workers,
     }
