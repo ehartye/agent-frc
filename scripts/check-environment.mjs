@@ -19,10 +19,16 @@ try {
     let pruned;
     if (prune) {
       const {pruneGameRuntime} = await import('./prepare-game-runtime.mjs');
-      pruned = pruneGameRuntime({root: options.gameRuntime, keep: 0, minAgeMs: 0});
+      pruned = pruneGameRuntime({root: options.gameRuntime, keep: 1, minAgeMs: 0});
     }
-    const report = inspectEnvironment(options);
-    if (pruned) report.gameModel = {...report.gameModel, prunedGenerations: pruned.pruned};
+    const report = inspectEnvironment({...options, allowStaleKernel: Boolean(prepare && kernelRef !== undefined)});
+    if (pruned) {
+      report.gameModel = {
+        ...report.gameModel,
+        prunedGenerations: pruned.pruned,
+        retainedGenerations: pruned.retained,
+      };
+    }
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.ready ? 0 : 2;
   }

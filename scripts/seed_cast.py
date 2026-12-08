@@ -354,22 +354,32 @@ def _role_policy(label: str, behaviors: list[dict[str, Any]], areas: dict[str, d
     return pol
 
 
-def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] | None = None, field: Any = None) -> dict[str, dict[str, Any]]:
-    """Generate starter concept@1 bots, modular behaviors, and concept-alliance@1 trios from ``answers``."""
-    lim = _extract_limits(answers_doc, field=field)
-    areas = list(native_areas or ())
-    if not areas and field is not None:
+def _extract_floor_area_keys(field: Any, answers_doc: dict[str, Any]) -> list[str]:
+    """Return copy-qualified floor zone keys when field geometry is available, else slugified zone names."""
+    areas: list[str] = []
+    if field is not None:
         from game_model.geometry_types import GeometryKind
+        from game_model.vocab import Alliance
+        from frc_design_kernel.trials.concept_geometry import _overlapping_rule_zone_ids
 
+        skip_rule_zones = _overlapping_rule_zone_ids(field)
         seen_a: set[str] = set()
+        field_wide: list[str] = []
         for it in getattr(field, "items", ()):
-            if it.kind != GeometryKind.SHAPE or not it.of.startswith("zone."):
+            if it.kind != GeometryKind.SHAPE or not it.of.startswith("zone.") or it.of in skip_rule_zones:
                 continue
             if any(tok in it.of for tok in ("outside", "under-", "-line", "-staging")):
                 continue
-            if it.of not in seen_a:
-                seen_a.add(it.of)
-                areas.append(it.of)
+            side = it.alliance.name.lower() if isinstance(it.alliance, Alliance) else "none"
+            key = f"{it.of} {side} {it.copy}"
+            if key in seen_a:
+                continue
+            seen_a.add(key)
+            if it.of in ("zone.field", "zone.field-space"):
+                field_wide.append(key)
+            else:
+                areas.append(key)
+        areas.extend(field_wide)
     if not areas:
         for z in (answers_doc.get("field") or {}).get("zones") or ():
             term = z.get("term")
@@ -377,12 +387,21 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
                 areas.append(f"zone.{_slug(term)}")
     if not areas:
         areas = ["zone.primary"]
+    return areas
+
+
+def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] | None = None, field: Any = None) -> dict[str, dict[str, Any]]:
+    """Generate starter concept@1 bots, modular behaviors, and concept-alliance@1 trios from ``answers``."""
+    lim = _extract_limits(answers_doc, field=field)
+    areas = list(native_areas) if native_areas else _extract_floor_area_keys(field, answers_doc)
 
     area_map_even = {a: {"priority": 2.0, "max_route_m": 28.0} for a in areas}
     area_map_primary = {a: {"priority": 3.0 if idx == 0 else 1.0, "max_route_m": 28.0} for idx, a in enumerate(areas)}
     area_map_secondary = {a: {"priority": 3.0 if idx == len(areas) - 1 else 1.0, "max_route_m": 28.0} for idx, a in enumerate(areas)}
     batch_min = max(1, round(0.65 * lim["cycler_cap"]))
+    kit_batch_min = max(1, round(0.65 * lim["kit_cap"]))
     primary_ranged = bool(lim.get("primary_ranged", True))
+    endgame_mod = {"module": "endgame_climb", "priority": 4.0, "params": {"start_remaining_s": 16.0, "expected_points": 10.0, "cycle_points": 2.0}}
 
     strong_bot = _make_concept(
         "strong-cycler", "Strong Championship Cycler (Seeded Reference)",
@@ -433,14 +452,24 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
         "behaviors/independent-cycler.json": _role_policy(
             "Independent Cycler",
             [
+                endgame_mod,
                 {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "stage"}},
                 {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["cycler_cap"]}},
+            ],
+            area_map_even,
+        ),
+        "behaviors/kit-cycler.json": _role_policy(
+            "Kit Cycler (No Climber)",
+            [
+                {"module": "score_target", "priority": 3.0, "params": {"min_batch": kit_batch_min, "when_closed": "stage"}},
+                {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["kit_cap"]}},
             ],
             area_map_even,
         ),
         "behaviors/primary-lane-cycler.json": _role_policy(
             "Primary-Lane Cycler",
             [
+                endgame_mod,
                 {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "stage"}},
                 {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["cycler_cap"]}},
             ],
@@ -449,6 +478,7 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
         "behaviors/secondary-lane-cycler.json": _role_policy(
             "Secondary-Lane Cycler",
             [
+                endgame_mod,
                 {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "defer"}},
                 {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["cycler_cap"]}},
             ],
@@ -555,7 +585,7 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
     files["partners/weak.json"] = _partner_ecosystem(
         "weak", "Weak Partners (Kit + Rookie)",
         "Two conservative kit-workhorse partners with rookie drivers.",
-        [("kit-workhorse.json", "independent-cycler.json", "rookie")],
+        [("kit-workhorse.json", "kit-cycler.json", "rookie")],
     )
     files["partners/mid.json"] = _partner_ecosystem(
         "mid", "Mid Partners (Regional Cyclers + Veteran)",
@@ -572,7 +602,7 @@ def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] 
         "One strong championship cycler (elite) paired with one kit workhorse (rookie).",
         [
             ("strong-cycler.json", "independent-cycler.json", "elite"),
-            ("kit-workhorse.json", "independent-cycler.json", "rookie"),
+            ("kit-workhorse.json", "kit-cycler.json", "rookie"),
         ],
     )
     files["partners/ferry.json"] = _partner_ecosystem(
@@ -610,6 +640,96 @@ and commit their file without conflicting with other pods.
 """
 
 
+def _collect_award_target_points(season: Any, answers_doc: dict[str, Any]) -> dict[str, float]:
+    """Map native ``thing.*`` scoring target IDs to their maximum award point value."""
+    from game_model import Award
+    from game_model.scoring import unwrap
+
+    pts: dict[str, float] = {}
+
+    def _rec(tid: str, val: float) -> None:
+        if isinstance(tid, str) and tid.startswith("thing."):
+            pts[tid] = max(pts.get(tid, 0.0), max(0.5, float(val)))
+
+    for award in (answers_doc.get("scoring") or {}).get("awards") or ():
+        val = float(_si(award.get("value"), 1.0) or 1.0)
+        passage = award.get("passage") or {}
+        if isinstance(passage, dict):
+            entry = passage.get("entry") or {}
+            for r in ((entry.get("trace") or {}).get("rows") or ()):
+                _rec(str(r), val)
+        for tgt in award.get("targets") or ():
+            if isinstance(tgt, dict):
+                for r in ((tgt.get("trace") or {}).get("rows") or ()):
+                    _rec(str(r), val)
+        for r in ((award.get("trace") or {}).get("rows") or ()):
+            _rec(str(r), val)
+
+    def _walk_cond(obj: Any, val: float) -> None:
+        if obj is None:
+            return
+        for attr in ("thing", "other", "zone", "target", "entry", "detector"):
+            t = getattr(obj, attr, None)
+            if t is not None:
+                u = unwrap(t)
+                tid = getattr(u, "id", "")
+                if tid:
+                    _rec(tid, val)
+        for attr in ("things", "zones", "conditions", "cases", "of", "members", "any_of", "all_of"):
+            sub = getattr(obj, attr, None)
+            if isinstance(sub, (list, tuple, set)):
+                for item in sub:
+                    u = unwrap(item)
+                    tid = getattr(u, "id", "")
+                    if tid:
+                        _rec(tid, val)
+                    _walk_cond(item, val)
+
+    for aw in season.of_type(Award):
+        val = float(aw.value.si) if hasattr(getattr(aw, "value", None), "si") else 1.0
+        ach = unwrap(aw.achievement)
+        _walk_cond(getattr(ach, "test", None), val)
+    return pts
+
+
+def _item_center_xyz(it: Any) -> tuple[float, float, float] | None:
+    from math import isfinite
+
+    pts = list(getattr(it, "outline", ()))
+    if pts and len(pts[0]) >= 3:
+        xs = [float(p[0]) for p in pts if isfinite(float(p[0]))]
+        ys = [float(p[1]) for p in pts if isfinite(float(p[1]))]
+        zs = [float(p[2]) for p in pts if isfinite(float(p[2]))]
+        if xs and ys and zs:
+            return (sum(xs) / len(xs), sum(ys) / len(ys), sum(zs) / len(zs))
+    if getattr(it, "center", None) is not None and len(it.center) >= 3:
+        vals = [float(c) for c in it.center[:3]]
+        if all(isfinite(v) for v in vals):
+            return (vals[0], vals[1], vals[2])
+    if getattr(it, "at", None) is not None and len(it.at) >= 2:
+        ax, ay = float(it.at[0]), float(it.at[1])
+        az = float(it.at[2]) if len(it.at) >= 3 and isfinite(float(it.at[2])) else 1.0
+        if isfinite(ax) and isfinite(ay):
+            return (ax, ay, az)
+    if getattr(it, "ends", None) and len(it.ends) >= 2:
+        p0, p1 = it.ends[0], it.ends[1]
+        if len(p0) >= 3 and len(p1) >= 3:
+            vals = [0.5 * (float(p0[k]) + float(p1[k])) for k in range(3)]
+            if all(isfinite(v) for v in vals):
+                return (vals[0], vals[1], vals[2])
+    pcs = list(getattr(it, "pieces", ())) or (list(it.configurations[0].pieces) if getattr(it, "configurations", ()) else [])
+    if pcs:
+        plan_pts = [pt for pc in pcs for pt in getattr(pc, "plan", ())]
+        if plan_pts:
+            ox = sum(float(p[0]) for p in plan_pts) / len(plan_pts)
+            oy = sum(float(p[1]) for p in plan_pts) / len(plan_pts)
+            z_vals = [float(pc.band[1]) for pc in pcs if isfinite(float(pc.band[1]))]
+            z0_vals = [float(pc.band[0]) for pc in pcs if isfinite(float(pc.band[0]))]
+            oz = max(z_vals) if z_vals else (max(z0_vals) + 0.5 if z0_vals else 1.0)
+            return (ox, oy, oz)
+    return None
+
+
 def build_starter_scenario_and_graph(
     season_arg: str,
     season: Any,
@@ -618,13 +738,26 @@ def build_starter_scenario_and_graph(
     areas: list[str],
 ) -> dict[str, Any]:
     """Generate a season-neutral starter corridor-graph.json and scenario.json from native geometry."""
-    from game_model.field import EventKind
+    from math import hypot, isfinite, pi
+    from game_model import Award
+    from game_model.field import EventKind, Thing
     from game_model.geometry_types import GeometryKind
     from game_model.referee import passage_stage_roles
-    from game_model.vocab import Alliance
+    from game_model.scoring import Touches, unwrap
+    from game_model.vocab import Actor, Alliance
+    from frc_design_kernel.trials.concept_field import (
+        PlacementLedger,
+        extract_launch_zone_guards,
+        launch_zone_allows,
+    )
     from frc_design_kernel.trials.concept_geometry import (
         extract_polygon_obstacles,
+        point_in_polygon,
         push_out_of_polygons_and_boundary,
+    )
+    from frc_design_kernel.trials.concept_season_env import (
+        extract_traversable_ramps,
+        ramp_surface_at,
     )
 
     boundary = list(getattr(field, "boundary", ()))
@@ -638,32 +771,55 @@ def build_starter_scenario_and_graph(
     cx, cy = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y)
     hx, hy = max(1.0, 0.5 * (max_x - min_x)), max(1.0, 0.5 * (max_y - min_y))
     polygons = extract_polygon_obstacles(field)
+    ramps = extract_traversable_ramps(field)
+    items = list(getattr(field, "items", ()))
 
-    def _safe_xy(xy: tuple[float, float]) -> list[float]:
-        pos, _ = push_out_of_polygons_and_boundary(xy, 0.52, 0.05, 0.70, polygons, boundary)
+    # Determine actual BLUE alliance side (+1.0 if BLUE starts/zones are at +x, else -1.0).
+    blue_xs = [
+        float(pt[0])
+        for it in items
+        if it.kind == GeometryKind.SHAPE and it.alliance is Alliance.BLUE
+        and (it.of.startswith("zone.robot-starting-") or it.of.startswith("zone.alliance-zone") or it.of.startswith("zone.wing"))
+        for pc in getattr(it, "pieces", ()) for pt in pc.plan
+    ]
+    blue_sign = 1.0 if (blue_xs and (sum(blue_xs) / len(blue_xs)) > cx) else -1.0
+    red_sign = -blue_sign
+    side_sign = {"BLUE": blue_sign, "RED": red_sign}
+
+    def _safe_xy(xy: tuple[float, float], r: float = 0.52) -> list[float]:
+        pos, _ = push_out_of_polygons_and_boundary(xy, r, 0.05, 0.70, polygons, boundary)
         return [round(float(pos[0]), 3), round(float(pos[1]), 3)]
 
+    def _bumper_parts(xy: tuple[float, float]) -> dict[str, dict[str, Any]]:
+        x, y = xy
+        plan = [[x - 0.42, y - 0.42], [x + 0.42, y - 0.42], [x + 0.42, y + 0.42], [x - 0.42, y + 0.42]]
+        return {"ROBOT": {"plan": plan}, "BUMPERS": {"plan": plan}}
+
+    # Build oriented corridor graph with ceiling_zones, low-passage edges, and ramp edges.
     raw_nodes = [
-        ("blue_home", (cx - 0.62 * hx, cy)),
-        ("blue_top", (cx - 0.55 * hx, cy + 0.55 * hy)),
-        ("blue_bot", (cx - 0.55 * hx, cy - 0.55 * hy)),
-        ("mid_top", (cx, cy + 0.58 * hy)),
-        ("mid_center", (cx, cy)),
-        ("mid_bot", (cx, cy - 0.58 * hy)),
-        ("red_top", (cx + 0.55 * hx, cy + 0.55 * hy)),
-        ("red_home", (cx + 0.62 * hx, cy)),
-        ("red_bot", (cx + 0.55 * hx, cy - 0.55 * hy)),
+        ("blue_home", (cx + blue_sign * 0.65 * hx, cy), "blue"),
+        ("blue_top", (cx + blue_sign * 0.58 * hx, cy + 0.58 * hy), "blue"),
+        ("blue_bot", (cx + blue_sign * 0.58 * hx, cy - 0.58 * hy), "blue"),
+        ("mid_top", (cx, cy + 0.62 * hy), "neutral"),
+        ("mid_center", (cx, cy), "neutral"),
+        ("mid_bot", (cx, cy - 0.62 * hy), "neutral"),
+        ("red_top", (cx + red_sign * 0.58 * hx, cy + 0.58 * hy), "red"),
+        ("red_home", (cx + red_sign * 0.65 * hx, cy), "red"),
+        ("red_bot", (cx + red_sign * 0.58 * hx, cy - 0.58 * hy), "red"),
     ]
-    nodes = []
-    for nid, pt in raw_nodes:
+    nodes: list[dict[str, Any]] = []
+    node_xy: dict[str, tuple[float, float]] = {}
+    for nid, pt, reg in raw_nodes:
         xy = _safe_xy(pt)
-        nodes.append({"id": nid, "x_m": xy[0], "y_m": xy[1]})
-    edges = [
+        nodes.append({"id": nid, "x_m": xy[0], "y_m": xy[1], "region": reg})
+        node_xy[nid] = (xy[0], xy[1])
+
+    edges: list[dict[str, Any]] = [
         {"from": "blue_home", "to": "blue_top"},
         {"from": "blue_home", "to": "blue_bot"},
-        {"from": "blue_home", "to": "mid_center"},
         {"from": "blue_top", "to": "mid_top"},
         {"from": "blue_bot", "to": "mid_bot"},
+        {"from": "blue_home", "to": "mid_center"},
         {"from": "mid_top", "to": "mid_center"},
         {"from": "mid_center", "to": "mid_bot"},
         {"from": "mid_top", "to": "red_top"},
@@ -672,11 +828,73 @@ def build_starter_scenario_and_graph(
         {"from": "red_top", "to": "red_home"},
         {"from": "red_bot", "to": "red_home"},
     ]
-    corridor_graph = {"nodes": nodes, "edges": edges, "ceiling_zones": []}
 
-    # Discover openings and pair passage entries with matching detectors via passage_stage_roles.
-    items = list(getattr(field, "items", ()))
-    openings_by_al: dict[str, list[dict[str, Any]]] = {"BLUE": [], "RED": []}
+    ceiling_zones: list[dict[str, Any]] = []
+    for z_idx, it in enumerate(items):
+        if it.kind != GeometryKind.SHAPE or not it.of.startswith("zone.under-"):
+            continue
+        for p_idx, pc in enumerate(getattr(it, "pieces", ())):
+            z1 = float(pc.band[1])
+            if not (0.30 <= z1 <= 1.50) or len(pc.plan) < 3:
+                continue
+            xs = [float(p[0]) for p in pc.plan]
+            ys = [float(p[1]) for p in pc.plan]
+            x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+            side = it.alliance.name.lower() if isinstance(it.alliance, Alliance) else "shared"
+            cz_id = f"{it.of.split('.', 1)[-1]}-{side}-{it.copy}-{p_idx + 1}"
+            ceiling_zones.append({
+                "id": cz_id,
+                "x_min_m": round(x0, 4),
+                "x_max_m": round(x1, 4),
+                "y_min_m": round(y0, 4),
+                "y_max_m": round(y1, 4),
+                "max_height_m": round(z1, 4),
+            })
+            # Add a low-passage transit link across narrow side passages.
+            if abs(x1 - x0) <= 2.4 and abs(y1 - y0) <= 2.4:
+                my = 0.5 * (y0 + y1)
+                a_xy = _safe_xy((x0 - 0.55, my), r=0.45)
+                b_xy = _safe_xy((x1 + 0.55, my), r=0.45)
+                na, nb = f"pass_{z_idx}_{p_idx}_a", f"pass_{z_idx}_{p_idx}_b"
+                nodes.append({"id": na, "x_m": a_xy[0], "y_m": a_xy[1], "region": "passage"})
+                nodes.append({"id": nb, "x_m": b_xy[0], "y_m": b_xy[1], "region": "passage"})
+                node_xy[na], node_xy[nb] = (a_xy[0], a_xy[1]), (b_xy[0], b_xy[1])
+                edges.append({"from": na, "to": nb, "tag": cz_id, "max_height_m": round(z1, 4)})
+                for pid_n, pxy in ((na, node_xy[na]), (nb, node_xy[nb])):
+                    nearest_base = min(
+                        (k for k in node_xy if not k.startswith("pass_") and not k.startswith("ramp_")),
+                        key=lambda k: hypot(node_xy[k][0] - pxy[0], node_xy[k][1] - pxy[1]),
+                    )
+                    edges.append({"from": pid_n, "to": nearest_base})
+
+    for r_idx, ramp in enumerate(ramps):
+        xs = [float(p[0]) for p in ramp.plan]
+        ys = [float(p[1]) for p in ramp.plan]
+        x0, x1, my = min(xs), max(xs), 0.5 * (min(ys) + max(ys))
+        a_xy = _safe_xy((x0 - 0.55, my), r=0.45)
+        b_xy = _safe_xy((x1 + 0.55, my), r=0.45)
+        na, nb = f"ramp_{r_idx}_a", f"ramp_{r_idx}_b"
+        nodes.append({"id": na, "x_m": a_xy[0], "y_m": a_xy[1], "region": "ramp"})
+        nodes.append({"id": nb, "x_m": b_xy[0], "y_m": b_xy[1], "region": "ramp"})
+        node_xy[na], node_xy[nb] = (a_xy[0], a_xy[1]), (b_xy[0], b_xy[1])
+        edges.append({
+            "from": na, "to": nb, "tag": f"ramp-{r_idx + 1}",
+            "grade_deg": round(float(ramp.slope_deg), 2),
+            "min_clearance_m": round(float(ramp.min_clearance_m), 4),
+        })
+        for pid_n, pxy in ((na, node_xy[na]), (nb, node_xy[nb])):
+            nearest_base = min(
+                (k for k in node_xy if not k.startswith("pass_") and not k.startswith("ramp_")),
+                key=lambda k: hypot(node_xy[k][0] - pxy[0], node_xy[k][1] - pxy[1]),
+            )
+            edges.append({"from": pid_n, "to": nearest_base})
+
+    corridor_graph = {"nodes": nodes, "edges": edges, "ceiling_zones": ceiling_zones}
+
+    # Discover award-backed scoring openings (ranged) AND placement supports (place).
+    award_pts = _collect_award_target_points(season, answers_doc)
+    launch_guards = extract_launch_zone_guards(season, field)
+    placements = PlacementLedger(season, field)
     detectors_by_asm: dict[tuple[str, str, int], str] = {}
     for it in items:
         if not isinstance(it.alliance, Alliance):
@@ -691,21 +909,21 @@ def build_starter_scenario_and_graph(
             if st["role"] == "DETECTOR":
                 detectors_by_asm.setdefault((st["assembly"], it.alliance.name, it.copy), key)
 
+    openings_by_al: dict[str, list[dict[str, Any]]] = {"BLUE": [], "RED": []}
     for it in items:
         if it.kind != GeometryKind.OPENING or not isinstance(it.alliance, Alliance):
             continue
+        if award_pts and it.of not in award_pts:
+            continue
+        if not award_pts and any(tok in it.of for tok in ("chute", "outpost", "source", "station", "tape")):
+            continue
+        center = _item_center_xyz(it)
+        if center is None:
+            continue
+        ox, oy, oz = center
         al = it.alliance.name
         side = al.lower()
         key = f"{it.of} {side} {it.copy}"
-        pts = list(getattr(it, "outline", ())) or [pt for pc in getattr(it, "pieces", ()) for pt in getattr(pc, "plan", ())]
-        if pts and len(pts[0]) >= 3:
-            ox = sum(float(p[0]) for p in pts) / len(pts)
-            oy = sum(float(p[1]) for p in pts) / len(pts)
-            oz = sum(float(p[2]) for p in pts) / len(pts)
-        elif getattr(it, "center", None) is not None:
-            ox, oy, oz = (float(c) for c in it.center)
-        else:
-            ox, oy, oz = (cx - 0.65 * hx if al == "BLUE" else cx + 0.65 * hx), cy, 1.5
         sensor_key = None
         try:
             info = passage_stage_roles(season, key, geometry=field)
@@ -716,12 +934,22 @@ def build_starter_scenario_and_graph(
                         break
         except Exception:
             pass
-        inward_dx = 1.8 if ox < cx else -1.8
-        shoot_xy = _safe_xy((ox + inward_dx, oy))
+        al_sign = side_sign[al]
+        # Prefer a legal launch-zone shoot pose on the alliance's home side.
+        shoot_xy = None
+        for dist_x, off_y in ((1.8, 0.0), (2.2, 0.0), (1.4, 0.0), (2.0, 0.9), (2.0, -0.9), (-1.8, 0.0)):
+            cand = _safe_xy((ox + al_sign * dist_x, oy + off_y))
+            if launch_zone_allows(launch_guards, al, key, _bumper_parts((cand[0], cand[1]))):
+                shoot_xy = cand
+                break
+        if shoot_xy is None:
+            inward_dx = 1.8 if ox < cx else -1.8
+            shoot_xy = _safe_xy((ox + inward_dx, oy))
         entry_dict: dict[str, Any] = {
             "openingKey": key,
             "centerXYZ": [round(ox, 3), round(oy, 3), round(max(0.3, oz), 3)],
             "shootXY": shoot_xy,
+            "priority": round(award_pts.get(it.of, 1.0), 2),
         }
         if sensor_key:
             entry_dict["sensorKey"] = sensor_key
@@ -730,54 +958,103 @@ def build_starter_scenario_and_graph(
     scoring_targets: dict[str, Any] = {}
     endgame_targets: dict[str, Any] = {}
     for al in ("BLUE", "RED"):
-        if len(openings_by_al[al]) == 1:
-            scoring_targets[al] = openings_by_al[al][0]
-        elif len(openings_by_al[al]) > 1:
-            scoring_targets[al] = openings_by_al[al]
-        else:
-            # Placement-season fallback: discover interior alliance-owned elevated structures.
-            place_tgts = []
-            for it in items:
-                if it.kind != GeometryKind.SHAPE or not isinstance(it.alliance, Alliance) or it.alliance.name != al:
-                    continue
-                if any(tok in it.of for tok in ("wall", "station", "perimeter", "guardrail", "carpet", "tape", "zone.")):
-                    continue
-                pcs = [pc for pc in getattr(it, "pieces", ()) if float(pc.band[1]) >= 0.75]
-                if not pcs:
-                    continue
-                pts = [pt for pc in pcs for pt in pc.plan]
-                ox = sum(float(p[0]) for p in pts) / len(pts)
-                oy = sum(float(p[1]) for p in pts) / len(pts)
-                oz = min(1.35, max(float(pc.band[1]) for pc in pcs))
-                inward_dx = 1.4 if ox < cx else -1.4
-                place_tgts.append({
-                    "mode": "place",
-                    "supportKey": f"{it.of} {al.lower()} {it.copy}",
-                    "centerXYZ": [round(ox, 3), round(oy, 3), round(oz, 3)],
-                    "shootXY": _safe_xy((ox + inward_dx, oy)),
-                    "afterScore": "rest",
-                })
-            if len(place_tgts) == 1:
-                scoring_targets[al] = place_tgts[0]
-            elif len(place_tgts) > 1:
-                scoring_targets[al] = place_tgts[:6]
-
-        eg_list = []
+        al_sign = side_sign[al]
+        place_tgts: list[dict[str, Any]] = []
         for it in items:
-            if not isinstance(it.alliance, Alliance) or it.alliance.name != al:
+            if it.kind != GeometryKind.SHAPE or not isinstance(it.alliance, Alliance) or it.alliance.name != al:
                 continue
-            if not any(tok in it.of for tok in ("chain", "rung", "cage", "climb")):
+            if any(tok in it.of for tok in ("wall", "station", "perimeter", "guardrail", "carpet", "tape", "zone.")):
                 continue
-            pcs = list(getattr(it, "pieces", ())) or (list(it.configurations[0].pieces) if getattr(it, "configurations", ()) else [])
-            if not pcs:
+            if award_pts and it.of not in award_pts:
                 continue
-            pts = [pt for pc in pcs for pt in pc.plan]
-            ex = sum(float(p[0]) for p in pts) / len(pts)
-            ey = sum(float(p[1]) for p in pts) / len(pts)
-            ez = max(0.6, max(float(pc.band[1]) for pc in pcs))
+            support_key = f"{it.of} {al.lower()} {it.copy}"
+            try:
+                placements.validate_support(support_key)
+            except Exception:
+                continue
+            center = _item_center_xyz(it)
+            if center is None:
+                continue
+            ox, oy, oz = center
+            dx, dy = (cx + al_sign * 0.65 * hx) - ox, cy - oy
+            dn = hypot(dx, dy) or 1.0
+            place_tgts.append({
+                "mode": "place",
+                "supportKey": support_key,
+                "centerXYZ": [round(ox, 3), round(oy, 3), round(max(0.25, min(2.2, oz)), 3)],
+                "shootXY": _safe_xy((ox + (dx / dn) * 0.72, oy + (dy / dn) * 0.72), r=0.45),
+                "afterScore": "rest",
+                "priority": round(award_pts.get(it.of, 1.0), 2),
+            })
+        combined = openings_by_al[al] + place_tgts
+        combined.sort(key=lambda t: (-float(t.get("priority", 1.0)), str(t.get("openingKey") or t.get("supportKey") or "")))
+        if combined:
+            combined[0]["ferryXY"] = _safe_xy((cx + al_sign * 0.55 * hx, cy + 0.35 * hy))
+            scoring_targets[al] = combined[0] if len(combined) == 1 else combined
+
+        # Discover award-backed robot endgame climb/support Thing IDs from native rules.
+        eg_thing_ids: set[str] = set()
+        eg_seen: set[int] = set()
+
+        def _add_eg_thing(t_obj: Any) -> None:
+            u = unwrap(t_obj)
+            if isinstance(u, Thing) and u.id.startswith("thing."):
+                eg_thing_ids.add(u.id)
+                for parent in getattr(u, "part_of", ()):
+                    up = unwrap(parent)
+                    if isinstance(up, Thing) and up.id.startswith("thing."):
+                        eg_thing_ids.add(up.id)
+
+        def _walk_eg(obj: Any) -> None:
+            if obj is None or id(obj) in eg_seen:
+                return
+            eg_seen.add(id(obj))
+            if isinstance(obj, Touches):
+                if getattr(obj, "touching", True):
+                    _add_eg_thing(getattr(obj, "other", None))
+                    for th in getattr(obj, "things", ()):
+                        _add_eg_thing(th)
+                return
+            for attr in ("thing", "other", "target"):
+                _add_eg_thing(getattr(obj, attr, None))
+            for attr in ("state", "test", "row", "subject"):
+                sub_obj = getattr(obj, attr, None)
+                if sub_obj is not None:
+                    _walk_eg(sub_obj)
+            for attr in ("conditions", "cases", "of", "members", "any_of", "all_of", "involves", "things"):
+                sub = getattr(obj, attr, None)
+                if isinstance(sub, (list, tuple, set)):
+                    for sub_item in sub:
+                        _add_eg_thing(sub_item)
+                        _walk_eg(sub_item)
+
+        for aw in season.of_type(Award):
+            ach = unwrap(aw.achievement)
+            if getattr(ach, "actor", None) is Actor.ROBOT:
+                _walk_eg(getattr(ach, "test", None))
+
+        eg_list: list[dict[str, Any]] = []
+        for it in items:
+            if it.kind != GeometryKind.SHAPE or not isinstance(it.alliance, Alliance) or it.alliance.name != al:
+                continue
+            if any(tok in it.of for tok in ("carpet", "floor", "wall", "guardrail", "perimeter", "tape", "apriltag")):
+                continue
+            name_match = any(tok in it.of for tok in ("chain", "rung", "cage", "climb"))
+            rule_match = it.of in eg_thing_ids
+            if not (name_match or rule_match):
+                continue
+            center = _item_center_xyz(it)
+            if center is None:
+                continue
+            ex, ey, ez = center
+            if rule_match and not name_match and ez < 0.45:
+                continue
+            ez = max(0.6, ez)
+            dx, dy = (cx + al_sign * 0.65 * hx) - ex, cy - ey
+            dn = hypot(dx, dy) or 1.0
             eg_list.append({
                 "key": f"{it.of} {al.lower()} {it.copy}",
-                "approachXY": _safe_xy((ex, ey)),
+                "approachXY": _safe_xy((ex + (dx / dn) * 0.70, ey + (dy / dn) * 0.70), r=0.48),
                 "targetXYZ": [round(ex, 3), round(ey, 3), round(ez, 3)],
                 "endsXYZ": [[round(ex, 3), round(ey - 0.35, 3), round(ez, 3)], [round(ex, 3), round(ey + 0.35, 3), round(ez, 3)]],
             })
@@ -787,24 +1064,73 @@ def build_starter_scenario_and_graph(
     robots_per = max(1, int(round(_si((answers_doc.get("clock") or {}).get("robots_per_alliance"), 3.0) or 3.0)))
     robots: list[dict[str, Any]] = []
     for al in ("BLUE", "RED"):
-        start_zone_pts = [
-            pt for it in items
+        al_sign = side_sign[al]
+        start_polys = [
+            [(float(p[0]), float(p[1])) for p in pc.plan]
+            for it in items
             if it.kind == GeometryKind.SHAPE and isinstance(it.alliance, Alliance) and it.alliance.name == al
-            and it.of.startswith("zone.robot-starting-")
-            for pc in getattr(it, "pieces", ()) for pt in pc.plan
+            and it.of in ("zone.robot-starting-zone", "zone.robot-starting-line")
+            for pc in getattr(it, "pieces", ()) if len(pc.plan) >= 3
         ]
-        if start_zone_pts:
-            sxs = [float(p[0]) for p in start_zone_pts]
-            sys_ = [float(p[1]) for p in start_zone_pts]
-            base_x = 0.5 * (min(sxs) + max(sxs))
-            y_lo, y_hi = min(sys_) + 0.55, max(sys_) - 0.55
+        if start_polys:
+            sxs = [p[0] for poly in start_polys for p in poly]
+            sys_ = [p[1] for poly in start_polys for p in poly]
+            min_sx, max_sx = min(sxs), max(sxs)
+            base_x = 0.5 * (min_sx + max_sx)
+            is_wide_zone = (max_sx - min_sx) >= 0.50
+            sample_x = base_x if is_wide_zone else (base_x + al_sign * 0.22)
+            y_lo, y_hi = min(sys_) + 0.48, max(sys_) - 0.48
+            # Sample y candidates strictly legal for starting zone/line and clear of ramps/obstacles.
+            cand_pts: list[list[float]] = []
+            for k in range(49):
+                yk = y_lo + (k / 48.0) * max(0.1, y_hi - y_lo)
+                sx_safe = _safe_xy((sample_x, yk), r=0.48)
+                if hypot(sx_safe[0] - sample_x, sx_safe[1] - yk) > 0.08:
+                    continue
+                if ramps and ramp_surface_at((sx_safe[0], sx_safe[1]), ramps, 0.05)[0] > 0.0:
+                    continue
+                if is_wide_zone:
+                    corners = (
+                        (sx_safe[0] - 0.44, sx_safe[1] - 0.44),
+                        (sx_safe[0] + 0.44, sx_safe[1] - 0.44),
+                        (sx_safe[0] + 0.44, sx_safe[1] + 0.44),
+                        (sx_safe[0] - 0.44, sx_safe[1] + 0.44),
+                    )
+                    if not all(any(point_in_polygon(c, poly) for poly in start_polys) for c in corners):
+                        continue
+                else:
+                    if not (sx_safe[0] - 0.38 <= max_sx and sx_safe[0] + 0.38 >= min_sx):
+                        continue
+                cand_pts.append(sx_safe)
+            if len(cand_pts) < robots_per:
+                cand_pts = [
+                    _safe_xy((base_x, y_lo + ((slot / (robots_per + 1)) if robots_per > 1 else 0.5) * max(0.1, y_hi - y_lo)), r=0.48)
+                    for slot in range(1, robots_per + 1)
+                ]
         else:
-            base_x = cx - 0.62 * hx if al == "BLUE" else cx + 0.62 * hx
+            base_x = cx + al_sign * 0.62 * hx
             y_lo, y_hi = cy - hy * 0.55, cy + hy * 0.55
-        yaw = 0.0 if al == "BLUE" else 3.1416
+            cand_pts = [
+                _safe_xy((base_x, y_lo + ((slot / (robots_per + 1)) if robots_per > 1 else 0.5) * max(0.1, y_hi - y_lo)), r=0.48)
+                for slot in range(1, robots_per + 1)
+            ]
+        # Pick robots_per spread positions with >= 1.0 m separation when available.
+        picked: list[list[float]] = []
+        if len(cand_pts) <= robots_per:
+            picked = list(cand_pts)
+        else:
+            for slot in range(robots_per):
+                target_idx = int(round(slot * (len(cand_pts) - 1) / max(1, robots_per - 1))) if robots_per > 1 else len(cand_pts) // 2
+                best_pt = min(
+                    cand_pts,
+                    key=lambda pt: (
+                        0 if all(hypot(pt[0] - p0[0], pt[1] - p0[1]) >= 1.0 for p0 in picked) else 1,
+                        abs(cand_pts.index(pt) - target_idx),
+                    ),
+                )
+                picked.append(best_pt)
+        yaw = round(pi, 4) if al_sign > 0 else 0.0
         for slot in range(1, robots_per + 1):
-            frac = (slot / (robots_per + 1)) if robots_per > 1 else 0.5
-            sy = y_lo + frac * max(0.1, y_hi - y_lo)
             robots.append({
                 "id": f"{al[0]}{slot}",
                 "alliance": al,
@@ -812,12 +1138,21 @@ def build_starter_scenario_and_graph(
                 "bot": "bots/median-cycler.json",
                 "behavior": "behaviors/independent-cycler.json",
                 "driver": "veteran",
-                "startXY": _safe_xy((base_x, sy)),
+                "startXY": picked[slot - 1],
                 "startYawRad": yaw,
             })
 
     event_kinds = list(season.of_type(EventKind))
-    physical_events = [event_kinds[0].id] if event_kinds else []
+    std_event = next(
+        (ek.id for ek in event_kinds if getattr(getattr(ek, "level", None), "name", "") == "REGIONAL_OR_DISTRICT_EVENT"),
+        None,
+    )
+    if std_event is None:
+        std_event = next(
+            (ek.id for ek in event_kinds if any(tok in ek.id for tok in ("regional", "district-event", "regular")) and "dcmp" not in ek.id and "cmp" not in ek.id),
+            event_kinds[0].id if event_kinds else None,
+        )
+    physical_events = [std_event] if std_event else []
 
     scenario: dict[str, Any] = {
         "id": f"starter-{_slug(season_arg, 'season')}",
@@ -854,12 +1189,8 @@ def main(argv: list[str] | None = None) -> int:
     season = load(args.season) if (args.season == "example" or p.exists()) else load(f"{INSTALLED}{args.season}")
     answers_doc = answers(season)
     field = season_geometry(season)
-    resolved_areas = list(args.areas) if args.areas else [
-        f"zone.{_slug(z['term'])}"
-        for z in ((answers_doc.get("field") or {}).get("zones") or ())
-        if isinstance(z.get("term"), str) and z["term"].strip()
-    ]
-    files = seed_cast_from_answers(answers_doc, resolved_areas or None, field=field)
+    resolved_areas = list(args.areas) if args.areas else _extract_floor_area_keys(field, answers_doc)
+    files = seed_cast_from_answers(answers_doc, resolved_areas, field=field)
     if field is not None and not p.exists() and args.season != "example":
         files.update(build_starter_scenario_and_graph(args.season, season, field, answers_doc, resolved_areas))
     for rel, payload in files.items():

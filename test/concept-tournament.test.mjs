@@ -112,10 +112,13 @@ test('concept:study evaluates concept-study@2 on the kernel solver and feeds con
   const prep = spawnSync(PYTHON, ['-c', `
 import json
 from pathlib import Path
+from game_model import Season
 from game_model.snapshots import write_snapshot
 import tests.game_model.referee_yard as yard
 out = Path(${JSON.stringify(root)})
-write_snapshot(yard.season(), out / "snapshot.json")
+base = yard.season()
+frame = yard.Thing(id="thing.frame", label="frame", sources=yard.S, kind=yard.ThingKind.ROBOT_PART, belongs=yard.Belonging.EACH_ROBOT, copies=yard.NA, part_of=(yard.ROBOT,), roles=(yard.PartRole.PERIMETER,))
+write_snapshot(Season(rows=(*base.rows.values(), frame)), out / "snapshot.json")
 fdir = out / "field"
 fdir.mkdir()
 auth = yard.authored()

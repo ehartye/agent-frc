@@ -84,6 +84,13 @@ def _piece_achievement_ids(answers_doc: dict[str, Any]) -> set[str]:
 def _award_period_map(answers_doc: dict[str, Any]) -> dict[str, set[str]]:
     """Return {achievement_id: {period_ids...}} for achievements paid by any scoring award or threshold."""
     paid: dict[str, set[str]] = {}
+    phase_by_span: dict[tuple[float, float], list[str]] = {}
+    for phase in ((answers_doc.get("clock") or {}).get("phases") or ()):
+        s = _si(phase.get("start"))
+        e = _si(phase.get("end"))
+        pids = [str(r) for r in ((phase.get("trace") or {}).get("rows") or ()) if str(r).startswith("period.")]
+        if s is not None and e is not None and pids:
+            phase_by_span.setdefault((round(s, 3), round(e, 3)), []).extend(pids)
     scoring = answers_doc.get("scoring") or {}
     for award in scoring.get("awards") or ():
         rows = [str(r) for r in ((award.get("trace") or {}).get("rows") or ())]
@@ -92,6 +99,11 @@ def _award_period_map(answers_doc: dict[str, Any]) -> dict[str, set[str]]:
         for p_item in award.get("periods") or ():
             if isinstance(p_item, str):
                 periods.append(p_item)
+            elif isinstance(p_item, dict):
+                s = _si(p_item.get("start"))
+                e = _si(p_item.get("end"))
+                if s is not None and e is not None:
+                    periods.extend(phase_by_span.get((round(s, 3), round(e, 3)), ()))
         p_set = set(periods) if periods else {"*"}
         for a in achs:
             paid.setdefault(a, set()).update(p_set)
@@ -103,56 +115,129 @@ def _award_period_map(answers_doc: dict[str, Any]) -> dict[str, set[str]]:
     return paid
 
 
+def _collect_instate_refs(obj: Any, out: list[tuple[str, bool]]) -> None:
+    if obj is None:
+        return
+    cls_name = type(obj).__name__
+    if cls_name == "InState":
+        target = getattr(obj, "state", None) or getattr(obj, "row", None)
+        if target is not None:
+            tid = getattr(target, "id", None)
+            if tid is None and hasattr(target, "of"):
+                tid = getattr(target.of, "id", None)
+            if isinstance(tid, str) and tid:
+                out.append((tid, bool(getattr(obj, "holds", True))))
+    for attr in ("conditions", "cases", "of", "members", "any_of", "all_of"):
+        sub = getattr(obj, attr, None)
+        if isinstance(sub, (list, tuple, set)):
+            for item in sub:
+                _collect_instate_refs(item, out)
+
+
+def _analyze_season_scoring(season: Any, answers_doc: dict[str, Any]) -> dict[str, Any]:
+    """Extract exact paid period maps, condition dependencies, and CreditLead splits from a live Season."""
+    from game_model import Achievement, Award, CreditLead
+    from game_model.scoring import unwrap
+
+    paid_periods: dict[str, set[str]] = {}
+    for aw in season.of_type(Award):
+        ach = unwrap(aw.achievement)
+        aid = getattr(ach, "id", "")
+        if not aid:
+            continue
+        pers = {unwrap(p).id for p in (getattr(aw, "during", ()) or ()) if hasattr(unwrap(p), "id")}
+        paid_periods.setdefault(aid, set()).update(pers or {"*"})
+    for thr in (answers_doc.get("scoring") or {}).get("thresholds") or ():
+        for r in (thr.get("trace") or {}).get("rows") or ():
+            if str(r).startswith("ach."):
+                paid_periods.setdefault(str(r), set()).add("*")
+
+    credit_lead_ids: set[str] = set()
+    condition_dependents: dict[str, set[str]] = {}
+    base_to_splits: dict[str, set[str]] = {}
+    for ach in season.of_type(Achievement):
+        test = getattr(ach, "test", None)
+        if isinstance(getattr(test, "credit_lead", None), CreditLead):
+            credit_lead_ids.add(ach.id)
+        refs: list[tuple[str, bool]] = []
+        _collect_instate_refs(test, refs)
+        for cond_id, _ in refs:
+            if ach.id in paid_periods:
+                condition_dependents.setdefault(cond_id, set()).add(ach.id)
+        for suffix in ("-auto-leader", "-not-auto-leader"):
+            if ach.id.endswith(suffix) and ach.id in paid_periods:
+                base_id = ach.id[: -len(suffix)]
+                base_to_splits.setdefault(base_id, set()).add(ach.id)
+
+    return {
+        "paidPeriods": paid_periods,
+        "creditLeadIds": credit_lead_ids,
+        "conditionDependents": condition_dependents,
+        "baseToSplits": base_to_splits,
+    }
+
+
 def _derive_credit_lead_match_log(season: Any, match_log_raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Auto-derive CreditLead-split shift achievements when a proposal logs base counts per shift + AUTO counts."""
     import copy
-    from game_model import CreditLead
+    from game_model import Achievement, Award, CreditLead
+    from game_model.scoring import unwrap
 
-    # Find achievements whose definition has a CreditLead test and split variants (e.g. *-auto-leader / *-not-auto-leader).
     lead_achs = [
-        (aid, ach)
-        for aid, ach in getattr(season, "achievements", {}).items()
-        if getattr(getattr(ach, "test", None), "credit_lead", None) is not None
-        and isinstance(getattr(ach.test, "credit_lead", None), CreditLead)
+        ach for ach in season.of_type(Achievement)
+        if isinstance(getattr(getattr(ach, "test", None), "credit_lead", None), CreditLead)
     ]
     if not lead_achs:
         return match_log_raw, []
-    lead_id = lead_achs[0][0]
-    # Find achievements that are paid in shift periods and require lead_id vs not lead_id.
-    pos_variants: list[str] = []
-    neg_variants: list[str] = []
-    shift_periods: set[str] = set()
-    for aw in getattr(season, "awards", ()):
-        a_id = getattr(aw, "achievement", "")
-        if not a_id:
+    lead_id = lead_achs[0].id
+
+    pos_ach_id: str | None = None
+    neg_ach_id: str | None = None
+    pos_periods: set[str] = set()
+    neg_periods: set[str] = set()
+    for aw in season.of_type(Award):
+        ach = unwrap(aw.achievement)
+        aid = getattr(ach, "id", "")
+        if not aid:
             continue
-        if a_id.endswith("-auto-leader") or ("leader" in a_id and "not" not in a_id):
-            pos_variants.append(a_id)
-            if getattr(aw, "period", None):
-                shift_periods.add(str(aw.period))
-        elif "not-auto-leader" in a_id or ("not" in a_id and "leader" in a_id):
-            neg_variants.append(a_id)
-            if getattr(aw, "period", None):
-                shift_periods.add(str(aw.period))
-    if not (pos_variants and neg_variants and shift_periods):
+        refs: list[tuple[str, bool]] = []
+        _collect_instate_refs(getattr(ach, "test", None), refs)
+        lead_refs = [holds for cid, holds in refs if cid == lead_id]
+        if not lead_refs:
+            continue
+        pers = {unwrap(p).id for p in (getattr(aw, "during", ()) or ()) if hasattr(unwrap(p), "id")}
+        if any(lead_refs):
+            pos_ach_id = pos_ach_id or aid
+            pos_periods.update(pers)
+        else:
+            neg_ach_id = neg_ach_id or aid
+            neg_periods.update(pers)
+    shift_periods = pos_periods | neg_periods
+    if not (pos_ach_id and neg_ach_id and shift_periods):
         return match_log_raw, []
 
-    base_ach = pos_variants[0].rsplit("-auto-leader", 1)[0]
-    alliances = match_log_raw.get("alliances") or []
+    base_ach = pos_ach_id.rsplit("-auto-leader", 1)[0]
+    alliances = match_log_raw.get("alliances")
+    if not isinstance(alliances, list):
+        return match_log_raw, []
     already_split = any(
-        str(row.get("achievement", "")) in (pos_variants[0], neg_variants[0], lead_id)
+        isinstance(row, dict) and str(row.get("achievement", "")) in (pos_ach_id, neg_ach_id, lead_id)
         for al in alliances
+        if isinstance(al, dict)
         for row in (al.get("happened") or ())
     )
     if already_split:
         return match_log_raw, []
 
-    # Check if alliances logged base_ach in any shift period and in period.auto.
     auto_totals: dict[str, int] = {}
     has_shift_base = False
     for al in alliances:
+        if not isinstance(al, dict):
+            continue
         al_name = str(al.get("alliance", "")).upper()
         for row in al.get("happened") or ():
+            if not isinstance(row, dict):
+                continue
             ach = str(row.get("achievement", ""))
             per = str(row.get("period", ""))
             cnt = int(row.get("count", 0))
@@ -173,9 +258,15 @@ def _derive_credit_lead_match_log(season: Any, match_log_raw: dict[str, Any]) ->
         if is_leader:
             new_rows.append({"achievement": lead_id, "period": "period.auto", "count": 1})
         for row in al.get("happened") or ():
-            if str(row.get("achievement", "")) == base_ach and str(row.get("period", "")) in shift_periods:
+            ach_s = str(row.get("achievement", ""))
+            per_s = str(row.get("period", ""))
+            if ach_s == base_ach and is_leader and per_s in pos_periods:
                 nr = dict(row)
-                nr["achievement"] = pos_variants[0] if is_leader else neg_variants[0]
+                nr["achievement"] = pos_ach_id
+                new_rows.append(nr)
+            elif ach_s == base_ach and not is_leader and per_s in neg_periods:
+                nr = dict(row)
+                nr["achievement"] = neg_ach_id
                 new_rows.append(nr)
             else:
                 new_rows.append(row)
@@ -183,7 +274,12 @@ def _derive_credit_lead_match_log(season: Any, match_log_raw: dict[str, Any]) ->
     return derived, notes
 
 
-def check_proposal_against_answers(answers_doc: dict[str, Any], proposal_doc: dict[str, Any]) -> dict[str, Any]:
+def check_proposal_against_answers(
+    answers_doc: dict[str, Any],
+    proposal_doc: dict[str, Any],
+    *,
+    season_index: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Check a whiteboard proposal's piece conservation and clock/travel-time feasibility against ``answers``."""
     match_log = proposal_doc["matchLog"] if "matchLog" in proposal_doc else proposal_doc
     assump = dict(proposal_doc.get("feasibilityAssumptions") or {})
@@ -192,7 +288,10 @@ def check_proposal_against_answers(answers_doc: dict[str, Any], proposal_doc: di
     period_durs, active_clock_s, robots_per = _period_durations(answers_doc)
     max_stock, has_routes = _supply_bounds(answers_doc)
     piece_achs = _piece_achievement_ids(answers_doc)
-    award_periods = _award_period_map(answers_doc)
+    award_periods = (season_index or {}).get("paidPeriods") or _award_period_map(answers_doc)
+    credit_lead_ids: set[str] = (season_index or {}).get("creditLeadIds") or set()
+    condition_dependents: dict[str, set[str]] = (season_index or {}).get("conditionDependents") or {}
+    base_to_splits: dict[str, set[str]] = (season_index or {}).get("baseToSplits") or {}
 
     free_speed = max(0.5, float(assump.get("freeSpeedMps", 4.2)))
     eff = max(0.2, min(1.0, float(assump.get("efficiencyFactor", 0.72))))
@@ -217,6 +316,7 @@ def check_proposal_against_answers(answers_doc: dict[str, Any], proposal_doc: di
         total_req_s = 0.0
         per_robot_s: dict[int, float] = {}
         per_period_s: dict[str, float] = {}
+        logged_achs = {str(r.get("achievement", "")) for r in (entry.get("happened") or ()) if int(r.get("count", 0)) > 0}
         for row in entry.get("happened") or ():
             ach_id = str(row.get("achievement", ""))
             cnt = int(row.get("count", 0))
@@ -224,9 +324,20 @@ def check_proposal_against_answers(answers_doc: dict[str, Any], proposal_doc: di
                 continue
             period_id = row.get("period")
             paid_periods = award_periods.get(ach_id)
-            if award_periods and (paid_periods is None or ("*" not in paid_periods and isinstance(period_id, str) and period_id not in paid_periods)):
+            is_condition_satisfied = (ach_id in credit_lead_ids) or bool(condition_dependents.get(ach_id, set()) & logged_achs)
+            if award_periods and not is_condition_satisfied and (paid_periods is None or ("*" not in paid_periods and isinstance(period_id, str) and period_id not in paid_periods)):
+                hint_parts: list[str] = []
                 related = sorted(p for p in (paid_periods or ()) if p != "*")
-                hint = f" (pays in: {', '.join(related)})" if related else " (no award pays this achievement in this period)"
+                if related:
+                    hint_parts.append(f"pays in: {', '.join(related)}")
+                deps = sorted(condition_dependents.get(ach_id, set()) | base_to_splits.get(ach_id, set()))
+                if deps:
+                    dep_desc = []
+                    for d_id in deps:
+                        d_pers = sorted(p for p in award_periods.get(d_id, set()) if p != "*")
+                        dep_desc.append(f"{d_id} ({', '.join(d_pers)})" if d_pers else d_id)
+                    hint_parts.append(f"paid via: {'; '.join(dep_desc)}")
+                hint = f" ({'; '.join(hint_parts)})" if hint_parts else " (no award pays this achievement in this period)"
                 findings.append({
                     "severity": "WARN",
                     "code": "uncredited-count",
@@ -337,6 +448,7 @@ def _load_season(spec: str):
 def evaluate_proposal(season_spec: str, proposal_path: Path) -> dict[str, Any]:
     """Score a whiteboard proposal with ``game_model.score`` and check physical conservation."""
     from game_model.answers import answers
+    from game_model.batch import variants
     from game_model.matchlog import LogError, log_from_json
     from game_model.score import score
 
@@ -351,26 +463,42 @@ def evaluate_proposal(season_spec: str, proposal_path: Path) -> dict[str, Any]:
     try:
         season = _load_season(season_spec)
         answers_doc = answers(season)
+        season_index = _analyze_season_scoring(season, answers_doc)
         derived_log, derivation_notes = _derive_credit_lead_match_log(season, match_log_raw)
-        ms = score(season, log_from_json(derived_log))
+        parsed_log = log_from_json(derived_log)
+        ms = score(season, parsed_log)
     except (LogError, KeyError, ValueError, TypeError, OSError) as exc:
         raise ProposalInputError(str(exc)) from exc
     effective_doc = {**proposal_doc, "matchLog": derived_log} if "matchLog" in proposal_doc else derived_log
-    conservation = check_proposal_against_answers(answers_doc, effective_doc)
+    conservation = check_proposal_against_answers(answers_doc, effective_doc, season_index=season_index)
     if derivation_notes:
         conservation["derivationNotes"] = derivation_notes
 
-    official = {}
-    for al, res in ms.alliances.items():
-        official[al.name] = {
-            "matchPoints": float(res.match_points.si) if res.match_points is not None else None,
-            "rankingPoints": float(res.ranking_points.si) if res.ranking_points is not None else None,
-            "result": res.result.name,
-            "reached": list(res.reached),
-            "lines": [{"id": rid, "label": lbl, "amount": repr(amt)} for rid, lbl, amt in res.lines],
-            "notes": list(res.notes),
-        }
-    return {
+    def _format_alliances(match_score: Any) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for al, res in match_score.alliances.items():
+            out[al.name] = {
+                "matchPoints": float(res.match_points.si) if res.match_points is not None else None,
+                "rankingPoints": float(res.ranking_points.si) if res.ranking_points is not None else None,
+                "result": res.result.name,
+                "reached": list(res.reached),
+                "lines": [{"id": rid, "label": lbl, "amount": repr(amt)} for rid, lbl, amt in res.lines],
+                "notes": list(res.notes),
+            }
+        return out
+
+    official = _format_alliances(ms)
+    reading_scores: dict[str, dict[str, Any]] = {}
+    if not official:
+        v_list = list(variants(season))
+        if v_list:
+            for r_name, v_season in v_list:
+                r_ms = score(v_season, parsed_log)
+                reading_scores[r_name] = _format_alliances(r_ms)
+            first_scores = next(iter(reading_scores.values()))
+            if first_scores:
+                official = first_scores
+    result: dict[str, Any] = {
         "schema": "agent-frc/proposal-check-result@1",
         "proposalId": proposal_doc.get("id", proposal_path.stem),
         "title": proposal_doc.get("title", proposal_path.stem),
@@ -382,6 +510,9 @@ def evaluate_proposal(season_spec: str, proposal_path: Path) -> dict[str, Any]:
         "untoldTotals": list(ms.untold),
         "conservation": conservation,
     }
+    if reading_scores:
+        result["readingScores"] = reading_scores
+    return result
 
 
 def format_report_text(report: dict[str, Any]) -> str:
@@ -397,6 +528,12 @@ def format_report_text(report: dict[str, Any]) -> str:
             f"  {al}: {pts_str}, {rp_str} ({sc['result']}) | "
             f"{cons.get('proposedPieces', 0)} pcs, {cons.get('clockUtilization', 0.0) * 100:.0f}% clock"
         )
+    for r_name, r_scores in (report.get("readingScores") or {}).items():
+        summary_parts = [
+            f"{al}={sc['matchPoints']:g} pts" if sc.get("matchPoints") is not None else f"{al}=undecided"
+            for al, sc in r_scores.items()
+        ]
+        lines.append(f"  [READING] {r_name}: {', '.join(summary_parts)}")
     for note in report.get("incompleteRules") or ():
         lines.append(f"  [INCOMPLETE] {note}")
     for f in (report.get("conservation") or {}).get("findings", ()):

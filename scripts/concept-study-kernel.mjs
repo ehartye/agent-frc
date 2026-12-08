@@ -1,5 +1,5 @@
 // Kernel CPython match evaluator & rules-basis verifier for agent-frc/concept-study@2.
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -18,7 +18,7 @@ export const KERNEL_CONCEPT_SCOPE =
 
 const evalScript = fileURLToPath(new URL('./concept_study_eval.py', import.meta.url));
 const robotScopeScript = fileURLToPath(new URL('./robot-limit-scope.py', import.meta.url));
-const supportedSweeps = /^\/(drive\/(topSpeed|accel|rotation)|inputs\/\d+\/secondsPerPiece|storage\/(capacity\/[^/]+|transferTime)|outputs\/\d+\/(secondsPerPiece|successFraction|ranged\/firesWhileMoving\/successFraction)|endgame\/climbTime)\/value$/;
+const supportedSweeps = /^\/(drive\/(topSpeed|accel|rotation)|inputs\/\d+\/secondsPerPiece|storage\/(capacity\/[^/]+|transferTime)|outputs\/\d+\/(secondsPerPiece|successFraction|place\/liftRate|ranged\/firesWhileMoving\/successFraction)|endgame\/climbTime)\/value$/;
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -120,16 +120,45 @@ export function computeEvalTimeoutMs({planned = 1, mode = 'kinematic', budgetSec
   return Math.max(300_000, budgetMs);
 }
 
-function invokeEval(python, cmd, request, {timeoutMs = 300000, planned = 0, mode = 'kinematic', allowLong = false, checkpointPath = null} = {}) {
+async function invokeEval(python, cmd, request, {timeoutMs = 300000, planned = 0, mode = 'kinematic', allowLong = false, checkpointPath = null, log = () => {}} = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-study-eval-'));
   const reqFile = path.join(dir, 'request.json');
   try {
     writeFileSync(reqFile, JSON.stringify(request));
-    const res = spawnSync(python, ['-B', evalScript, cmd, '--request', reqFile], {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: timeoutMs,
-      maxBuffer: 32 * 1024 * 1024,
+    const res = await new Promise(resolve => {
+      const child = spawn(python, ['-B', evalScript, cmd, '--request', reqFile], {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      let errBuf = '';
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try { child.kill(); } catch { /* ignore */ }
+      }, timeoutMs);
+      child.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); });
+      child.stderr.on('data', chunk => {
+        const text = chunk.toString('utf8');
+        stderr += text;
+        errBuf += text;
+        let nl;
+        while ((nl = errBuf.indexOf('\n')) >= 0) {
+          const line = errBuf.slice(0, nl).trim();
+          errBuf = errBuf.slice(nl + 1);
+          if (line.startsWith('[concept:study]')) log(line);
+        }
+      });
+      child.on('error', error => {
+        clearTimeout(timer);
+        resolve({status: 1, stdout, stderr, error});
+      });
+      child.on('close', status => {
+        clearTimeout(timer);
+        if (errBuf.trim().startsWith('[concept:study]')) log(errBuf.trim());
+        resolve({status: status ?? 1, stdout, stderr, error: timedOut ? {code: 'ETIMEDOUT'} : null});
+      });
     });
     if (res.error?.code === 'ETIMEDOUT') {
       const advice = allowLong
@@ -371,7 +400,7 @@ export async function compareKernelConcepts(
   });
 
   // Screen official robot limits BEFORE playing matches so invalid limit/claim inputs fail in <1s.
-  const preBasis = invokeEval(python, 'inspect-basis', {side: study.side, contexts});
+  const preBasis = await invokeEval(python, 'inspect-basis', {side: study.side, contexts});
   const preRules = {...preBasis.rules, kernelRevision: revision ?? study.kernelRevision ?? null};
   const preGameSelector = preRules.season ? {season: preRules.season} : {snapshot: preBasis.firstSnapshotPath};
   const preSelection = {...preGameSelector, events: preRules.eventContext.events, level: preRules.eventContext.level};
@@ -397,7 +426,7 @@ export async function compareKernelConcepts(
     .digest('hex')
     .slice(0, 16);
   const timeoutMs = computeEvalTimeoutMs({planned, mode, budgetSeconds: budgetSeconds ?? 300, allowLong: Boolean(allowLong), workers: effWorkers});
-  const evalOut = invokeEval(python, 'evaluate', {
+  const evalOut = await invokeEval(python, 'evaluate', {
     studyId: study.id,
     side: study.side,
     mode,
@@ -416,7 +445,7 @@ export async function compareKernelConcepts(
       conceptDoc: expandedDocs.get(role.id),
       behaviorPath: behaviorByRole.get(role.id) ?? behaviorByRole.get(role.id.split('@')[0]) ?? null,
     })),
-  }, {timeoutMs, planned, mode, allowLong: Boolean(allowLong), checkpointPath});
+  }, {timeoutMs, planned, mode, allowLong: Boolean(allowLong), checkpointPath, log});
 
   if (evalOut.status === 'stopped') {
     log('Stopped after probe batch: projected ' + evalOut.projectedSeconds + 's exceeds budget (use --allow-long or --budget-seconds to continue).');
@@ -509,5 +538,5 @@ export async function verifyKernelStudyBasis(
     expectedRevision: expectedRules?.kernelRevision ?? undefined,
     runtimeResolver,
   });
-  invokeEval(python, 'verify-basis', {expectedRules, contexts});
+  await invokeEval(python, 'verify-basis', {expectedRules, contexts});
 }

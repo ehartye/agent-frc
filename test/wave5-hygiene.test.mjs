@@ -141,11 +141,11 @@ test('inspectEnvironment reports stale-kernel when prepared revision differs fro
     }));
 
     const report = inspectEnvironment({task: 'game-model', gameRuntime: dir, run: fakeRun});
-    assert.equal(report.ready, true);
+    assert.equal(report.ready, false);
     assert.equal(report.gameModel.status, 'stale-kernel');
     assert.equal(report.gameModel.pinnedRevision, pinnedKernelRevision);
     assert.equal(report.gameModel.generations, 1);
-    assert.ok(report.nextSteps.some(step => step.action.includes(pinnedKernelRevision)));
+    assert.ok(report.nextSteps.some(step => step.required === true && step.action.includes(pinnedKernelRevision)));
     assert.ok(report.nextSteps.some(step => step.action.includes('--install-season')));
   } finally {
     rmSync(dir, {recursive: true, force: true});

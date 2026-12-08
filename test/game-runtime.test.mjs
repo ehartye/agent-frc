@@ -12,7 +12,7 @@ import {prepareGameRuntime} from '../scripts/prepare-game-runtime.mjs';
 import {inspectEnvironment, parseArgs} from '../scripts/setup-health.mjs';
 
 const command = fileURLToPath(new URL('../scripts/check-environment.mjs', import.meta.url));
-const revision = 'a'.repeat(40);
+const revision = pinnedKernelRevision;
 const wheel = 'frc_design_kernel-0.1.0-py3-none-any.whl';
 const supportsGame = Number(process.versions.node.split('.')[0]) >= 22;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -87,17 +87,17 @@ test('setup accepts the resolved build and diagnoses version, installation and a
   for (const interpreterVersion of ['3.15.1', '4.0.0']) {
     assert.equal(inspect({interpreterVersion}).ready, true, interpreterVersion);
   }
-  for (const [options, status] of [
-    [{interpreterVersion: '3.13.12'}, 'wrong-python'],
-    [{modelVersion: 27, answersVersion: 2}, 'incompatible-kernel'],
-    [{answersVersion: 2}, 'incompatible-kernel'],
-    [{issue: 'Installed kernel is from another wheel'}, 'mixed-runtime']
+  for (const [options, status, pattern] of [
+    [{interpreterVersion: '3.13.12'}, 'wrong-python', /--prepare-game-runtime/],
+    [{modelVersion: 27, answersVersion: 2}, 'incompatible-kernel', /--prepare-game-runtime|update Agent FRC/i],
+    [{answersVersion: 2}, 'incompatible-kernel', /--prepare-game-runtime|update Agent FRC/i],
+    [{issue: 'Installed kernel is from another wheel'}, 'mixed-runtime', /--prepare-game-runtime/]
   ]) {
     const refused = inspect(options);
     assert.equal(refused.ready, false);
     assert.equal(refused.gameModel.status, status);
     assert.equal(refused.nextSteps.length, 1);
-    assert.match(refused.nextSteps[0].action, /--prepare-game-runtime/);
+    assert.match(refused.nextSteps[0].action, pattern);
   }
   writeFileSync(path.join(generation, wheel), 'another build');
   const mixed = inspect();
@@ -126,6 +126,7 @@ test('incompatible-kernel diagnostics name the pinned revision and avoid circula
   const {root, python, writeReceipt} = prepared(t);
   const inspect = (options = {}) => inspectEnvironment({task: 'game-model', gameRuntime: root, run: installed(python, options)});
 
+  writeReceipt({revision: 'a'.repeat(40)});
   const older = inspect({modelVersion: 27, answersVersion: 2});
   assert.equal(older.ready, false);
   assert.equal(older.gameModel.status, 'incompatible-kernel');

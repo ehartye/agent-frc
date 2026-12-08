@@ -150,7 +150,23 @@ function checkKernelRefsInTree(root, pinnedRevision, issue) {
   }
 
   for (const rel of workflowFiles) {
-    const lines = fs.readFileSync(path.join(root, rel), 'utf8').split(/\r?\n/);
+    const rawText = fs.readFileSync(path.join(root, rel), 'utf8');
+    const fetchRe = /\bfetch\b[^\n]*https:\/\/github\.com\/ehartye\/frc-design-kernel(?:\.git)?(?:\s+([^\s"'`\\]+))?/g;
+    for (const fm of rawText.matchAll(fetchRe)) {
+      const ref = fm[1];
+      const line = lineNumberAt(rawText, fm.index);
+      if (!ref) {
+        issue(`${rel}:${line}`, 'unpinned-kernel-ref', 'Git fetch of frc-design-kernel must specify a 40-character commit SHA.');
+      } else {
+        checkedRefs++;
+        if (!SHA40.test(ref)) {
+          issue(`${rel}:${line}`, 'unpinned-kernel-ref', `Kernel fetch ref "${ref}" must be a 40-character commit SHA.`);
+        } else if (ref !== pinnedRevision) {
+          issue(`${rel}:${line}`, 'kernel-pin-mismatch', `Kernel fetch ref ${ref} does not match pinnedKernelRevision ${pinnedRevision}.`);
+        }
+      }
+    }
+    const lines = rawText.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
       const m = /^(\s*)repository:\s*['"]?ehartye\/frc-design-kernel['"]?\s*(?:#.*)?$/.exec(lines[i]);
       if (!m) continue;

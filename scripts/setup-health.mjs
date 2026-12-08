@@ -69,7 +69,7 @@ export function assessLibraries(libraries,expected={}){
 }
 // CI uses the minimum supported Python.
 export const suitePython='3.14';
-export function inspectEnvironment({task='core',python,expected={},project,expectedJava,cwd,appendPaths=[],gameRuntime,run=spawnSync}={}){
+export function inspectEnvironment({task='core',python,expected={},project,expectedJava,cwd,appendPaths=[],gameRuntime,allowStaleKernel=false,run=spawnSync}={}){
  if(task==='preliminary-design')throw Error('Official preliminary design uses the prepared game-model environment. '+recovery);
  if((cwd!==undefined||appendPaths.length)&&!['cad-physics','native-cad','physics'].includes(task))throw Error('Python launch context requires a Python task');
  if(cwd!==undefined&&(typeof cwd!=='string'||!cwd.trim()))throw Error('Choose the test working directory');
@@ -78,7 +78,7 @@ export function inspectEnvironment({task='core',python,expected={},project,expec
  if(project!==undefined&&(typeof project!=='string'||!project.trim()))throw Error('Choose the robot project folder');
  if(task==='game-model'){
   if(Object.keys(expected).length)throw Error('Game tools check the prepared kernel revision and native formats; use --prepare-game-runtime to prepare the pinned kernel revision.');
-  return inspectGameEnvironment({python,root:gameRuntime,run});
+  return inspectGameEnvironment({python,root:gameRuntime,run,allowStaleKernel});
  }
  if(gameRuntime!==undefined)throw Error('--game-runtime requires --task game-model');
  const selectable=selectLibraries(task);
@@ -122,7 +122,7 @@ function countGenerations(directory) {
  }
 }
 
-function inspectGameEnvironment({python, root, run}) {
+function inspectGameEnvironment({python, root, run, allowStaleKernel = false}) {
  const directory=gameRuntimeRoot(root);
  const report={schema:'agent-frc/environment-health@1',task:'game-model',plugin:run===spawnSync?inspectPluginVersion():{version:JSON.parse(readFileSync(path.join(PLUGIN_ROOT,'package.json'),'utf8')).version??null,tag:null,commitsBehindMain:null,status:'unknown'},node:{version:process.versions.node,supported:validGameNode()},
   python:null,libraries:[],ready:false,nextSteps:[]};
@@ -132,9 +132,9 @@ function inspectGameEnvironment({python, root, run}) {
   report.pythonStatus='probed';
   const stale = runtime.provenance.revision !== pinnedKernelRevision;
   report.gameModel={status:stale?'stale-kernel':'available',directory,pinnedRevision:pinnedKernelRevision,generations:countGenerations(directory),provenance:runtime.provenance,seasons:runtime.seasons};
-  report.ready=true;
+  report.ready=!stale || Boolean(allowStaleKernel);
   if (stale) {
-   report.nextSteps.push({required:false,action:`Prepared runtime is at kernel revision ${runtime.provenance.revision}, while this plugin release pins ${pinnedKernelRevision}. ${recovery}`});
+   report.nextSteps.push({required:!allowStaleKernel,action:`Prepared runtime is at kernel revision ${runtime.provenance.revision}, while this plugin release pins ${pinnedKernelRevision}. ${recovery}`});
   }
   if (!runtime.seasons.length) {
    report.nextSteps.push({required:false,action:'No season packs are installed yet. Install a season pack with: node scripts/check-environment.mjs --task game-model --install-season <SEASON_ID>'});

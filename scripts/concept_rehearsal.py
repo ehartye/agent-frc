@@ -216,7 +216,7 @@ def _infer_decline_reasons(
         reasons: list[str] = []
         t_raw = scoring.get(r.alliance)
         targets = list(t_raw) if isinstance(t_raw, tuple) else ([t_raw] if t_raw is not None else [])
-        target_kinds = {getattr(t, "kind", "ranged") for t in targets}
+        target_kinds = {getattr(t, "mode", None) or getattr(t, "kind", "ranged") for t in targets}
         bot_out_kinds = {getattr(o, "kind", "ranged") for o in getattr(r.spec, "outputs", ())}
         if targets and bot_out_kinds and not (bot_out_kinds & target_kinds):
             reasons.append(
@@ -224,9 +224,17 @@ def _infer_decline_reasons(
             )
         elif not targets:
             reasons.append(f"score_target: no scoringTargets defined for {r.alliance}")
-        sel_areas = set(getattr(r.policy.stock_selector, "areas", {}).keys()) if getattr(r.policy, "stock_selector", None) else set()
-        if sel_areas and stock_areas and not (sel_areas & stock_areas):
-            reasons.append(f"collect_stock: behavior stock_selector areas {sorted(sel_areas)[:3]} match none of the scenario stock areas")
+        opp_tag = " red " if r.alliance == "BLUE" else " blue "
+        usable_stock_areas = {a for a in stock_areas if opp_tag not in f" {a} "}
+        usable_stock_bases = {a.split(" ", 1)[0] for a in usable_stock_areas}
+        pol_areas = getattr(r.policy, "areas", None)
+        if pol_areas is None and getattr(r.policy, "stock_selector", None) is not None:
+            pol_areas = getattr(r.policy.stock_selector, "areas", None)
+        sel_areas = set(pol_areas.keys()) if isinstance(pol_areas, dict) or hasattr(pol_areas, "keys") else set()
+        if sel_areas and usable_stock_areas and not (sel_areas & (usable_stock_areas | usable_stock_bases)):
+            reasons.append(
+                f"collect_stock: 0 pieces in policy areas {sorted(sel_areas)[:3]}; available stock areas: {sorted(usable_stock_areas)[:4]}"
+            )
         if reasons:
             reasons_by_bot[r.id] = reasons
     return reasons_by_bot
