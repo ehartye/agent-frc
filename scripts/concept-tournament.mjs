@@ -317,7 +317,7 @@ export function betterDirection(pointer) {
 
 // Builds and plays the tournament. options: maxMatches, allowLong, now (milliseconds), log, outDir (the folder
 // result file references are relative to). Returns {status: 'ok', results} or {status: 'stopped', reason}.
-export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,workers,budgetSeconds,now=()=>performance.now(),log=()=>{},outDir,gameRuntime,projectRoot=process.cwd()}={}) {
+export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,workers,budgetSeconds,outPath,now=()=>performance.now(),log=()=>{},outDir,gameRuntime,projectRoot=process.cwd()}={}) {
   const studyPath=path.resolve(studyFile), dir=path.dirname(studyPath), refer=file=>posix(path.relative(outDir??dir,file));
   const studyBytes=readFileSync(studyPath), study=decode(studyBytes);
   if(study?.schema!==STUDY_SCHEMA || study.profile!==undefined)
@@ -333,7 +333,7 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   }
   const expansion=expandConceptStudy(study,documents);
   if(documents.size!==expansion.baseRoles.length)throw Error('Pin a concept bot for each native candidate.');
-  const played=await compareKernelConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,workers,budgetSeconds,log});
+  const played=await compareKernelConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,workers,budgetSeconds,outPath,log});
   if(played.status!=='ok')return played;
   const {comparison,axes,variants,openAxes,partnerSets=[],referenceCandidate=null,scenarioSweeps=[],openRefereeTests=[],incompleteScoreNotes=[],rules,officialLimits}=played;
   const contexts=comparison.contexts.map(({id,basis,baseContext,partnerSet,scenarioAxis,scenarioValue})=>({
@@ -366,12 +366,12 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   return {status:'ok',results};
 }
 
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--workers N] [--allow-long] [--max-matches N] [--full]';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
 
 // The command line. Returns the exit code; io injects the clock and output for tests.
 export async function main(args,{now,log=console.log,error=console.error}={}) {
   if(args.some(a=>a==='--help'||a==='-h')){log(USAGE);return 0;}
-  let study,out,html,gameRuntime,workers,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
+  let study,out,html,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
   for(let i=0;i<args.length;i++){
     const arg=args[i], value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
     try{
@@ -379,6 +379,7 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
       else if(arg==='--html' && html===undefined)html=value();
       else if(arg==='--game-runtime' && gameRuntime===undefined)gameRuntime=value();
       else if(arg==='--workers'){workers=Number(value());if(!Number.isInteger(workers) || workers<1)throw Error('--workers takes a positive whole number.');}
+      else if(arg==='--budget-seconds'){budgetSeconds=Number(value());if(!Number.isFinite(budgetSeconds) || budgetSeconds<=0)throw Error('--budget-seconds takes a positive number.');}
       else if(arg==='--allow-long')allowLong=true;
       else if(arg==='--full')full=true;
       else if(arg==='--max-matches'){maxMatches=Number(value());if(!Number.isInteger(maxMatches) || maxMatches<1)throw Error('--max-matches takes a positive whole number.');}
@@ -394,7 +395,8 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
   };
   try{
     folder(out);if(html!==undefined)folder(html);
-    const run=await runTournament(study,{maxMatches,allowLong,full,workers,log,gameRuntime,outDir:path.dirname(path.resolve(out)),...(now?{now}:{})});
+    const outPath=path.resolve(out);
+    const run=await runTournament(study,{maxMatches,allowLong,full,workers,budgetSeconds,outPath,log,gameRuntime,outDir:path.dirname(outPath),...(now?{now}:{})});
     if(run.status!=='ok')return 3;
     try{writeFileSync(out,JSON.stringify(run.results)+'\n');}catch(e){throw Error('Cannot write '+out+': '+e.message);}
     log('Results: '+path.resolve(out));

@@ -109,14 +109,18 @@ export function resolveStudyRuntime({gameRuntime, expectedRevision, runtimeResol
   return {python, runtime: directPythonRuntime(python), revision: null};
 }
 
-export function computeEvalTimeoutMs({planned = 1, mode = 'kinematic', budgetSeconds = 300, allowLong = false} = {}) {
+export function computeEvalTimeoutMs({planned = 1, mode = 'kinematic', budgetSeconds = 300, allowLong = false, workers = 4} = {}) {
+  const effWorkers = Math.max(1, Number(workers) || 4);
+  const waves = Math.max(1, Math.ceil(Math.max(1, Number(planned) || 1) / effWorkers));
+  const perMatchCeilingMs = mode === 'physics3d' ? 240_000 : 180_000;
   const budgetMs = (Math.max(60, Number(budgetSeconds) || 300) + 120) * 1000;
-  const perMatchMs = mode === 'physics3d' ? 15000 : 4000;
-  const longMs = allowLong ? Math.max(900000, Math.max(1, Number(planned) || 1) * perMatchMs) : 300000;
-  return Math.max(300000, budgetMs, longMs);
+  if (allowLong) {
+    return Math.max(budgetMs, 1_800_000, waves * perMatchCeilingMs + 180_000);
+  }
+  return Math.max(300_000, budgetMs);
 }
 
-function invokeEval(python, cmd, request, {timeoutMs = 300000, planned = 0, mode = 'kinematic'} = {}) {
+function invokeEval(python, cmd, request, {timeoutMs = 300000, planned = 0, mode = 'kinematic', allowLong = false, checkpointPath = null} = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-study-eval-'));
   const reqFile = path.join(dir, 'request.json');
   try {
@@ -128,9 +132,12 @@ function invokeEval(python, cmd, request, {timeoutMs = 300000, planned = 0, mode
       maxBuffer: 32 * 1024 * 1024,
     });
     if (res.error?.code === 'ETIMEDOUT') {
+      const advice = allowLong
+        ? 'increase --workers or --budget-seconds'
+        : 'increase --workers, --budget-seconds, or pass --allow-long';
+      const resume = checkpointPath ? ` Completed trials were saved to ${checkpointPath}; rerun to resume.` : '';
       throw Error(
-        `concept_study_eval timed out after ${Math.round(timeoutMs / 1000)}s while running ${planned} ${mode} matches ` +
-        '(increase --workers, --budget-seconds, or pass --allow-long).',
+        `concept_study_eval timed out after ${Math.round(timeoutMs / 1000)}s while running ${planned} ${mode} matches (${advice}).${resume}`,
       );
     }
     if (res.error || res.status !== 0) {
@@ -146,7 +153,7 @@ export async function compareKernelConcepts(
   study,
   expansion,
   documents,
-  {dir, projectRoot, gameRuntime, maxMatches, allowLong, workers, budgetSeconds, log = () => {}, runtimeResolver = resolveGameRuntime} = {},
+  {dir, projectRoot, gameRuntime, maxMatches, allowLong, workers, budgetSeconds, outPath, log = () => {}, runtimeResolver = resolveGameRuntime} = {},
 ) {
   if (study?.schema !== STUDY_SCHEMA || study.profile !== undefined || !label(study.id) || !['blue', 'red'].includes(study.side)) {
     throw Error('Supply an agent-frc/concept-study@2 concept study with an ID and focal side (blue or red).');
@@ -338,7 +345,33 @@ export async function compareKernelConcepts(
     runtimeResolver,
   });
 
-  const timeoutMs = computeEvalTimeoutMs({planned, mode, budgetSeconds: budgetSeconds ?? 300, allowLong: Boolean(allowLong)});
+  // Screen official robot limits BEFORE playing matches so invalid limit/claim inputs fail in <1s.
+  const preBasis = invokeEval(python, 'inspect-basis', {side: study.side, contexts});
+  const preRules = {...preBasis.rules, kernelRevision: revision ?? study.kernelRevision ?? null};
+  const preGameSelector = preRules.season ? {season: preRules.season} : {snapshot: preBasis.firstSnapshotPath};
+  const preSelection = {...preGameSelector, events: preRules.eventContext.events, level: preRules.eventContext.level};
+  const officialLimits = Object.fromEntries(
+    study.roles.map(role => [
+      role.id,
+      screenConceptLimits(documents.get(role.id), {
+        runtime,
+        selection: preSelection,
+        edition: preRules.documents,
+        reading: preRules.reading ?? undefined,
+        root: projectRoot,
+        claimInput: role.claims,
+        limitEvidence: role.limitEvidence,
+      }),
+    ]),
+  );
+
+  const effWorkers = workers ?? study.workers ?? 4;
+  const checkpointPath = outPath ? `${outPath}.partial.jsonl` : null;
+  const studyKey = createHash('sha256')
+    .update(JSON.stringify({id: study.id, revision: preRules.kernelRevision, mode, seconds: study.seconds ?? null, seeds, contexts: contexts.map(c => c.id), candidates: candidates.map(c => c.id)}))
+    .digest('hex')
+    .slice(0, 16);
+  const timeoutMs = computeEvalTimeoutMs({planned, mode, budgetSeconds: budgetSeconds ?? 300, allowLong: Boolean(allowLong), workers: effWorkers});
   const evalOut = invokeEval(python, 'evaluate', {
     studyId: study.id,
     side: study.side,
@@ -349,36 +382,25 @@ export async function compareKernelConcepts(
     allowLong: Boolean(allowLong),
     budgetSeconds: budgetSeconds ?? 300,
     rateLimits: study.rateLimits ?? null,
+    checkpointPath,
+    studyKey,
     contexts,
     candidates: candidates.map(role => ({
       id: role.id,
       conceptDoc: expandedDocs.get(role.id),
       behaviorPath: behaviorByRole.get(role.id) ?? behaviorByRole.get(role.id.split('@')[0]) ?? null,
     })),
-  }, {timeoutMs, planned, mode});
+  }, {timeoutMs, planned, mode, allowLong: Boolean(allowLong), checkpointPath});
 
   if (evalOut.status === 'stopped') {
-    log('Stopped after probe batch: projected ' + evalOut.projectedSeconds + 's exceeds budget (use --allow-long to continue).');
+    log('Stopped after probe batch: projected ' + evalOut.projectedSeconds + 's exceeds budget (use --allow-long or --budget-seconds to continue).');
     return {status: 'stopped', reason: evalOut.reason ?? 'time-budget', projectedSeconds: evalOut.projectedSeconds, planned};
+  }
+  if (checkpointPath) {
+    rmSync(checkpointPath, {force: true});
   }
 
   const rules = {...evalOut.rules, kernelRevision: revision ?? study.kernelRevision ?? null};
-  const gameSelector = rules.season ? {season: rules.season} : {snapshot: evalOut.firstSnapshotPath};
-  const selection = {...gameSelector, events: rules.eventContext.events, level: rules.eventContext.level};
-  const officialLimits = Object.fromEntries(
-    study.roles.map(role => [
-      role.id,
-      screenConceptLimits(documents.get(role.id), {
-        runtime,
-        selection,
-        edition: rules.documents,
-        reading: rules.reading ?? undefined,
-        root: projectRoot,
-        claimInput: role.claims,
-        limitEvidence: role.limitEvidence,
-      }),
-    ]),
-  );
 
   const profile = {game: rules.game, edition: rules.documents};
   const complete = evalOut.status === 'complete';

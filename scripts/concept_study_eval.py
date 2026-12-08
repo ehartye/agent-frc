@@ -170,19 +170,9 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
+def _collect_study_basis(req: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, tuple[str, int]], dict[str, Any]]:
     side = str(req["side"]).lower()
-    opp = "red" if side == "blue" else "blue"
-    mode = str(req.get("mode") or "kinematic")
-    seconds = req.get("seconds")
-    seeds = [int(s) for s in (req.get("seeds") or [1])]
     contexts = req["contexts"]
-    candidates = req["candidates"]
-    allow_long = bool(req.get("allowLong", False))
-    budget_s = float(req.get("budgetSeconds") or 300.0)
-    requested_workers = req.get("workers")
-    rate_limits = req.get("rateLimits") if isinstance(req.get("rateLimits"), dict) else None
-
     bases: list[dict[str, Any]] = []
     focal_by_ctx: dict[str, tuple[str, int]] = {}
     for ctx in contexts:
@@ -195,7 +185,6 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
             )
         focal_by_ctx[ctx_id] = _resolve_focal_robot(basis["robots"], side, ctx["slot"], ctx_id)
         bases.append(basis)
-
     first_basis = bases[0]
     rules = {
         "season": first_basis["season"],
@@ -206,6 +195,32 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
         "reading": first_basis["reading"],
         "modelVersion": first_basis["modelVersion"],
     }
+    return bases, focal_by_ctx, rules
+
+
+def inspect_basis(req: dict[str, Any]) -> dict[str, Any]:
+    bases, _focal_by_ctx, rules = _collect_study_basis(req)
+    return {"rules": rules, "firstSnapshotPath": bases[0]["snapshotPath"]}
+
+
+def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
+    side = str(req["side"]).lower()
+    opp = "red" if side == "blue" else "blue"
+    mode = str(req.get("mode") or "kinematic")
+    seconds = req.get("seconds")
+    seeds = [int(s) for s in (req.get("seeds") or [1])]
+    contexts = req["contexts"]
+    candidates = req["candidates"]
+    allow_long = bool(req.get("allowLong", False))
+    budget_s = float(req.get("budgetSeconds") or 300.0)
+    requested_workers = req.get("workers")
+    rate_limits = req.get("rateLimits") if isinstance(req.get("rateLimits"), dict) else None
+    checkpoint_raw = req.get("checkpointPath")
+    checkpoint_path = Path(checkpoint_raw).resolve() if checkpoint_raw else None
+    study_key = str(req.get("studyKey") or "")
+
+    bases, focal_by_ctx, rules = _collect_study_basis(req)
+    first_basis = bases[0]
 
     with tempfile.TemporaryDirectory(prefix="agent-frc-concept-study-") as tmp_dir:
         tmp = Path(tmp_dir)
@@ -255,34 +270,51 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                         "sameAsFocal": ctx_same_as_focal,
                     })
 
-        default_workers = min(os.cpu_count() or 4, 8)
-        workers = max(1, min(int(requested_workers) if requested_workers is not None else default_workers, max(1, len(tasks))))
-
         results_list: list[dict[str, Any]] = []
-        t0 = perf_counter()
-        if workers == 1 or len(tasks) <= 1:
-            probe_n = min(3, len(tasks))
-            for task in tasks[:probe_n]:
-                results_list.append(_run_single_trial_task(task))
-            if probe_n < len(tasks) and not allow_long:
-                elapsed = perf_counter() - t0
-                projected = (elapsed / probe_n) * len(tasks)
-                if projected > budget_s:
-                    return {
-                        "status": "stopped",
-                        "reason": "time-budget",
-                        "projectedSeconds": round(projected, 1),
-                        "plannedMatches": len(tasks),
-                    }
-            for task in tasks[probe_n:]:
-                results_list.append(_run_single_trial_task(task))
-        else:
-            probe_n = min(max(workers, 3), len(tasks))
-            with ProcessPoolExecutor(max_workers=workers) as pool:
-                results_list.extend(pool.map(_run_single_trial_task, tasks[:probe_n]))
-                if probe_n < len(tasks) and not allow_long:
+        done_keys: set[tuple[str, str, int]] = set()
+        if checkpoint_path is not None and checkpoint_path.is_file():
+            for line in checkpoint_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if study_key and entry.get("studyKey") != study_key:
+                    continue
+                trial = entry.get("trial")
+                if isinstance(trial, dict) and {"ctxId", "cid", "seed"} <= set(trial.keys()):
+                    t_key = (str(trial["ctxId"]), str(trial["cid"]), int(trial["seed"]))
+                    if t_key not in done_keys:
+                        done_keys.add(t_key)
+                        results_list.append(trial)
+
+        remaining_tasks = [t for t in tasks if (str(t["ctxId"]), str(t["cid"]), int(t["seed"])) not in done_keys]
+        default_workers = min(os.cpu_count() or 4, 8)
+        workers = max(1, min(int(requested_workers) if requested_workers is not None else default_workers, max(1, len(remaining_tasks))))
+
+        ckpt_fh = None
+        if checkpoint_path is not None:
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            ckpt_fh = checkpoint_path.open("a", encoding="utf-8", newline="\n")
+
+        def _record_trial(row: dict[str, Any]) -> None:
+            results_list.append(row)
+            if ckpt_fh is not None:
+                ckpt_fh.write(json.dumps({"studyKey": study_key, "trial": row}) + "\n")
+                ckpt_fh.flush()
+
+        try:
+            t0 = perf_counter()
+            if not remaining_tasks:
+                pass
+            elif workers == 1 or len(remaining_tasks) <= 1:
+                probe_n = min(3, len(remaining_tasks))
+                for task in remaining_tasks[:probe_n]:
+                    _record_trial(_run_single_trial_task(task))
+                if probe_n < len(remaining_tasks) and not allow_long:
                     elapsed = perf_counter() - t0
-                    projected = (elapsed / probe_n) * len(tasks)
+                    projected = (elapsed / probe_n) * len(remaining_tasks)
                     if projected > budget_s:
                         return {
                             "status": "stopped",
@@ -290,8 +322,29 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                             "projectedSeconds": round(projected, 1),
                             "plannedMatches": len(tasks),
                         }
-                if probe_n < len(tasks):
-                    results_list.extend(pool.map(_run_single_trial_task, tasks[probe_n:]))
+                for task in remaining_tasks[probe_n:]:
+                    _record_trial(_run_single_trial_task(task))
+            else:
+                probe_n = min(max(workers, 3), len(remaining_tasks))
+                with ProcessPoolExecutor(max_workers=workers) as pool:
+                    for row in pool.imap_unordered(_run_single_trial_task, remaining_tasks[:probe_n]):
+                        _record_trial(row)
+                    if probe_n < len(remaining_tasks) and not allow_long:
+                        elapsed = perf_counter() - t0
+                        projected = (elapsed / probe_n) * len(remaining_tasks)
+                        if projected > budget_s:
+                            return {
+                                "status": "stopped",
+                                "reason": "time-budget",
+                                "projectedSeconds": round(projected, 1),
+                                "plannedMatches": len(tasks),
+                            }
+                    if probe_n < len(remaining_tasks):
+                        for row in pool.imap_unordered(_run_single_trial_task, remaining_tasks[probe_n:]):
+                            _record_trial(row)
+        finally:
+            if ckpt_fh is not None:
+                ckpt_fh.close()
 
     by_cell: dict[tuple[str, str], list[dict[str, Any]]] = {}
     open_tests: dict[tuple[str, str, str], list[int]] = {}
@@ -402,12 +455,17 @@ def verify_basis(req: dict[str, Any]) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Kernel batch evaluator for concept-study@2.")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("evaluate", "verify-basis"):
+    for name in ("evaluate", "verify-basis", "inspect-basis"):
         p = sub.add_parser(name)
         p.add_argument("--request", type=Path, required=True)
     args = parser.parse_args(argv)
     req = json.loads(args.request.read_text(encoding="utf-8"))
-    out = evaluate_study(req) if args.cmd == "evaluate" else verify_basis(req)
+    if args.cmd == "evaluate":
+        out = evaluate_study(req)
+    elif args.cmd == "inspect-basis":
+        out = inspect_basis(req)
+    else:
+        out = verify_basis(req)
     print(json.dumps(out))
     return 0
 

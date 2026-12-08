@@ -162,7 +162,11 @@ export function screenConceptLimits(document, {runtime, selection, edition, read
     return {
       reading:group.reading,
       findings:list,
-      summary:{pass:list.filter(f=>f.status==='PASS').length,fail:list.filter(f=>f.status==='FAIL').length},
+      summary:{
+        pass:list.filter(f=>f.status==='PASS').length,
+        fail:list.filter(f=>f.status==='FAIL').length,
+        unresolved:list.filter(f=>f.status!=='PASS' && f.status!=='FAIL').length,
+      },
     };
   });
   return {
