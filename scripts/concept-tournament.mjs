@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
@@ -485,17 +486,52 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   return {status:'ok',results};
 }
 
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
+// Pick consequential trials from a completed study to pack into the local 3D replay viewer:
+// each base candidate's median-margin trial on the primary context so packed replays reproduce
+// the study's exact headline trials by construction.
+export function selectConsequentialTrials(results) {
+  const ranking=results?.ranking??[];
+  const cells=results?.comparison?.cells??[];
+  const side=results?.side??'blue';
+  const opp=side==='blue'?'red':'blue';
+  const baseContexts=(results?.contexts??[]).filter(c=>!c.scenarioAxis);
+  const primaryCtx=baseContexts[0]?.id ?? results?.contexts?.[0]?.id;
+  if(!primaryCtx)return [];
+  const picks=[];
+  for(const row of ranking){
+    const cell=cells.find(c=>c.role===row.id && c.context===primaryCtx);
+    const trials=(cell?.trials??[]).filter(t=>t?.score && Number.isFinite(t.score[side]) && Number.isFinite(t.score[opp]));
+    if(!trials.length)continue;
+    const sorted=[...trials].sort((a,b)=>(a.score[side]-a.score[opp])-(b.score[side]-b.score[opp]));
+    const medianTrial=sorted[Math.floor(sorted.length/2)];
+    const margin=Number((medianTrial.score[side]-medianTrial.score[opp]).toFixed(1));
+    picks.push({
+      candidateId:row.id,
+      rank:row.rank,
+      contextId:primaryCtx,
+      focalSlot:cell?.focal?.robotId ?? 'B1',
+      seed:medianTrial.seed,
+      margin,
+      score:medianTrial.score,
+      why:`Rank #${row.rank} (${row.id}) median-margin trial on ${primaryCtx} (seed ${medianTrial.seed}, margin ${margin >= 0 ? '+' : ''}${margin} pts).`,
+    });
+  }
+  return picks;
+}
+
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--append] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
 
 // The command line. Returns the exit code; io injects the clock and output for tests.
 export async function main(args,{now,log=console.log,error=console.error}={}) {
   if(args.some(a=>a==='--help'||a==='-h')){log(USAGE);return 0;}
-  let study,out,html,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
+  let study,out,html,packReplays,appendReplays=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
   for(let i=0;i<args.length;i++){
     const arg=args[i], value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
     try{
       if(arg==='--out' && out===undefined)out=value();
       else if(arg==='--html' && html===undefined)html=value();
+      else if(arg==='--pack-replays' && packReplays===undefined)packReplays=value();
+      else if(arg==='--append')appendReplays=true;
       else if(arg==='--game-runtime' && gameRuntime===undefined)gameRuntime=value();
       else if(arg==='--workers'){workers=Number(value());if(!Number.isInteger(workers) || workers<1)throw Error('--workers takes a positive whole number.');}
       else if(arg==='--budget-seconds'){budgetSeconds=Number(value());if(!Number.isFinite(budgetSeconds) || budgetSeconds<=0)throw Error('--budget-seconds takes a positive number.');}
@@ -526,6 +562,41 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
         try{await writeResultsPage(run.results,html);}catch(e){throw Error('Cannot write '+html+': '+e.message);}
         log('Page: '+path.resolve(html));
       } else log('Results page not built: scripts/concept-results-page.mjs is not installed.');
+    }
+    if(packReplays!==undefined && run.results.status==='complete'){
+      const studyDir=path.dirname(path.resolve(study));
+      const studyDoc=decode(readFileSync(path.resolve(study)));
+      const picks=selectConsequentialTrials(run.results);
+      const rehearsalScript=fileURLToPath(new URL('./concept-rehearsal.mjs',import.meta.url));
+      const replayDir=path.resolve(packReplays);
+      let packed=0;
+      for(let k=0;k<picks.length;k++){
+        const pick=picks[k];
+        const roleDoc=(studyDoc.roles??[]).find(r=>r.id===pick.candidateId);
+        const baseCtxId=pick.contextId.split('@')[0];
+        const ctxDoc=(studyDoc.contexts??[]).find(c=>c.id===baseCtxId) ?? studyDoc.contexts?.[0];
+        if(!roleDoc?.concept?.file || !ctxDoc?.scenario)continue;
+        const cmdArgs=[
+          rehearsalScript,'match',
+          '--scenario',path.resolve(studyDir,ctxDoc.scenario),
+          '--mode',studyDoc.mode??'kinematic',
+          '--seed',String(pick.seed),
+          '--swap-bot',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.concept.file)}`,
+          '--pack-viewer',replayDir,
+          '--run-id',`${pick.candidateId}-s${pick.seed}`,
+          '--run-title',`#${pick.rank} ${pick.candidateId} (seed ${pick.seed}, ${pick.score.blue}-${pick.score.red})`,
+          '--why',pick.why,
+        ];
+        if(roleDoc.behavior?.file)cmdArgs.push('--swap-behavior',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.behavior.file)}`);
+        if(ctxDoc.ecosystem?.file)cmdArgs.push('--ecosystem',path.resolve(studyDir,ctxDoc.ecosystem.file));
+        if(studyDoc.seconds)cmdArgs.push('--seconds',String(studyDoc.seconds));
+        if(gameRuntime)cmdArgs.push('--game-runtime',gameRuntime);
+        if(appendReplays || k>0)cmdArgs.push('--append');
+        const child=spawnSync(process.execPath,cmdArgs,{encoding:'utf8',windowsHide:true,maxBuffer:32*1024*1024});
+        if(child.status===0)packed++;
+        else log(`Warning: failed to pack replay for ${pick.candidateId}: ${String(child.stderr||'').trim()}`);
+      }
+      log(`Packed ${packed} consequential replay(s) to ${replayDir}`);
     }
     return 0;
   }catch(e){error(e.message);return 2;}

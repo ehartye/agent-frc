@@ -100,6 +100,7 @@
       "wave6-unblock-and-speed.test.mjs",
       "wave7-seeder-and-lift-rate.test.mjs",
       "wave8-study-and-proposal.test.mjs",
+      "wave9-concept-simulator-showcase.test.mjs",
       "workflow-preflight.test.mjs"
     ],
     "docs": [
