@@ -77,7 +77,7 @@ A flat sweep is a finding. A short route may exercise acceleration and rotation 
 From the team project, run the installed plugin's script. In the plugin checkout, `npm run concept:study --` runs the same script.
 
 ```sh
-node "<plugin-root>/scripts/concept-tournament.mjs" study.json --out results.json [--html page.html] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]
+node "<plugin-root>/scripts/concept-tournament.mjs" study.json --out results.json [--html page.html] [--pack-replays DIR] [--replay-mode kinematic|physics3d] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]
 ```
 
 Official robot limits are screened before matches begin so invalid limit or claim inputs fail fast. Completed trials are checkpointed incrementally to `<results.json>.partial.jsonl` while the study runs; if a long run is interrupted or exceeds `--budget-seconds`, rerunning the same command resumes from the saved trials and removes the partial file once `results.json` is written.

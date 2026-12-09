@@ -124,6 +124,7 @@ def bottleneck_hint_from_buckets(
     lz_ref = int(buckets.get("launchZoneRefusals", 0))
     rl_blk = int(buckets.get("routeLimitBlocks", 0))
     obs_ov = int(buckets.get("obstacleOverlapFrames", 0))
+    rob_ov = int(buckets.get("robotOverlapFrames", 0))
     if no_sol >= 3:
         return f"Ballistic launch unsolvable ({no_sol} ticks): check releaseHeight, launchSpeed band, elevation limits, or shooting poses"
     if lz_ref >= 3:
@@ -132,6 +133,8 @@ def bottleneck_hint_from_buckets(
         return f"Route-budget idle ({rl_blk} ticks): every reachable stock target exceeded max_route_m/max_route_s; raise route limit or add a nearer supply"
     if obs_ov >= 3:
         return f"Field obstacle overlap ({obs_ov} frames): robot footprint intersected a field solid; adjust approach poses or corridor nodes"
+    if rob_ov >= 3:
+        return f"Robot-to-robot overlap ({rob_ov} frames): robots wedged in a tight choke; stagger approach poses or widen corridor clearance"
     actionable_refusals = [
         rc for rc in (refused_corridors or ())
         if float(rc.get("limitM", 1.0)) > 0.10

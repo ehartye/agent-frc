@@ -290,13 +290,11 @@ with tempfile.TemporaryDirectory() as td:
     res_kin = run_kinematic_concept_match(season, field, scenario, seconds=13.0, save_frames=True)
     enriched_kin = enrich_replay_trace(res_kin, season, field, scenario)
 
-    # 2. Physics3D run (tracks scenario.stock only -> centersM has 5; falls back to physics3d-shaped trace if mujoco is absent)
+    # 2. Physics3D run (tracks stock + staffed_supplies -> centersM has 8; falls back to physics3d-shaped trace if mujoco is absent)
     if HAS_MUJOCO:
         res_p3d = run_mujoco_concept_match(season, field, scenario, seconds=2.0, save_frames=True)
     else:
         res_p3d = copy.deepcopy(res_kin)
-        for fr in res_p3d["frames"]:
-            fr["centersM"] = fr["centersM"][:len(scenario.stock)]
         res_p3d["viewerMeshes"] = list(res_p3d.get("viewerMeshes") or []) + [
             {"body": "B1", "name": "B1_chassis", "pos": [0.0, 0.0, 0.12], "size": [0.36, 0.36, 0.09]},
         ]
@@ -394,11 +392,11 @@ with tempfile.TemporaryDirectory() as td:
   assert.ok(Math.abs(kin.seasonLimits.maxHeightM[0].mostM - 1.05) < 1e-3);
   assert.equal(typeof kin.seasonLimits.singleSideExtension, 'boolean');
 
-  // 5. orderedStock parity in BOTH kinematic (with staffed_supplies) and physics3d (without)
+  // 5. orderedStock parity in BOTH kinematic and physics3d (both include stock + staffed_supplies)
   assert.equal(kin.orderedStock.length, kin.centersLen, 'kinematic orderedStock length must equal centersM length (stock + staffed)');
   assert.equal(kin.orderedStock.length, 8);
-  assert.equal(p3d.orderedStock.length, p3d.centersLen, 'physics3d orderedStock length must equal centersM length (stock only)');
-  assert.equal(p3d.orderedStock.length, 5);
+  assert.equal(p3d.orderedStock.length, p3d.centersLen, 'physics3d orderedStock length must equal centersM length (stock + staffed)');
+  assert.equal(p3d.orderedStock.length, 8);
 
   // 6. scoreTimeline: starts at [0, 0, 0], monotonic, ends at [durationS, blueMatchPoints, redMatchPoints]
   assert.ok(Array.isArray(kin.scoreTimeline) && kin.scoreTimeline.length >= 2, 'scoreTimeline must have >= 2 points');
