@@ -7,7 +7,7 @@
  * This file stands alone: it needs Node and Git and nothing else. Copy it into a project and it belongs to the project.
  */
 import {execFileSync} from 'node:child_process';
-import {lstatSync, readFileSync, readdirSync} from 'node:fs';
+import {closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync} from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -79,6 +79,43 @@ export function readText(file) {
   return bytes.subarray(0, 8000).includes(0) ? null : bytes.toString('utf8');
 }
 
+/** Read only the 20-byte glTF binary header and its leading JSON chunk, avoiding loading the full BIN payload. */
+export function readGlbHeader(full, maxJsonBytes = 16 * 1024 * 1024) {
+  const fd = openSync(full, 'r');
+  try {
+    const header = Buffer.alloc(20);
+    const hdrRead = readSync(fd, header, 0, 20, 0);
+    if (hdrRead < 20 || header.subarray(0, 4).toString('ascii') !== 'glTF') return header.subarray(0, hdrRead);
+    const jsonLen = header.readUInt32LE(12);
+    const jsonType = header.readUInt32LE(16);
+    if (jsonType !== 0x4E4F534A || jsonLen === 0 || jsonLen > maxJsonBytes) return header;
+    const buf = Buffer.alloc(20 + jsonLen);
+    header.copy(buf, 0, 0, 20);
+    let offset = 0;
+    while (offset < jsonLen) {
+      const n = readSync(fd, buf, 20 + offset, jsonLen - offset, 20 + offset);
+      if (n <= 0) break;
+      offset += n;
+    }
+    return buf.subarray(0, 20 + offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Check a binary glTF (.glb) JSON chunk for a non-redistributable marker. */
+export function scanBinaryGlb(bytes) {
+  if (bytes.length < 20 || bytes.subarray(0, 4).toString('ascii') !== 'glTF') return [];
+  const jsonLen = bytes.readUInt32LE(12);
+  const jsonType = bytes.readUInt32LE(16);
+  if (jsonType !== 0x4E4F534A || 20 + jsonLen > bytes.length) return [];
+  const jsonStr = bytes.subarray(20, 20 + jsonLen).toString('utf8');
+  if (/"redistributable"\s*:\s*false/.test(jsonStr)) {
+    return [{line: 1, kind: 'non-redistributable-cad', text: 'glTF marked redistributable: false'}];
+  }
+  return [];
+}
+
 /**
  * Scan every tracked text file under root, as it stands at the checked-out commit. `.branch-scan.json` may hold {"ignore": ["folder/", "exact/file"]}
  * for fixtures that show a path or key on purpose; the list is reviewed like any other file.
@@ -99,10 +136,22 @@ export function scanTree(root) {
     if (skipped(name)) continue;
     const full = path.join(root, name);
     if (!lstatSync(full, {throwIfNoEntry: false})?.isFile()) continue;
+    const lower = name.toLowerCase();
+    if (lower.endsWith('.glb')) {
+      for (const finding of scanBinaryGlb(readGlbHeader(full))) findings.push({file: name, ...finding});
+      skippedBinary++;
+      continue;
+    }
     const text = readText(full);
     if (text === null) { skippedBinary++; continue; }
     files++;
     for (const finding of scanText(text)) findings.push({file: name, ...finding});
+    if (lower.endsWith('.obj') && /^#\s*redistributable\s*:\s*false\b/im.test(text)) {
+      findings.push({file: name, line: 1, kind: 'non-redistributable-cad', text: 'OBJ marked redistributable: false'});
+    }
+    if (lower.endsWith('.json') && /"schema"\s*:\s*"[^"]*field-visual-assets@/.test(text) && /"redistributable"\s*:\s*false/.test(text)) {
+      findings.push({file: name, line: 1, kind: 'non-redistributable-cad', text: 'field visual asset manifest marked redistributable: false'});
+    }
   }
   return {files, skippedBinary, ignored: ignore, findings};
 }
@@ -114,8 +163,12 @@ export function main(args = process.argv.slice(2)) {
     const result = scanTree(path.resolve(args[0] ?? '.'));
     for (const f of result.findings) {
       console.error(f.file + ':' + f.line + ': ' + f.kind + ': ' + f.text);
-      if (process.env.GITHUB_ACTIONS) console.log('::error file=' + f.file + ',line=' + f.line + ',title=' + f.kind + '::Remove this ' +
-        (f.kind === 'machine-path' ? 'personal machine path; write paths relative to the repository' : 'credential and rotate it') + '.');
+      const advice = f.kind === 'machine-path'
+        ? 'Remove this personal machine path; write paths relative to the repository'
+        : f.kind === 'non-redistributable-cad'
+          ? 'Remove this non-redistributable CAD asset; keep third-party field assets in the local cache'
+          : 'Remove this credential and rotate it';
+      if (process.env.GITHUB_ACTIONS) console.log('::error file=' + f.file + ',line=' + f.line + ',title=' + f.kind + '::' + advice + '.');
     }
     console.log(JSON.stringify({files: result.files, skippedBinary: result.skippedBinary, ignored: result.ignored, findings: result.findings.length}, null, 2));
     if (result.findings.length) {

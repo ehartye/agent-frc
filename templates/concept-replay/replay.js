@@ -85,6 +85,8 @@
   let arenaBounds = { minX: -8.3, maxX: 8.3, minY: -4.1, maxY: 4.1, cx: 0, cy: 0, hx: 8.6, hy: 4.4 };
   let glState = null;
   let sceneGL = null;
+  const fieldGlbCache = new Map();
+  let activeFieldGlb = null;
   let robotLabels = {};
 
   // ---- Pure geometry, interpolation & timeline helpers (also exported for Node tests) ----
@@ -290,6 +292,199 @@
     return 'steel';
   }
 
+  function normalizeWorldItemKey(m) {
+    const rawName = String(m?.name || '').trim();
+    const parts = rawName ? rawName.split(/\s+/) : [];
+    if (parts.length === 3) {
+      return `${parts[0].toLowerCase()} ${parts[1].toLowerCase()} ${parts[2]}`;
+    }
+    return `${String(m?.thing || rawName || '').toLowerCase()} ${String(m?.alliance || 'none').toLowerCase()} 1`;
+  }
+
+  function parseFieldGlb(arrayBuffer, viewerMeshes = []) {
+    const buf = ArrayBuffer.isView(arrayBuffer) ? arrayBuffer.buffer : arrayBuffer;
+    const baseOff = ArrayBuffer.isView(arrayBuffer) ? arrayBuffer.byteOffset : 0;
+    const totalBytes = ArrayBuffer.isView(arrayBuffer) ? arrayBuffer.byteLength : (buf?.byteLength || 0);
+    if (!(buf instanceof ArrayBuffer) || totalBytes < 20) {
+      throw Error('Invalid glTF 2.0 binary header: buffer too small');
+    }
+    const dv = new DataView(buf, baseOff, totalBytes);
+    const magic = dv.getUint32(0, true);
+    const version = dv.getUint32(4, true);
+    const declaredLen = dv.getUint32(8, true);
+    if (magic !== 0x46546C67) throw Error(`Invalid glTF 2.0 magic: 0x${magic.toString(16)}`);
+    if (version !== 2) throw Error(`Unsupported glTF version: ${version}`);
+    const endOff = Math.min(totalBytes, declaredLen || totalBytes);
+
+    let gltf = null;
+    let binByteOffset = -1;
+    let binByteLength = 0;
+    let cursor = 12;
+    while (cursor + 8 <= endOff) {
+      const chunkLen = dv.getUint32(cursor, true);
+      const chunkType = dv.getUint32(cursor + 4, true);
+      const dataOff = cursor + 8;
+      if (dataOff + chunkLen > endOff) throw Error('Truncated glTF 2.0 chunk');
+      if (chunkType === 0x4E4F534A && !gltf) {
+        const jsonBytes = new Uint8Array(buf, baseOff + dataOff, chunkLen);
+        gltf = JSON.parse(new TextDecoder('utf-8').decode(jsonBytes));
+      } else if (chunkType === 0x004E4942 && binByteOffset < 0) {
+        binByteOffset = baseOff + dataOff;
+        binByteLength = chunkLen;
+      }
+      cursor = dataOff + chunkLen;
+    }
+    if (!gltf || typeof gltf !== 'object') throw Error('Missing glTF 2.0 JSON chunk');
+    if (binByteOffset < 0) throw Error('Missing glTF 2.0 BIN chunk');
+
+    const metaByKey = new Map();
+    for (const m of viewerMeshes || []) {
+      if (m?.body !== 'world') continue;
+      metaByKey.set(normalizeWorldItemKey(m), m);
+    }
+
+    const coveredKeys = new Set();
+    const accessors = Array.isArray(gltf.accessors) ? gltf.accessors : [];
+    const bufferViews = Array.isArray(gltf.bufferViews) ? gltf.bufferViews : [];
+    const meshes = Array.isArray(gltf.meshes) ? gltf.meshes : [];
+    const nodes = Array.isArray(gltf.nodes) ? gltf.nodes : [];
+
+    const NODE_RE = /^(.+)_(blue|red|none)_(\d+)(?:_(.+))?$/i;
+    const FLAT_NAME_RE = /(?:^|[.-])(?:tape|mark|starting-line|center-line)(?:$|[.-])/i;
+
+    const primJobs = [];
+    const groupTotals = new Map();
+
+    // Pass 1: classify nodes, record coveredKeys, skip carpet/flat markings, sum vertex & index counts
+    for (const node of nodes) {
+      if (node?.mesh == null) continue;
+      const mesh = meshes[node.mesh];
+      if (!mesh || !Array.isArray(mesh.primitives)) continue;
+      const rawName = String(node.name || mesh.name || '');
+      const m = NODE_RE.exec(rawName);
+      let ofName = rawName;
+      let al = 'none';
+      let itemKey = null;
+      if (m) {
+        ofName = m[1];
+        al = m[2].toLowerCase();
+        const copy = m[3];
+        itemKey = `${ofName.toLowerCase()} ${al} ${copy}`;
+        coveredKeys.add(itemKey);
+      }
+      const ofLower = ofName.toLowerCase();
+      if (ofLower.includes('carpet') || ofLower.endsWith('.floor') || FLAT_NAME_RE.test(ofName)) continue;
+
+      const meta = itemKey ? metaByKey.get(itemKey) : null;
+      const groupKey = classifyWorldGroup(meta || { thing: ofName, alliance: al.toUpperCase() });
+
+      for (const prim of mesh.primitives) {
+        if (prim?.mode != null && prim.mode !== 4) continue;
+        const posIdx = prim?.attributes?.POSITION;
+        const idxIdx = prim?.indices;
+        if (posIdx == null || idxIdx == null) continue;
+        const posAcc = accessors[posIdx];
+        const idxAcc = accessors[idxIdx];
+        if (!posAcc || !idxAcc) continue;
+        if (posAcc.componentType !== 5126 || posAcc.type !== 'VEC3') continue;
+        if ((idxAcc.componentType !== 5125 && idxAcc.componentType !== 5123) || idxAcc.type !== 'SCALAR') continue;
+
+        if (Array.isArray(posAcc.min) && posAcc.min.length >= 3 && Array.isArray(posAcc.max) && posAcc.max.length >= 3) {
+          const minZ = Number(posAcc.min[2]);
+          const maxZ = Number(posAcc.max[2]);
+          if (Number.isFinite(minZ) && Number.isFinite(maxZ) && maxZ <= 0.025 && (maxZ - minZ) <= 0.02) {
+            continue;
+          }
+        }
+
+        const posView = bufferViews[posAcc.bufferView];
+        const idxView = bufferViews[idxAcc.bufferView];
+        if (!posView || !idxView) continue;
+
+        const vertCount = Number(posAcc.count) || 0;
+        const idxCount = Number(idxAcc.count) || 0;
+        if (vertCount <= 0 || idxCount <= 0) continue;
+
+        const posOff = binByteOffset + (posView.byteOffset || 0) + (posAcc.byteOffset || 0);
+        const posStride = posView.byteStride || 12;
+        const idxElemBytes = idxAcc.componentType === 5125 ? 4 : 2;
+        const idxOff = binByteOffset + (idxView.byteOffset || 0) + (idxAcc.byteOffset || 0);
+        if (posOff + (vertCount - 1) * posStride + 12 > binByteOffset + binByteLength) continue;
+        if (idxOff + idxCount * idxElemBytes > binByteOffset + binByteLength) continue;
+
+        primJobs.push({
+          groupKey,
+          posOff,
+          posStride,
+          vertCount,
+          idxOff,
+          idxCount,
+          idxType: idxAcc.componentType,
+        });
+
+        const tot = groupTotals.get(groupKey) || { vertCount: 0, idxCount: 0 };
+        tot.vertCount += vertCount;
+        tot.idxCount += idxCount;
+        groupTotals.set(groupKey, tot);
+      }
+    }
+
+    // Allocate typed arrays per tint group
+    const groups = {};
+    const cursors = new Map();
+    for (const [groupKey, tot] of groupTotals.entries()) {
+      groups[groupKey] = {
+        positions: new Float32Array(tot.vertCount * 3),
+        indices: new Uint32Array(tot.idxCount),
+        count: tot.idxCount,
+      };
+      cursors.set(groupKey, { baseVertex: 0, idxCursor: 0 });
+    }
+
+    // Pass 2: copy positions and offset indices directly into pre-allocated typed arrays
+    for (const job of primJobs) {
+      const grp = groups[job.groupKey];
+      const cur = cursors.get(job.groupKey);
+      const dstPos = grp.positions;
+      const baseVert = cur.baseVertex;
+
+      if (job.posStride === 12 && (job.posOff % 4) === 0) {
+        dstPos.set(new Float32Array(buf, job.posOff, job.vertCount * 3), baseVert * 3);
+      } else {
+        const pView = new DataView(buf);
+        let dst = baseVert * 3;
+        for (let v = 0; v < job.vertCount; v++) {
+          const p = job.posOff + v * job.posStride;
+          dstPos[dst++] = pView.getFloat32(p, true);
+          dstPos[dst++] = pView.getFloat32(p + 4, true);
+          dstPos[dst++] = pView.getFloat32(p + 8, true);
+        }
+      }
+
+      const dstIdx = grp.indices;
+      let outI = cur.idxCursor;
+      if (job.idxType === 5125 && (job.idxOff % 4) === 0) {
+        const srcIdx = new Uint32Array(buf, job.idxOff, job.idxCount);
+        for (let i = 0; i < job.idxCount; i++) dstIdx[outI++] = srcIdx[i] + baseVert;
+      } else if (job.idxType === 5123 && (job.idxOff % 2) === 0) {
+        const srcIdx = new Uint16Array(buf, job.idxOff, job.idxCount);
+        for (let i = 0; i < job.idxCount; i++) dstIdx[outI++] = srcIdx[i] + baseVert;
+      } else {
+        const iView = new DataView(buf);
+        const step = job.idxType === 5125 ? 4 : 2;
+        for (let i = 0; i < job.idxCount; i++) {
+          const val = step === 4 ? iView.getUint32(job.idxOff + i * 4, true) : iView.getUint16(job.idxOff + i * 2, true);
+          dstIdx[outI++] = val + baseVert;
+        }
+      }
+
+      cur.baseVertex += job.vertCount;
+      cur.idxCursor = outI;
+    }
+
+    return { groups, coveredKeys };
+  }
+
   function lookupScoreTimeline(scoreTimeline, t, fallbackSummary) {
     if (Array.isArray(scoreTimeline) && scoreTimeline.length > 0) {
       const targetT = Number(t) || 0;
@@ -467,6 +662,30 @@
       void main() { outColor = vec4(shade, 1.0); }`));
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(prog));
+
+    const fieldProg = gl.createProgram();
+    gl.attachShader(fieldProg, compileShader(gl.VERTEX_SHADER, `#version 300 es
+      layout(location=0) in vec3 aPos;
+      uniform mat4 uView;
+      out vec3 vWorldPos;
+      void main() {
+        vWorldPos = aPos;
+        gl_Position = uView * vec4(aPos, 1.0);
+      }`));
+    gl.attachShader(fieldProg, compileShader(gl.FRAGMENT_SHADER, `#version 300 es
+      precision highp float;
+      in vec3 vWorldPos;
+      uniform vec3 uColor;
+      out vec4 outColor;
+      void main() {
+        vec3 g = cross(dFdx(vWorldPos), dFdy(vWorldPos));
+        vec3 n = length(g) > 1e-12 ? normalize(g) : vec3(0.0, 0.0, 1.0);
+        float light = 0.66 + 0.34 * max(0.0, dot(n, normalize(vec3(0.55, -0.58, 1.0))));
+        outColor = vec4(uColor * light, 1.0);
+      }`));
+    gl.linkProgram(fieldProg);
+    if (!gl.getProgramParameter(fieldProg, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(fieldProg));
+
     gl.useProgram(prog);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -475,7 +694,34 @@
       world: gl.getUniformLocation(prog, 'world'),
       view: gl.getUniformLocation(prog, 'view'),
       tint: gl.getUniformLocation(prog, 'tint'),
+      fieldProg,
+      fieldView: gl.getUniformLocation(fieldProg, 'uView'),
+      fieldColor: gl.getUniformLocation(fieldProg, 'uColor'),
     };
+  }
+
+  function uploadFieldGlb(parsed) {
+    const gpuGroups = [];
+    if (gl && parsed?.groups) {
+      for (const [key, g] of Object.entries(parsed.groups)) {
+        if (!g.count) continue;
+        const vbo = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, g.positions, gl.STATIC_DRAW);
+        const ibo = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.indices, gl.STATIC_DRAW);
+        gpuGroups.push({
+          key,
+          tint: COLOR[key] || COLOR.steel,
+          vbo,
+          ibo,
+          count: g.count,
+        });
+      }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+    }
+    return { gpuGroups, coveredKeys: parsed.coveredKeys };
   }
 
   function makeBuf(data, usage = gl.STATIC_DRAW) {
@@ -704,13 +950,16 @@
     }
 
     // Group world fixture meshes by tint category; extrude traversable ramps as symmetric 3D ridges
+    // Skip items already covered by a hydrated 3D field .glb so hybrid authored-only fixtures remain visible.
     const worldBuckets = {};
     const addTo = (k, fn) => {
       if (!worldBuckets[k]) worldBuckets[k] = [];
       fn(worldBuckets[k]);
     };
+    const coveredKeys = activeFieldGlb?.coveredKeys || null;
     for (const m of trace.viewerMeshes || []) {
       if (m.body !== 'world') continue;
+      if (coveredKeys && coveredKeys.has(normalizeWorldItemKey(m))) continue;
       const key = classifyWorldGroup(m);
       if (Boolean(m.traversable) && Array.isArray(m.plan) && Array.isArray(m.band)) {
         addTo(key, arr => buildRampPrismMesh(arr, m.plan, m.band, m.slopeDeg));
@@ -982,6 +1231,7 @@
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0.078, 0.153, 0.275, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(glState.prog);
     gl.uniformMatrix4fv(glState.view, false, view);
     resetInstancing();
 
@@ -1004,7 +1254,31 @@
       gl.drawArrays(gl.LINES, 0, layer.count);
     }
 
-    // Native 3D field structures with live target dimming
+    // Hydrated indexed 3D field CAD groups with GPU dFdx/dFdy flat normals and live target dimming
+    if (activeFieldGlb?.gpuGroups?.length) {
+      gl.useProgram(glState.fieldProg);
+      gl.uniformMatrix4fv(glState.fieldView, false, view);
+      gl.disableVertexAttribArray(1);
+      gl.disableVertexAttribArray(2);
+      gl.enableVertexAttribArray(0);
+      for (const grp of activeFieldGlb.gpuGroups) {
+        if (!grp.count) continue;
+        let tint = grp.tint;
+        if (grp.key === 'targetBlue' && !blueOpen) tint = COLOR.targetBlueDim;
+        if (grp.key === 'targetRed' && !redOpen) tint = COLOR.targetRedDim;
+        gl.uniform3fv(glState.fieldColor, tint);
+        gl.bindBuffer(gl.ARRAY_BUFFER, grp.vbo);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, grp.ibo);
+        gl.drawElements(gl.TRIANGLES, grp.count, gl.UNSIGNED_INT, 0);
+      }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+      gl.useProgram(glState.prog);
+      gl.uniformMatrix4fv(glState.view, false, view);
+      resetInstancing();
+    }
+
+    // Native 3D field structures with live target dimming (or hybrid 2.5D items not in field .glb)
     for (const grp of sceneGL.worldGroups) {
       if (!grp.count) continue;
       let tint = grp.tint;
@@ -1591,13 +1865,38 @@
     if ($('run')) $('run').value = String(idx);
     if ($('max-run')) $('max-run').value = String(idx);
 
-    const [traceResp, nativeResp] = await Promise.all([
+    const cadSha = run.fieldCadSha256 || manifest?.fieldCadSha256 || null;
+    const validCadSha = /^[0-9a-f]{64}$/.test(cadSha || '') ? cadSha : null;
+    const needGlbFetch = Boolean(gl && validCadSha && !fieldGlbCache.has(validCadSha));
+
+    const [traceResp, nativeResp, glbResp] = await Promise.all([
       fetch(assetUrl(run.trace)),
       run.native ? fetch(assetUrl(run.native)).catch(() => null) : Promise.resolve(null),
+      needGlbFetch ? fetch('/__field-cache/' + validCadSha + '/viewer-field.glb').catch(() => null) : Promise.resolve(null),
     ]);
     if (!traceResp.ok) throw Error(`HTTP ${traceResp.status} loading ${run.trace}`);
     trace = await traceResp.json();
     nativeData = nativeResp && nativeResp.ok ? await nativeResp.json() : null;
+
+    if (gl && validCadSha) {
+      if (fieldGlbCache.has(validCadSha)) {
+        activeFieldGlb = fieldGlbCache.get(validCadSha);
+      } else if (glbResp && glbResp.ok) {
+        try {
+          const parsed = parseFieldGlb(await glbResp.arrayBuffer(), trace.viewerMeshes);
+          activeFieldGlb = uploadFieldGlb(parsed);
+          fieldGlbCache.set(validCadSha, activeFieldGlb);
+        } catch {
+          activeFieldGlb = null;
+          fieldGlbCache.set(validCadSha, null);
+        }
+      } else {
+        activeFieldGlb = null;
+        fieldGlbCache.set(validCadSha, null);
+      }
+    } else {
+      activeFieldGlb = null;
+    }
     computeArenaBounds();
     sceneGL = buildSceneGL();
     selectedEvent = null;
@@ -1849,6 +2148,7 @@
   globalThis.__conceptReplayHelpers = {
     buildRampPrismMesh,
     classifyWorldGroup,
+    parseFieldGlb,
     lookupScoreTimeline,
     scoringZoneLines,
     interpolatePose,

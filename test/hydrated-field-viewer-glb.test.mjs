@@ -1,0 +1,271 @@
+/** @lane merge
+ * @subject templates/concept-replay/replay.js
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+const REPLAY_JS_PATH = path.join(ROOT, 'templates', 'concept-replay', 'replay.js');
+
+/**
+ * Synthesize a minimal, spec-compliant glTF 2.0 binary (.glb) ArrayBuffer.
+ * Each meshSpec: { name, positions: number[], indices: number[], indexType?: 5123 | 5125, min?: number[], max?: number[] }
+ */
+function buildSyntheticGlb(meshSpecs) {
+  const bufferViews = [];
+  const accessors = [];
+  const meshes = [];
+  const nodes = [];
+  const chunks = [];
+  let binOffset = 0;
+
+  const pad4 = n => (4 - (n % 4)) % 4;
+
+  for (const spec of meshSpecs) {
+    // Position buffer view + accessor (VEC3, FLOAT = 5126)
+    const posArr = new Float32Array(spec.positions);
+    const posBytes = new Uint8Array(posArr.buffer, posArr.byteOffset, posArr.byteLength);
+    const posPad = pad4(posBytes.byteLength);
+    const posViewIdx = bufferViews.length;
+    bufferViews.push({
+      buffer: 0,
+      byteOffset: binOffset,
+      byteLength: posBytes.byteLength,
+      target: 34962,
+    });
+    chunks.push(posBytes);
+    if (posPad) chunks.push(new Uint8Array(posPad));
+    binOffset += posBytes.byteLength + posPad;
+
+    let min = spec.min;
+    let max = spec.max;
+    if (!min || !max) {
+      min = [Infinity, Infinity, Infinity];
+      max = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < posArr.length; i += 3) {
+        for (let k = 0; k < 3; k++) {
+          if (posArr[i + k] < min[k]) min[k] = posArr[i + k];
+          if (posArr[i + k] > max[k]) max[k] = posArr[i + k];
+        }
+      }
+    }
+    const posAccIdx = accessors.length;
+    accessors.push({
+      bufferView: posViewIdx,
+      componentType: 5126,
+      count: posArr.length / 3,
+      type: 'VEC3',
+      min,
+      max,
+    });
+
+    // Index buffer view + accessor (SCALAR, UNSIGNED_SHORT = 5123 or UNSIGNED_INT = 5125)
+    const idxType = spec.indexType || 5125;
+    const idxArr = idxType === 5123 ? new Uint16Array(spec.indices) : new Uint32Array(spec.indices);
+    const idxBytes = new Uint8Array(idxArr.buffer, idxArr.byteOffset, idxArr.byteLength);
+    const idxPad = pad4(idxBytes.byteLength);
+    const idxViewIdx = bufferViews.length;
+    bufferViews.push({
+      buffer: 0,
+      byteOffset: binOffset,
+      byteLength: idxBytes.byteLength,
+      target: 34963,
+    });
+    chunks.push(idxBytes);
+    if (idxPad) chunks.push(new Uint8Array(idxPad));
+    binOffset += idxBytes.byteLength + idxPad;
+
+    const idxAccIdx = accessors.length;
+    accessors.push({
+      bufferView: idxViewIdx,
+      componentType: idxType,
+      count: idxArr.length,
+      type: 'SCALAR',
+    });
+
+    const meshIdx = meshes.length;
+    meshes.push({
+      name: spec.name,
+      primitives: [{ attributes: { POSITION: posAccIdx }, indices: idxAccIdx, mode: 4 }],
+    });
+    nodes.push({ name: spec.name, mesh: meshIdx });
+  }
+
+  const gltf = {
+    asset: { version: '2.0', extras: { redistributable: false } },
+    scene: 0,
+    scenes: [{ nodes: nodes.map((_, i) => i) }],
+    nodes,
+    meshes,
+    accessors,
+    bufferViews,
+    buffers: [{ byteLength: binOffset }],
+  };
+
+  const jsonRaw = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPad = pad4(jsonRaw.byteLength);
+  const jsonChunkLen = jsonRaw.byteLength + jsonPad;
+  const binChunkLen = binOffset;
+  const totalLen = 12 + 8 + jsonChunkLen + 8 + binChunkLen;
+
+  const out = new ArrayBuffer(totalLen);
+  const view = new DataView(out);
+  const bytes = new Uint8Array(out);
+
+  // Header
+  view.setUint32(0, 0x46546C67, true); // 'glTF'
+  view.setUint32(4, 2, true);          // version 2
+  view.setUint32(8, totalLen, true);
+
+  // JSON chunk
+  view.setUint32(12, jsonChunkLen, true);
+  view.setUint32(16, 0x4E4F534A, true); // 'JSON'
+  bytes.set(jsonRaw, 20);
+  for (let i = 0; i < jsonPad; i++) bytes[20 + jsonRaw.byteLength + i] = 0x20;
+
+  // BIN chunk
+  const binHeaderOff = 20 + jsonChunkLen;
+  view.setUint32(binHeaderOff, binChunkLen, true);
+  view.setUint32(binHeaderOff + 4, 0x004E4942, true); // 'BIN\0'
+  let cursor = binHeaderOff + 8;
+  for (const c of chunks) {
+    bytes.set(c, cursor);
+    cursor += c.byteLength;
+  }
+
+  return out;
+}
+
+test('WP4 parseFieldGlb merges indexed tint groups, inherits viewerMeshes metadata, skips carpet/flat tape, and preserves non-GLB items', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { parseFieldGlb } = globalThis.__conceptReplayHelpers || {};
+  assert.equal(typeof parseFieldGlb, 'function', 'parseFieldGlb must be exposed on globalThis.__conceptReplayHelpers');
+
+  const glb = buildSyntheticGlb([
+    {
+      name: 'thing.goal-structure_blue_1',
+      positions: [0, 0, 0, 1, 0, 0, 0, 1, 1.5],
+      indices: [0, 1, 2],
+      indexType: 5123, // Uint16 -> promoted to Uint32
+    },
+    {
+      name: 'thing.goal-structure_blue_1_trim',
+      positions: [1, 0, 0, 2, 0, 0, 1, 1, 1.8],
+      indices: [0, 1, 2],
+      indexType: 5125, // Uint32 -> offset by baseVertex=3
+    },
+    {
+      name: 'thing.crossing_red_1',
+      positions: [-2, 0, 0, -1, 0, 0, -1.5, 1, 0.25],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+    {
+      name: 'thing.arena.carpet_none_1',
+      positions: [-8, -4, 0, 8, -4, 0, 8, 4, 0],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+    {
+      name: 'thing.carpet-mat_none_1',
+      positions: [-1, -1, 0, 1, -1, 0, 1, 1, 0.1],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+    {
+      name: 'thing.arena.floor_none_1',
+      positions: [-1, -1, 0, 1, -1, 0, 1, 1, 0.1],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+    {
+      name: 'thing.starting-line_blue_1',
+      positions: [-3, -4, 0.002, -3, 4, 0.002, -2.9, 4, 0.002],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+    {
+      name: 'thing.flat-decal_none_1',
+      positions: [0, 0, 0.001, 1, 0, 0.001, 0, 1, 0.015],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+  ]);
+
+  const viewerMeshes = [
+    { body: 'world', name: 'thing.goal-structure blue 1', thing: 'thing.goal-structure', alliance: 'BLUE', targetAlliance: 'BLUE' },
+    { body: 'world', name: 'thing.crossing red 1', thing: 'thing.crossing', alliance: 'RED', traversable: true },
+    { body: 'world', name: 'thing.authored-fixture none 1', thing: 'thing.authored-fixture', alliance: 'NONE' },
+  ];
+
+  const result = parseFieldGlb(glb, viewerMeshes);
+  assert.ok(result && typeof result === 'object', 'parseFieldGlb must return an object');
+  assert.ok(result.coveredKeys instanceof Set, 'coveredKeys must be a Set');
+
+  // targetAlliance: 'BLUE' -> targetBlue, merged from both Uint16 and Uint32 primitives with baseVertex offset
+  const tb = result.groups.targetBlue;
+  assert.ok(tb, 'scoring structure must inherit targetBlue tint group');
+  assert.ok(tb.positions instanceof Float32Array, 'positions must be Float32Array');
+  assert.ok(tb.indices instanceof Uint32Array, 'indices must be Uint32Array');
+  assert.equal(tb.positions.length, 6 * 3, 'two 3-vertex primitives should merge to 6 indexed vertices');
+  assert.equal(tb.count, 6, 'merged index count should be 6');
+  assert.deepEqual(Array.from(tb.indices), [0, 1, 2, 3, 4, 5], 'second primitive indices must be offset by baseVertex=3');
+
+  // traversable: true, alliance: 'RED' -> rampRed
+  const rr = result.groups.rampRed;
+  assert.ok(rr, 'traversable red crossing must inherit rampRed tint group');
+  assert.ok(rr.positions instanceof Float32Array);
+  assert.ok(rr.indices instanceof Uint32Array);
+  assert.equal(rr.positions.length, 3 * 3);
+  assert.equal(rr.count, 3);
+  assert.deepEqual(Array.from(rr.indices), [0, 1, 2]);
+
+  // Carpet, floor, starting-line, and flat Z<=0.025 decal must be skipped from groups, yet tracked in coveredKeys
+  assert.equal(result.groups.steel, undefined, 'carpet, floor, and flat-decal nodes must not produce geometry groups');
+  assert.equal(result.groups.structBlue, undefined, 'starting-line tape node must not produce geometry groups');
+  assert.ok(result.coveredKeys.has('thing.goal-structure blue 1'));
+  assert.ok(result.coveredKeys.has('thing.crossing red 1'));
+  assert.ok(result.coveredKeys.has('thing.arena.carpet none 1'));
+  assert.ok(result.coveredKeys.has('thing.carpet-mat none 1'));
+  assert.ok(result.coveredKeys.has('thing.arena.floor none 1'));
+  assert.ok(result.coveredKeys.has('thing.starting-line blue 1'));
+  assert.ok(result.coveredKeys.has('thing.flat-decal none 1'));
+
+  // Authored-only viewerMeshes item must remain outside coveredKeys for hybrid 2.5D fallback
+  assert.equal(result.coveredKeys.has('thing.authored-fixture none 1'), false);
+});
+
+test('WP4 parseFieldGlb rejects corrupt magic bytes cleanly (failing control)', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { parseFieldGlb } = globalThis.__conceptReplayHelpers || {};
+  assert.equal(typeof parseFieldGlb, 'function');
+
+  const badBuf = new ArrayBuffer(32);
+  const dv = new DataView(badBuf);
+  dv.setUint32(0, 0xDEADBEEF, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, 32, true);
+  assert.throws(() => parseFieldGlb(badBuf, []), /glTF|magic|header/i);
+
+  const badVersion = new ArrayBuffer(32);
+  const dv2 = new DataView(badVersion);
+  dv2.setUint32(0, 0x46546C67, true);
+  dv2.setUint32(4, 1, true);
+  dv2.setUint32(8, 32, true);
+  assert.throws(() => parseFieldGlb(badVersion, []), /version|glTF|header/i);
+});
+
+test('WP4 replay.js wires indexed WebGL2 dFdx/dFdy shader, fieldGlbCache, and /__field-cache/ silent fallback', () => {
+  const src = readFileSync(REPLAY_JS_PATH, 'utf8');
+  assert.match(src, /dFdx\s*\(/, 'replay.js must compute flat normals with WebGL2 dFdx');
+  assert.match(src, /dFdy\s*\(/, 'replay.js must compute flat normals with WebGL2 dFdy');
+  assert.match(src, /drawElements\s*\(\s*gl\.TRIANGLES/, 'replay.js must draw indexed .glb groups with gl.drawElements');
+  assert.match(src, /\/__field-cache\//, 'replay.js must fetch hydrated field CAD from /__field-cache/');
+  assert.match(src, /fieldCadSha256/, 'replay.js must read fieldCadSha256 from run or manifest');
+  assert.match(src, /fieldGlbCache/, 'replay.js must cache uploaded GPU buffers across run switches');
+  assert.match(src, /coveredKeys/, 'replay.js must preserve non-covered authored world items in 2.5D fallback');
+  assert.match(src, /return\s*\{\s*gpuGroups,\s*coveredKeys:\s*parsed\.coveredKeys\s*\};/, 'uploadFieldGlb must not retain CPU parsed typed arrays after GPU upload');
+});

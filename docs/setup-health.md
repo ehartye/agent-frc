@@ -59,7 +59,7 @@ To optionally derive local, non-redistributable 3D visual field meshes (`.glb` o
 node scripts/field-hydrate.mjs --season SEASON_ID --out artifacts/field-meshes --format glb
 ```
 
-Hydrated CAD downloads are cached privately under `~/.agent-frc/field-cache/<sha256>/` and never committed to the project repository.
+Hydrated CAD downloads and cached viewer `.glb` assets (`~/.agent-frc/field-cache/<cadSha256>/viewer-field.glb`, overrideable with `FRC_FIELD_CACHE`) live privately outside the project repository and are never committed. Packing replays (`concept-rehearsal.mjs --pack-viewer`, `concept-rehearsal.mjs refresh-viewer`, or `concept:study --pack-replays`) hydrates `viewer-field.glb` automatically on seasons with `field/cad.json` (pass `--no-hydrate-field` or set `FRC_SKIP_FIELD_HYDRATE=1` to opt out) and records only the public `"fieldCadSha256"` hash in `manifest.json`. `showcase:serve` (`--host IP` / `--lan`) serves `/__field-cache/<cadSha256>/viewer-field.glb` read-only for local 3D CAD rendering, while public GitHub Pages falls back silently to 2.5D extrusions.
 
 Preparation verifies that the fetched kernel source matches this plugin's supported native contract versions (`MODEL_VERSION` and `ANSWERS_VERSION`) before building the wheel and installing its Python dependencies in an isolated environment. A refresh reuses a verified environment for the same kernel revision and Python bootstrap. Each new build takes additional disk space. Earlier generations stay available to runs that already selected them. Keep this private runtime outside the team project and use its reported Python executable for kernel-backed design checks.
 

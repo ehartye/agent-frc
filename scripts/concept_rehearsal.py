@@ -14,7 +14,9 @@ import copy
 import json
 import math
 from math import pi
+import os
 from pathlib import Path
+import re
 import shutil
 import sys
 from typing import Any
@@ -1548,6 +1550,164 @@ def _sanitize_json(obj: Any) -> Any:
     return obj
 
 
+_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def _read_cad_sha256(cad_json_path: Path) -> str | None:
+    """Read and validate the lowercase 64-hex ``cad.sha256`` from a ``cad.json`` file."""
+    try:
+        doc = json.loads(cad_json_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    cad = doc.get("cad")
+    if not isinstance(cad, dict):
+        return None
+    raw = cad.get("sha256")
+    if isinstance(raw, str) and _HEX64_RE.fullmatch(raw.strip()):
+        return raw.strip().lower()
+    return None
+
+
+def _resolve_season_cad_map(
+    season: Any = None,
+    *,
+    field_dir: Path | str | None = None,
+) -> tuple[Path | None, str | None]:
+    """Locate ``<field_dir>/cad.json`` for a season and return ``(cad_json_path, cad_sha256)`` or ``(None, None)``."""
+    candidates: list[Path] = []
+    if field_dir is not None:
+        candidates.append(Path(field_dir))
+    season_field = getattr(season, "field", None) if season is not None else None
+    if season_field is not None:
+        candidates.append(Path(str(season_field)))
+    seen: set[Path] = set()
+    for cand in candidates:
+        resolved_dir = cand.resolve()
+        if resolved_dir in seen:
+            continue
+        seen.add(resolved_dir)
+        cad_json = resolved_dir / "cad.json"
+        if cad_json.is_file():
+            sha = _read_cad_sha256(cad_json)
+            if sha:
+                return cad_json, sha
+    return None, None
+
+
+def _resolve_season_ref_cad_map(
+    season_ref: str,
+    *,
+    base_dir: Path | None = None,
+    field_geometry_dir: str | None = None,
+    strict: bool = False,
+) -> tuple[Path | None, str | None]:
+    """Resolve ``(cad_json_path, cad_sha256)`` from an installed season ID or local season pack directory."""
+    if field_geometry_dir:
+        fdir = Path(field_geometry_dir)
+        if not fdir.is_absolute() and base_dir is not None:
+            fdir = base_dir / fdir
+        cad_path, sha = _resolve_season_cad_map(field_dir=fdir)
+        if cad_path is not None:
+            return cad_path, sha
+
+    local = Path(season_ref)
+    if not local.is_absolute() and base_dir is not None and (base_dir / local).exists():
+        local = (base_dir / local).resolve()
+    if local.is_dir():
+        for cand in (local / "field", local):
+            cad_path, sha = _resolve_season_cad_map(field_dir=cand)
+            if cad_path is not None:
+                return cad_path, sha
+        return None, None
+
+    try:
+        from game_model.installed import load_installed
+        season = load_installed(season_ref)
+    except Exception as exc:
+        if strict:
+            raise ValueError(
+                f"Unknown season {season_ref!r}: not a local season directory or installed season pack ({exc})"
+            ) from exc
+        return None, None
+    return _resolve_season_cad_map(season)
+
+
+def _resolve_scenario_cad_map(scenario_path: Path) -> tuple[Path | None, str | None]:
+    """Resolve ``(cad_json_path, cad_sha256)`` from a scenario JSON file without re-running simulation."""
+    try:
+        cfg = json.loads(scenario_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(cfg, dict):
+        return None, None
+    base_dir = scenario_path.parent
+    field_geom = cfg.get("fieldGeometryDir")
+    if cfg.get("season") and not cfg.get("seasonSnapshot"):
+        return _resolve_season_ref_cad_map(
+            str(cfg["season"]),
+            base_dir=base_dir,
+            field_geometry_dir=str(field_geom) if field_geom else None,
+        )
+    if field_geom:
+        return _resolve_season_cad_map(field_dir=base_dir / str(field_geom))
+    return None, None
+
+
+def _field_cache_dir() -> Path:
+    env_dir = os.environ.get("FRC_FIELD_CACHE", "").strip()
+    return Path(env_dir) if env_dir else Path.home() / ".agent-frc" / "field-cache"
+
+
+def _maybe_hydrate_field_cad(
+    cad_json_path: Path | None,
+    *,
+    skip_hydrate: bool = False,
+) -> dict[str, Any]:
+    """Ensure the cached viewer GLB exists in ``FRC_FIELD_CACHE``, degrading gracefully on offline/missing-OCP errors."""
+    if cad_json_path is None:
+        return {"hydrated": False, "skipped": True, "reason": "no_cad_map"}
+    if skip_hydrate or os.environ.get("FRC_SKIP_FIELD_HYDRATE", "").strip() == "1":
+        return {"hydrated": False, "skipped": True, "reason": "skipped"}
+    try:
+        from frc_design_kernel.measure.field_assets import ensure_cached_viewer_glb
+
+        res = ensure_cached_viewer_glb(map_path=cad_json_path, cache_dir=_field_cache_dir())
+        out: dict[str, Any] = {
+            "hydrated": True,
+            "glbPath": res.get("glbPath"),
+            "glbCacheHit": bool(res.get("glbCacheHit", False)),
+            "cacheHit": bool(res.get("cacheHit", False)),
+        }
+        if "itemCount" in res:
+            out["itemCount"] = res["itemCount"]
+        return out
+    except Exception as exc:
+        msg = " ".join(str(exc).splitlines()).strip() or type(exc).__name__
+        print(f"concept-rehearsal: warning: field CAD viewer hydration skipped ({msg})", file=sys.stderr)
+        return {"hydrated": False, "warning": msg}
+
+
+def _copy_viewer_assets(output_dir: Path) -> list[str]:
+    """Copy the latest viewer template assets and bundled fonts into ``output_dir``."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    copied: list[str] = []
+    if VIEWER_TEMPLATE_DIR.is_dir():
+        for src in sorted(VIEWER_TEMPLATE_DIR.iterdir()):
+            if src.is_file():
+                shutil.copy2(src, output_dir / src.name)
+                copied.append(src.name)
+    if FONTS_TEMPLATE_DIR.is_dir():
+        fonts_dst = output_dir / "fonts"
+        fonts_dst.mkdir(parents=True, exist_ok=True)
+        for f_src in sorted(FONTS_TEMPLATE_DIR.iterdir()):
+            if f_src.is_file() and f_src.suffix.lower() in (".woff2", ".css", ".txt", ".md"):
+                shutil.copy2(f_src, fonts_dst / f_src.name)
+                copied.append(f"fonts/{f_src.name}")
+    return copied
+
+
 def pack_replay_viewer(
     output_dir: Path,
     traces: list[dict[str, Any]],
@@ -1559,19 +1719,12 @@ def pack_replay_viewer(
     run_id: str | None = None,
     run_title: str | None = None,
     why: str | None = None,
+    field_cad_sha256: str | None = None,
+    cad_json_path: Path | None = None,
+    hydrate_field: bool = True,
 ) -> Path:
     """Copy the season-neutral WebGL2 3D replay viewer template, bundled fonts, and write ``manifest.json`` + traces."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    for asset in ("index.html", "replay.css", "replay.js"):
-        src = VIEWER_TEMPLATE_DIR / asset
-        if src.exists():
-            shutil.copy2(src, output_dir / asset)
-    if FONTS_TEMPLATE_DIR.is_dir():
-        fonts_dst = output_dir / "fonts"
-        fonts_dst.mkdir(parents=True, exist_ok=True)
-        for f_src in FONTS_TEMPLATE_DIR.iterdir():
-            if f_src.is_file() and f_src.suffix.lower() in (".woff2", ".css", ".txt", ".md"):
-                shutil.copy2(f_src, fonts_dst / f_src.name)
+    _copy_viewer_assets(output_dir)
 
     manifest_path = output_dir / "manifest.json"
     existing_runs: list[dict[str, Any]] = []
@@ -1628,11 +1781,16 @@ def pack_replay_viewer(
         else:
             merged_runs.append(nr)
 
+    resolved_sha = field_cad_sha256 or (_read_cad_sha256(cad_json_path) if cad_json_path is not None else None)
     manifest: dict[str, Any] = {
         "schema": "agent-frc/concept-replay-manifest@1",
         "seasonLabel": existing_manifest.get("seasonLabel") if (append and existing_manifest.get("seasonLabel") and season_label == "Season rehearsal") else season_label,
         "runs": merged_runs,
     }
+    if resolved_sha:
+        manifest["fieldCadSha256"] = resolved_sha
+    elif append and existing_manifest.get("fieldCadSha256"):
+        manifest["fieldCadSha256"] = existing_manifest["fieldCadSha256"]
     if caption and not append:
         manifest["caption"] = str(caption)
     elif existing_manifest.get("caption"):
@@ -1642,7 +1800,44 @@ def pack_replay_viewer(
     elif existing_manifest.get("projectScore") is not None:
         manifest["projectScore"] = existing_manifest["projectScore"]
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    if cad_json_path is not None:
+        _maybe_hydrate_field_cad(cad_json_path, skip_hydrate=not hydrate_field)
     return output_dir
+
+
+def refresh_replay_viewer(
+    replays_dir: Path,
+    season_ref: str,
+    *,
+    hydrate_field: bool = True,
+) -> dict[str, Any]:
+    """Refresh viewer HTML/JS/CSS and stamp ``fieldCadSha256`` in an existing packed replay directory."""
+    manifest_path = replays_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"{manifest_path}: manifest.json does not exist")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{manifest_path}: manifest.json must be a JSON object")
+
+    cad_json_path, cad_sha256 = _resolve_season_ref_cad_map(season_ref, strict=True)
+    copied = _copy_viewer_assets(replays_dir)
+    if cad_sha256:
+        manifest["fieldCadSha256"] = cad_sha256
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    hyd = _maybe_hydrate_field_cad(cad_json_path, skip_hydrate=not hydrate_field)
+    summary: dict[str, Any] = {
+        "ok": True,
+        "dir": str(replays_dir),
+        "fieldCadSha256": cad_sha256 or manifest.get("fieldCadSha256"),
+        "hydrated": bool(hyd.get("hydrated", False)),
+        "assets": copied,
+    }
+    for key in ("glbPath", "glbCacheHit", "itemCount", "warning"):
+        if key in hyd:
+            summary[key] = hyd[key]
+    return summary
 
 
 def _parse_scoring_target(alliance: str, v: dict[str, Any], ScoringTargetSpec):
@@ -2216,6 +2411,7 @@ def main(argv: list[str] | None = None) -> int:
     p_match.add_argument("--season-label", default="Season rehearsal")
     p_match.add_argument("--caption", default=None, help="Optional viewer caption/caveat text (or @path/to/file)")
     p_match.add_argument("--project-score", default=None, help="Optional project-scored JSON object (or @path/to/file) shown beside native receipt")
+    p_match.add_argument("--no-hydrate-field", action="store_true", help="Skip hydrating the local viewer field GLB cache when packing a replay viewer")
     p_match.add_argument("--json-out", type=Path, default=None)
 
     p_study = sub.add_parser("study", help="Run fast Tier-1 kinematic sweeps over parameter values or partner sets.")
@@ -2237,6 +2433,11 @@ def main(argv: list[str] | None = None) -> int:
     p_insp.add_argument("--text", action="store_true", help="Print concise human-readable timeline lines instead of JSON")
     p_insp.add_argument("--json-out", type=Path, default=None)
 
+    p_ref = sub.add_parser("refresh-viewer", help="Refresh viewer HTML/JS/CSS and stamp fieldCadSha256 in an existing packed replay directory.")
+    p_ref.add_argument("--dir", required=True, type=Path, dest="replays_dir", help="Existing packed replay directory containing manifest.json")
+    p_ref.add_argument("--season", required=True, help="Installed season name or local season pack directory")
+    p_ref.add_argument("--no-hydrate-field", action="store_true", help="Skip hydrating the local viewer field GLB cache")
+
     args = parser.parse_args(argv)
     try:
         return _dispatch(args)
@@ -2246,6 +2447,15 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _dispatch(args: argparse.Namespace) -> int:
+    if args.cmd == "refresh-viewer":
+        report = refresh_replay_viewer(
+            args.replays_dir,
+            args.season,
+            hydrate_field=not bool(args.no_hydrate_field),
+        )
+        print(json.dumps(report, indent=2))
+        return 0
+
     rl_override = None
     if args.rate_limit_fire is not None or args.rate_limit_intake is not None:
         rl_override = {
@@ -2272,6 +2482,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             **common_kw,
         )
         if args.pack_viewer is not None:
+            cad_json_path, field_cad_sha256 = _resolve_scenario_cad_map(args.scenario)
             pack_replay_viewer(
                 args.pack_viewer,
                 [res],
@@ -2282,6 +2493,9 @@ def _dispatch(args: argparse.Namespace) -> int:
                 run_id=args.run_id,
                 run_title=args.run_title,
                 why=_load_text_or_file(args.why),
+                field_cad_sha256=field_cad_sha256,
+                cad_json_path=cad_json_path,
+                hydrate_field=not bool(args.no_hydrate_field),
             )
         payload = {"scenarioId": res["scenarioId"], "summary": res["summary"]}
         if args.json_out is not None:

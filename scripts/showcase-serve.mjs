@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Zero-dependency local / LAN static HTTP server for Conceptual Design Showcases and 3D Match Replays.
-import {createReadStream, existsSync, statSync} from 'node:fs';
+import {createReadStream, statSync} from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,72 +24,177 @@ const MIME = {
   '.md': 'text/markdown; charset=utf-8',
 };
 
-export function lanAddresses() {
-  const addrs = [];
-  for (const ifaces of Object.values(os.networkInterfaces())) {
-    for (const iface of ifaces || []) {
-      if (iface.family === 'IPv4' && !iface.internal) addrs.push(iface.address);
-    }
-  }
-  return addrs;
+const FIELD_CACHE_ROUTE = /^\/__field-cache\/([0-9a-f]{64})\/viewer-field\.glb$/;
+
+function isRfc1918Ipv4(ip) {
+  const parts = String(ip).split('.').map(Number);
+  if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  if (parts[0] === 10) return true;
+  if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+  if (parts[0] === 192 && parts[1] === 168) return true;
+  return false;
 }
 
-export function createShowcaseServer(rootDir) {
+export function lanAddresses(ifaces = os.networkInterfaces()) {
+  const seen = new Set();
+  const rfc1918 = [];
+  for (const entries of Object.values(ifaces || {})) {
+    for (const iface of entries || []) {
+      const isV4 = iface.family === 'IPv4' || iface.family === 4;
+      if (!isV4 || iface.internal) continue;
+      if (!isRfc1918Ipv4(iface.address) || seen.has(iface.address)) continue;
+      seen.add(iface.address);
+      rfc1918.push(iface.address);
+    }
+  }
+  const nonIcs = rfc1918.filter(ip => ip !== '192.168.137.1');
+  return nonIcs.length > 0 ? nonIcs : rfc1918;
+}
+
+export function formatServerUrls(host, port, ifaces = os.networkInterfaces()) {
+  if (host === '0.0.0.0' || host === '::') {
+    const lan = lanAddresses(ifaces);
+    const lines = [
+      `Local: http://127.0.0.1:${port}/`,
+      ...lan.map(ip => `LAN:   http://${ip}:${port}/`),
+    ];
+    return {lines, lan};
+  }
+  const displayHost = host.includes(':') ? `[${host}]` : host;
+  return {
+    lines: [`Bound: http://${displayHost}:${port}/`],
+    lan: [],
+  };
+}
+
+export function resolveFieldCacheDir(fieldCacheDir, env = process.env) {
+  const explicit = typeof fieldCacheDir === 'string' ? fieldCacheDir.trim() : '';
+  const fromEnv = typeof env?.FRC_FIELD_CACHE === 'string' ? env.FRC_FIELD_CACHE.trim() : '';
+  return path.resolve(explicit || fromEnv || path.join(os.homedir(), '.agent-frc', 'field-cache'));
+}
+
+function streamFile(target, res) {
+  const stream = createReadStream(target);
+  stream.on('error', () => {
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  });
+  res.on('close', () => {
+    if (!stream.destroyed) stream.destroy();
+  });
+  stream.pipe(res);
+}
+
+export function createShowcaseServer(rootDir, {fieldCacheDir, log = console.log} = {}) {
   const root = path.resolve(rootDir);
+  const cacheRoot = resolveFieldCacheDir(fieldCacheDir);
+  const warnedShas = new Set();
+
   return http.createServer((req, res) => {
+    const isHead = req.method === 'HEAD';
     const rawUrl = (req.url || '/').split('?')[0];
     let decoded;
     try {
       decoded = decodeURIComponent(rawUrl);
     } catch {
       res.writeHead(400);
-      res.end('Bad request');
+      res.end(isHead ? undefined : 'Bad request');
       return;
     }
+
+    if (decoded === '/__field-cache' || decoded.startsWith('/__field-cache/')) {
+      if (req.method !== 'GET' && !isHead) {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+      const match = FIELD_CACHE_ROUTE.exec(decoded);
+      if (!match) {
+        res.writeHead(403);
+        res.end(isHead ? undefined : 'Forbidden');
+        return;
+      }
+      const sha = match[1];
+      const target = path.join(cacheRoot, sha, 'viewer-field.glb');
+      const stat = statSync(target, {throwIfNoEntry: false});
+      if (!stat || !stat.isFile()) {
+        if (!warnedShas.has(sha)) {
+          warnedShas.add(sha);
+          log(
+            `[showcase:serve] Hydrated 3D field mesh ${sha.slice(0, 12)} not in local cache; viewer will use 2.5D fallback (run field:hydrate or concept:rehearse --pack-viewer to populate).`,
+          );
+        }
+        res.writeHead(404);
+        res.end(isHead ? undefined : 'Not found');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'model/gltf-binary',
+        'Content-Length': stat.size,
+        'Cache-Control': 'public, max-age=3600',
+      });
+      if (isHead) {
+        res.end();
+        return;
+      }
+      streamFile(target, res);
+      return;
+    }
+
     const rel = decoded.replace(/^\/+/, '');
     let target = path.resolve(root, rel);
     if (target !== root && !target.startsWith(root + path.sep)) {
       res.writeHead(403);
-      res.end('Forbidden');
+      res.end(isHead ? undefined : 'Forbidden');
       return;
     }
-    if (existsSync(target) && statSync(target).isDirectory()) {
+    let stat = statSync(target, {throwIfNoEntry: false});
+    if (stat && stat.isDirectory()) {
       target = path.join(target, 'index.html');
+      stat = statSync(target, {throwIfNoEntry: false});
     }
-    if (!existsSync(target) || !statSync(target).isFile()) {
+    if (!stat || !stat.isFile()) {
       res.writeHead(404);
-      res.end('Not found');
+      res.end(isHead ? undefined : 'Not found');
       return;
     }
     const ext = path.extname(target).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Content-Length': stat.size,
       'Cache-Control': 'no-cache',
     });
-    createReadStream(target).pipe(res);
+    if (isHead) {
+      res.end();
+      return;
+    }
+    streamFile(target, res);
   });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const argv = process.argv.slice(2);
   if (argv.includes('--help') || argv.includes('-h')) {
-    console.log('Usage: node scripts/showcase-serve.mjs --dir DIR [--port 8080] [--host 0.0.0.0]');
+    console.log(
+      'Usage: node scripts/showcase-serve.mjs --dir DIR [--port 8080] [--host 0.0.0.0] [--lan] [--field-cache DIR]',
+    );
     process.exit(0);
   }
-  let dir = '.', port = 8080, host = '0.0.0.0';
+  let dir = '.', port = 8080, host = '0.0.0.0', fieldCacheDir;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--dir') dir = argv[++i];
     else if (argv[i] === '--port') port = Number(argv[++i]);
     else if (argv[i] === '--host') host = argv[++i];
+    else if (argv[i] === '--lan') host = '0.0.0.0';
+    else if (argv[i] === '--field-cache') fieldCacheDir = argv[++i];
   }
-  const server = createShowcaseServer(dir);
+  const server = createShowcaseServer(dir, {fieldCacheDir});
   server.listen(port, host, () => {
     const addr = server.address();
     const actualPort = typeof addr === 'object' && addr ? addr.port : port;
     console.log(`Serving ${path.resolve(dir)}`);
-    console.log(`  Local: http://127.0.0.1:${actualPort}/`);
-    if (host === '0.0.0.0') {
-      for (const ip of lanAddresses()) console.log(`  LAN:   http://${ip}:${actualPort}/`);
+    for (const line of formatServerUrls(host, actualPort).lines) {
+      console.log(`  ${line}`);
     }
   });
 }
