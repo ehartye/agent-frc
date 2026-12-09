@@ -538,7 +538,9 @@ def _extract_viewer_field_assets(
 
     items = getattr(field, "items", ()) if field is not None else ()
     for it in items:
-        al = getattr(getattr(it, "alliance", None), "name", "NONE")
+        raw_al = getattr(it, "alliance", None)
+        al_name = getattr(raw_al, "name", "NONE")
+        al = al_name if al_name in ("BLUE", "RED") else "NONE"
         item_key = f"{it.of} {al.lower()} {it.copy}"
         row = rows.get(it.of)
         if it.kind == GeometryKind.SHAPE:
@@ -2412,7 +2414,17 @@ def main(argv: list[str] | None = None) -> int:
     p_match.add_argument("--caption", default=None, help="Optional viewer caption/caveat text (or @path/to/file)")
     p_match.add_argument("--project-score", default=None, help="Optional project-scored JSON object (or @path/to/file) shown beside native receipt")
     p_match.add_argument("--no-hydrate-field", action="store_true", help="Skip hydrating the local viewer field GLB cache when packing a replay viewer")
+    p_match.add_argument("--strict-qc", action="store_true", help="Exit with code 1 if summary.matchQc reports any QA/QC failure")
     p_match.add_argument("--json-out", type=Path, default=None)
+
+    p_qc = sub.add_parser("qc", help="Run a match and enforce season-neutral QA/QC checks (loops, zero scoring, alliance-wide ignored major areas).")
+    p_qc.add_argument("--scenario", required=True, type=Path)
+    p_qc.add_argument("--mode", choices=("kinematic", "physics3d"), default="kinematic")
+    p_qc.add_argument("--seconds", type=float, default=None)
+    _add_common_swap_args(p_qc)
+    p_qc.add_argument("--seed", type=int, default=None)
+    p_qc.add_argument("--text", action="store_true", help="Print concise human-readable QA/QC status lines instead of JSON")
+    p_qc.add_argument("--json-out", type=Path, default=None)
 
     p_study = sub.add_parser("study", help="Run fast Tier-1 kinematic sweeps over parameter values or partner sets.")
     p_study.add_argument("--scenario", required=True, type=Path)
@@ -2502,7 +2514,36 @@ def _dispatch(args: argparse.Namespace) -> int:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(payload, indent=2))
+        qc = (res.get("summary") or {}).get("matchQc") or {}
+        if getattr(args, "strict_qc", False) and qc and not qc.get("passed", True):
+            return 1
         return 0
+
+    if args.cmd == "qc":
+        res = _load_scenario_and_run(
+            args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed,
+            args.swap_behaviors, args.swap_drivers, args.ecosystem,
+            save_frames=False,
+            **common_kw,
+        )
+        qc = (res.get("summary") or {}).get("matchQc") or {"passed": True, "status": "PASS", "failureCount": 0, "failures": []}
+        report = {
+            "scenarioId": res["scenarioId"],
+            "mode": (res.get("summary") or {}).get("mode", args.mode),
+            "blueMatchPoints": (res.get("summary") or {}).get("blueMatchPoints", 0.0),
+            "redMatchPoints": (res.get("summary") or {}).get("redMatchPoints", 0.0),
+            "matchQc": qc,
+        }
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if args.text:
+            print(f"[{qc.get('status', 'PASS')}] {res['scenarioId']} ({report['mode']}) BLUE={report['blueMatchPoints']} RED={report['redMatchPoints']}")
+            for fail in qc.get("failures") or ():
+                print(f"  FAIL {fail.get('code')}: {fail.get('detail')}")
+        else:
+            print(json.dumps(report, indent=2))
+        return 0 if qc.get("passed", True) else 1
 
     if args.cmd == "inspect-behavior":
         res = _load_scenario_and_run(

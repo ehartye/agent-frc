@@ -292,13 +292,28 @@
     return 'steel';
   }
 
+  function canonicalAllianceToken(raw) {
+    const tok = String(raw ?? '').trim().toLowerCase();
+    if (!tok || tok === 'not_applicable' || tok === 'na' || tok === 'null' || tok === 'undefined') return 'none';
+    return tok;
+  }
+
   function normalizeWorldItemKey(m) {
     const rawName = String(m?.name || '').trim();
     const parts = rawName ? rawName.split(/\s+/) : [];
     if (parts.length === 3) {
-      return `${parts[0].toLowerCase()} ${parts[1].toLowerCase()} ${parts[2]}`;
+      return `${parts[0].toLowerCase()} ${canonicalAllianceToken(parts[1])} ${parts[2]}`;
     }
-    return `${String(m?.thing || rawName || '').toLowerCase()} ${String(m?.alliance || 'none').toLowerCase()} 1`;
+    return `${String(m?.thing || rawName || '').toLowerCase()} ${canonicalAllianceToken(m?.alliance)} 1`;
+  }
+
+  function normalizeWorldThingSide(m) {
+    const rawName = String(m?.name || '').trim();
+    const parts = rawName ? rawName.split(/\s+/) : [];
+    if (parts.length === 3) {
+      return `${parts[0].toLowerCase()} ${canonicalAllianceToken(parts[1])}`;
+    }
+    return `${String(m?.thing || rawName || '').toLowerCase()} ${canonicalAllianceToken(m?.alliance)}`;
   }
 
   function parseFieldGlb(arrayBuffer, viewerMeshes = []) {
@@ -344,6 +359,7 @@
     }
 
     const coveredKeys = new Set();
+    const coveredThingSides = new Set();
     const accessors = Array.isArray(gltf.accessors) ? gltf.accessors : [];
     const bufferViews = Array.isArray(gltf.bufferViews) ? gltf.bufferViews : [];
     const meshes = Array.isArray(gltf.meshes) ? gltf.meshes : [];
@@ -367,10 +383,11 @@
       let itemKey = null;
       if (m) {
         ofName = m[1];
-        al = m[2].toLowerCase();
+        al = canonicalAllianceToken(m[2]);
         const copy = m[3];
         itemKey = `${ofName.toLowerCase()} ${al} ${copy}`;
         coveredKeys.add(itemKey);
+        coveredThingSides.add(`${ofName.toLowerCase()} ${al}`);
       }
       const ofLower = ofName.toLowerCase();
       if (ofLower.includes('carpet') || ofLower.endsWith('.floor') || FLAT_NAME_RE.test(ofName)) continue;
@@ -722,7 +739,7 @@
       }
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
     }
-    return { gpuGroups, coveredKeys: parsed.coveredKeys };
+    return { gpuGroups, coveredKeys: parsed.coveredKeys, coveredThingSides: parsed.coveredThingSides };
   }
 
   function makeBuf(data, usage = gl.STATIC_DRAW) {
@@ -958,9 +975,11 @@
       fn(worldBuckets[k]);
     };
     const coveredKeys = activeFieldGlb?.coveredKeys || null;
+    const coveredThingSides = activeFieldGlb?.coveredThingSides || null;
     for (const m of trace.viewerMeshes || []) {
       if (m.body !== 'world') continue;
       if (coveredKeys && coveredKeys.has(normalizeWorldItemKey(m))) continue;
+      if (coveredThingSides && !String(m?.name || '').includes(' ') && coveredThingSides.has(normalizeWorldThingSide(m))) continue;
       const key = classifyWorldGroup(m);
       if (Boolean(m.traversable) && Array.isArray(m.plan) && Array.isArray(m.band)) {
         addTo(key, arr => buildRampPrismMesh(arr, m.plan, m.band, m.slopeDeg));
@@ -989,11 +1008,13 @@
       const maxH = Math.max(stowedH, Number(spec.maxHeightM) || stowedH);
       const alliance = String(spec.alliance || (rid.startsWith('R') ? 'RED' : 'BLUE')).toUpperCase();
 
+      const localTopCap = Math.max(0.23, stowedH - 0.055);
       const bumperV = [], chassisV = [], hopperV = [];
       pushExtrudedBox(bumperV, 0, 0, 0.095, hx + bmp, hy + bmp, 0.065);
       pushExtrudedBox(chassisV, 0, 0, 0.12, hx, hy, 0.09);
-      const hopH = Math.max(0.10, (stowedH - 0.22) * 0.5);
-      pushExtrudedBox(hopperV, -0.02, 0, 0.21 + hopH, hx * 0.82, hy * 0.80, hopH);
+      const hopTop = Math.max(0.23, Math.min(localTopCap - 0.015, stowedH - 0.065));
+      const hopH = Math.max(0.04, (hopTop - 0.19) * 0.5);
+      pushExtrudedBox(hopperV, -0.02, 0, 0.19 + hopH, hx * 0.82, hy * 0.80, hopH);
 
       const parts = [
         { role: 'bumper', tint: alliance === 'RED' ? COLOR.red : COLOR.blue, buf: track(makeBuf(bumperV)), count: bumperV.length / 6 },
@@ -1027,32 +1048,44 @@
         });
       });
 
-      // Turret or fixed ranged launcher
+      // Turret or fixed ranged launcher (stowed strictly within localTopCap)
       if (spec.hasRanged !== false) {
         const turretV = [];
         const hasPivot = Array.isArray(spec.turretPivotM) && spec.turretPivotM.length >= 3;
+        const turretHz = 0.065;
         if (hasPivot) {
-          pushExtrudedBox(turretV, 0.04, 0, 0, hx * 0.42, hy * 0.34, 0.075);
+          pushExtrudedBox(turretV, 0.04, 0, 0, hx * 0.42, hy * 0.34, turretHz);
         } else {
-          pushExtrudedBox(turretV, 0.02, 0, stowedH * 0.92, hx * 0.42, hy * 0.36, 0.075);
+          const tz = Math.max(0.22, Math.min(localTopCap - turretHz, stowedH * 0.78));
+          pushExtrudedBox(turretV, 0.02, 0, tz, hx * 0.42, hy * 0.36, turretHz);
         }
         parts.push({
           role: 'turret',
-          pivot: hasPivot ? spec.turretPivotM : null,
+          pivot: hasPivot ? [spec.turretPivotM[0], spec.turretPivotM[1], Math.max(0.20, Math.min(Number(spec.turretPivotM[2]) || 0.35, localTopCap - turretHz))] : null,
           tint: COLOR.shooter,
           buf: track(makeBuf(turretV)),
           count: turretV.length / 6,
         });
       }
 
-      // 2-axis endgame hook
+      // 2-axis endgame hook (stowed strictly within localTopCap)
       if (spec.hasEndgame || spec.hook) {
         const hookV = [];
-        const hookSpec = spec.hook && Array.isArray(spec.hook.homeM) ? spec.hook : null;
+        const hookHz = 0.075;
+        const rawHook = spec.hook && Array.isArray(spec.hook.homeM) ? spec.hook : null;
+        const hookSpec = rawHook ? {
+          ...rawHook,
+          homeM: [
+            Number(rawHook.homeM[0]) || 0,
+            Number(rawHook.homeM[1]) || 0,
+            Math.max(0.20, Math.min(Number(rawHook.homeM[2]) || 0.35, localTopCap - hookHz)),
+          ],
+        } : null;
         if (hookSpec) {
-          pushExtrudedBox(hookV, 0, 0, 0, 0.045, hy * 0.38, 0.09);
+          pushExtrudedBox(hookV, 0, 0, 0, 0.045, hy * 0.38, hookHz);
         } else {
-          pushExtrudedBox(hookV, -hx * 0.55, 0, stowedH * 0.88, 0.04, hy * 0.45, 0.09);
+          const hz = Math.max(0.22, Math.min(localTopCap - hookHz, stowedH * 0.76));
+          pushExtrudedBox(hookV, -hx * 0.55, 0, hz, 0.04, hy * 0.45, hookHz);
         }
         parts.push({
           role: 'hook',
@@ -1075,25 +1108,41 @@
       };
     }
 
-    // Typed 3D game-piece mesh library
-    const radius = Number(trace.pieceRadiusM) || 0.075;
-    const pieceShape = String(trace.pieceShape || 'sphere').toLowerCase();
-    let pieceMesh;
-    let pieceTint = COLOR.pieceDefault;
-    if (pieceShape === 'ring' || pieceShape === 'torus') {
-      pieceMesh = buildRingMesh(Math.max(radius, 0.15), Math.max(0.025, radius * 0.18));
-      pieceTint = COLOR.pieceRing;
-    } else if (pieceShape === 'cylinder' || pieceShape === 'tube') {
-      pieceMesh = buildCylinderMesh(Math.max(0.05, radius * 0.72), Math.max(0.24, radius * 3.2));
-      pieceTint = COLOR.pieceTube;
-    } else if (pieceShape === 'box' || pieceShape === 'cube') {
-      pieceMesh = buildBoxPieceMesh(radius, radius, radius);
-      pieceTint = COLOR.pieceAlt;
-    } else {
-      pieceMesh = buildSphereMesh(radius);
-      pieceTint = COLOR.pieceDefault;
+    // Typed per-kind 3D game-piece mesh library (supports multi-piece seasons via trace.pieceShapes + trace.stockKinds)
+    const buildPieceKindEntry = (shapeRaw, rRaw, hRaw, multiKind) => {
+      const sh = String(shapeRaw || 'sphere').toLowerCase();
+      const r = Math.max(0.03, Number(rRaw) || 0.075);
+      const h = Math.max(0.04, Number(hRaw) || (sh === 'ring' ? 0.05 : 2 * r));
+      let meshObj;
+      let tint = COLOR.pieceDefault;
+      if (sh === 'ring' || sh === 'torus') {
+        meshObj = buildRingMesh(Math.max(r, 0.15), Math.max(0.022, h * 0.48));
+        tint = COLOR.pieceRing;
+      } else if (sh === 'cylinder' || sh === 'tube' || sh === 'cone') {
+        meshObj = buildCylinderMesh(Math.max(0.04, r), Math.max(0.18, h));
+        tint = COLOR.pieceTube;
+      } else if (sh === 'box' || sh === 'cube') {
+        meshObj = buildBoxPieceMesh(r, r, h * 0.5);
+        tint = COLOR.pieceAlt;
+      } else {
+        meshObj = buildSphereMesh(r);
+        tint = (multiKind && r >= 0.14) ? [0.16, 0.80, 0.68] : COLOR.pieceDefault;
+      }
+      track(meshObj.buf);
+      return { mesh: meshObj, tint, shape: sh };
+    };
+    const rawShapes = (trace.pieceShapes && typeof trace.pieceShapes === 'object') ? trace.pieceShapes : {};
+    const shapeKeys = Object.keys(rawShapes);
+    const multiKind = shapeKeys.length > 1;
+    const pieceMeshesByKind = {};
+    for (const k of shapeKeys) {
+      const info = rawShapes[k] || {};
+      pieceMeshesByKind[k] = buildPieceKindEntry(info.shape, info.radiusM, info.heightM, multiKind);
     }
-    track(pieceMesh.buf);
+    const defaultPieceEntry = buildPieceKindEntry(trace.pieceShape || 'sphere', trace.pieceRadiusM || 0.075, null, false);
+    pieceMeshesByKind.__default__ = defaultPieceEntry;
+    const pieceMesh = defaultPieceEntry.mesh;
+    const pieceTint = defaultPieceEntry.tint;
 
     return {
       buffersToFree,
@@ -1105,6 +1154,7 @@
       robotMeshes,
       pieceMesh,
       pieceTint,
+      pieceMeshesByKind,
       instancesBuf: track(gl.createBuffer()),
       overlayBuf: track(gl.createBuffer()),
       trailBuf: track(gl.createBuffer()),
@@ -1163,7 +1213,28 @@
     for (let i = 0; i < c0s.length; i++) {
       centersM[i] = interpolatePiece(c0s[i], c1s[i], alpha, maxJumpM);
     }
-    return { frame: { t, robotPoses, centersM }, aiFrame, i0 };
+    let pieceQuats = null;
+    if (f0.pieceQuats || f1.pieceQuats) {
+      pieceQuats = {};
+      const q0Map = f0.pieceQuats || {};
+      const q1Map = f1.pieceQuats || {};
+      for (const key of Object.keys(q0Map)) {
+        const qa = q0Map[key], qb = q1Map[key];
+        if (qa && qb) {
+          const dot = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+          const sg = dot < 0 ? -1 : 1;
+          const qw = qa[0] + (sg * qb[0] - qa[0]) * alpha;
+          const qx = qa[1] + (sg * qb[1] - qa[1]) * alpha;
+          const qy = qa[2] + (sg * qb[2] - qa[2]) * alpha;
+          const qz = qa[3] + (sg * qb[3] - qa[3]) * alpha;
+          const n = Math.hypot(qw, qx, qy, qz) || 1;
+          pieceQuats[key] = [qw / n, qx / n, qy / n, qz / n];
+        } else if (qa) {
+          pieceQuats[key] = qa;
+        }
+      }
+    }
+    return { frame: pieceQuats ? { t, robotPoses, centersM, pieceQuats } : { t, robotPoses, centersM }, aiFrame, i0 };
   }
 
   function sideOpen(side, aiFrame, t) {
@@ -1376,10 +1447,13 @@
         gl.drawArrays(gl.TRIANGLES, 0, part.count);
       }
 
-      // Rule limit wireframe strictly driven by native liveViolations
+      // Rule limit wireframe strictly driven by native liveViolations (sized to actual robot height when compliant)
       const hasViol = violNow.some(v => v.robot === rid || v.actor === rid || (!v.robot && !v.actor && rids.length === 1));
       if (showRules) {
-        const boxH = phaseMaxH ?? rm.maxH;
+        const curLift = Math.max(0, Number(st.liftExtM || (st.latched ? 0.20 : 0)));
+        const actualLocalH = Math.max(0.23, rm.stowedH - 0.05) + curLift;
+        const capH = phaseMaxH ?? rm.maxH;
+        const boxH = hasViol ? capH : Math.min(capH, actualLocalH);
         const boxV = wireBoxVerts(rm.hx, rm.hy, 0, boxH);
         drawLinesGL(boxV, model, hasViol ? COLOR.ruleBad : COLOR.ruleOk, gl.LINES);
       }
@@ -1427,29 +1501,48 @@
       }
     }
 
-    // Instanced 3D game pieces
+    // Instanced 3D game pieces (grouped per kind; quaternion-oriented for tumbling non-spheres)
     const centers = frame.centersM || [];
     if (centers.length) {
-      const flat = new Float32Array(centers.length * 3);
-      let visibleCount = 0;
+      const stockKinds = Array.isArray(trace.stockKinds) ? trace.stockKinds : [];
+      const pQuats = frame.pieceQuats || null;
+      const byKind = new Map();
+      const oriented = [];
       for (let i = 0; i < centers.length; i++) {
         const pt = centers[i];
         if (!pt || pt[2] < -0.5) continue;
-        flat[visibleCount * 3] = pt[0];
-        flat[visibleCount * 3 + 1] = pt[1];
-        flat[visibleCount * 3 + 2] = pt[2];
-        visibleCount++;
+        const k = (stockKinds[i] && sceneGL.pieceMeshesByKind?.[stockKinds[i]]) ? stockKinds[i] : '__default__';
+        const q = pQuats ? pQuats[String(i)] : null;
+        if (q && q.length >= 4) {
+          oriented.push([k, pt, q]);
+        } else {
+          let arr = byKind.get(k);
+          if (!arr) { arr = []; byKind.set(k, arr); }
+          arr.push(pt[0], pt[1], pt[2]);
+        }
       }
-      if (visibleCount > 0) {
-        bindSurface(sceneGL.pieceMesh.buf);
+      for (const [k, coords] of byKind.entries()) {
+        const visibleCount = coords.length / 3;
+        if (!visibleCount) continue;
+        const entry = sceneGL.pieceMeshesByKind?.[k] || { mesh: sceneGL.pieceMesh, tint: sceneGL.pieceTint };
+        bindSurface(entry.mesh.buf);
         gl.bindBuffer(gl.ARRAY_BUFFER, sceneGL.instancesBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, flat.subarray(0, visibleCount * 3), gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(coords), gl.DYNAMIC_DRAW);
         gl.enableVertexAttribArray(2);
         gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 12, 0);
         gl.vertexAttribDivisor(2, 1);
-        setMat(IDENTITY, sceneGL.pieceTint);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, sceneGL.pieceMesh.count, visibleCount);
+        setMat(IDENTITY, entry.tint);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, entry.mesh.count, visibleCount);
         resetInstancing();
+      }
+      if (oriented.length) {
+        resetInstancing();
+        for (const [k, pt, q] of oriented) {
+          const entry = sceneGL.pieceMeshesByKind?.[k] || { mesh: sceneGL.pieceMesh, tint: sceneGL.pieceTint };
+          bindSurface(entry.mesh.buf);
+          setMat(quatToMat(pt[0], pt[1], pt[2], q[0], q[1], q[2], q[3]), entry.tint);
+          gl.drawArrays(gl.TRIANGLES, 0, entry.mesh.count);
+        }
       }
 
       // Highlight selected event piece at 1.28x in highlight yellow + 3D LINE_STRIP trail
@@ -1458,11 +1551,16 @@
         if (idx != null && idx >= 0 && idx < centers.length) {
           const p = centers[idx];
           if (p && p[2] >= -0.5) {
-            const hlModel = quatToMat(p[0], p[1], p[2], 1, 0, 0, 0);
-            for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) hlModel[k] *= 1.28;
-            bindSurface(sceneGL.pieceMesh.buf);
+            const k = (stockKinds[idx] && sceneGL.pieceMeshesByKind?.[stockKinds[idx]]) ? stockKinds[idx] : '__default__';
+            const entry = sceneGL.pieceMeshesByKind?.[k] || { mesh: sceneGL.pieceMesh, tint: sceneGL.pieceTint };
+            const q = pQuats ? pQuats[String(idx)] : null;
+            const hlModel = q && q.length >= 4
+              ? quatToMat(p[0], p[1], p[2], q[0], q[1], q[2], q[3])
+              : quatToMat(p[0], p[1], p[2], 1, 0, 0, 0);
+            for (const j of [0, 1, 2, 4, 5, 6, 8, 9, 10]) hlModel[j] *= 1.28;
+            bindSurface(entry.mesh.buf);
             setMat(hlModel, COLOR.selected);
-            gl.drawArrays(gl.TRIANGLES, 0, sceneGL.pieceMesh.count);
+            gl.drawArrays(gl.TRIANGLES, 0, entry.mesh.count);
             drawSelectedTrail(idx, p, t);
           }
         }

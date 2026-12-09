@@ -267,7 +267,7 @@ test('WP4 replay.js wires indexed WebGL2 dFdx/dFdy shader, fieldGlbCache, and /_
   assert.match(src, /fieldCadSha256/, 'replay.js must read fieldCadSha256 from run or manifest');
   assert.match(src, /fieldGlbCache/, 'replay.js must cache uploaded GPU buffers across run switches');
   assert.match(src, /coveredKeys/, 'replay.js must preserve non-covered authored world items in 2.5D fallback');
-  assert.match(src, /return\s*\{\s*gpuGroups,\s*coveredKeys:\s*parsed\.coveredKeys\s*\};/, 'uploadFieldGlb must not retain CPU parsed typed arrays after GPU upload');
+  assert.match(src, /return\s*\{\s*gpuGroups,\s*coveredKeys:\s*parsed\.coveredKeys,\s*coveredThingSides:\s*parsed\.coveredThingSides\s*\};/, 'uploadFieldGlb must not retain CPU parsed typed arrays after GPU upload');
 });
 
 test('interpolatePiece supports dt-scaled ballistic maxJumpM, preserves 1.5m default, and blocks off-field reserve interpolation', async () => {

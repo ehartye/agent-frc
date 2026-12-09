@@ -37,8 +37,8 @@ Every `behaviors/*.json` file (`format: 1`) lists prioritized `behaviors[]`, an 
 | Block / module | Parameter | Meaning |
 | --- | --- | --- |
 | `collect_stock` | `fill_target` | Target held piece count before yielding to lower-priority modules (clamped to robot capacity) |
-| `score_target` | `min_batch`, `when_closed` | Minimum held pieces before driving to score (`1`..capacity); `when_closed` is `stage` (drive and hold at shot pose) or `defer` (keep collecting/ferrying while scoring window is closed) |
-| `ferry_stock` | `min_batch`, `only_when_window_closed` | Minimum batch to ferry and whether to ferry only when the scoring window is closed; requires a `ferryXY` coordinate on a scenario scoring target |
+| `score_target` | `min_batch`, `congestion_min_batch`, `when_closed` | Minimum held pieces before driving to score (`1`..capacity); `congestion_min_batch` allows partial-batch scoring when pickup stalls in congestion; `when_closed` is `stage` (drive and hold at shot pose) or `defer` (keep collecting/ferrying while scoring window is closed) |
+| `ferry_stock` | `min_batch`, `only_when_window_closed`, `allow_on_congestion` | Minimum batch to ferry, whether to ferry only when the scoring window is closed, and whether to fall back to ferrying when the primary scoring target is congested; requires a `ferryXY` coordinate on a scenario scoring target |
 | `endgame_climb` | `start_remaining_s`, `expected_points`, `cycle_points` | Remaining-clock threshold to begin endgame approach, and climb-vs-cycle trade-off points (requires a robot `endgame` block and scenario `endgameTargets`) |
 | `corridor_warden` | `standoff_m`, `ally_yield_radius_m` | Choke-point hold standoff and radius within which the defender yields to allies |
 | `defend_zone`, `source_denier` | `engage_radius_m` | Engagement radius around target opponent or supply area |
