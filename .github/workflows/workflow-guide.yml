@@ -33,7 +33,7 @@ jobs:
       - name: Fetch pinned design kernel for portable kernel tests and import checks
         run: |
           git init -q "$RUNNER_TEMP/frc-design-kernel"
-          git -C "$RUNNER_TEMP/frc-design-kernel" fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git bb3c78773bdb24345ee77b52b33d046c2ec3426a
+          git -C "$RUNNER_TEMP/frc-design-kernel" fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git e2dfee601dea5b54246bf410837168e9760d1c9b
           git -C "$RUNNER_TEMP/frc-design-kernel" checkout -q FETCH_HEAD
           echo "PYTHONPATH=$RUNNER_TEMP/frc-design-kernel" >> "$GITHUB_ENV"
       - name: Verify Python kernel imports against pinned design kernel
@@ -99,7 +99,7 @@ jobs:
         run: python -m pip install "cadquery-ocp==8.0.1.0.0" "numpy==2.5.3"
       # Install the exact design library commit pinned in scripts/game-runtime.mjs.
       - if: steps.reach.outputs.library == 'true' || steps.reach.outputs.audit == 'true'
-        run: python -m pip install "git+https://github.com/ehartye/frc-design-kernel@bb3c78773bdb24345ee77b52b33d046c2ec3426a"
+        run: python -m pip install "git+https://github.com/ehartye/frc-design-kernel@e2dfee601dea5b54246bf410837168e9760d1c9b"
       # Checks an invented design source with the design library and rejects interference, a floating solid, an
       # overweight ledger and stale generated solids.
       - if: steps.reach.outputs.library == 'true'
@@ -132,7 +132,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ehartye/frc-design-kernel
-          ref: bb3c78773bdb24345ee77b52b33d046c2ec3426a
+          ref: e2dfee601dea5b54246bf410837168e9760d1c9b
           path: .kernel-practice-source
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

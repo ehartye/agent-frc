@@ -588,6 +588,7 @@
     const a = Math.max(0, Math.min(1, Number(alpha) || 0));
     if (!c1 || a <= 0) return [c0[0], c0[1], c0[2]];
     if (!c0 || a >= 1) return [c1[0], c1[1], c1[2]];
+    if (c0[2] < -0.5 || c1[2] < -0.5) return [c0[0], c0[1], c0[2]];
     const dx = c1[0] - c0[0], dy = c1[1] - c0[1], dz = c1[2] - c0[2];
     if (Math.hypot(dx, dy, dz) > maxJumpM) return [c0[0], c0[1], c0[2]];
     return [c0[0] + dx * a, c0[1] + dy * a, c0[2] + dz * a];
@@ -1154,11 +1155,13 @@
     for (const [rid, p0] of Object.entries(f0.robotPoses || {})) {
       robotPoses[rid] = interpolatePose(p0, f1.robotPoses?.[rid], alpha);
     }
+    const frameDt = Math.max(0.04, (Number(f1?.t) || 0) - (Number(f0?.t) || 0));
+    const maxJumpM = Math.max(1.8, 18.0 * frameDt);
     const c0s = f0.centersM || [];
     const c1s = f1.centersM || [];
     const centersM = new Array(c0s.length);
     for (let i = 0; i < c0s.length; i++) {
-      centersM[i] = interpolatePiece(c0s[i], c1s[i], alpha);
+      centersM[i] = interpolatePiece(c0s[i], c1s[i], alpha, maxJumpM);
     }
     return { frame: { t, robotPoses, centersM }, aiFrame, i0 };
   }
@@ -1428,32 +1431,40 @@
     const centers = frame.centersM || [];
     if (centers.length) {
       const flat = new Float32Array(centers.length * 3);
+      let visibleCount = 0;
       for (let i = 0; i < centers.length; i++) {
-        flat[i * 3] = centers[i][0];
-        flat[i * 3 + 1] = centers[i][1];
-        flat[i * 3 + 2] = centers[i][2];
+        const pt = centers[i];
+        if (!pt || pt[2] < -0.5) continue;
+        flat[visibleCount * 3] = pt[0];
+        flat[visibleCount * 3 + 1] = pt[1];
+        flat[visibleCount * 3 + 2] = pt[2];
+        visibleCount++;
       }
-      bindSurface(sceneGL.pieceMesh.buf);
-      gl.bindBuffer(gl.ARRAY_BUFFER, sceneGL.instancesBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, flat, gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(2);
-      gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 12, 0);
-      gl.vertexAttribDivisor(2, 1);
-      setMat(IDENTITY, sceneGL.pieceTint);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, sceneGL.pieceMesh.count, centers.length);
-      resetInstancing();
+      if (visibleCount > 0) {
+        bindSurface(sceneGL.pieceMesh.buf);
+        gl.bindBuffer(gl.ARRAY_BUFFER, sceneGL.instancesBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, flat.subarray(0, visibleCount * 3), gl.DYNAMIC_DRAW);
+        gl.enableVertexAttribArray(2);
+        gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 12, 0);
+        gl.vertexAttribDivisor(2, 1);
+        setMat(IDENTITY, sceneGL.pieceTint);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, sceneGL.pieceMesh.count, visibleCount);
+        resetInstancing();
+      }
 
       // Highlight selected event piece at 1.28x in highlight yellow + 3D LINE_STRIP trail
       if (selectedEvent) {
         const idx = selectedEvent.stockIndex ?? (selectedEvent.piece ? stockIndexMap.get(selectedEvent.piece) : null);
         if (idx != null && idx >= 0 && idx < centers.length) {
           const p = centers[idx];
-          const hlModel = quatToMat(p[0], p[1], p[2], 1, 0, 0, 0);
-          for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) hlModel[k] *= 1.28;
-          bindSurface(sceneGL.pieceMesh.buf);
-          setMat(hlModel, COLOR.selected);
-          gl.drawArrays(gl.TRIANGLES, 0, sceneGL.pieceMesh.count);
-          drawSelectedTrail(idx, p, t);
+          if (p && p[2] >= -0.5) {
+            const hlModel = quatToMat(p[0], p[1], p[2], 1, 0, 0, 0);
+            for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) hlModel[k] *= 1.28;
+            bindSurface(sceneGL.pieceMesh.buf);
+            setMat(hlModel, COLOR.selected);
+            gl.drawArrays(gl.TRIANGLES, 0, sceneGL.pieceMesh.count);
+            drawSelectedTrail(idx, p, t);
+          }
         }
       }
     }
@@ -1483,6 +1494,7 @@
     }
     ctx2d.fillStyle = '#facc15';
     for (const pt of frame.centersM || []) {
+      if (!pt || pt[2] < -0.5) continue;
       ctx2d.beginPath();
       ctx2d.arc(px(pt[0]), py(pt[1]), 3, 0, Math.PI * 2);
       ctx2d.fill();

@@ -269,3 +269,60 @@ test('WP4 replay.js wires indexed WebGL2 dFdx/dFdy shader, fieldGlbCache, and /_
   assert.match(src, /coveredKeys/, 'replay.js must preserve non-covered authored world items in 2.5D fallback');
   assert.match(src, /return\s*\{\s*gpuGroups,\s*coveredKeys:\s*parsed\.coveredKeys\s*\};/, 'uploadFieldGlb must not retain CPU parsed typed arrays after GPU upload');
 });
+
+test('interpolatePiece supports dt-scaled ballistic maxJumpM, preserves 1.5m default, and blocks off-field reserve interpolation', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { interpolatePiece } = globalThis.__conceptReplayHelpers || {};
+  assert.equal(typeof interpolatePiece, 'function', 'interpolatePiece must be exposed on globalThis.__conceptReplayHelpers');
+
+  // Fast ballistic shot (~2.6 m across a frame) interpolates smoothly when maxJumpM is dt-scaled
+  assert.deepEqual(
+    interpolatePiece([0, 0, 0.5], [2.4, 0, 1.5], 0.5, 4.5),
+    [1.2, 0, 1.0],
+    'dt-scaled maxJumpM must allow smooth interpolation for fast ballistic shots',
+  );
+
+  // Backwards-compatible default maxJumpM = 1.5 still cuts jumps > 1.5 m
+  assert.deepEqual(
+    interpolatePiece([0, 0, 0.5], [2.4, 0, 1.5], 0.5),
+    [0, 0, 0.5],
+    'default maxJumpM = 1.5 must still cut large jumps',
+  );
+
+  // Off-field reserve piece (z < -0.5) must not linearly interpolate up through the floor
+  assert.deepEqual(
+    interpolatePiece([0, 0, -5.0], [1.0, 0, 0.1], 0.5, 10.0),
+    [0, 0, -5.0],
+    'off-field reserve piece (c0 z < -0.5) must not interpolate through the floor',
+  );
+  assert.deepEqual(
+    interpolatePiece([1.0, 0, 0.1], [0, 0, -5.0], 0.5, 10.0),
+    [1.0, 0, 0.1],
+    'piece returning to off-field reserve (c1 z < -0.5) must not interpolate through the floor',
+  );
+  assert.deepEqual(
+    interpolatePiece([0, 0, -5.0], [1.0, 0, 0.1], 1.0, 10.0),
+    [1.0, 0, 0.1],
+    'at alpha >= 1, off-field reserve cut should resolve to c1',
+  );
+});
+
+test('replay.js scales maxJumpM by frameDt in buildInterpolatedFrame and filters z < -0.5 reserves in drawWebGL and drawFallback2D', () => {
+  const src = readFileSync(REPLAY_JS_PATH, 'utf8');
+
+  const interpMatch = src.match(/function\s+buildInterpolatedFrame\s*\([^)]*\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(interpMatch, 'buildInterpolatedFrame must exist in replay.js');
+  assert.match(interpMatch[0], /frameDt/, 'buildInterpolatedFrame must compute frameDt');
+  assert.match(interpMatch[0], /maxJumpM/, 'buildInterpolatedFrame must compute dt-scaled maxJumpM');
+  assert.match(interpMatch[0], /interpolatePiece\s*\([^)]*,\s*maxJumpM\s*\)/, 'buildInterpolatedFrame must pass maxJumpM to interpolatePiece');
+
+  const webglMatch = src.match(/\/\/\s*Instanced 3D game pieces[\s\S]*?resetInstancing\s*\(\s*\)\s*;/);
+  assert.ok(webglMatch, 'drawWebGL instanced game pieces block must exist');
+  assert.match(webglMatch[0], /<\s*-0\.5/, 'drawWebGL must skip off-field reserve pieces with z < -0.5');
+  assert.match(webglMatch[0], /visibleCount/, 'drawWebGL must track visibleCount for instanced drawing');
+  assert.match(webglMatch[0], /drawArraysInstanced\s*\([^)]*,\s*visibleCount\s*\)/, 'drawWebGL must pass visibleCount to drawArraysInstanced');
+
+  const fallbackMatch = src.match(/function\s+drawFallback2D\s*\([^)]*\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(fallbackMatch, 'drawFallback2D must exist in replay.js');
+  assert.match(fallbackMatch[0], /<\s*-0\.5/, 'drawFallback2D must skip off-field reserve pieces with z < -0.5');
+});
