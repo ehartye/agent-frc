@@ -50,6 +50,7 @@ export function bottleneckHintFromBuckets(buckets = {}, latchedAtS = null, { ref
   const lzRef = Number(buckets.launchZoneRefusals ?? 0);
   const rlBlk = Number(buckets.routeLimitBlocks ?? 0);
   const obsOv = Number(buckets.obstacleOverlapFrames ?? 0);
+  const robOv = Number(buckets.robotOverlapFrames ?? 0);
   if (noSol >= 3)
     return `Ballistic launch unsolvable (${noSol} ticks): check releaseHeight, launchSpeed band, elevation limits, or shooting poses`;
   if (lzRef >= 3)
@@ -58,6 +59,8 @@ export function bottleneckHintFromBuckets(buckets = {}, latchedAtS = null, { ref
     return `Route-budget idle (${rlBlk} ticks): every reachable stock target exceeded max_route_m/max_route_s; raise route limit or add a nearer supply`;
   if (obsOv >= 3)
     return `Field obstacle overlap (${obsOv} frames): robot footprint intersected a field solid; adjust approach poses or corridor nodes`;
+  if (robOv >= 3)
+    return `Robot-to-robot overlap (${robOv} frames): robots wedged in a tight choke; stagger approach poses or widen corridor clearance`;
   if (Array.isArray(refusedCorridors) && refusedCorridors.length) {
     const f = refusedCorridors[0];
     if (['height_blocked', 'ceiling_zone_blocked', 'width_blocked'].includes(f.reason))

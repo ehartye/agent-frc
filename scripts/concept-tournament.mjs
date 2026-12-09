@@ -519,18 +519,22 @@ export function selectConsequentialTrials(results) {
   return picks;
 }
 
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--season-label TEXT] [--append] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--replay-mode kinematic|physics3d] [--season-label TEXT] [--append] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
 
 // The command line. Returns the exit code; io injects the clock and output for tests.
 export async function main(args,{now,log=console.log,error=console.error}={}) {
   if(args.some(a=>a==='--help'||a==='-h')){log(USAGE);return 0;}
-  let study,out,html,packReplays,seasonLabel,appendReplays=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
+  let study,out,html,packReplays,replayMode,seasonLabel,appendReplays=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
   for(let i=0;i<args.length;i++){
     const arg=args[i], value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
     try{
       if(arg==='--out' && out===undefined)out=value();
       else if(arg==='--html' && html===undefined)html=value();
       else if(arg==='--pack-replays' && packReplays===undefined)packReplays=value();
+      else if(arg==='--replay-mode' && replayMode===undefined){
+        replayMode=value();
+        if(replayMode!=='kinematic' && replayMode!=='physics3d')throw Error('--replay-mode must be "kinematic" or "physics3d".');
+      }
       else if(arg==='--season-label' && seasonLabel===undefined)seasonLabel=value();
       else if(arg==='--append')appendReplays=true;
       else if(arg==='--game-runtime' && gameRuntime===undefined)gameRuntime=value();
@@ -596,7 +600,7 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
         const cmdArgs=[
           rehearsalScript,'match',
           '--scenario',path.resolve(studyDir,ctxDoc.scenario),
-          '--mode',studyDoc.mode??'kinematic',
+          '--mode',replayMode??studyDoc.mode??'kinematic',
           '--seed',String(pick.seed),
           '--swap-bot',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.concept.file)}`,
           '--pack-viewer',replayDir,

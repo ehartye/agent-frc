@@ -28,6 +28,7 @@
       "concept-behaviors.test.mjs",
       "concept-bot.test.mjs",
       "concept-check.test.mjs",
+      "concept-collision-parity.test.mjs",
       "concept-promote.test.mjs",
       "concept-rehearsal.test.mjs",
       "concept-replay-parity-trace.test.mjs",
