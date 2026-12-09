@@ -519,12 +519,12 @@ export function selectConsequentialTrials(results) {
   return picks;
 }
 
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--replay-mode kinematic|physics3d] [--season-label TEXT] [--append] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--replay-mode kinematic|physics3d] [--season-label TEXT] [--append] [--no-hydrate-field] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
 
 // The command line. Returns the exit code; io injects the clock and output for tests.
 export async function main(args,{now,log=console.log,error=console.error}={}) {
   if(args.some(a=>a==='--help'||a==='-h')){log(USAGE);return 0;}
-  let study,out,html,packReplays,replayMode,seasonLabel,appendReplays=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
+  let study,out,html,packReplays,replayMode,seasonLabel,appendReplays=false,noHydrateField=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
   for(let i=0;i<args.length;i++){
     const arg=args[i], value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
     try{
@@ -537,6 +537,7 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
       }
       else if(arg==='--season-label' && seasonLabel===undefined)seasonLabel=value();
       else if(arg==='--append')appendReplays=true;
+      else if(arg==='--no-hydrate-field')noHydrateField=true;
       else if(arg==='--game-runtime' && gameRuntime===undefined)gameRuntime=value();
       else if(arg==='--workers'){workers=Number(value());if(!Number.isInteger(workers) || workers<1)throw Error('--workers takes a positive whole number.');}
       else if(arg==='--budget-seconds'){budgetSeconds=Number(value());if(!Number.isFinite(budgetSeconds) || budgetSeconds<=0)throw Error('--budget-seconds takes a positive number.');}
@@ -577,6 +578,8 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
       const effectiveSeasonLabel=seasonLabel ?? studyDoc.title ?? studyDoc.id ?? 'Concept study';
       const sideLower=String(studyDoc.side ?? 'blue').toLowerCase();
       let packed=0;
+      const hydratedScenarios=new Set();
+      let hydrationWarned=false;
       for(let k=0;k<picks.length;k++){
         const pick=picks[k];
         const roleDoc=(studyDoc.roles??[]).find(r=>r.id===pick.candidateId);
@@ -597,9 +600,10 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
         const runId=tagParts.length?`${pick.candidateId}-${tagParts.join('-')}-s${pick.seed}`:`${pick.candidateId}-s${pick.seed}`;
         const partnerTag=psId?` [partners: ${psId}]`:'';
         const runTitle=`#${pick.rank} ${pick.candidateId}${partnerTag} (seed ${pick.seed}, ${pick.score.blue}-${pick.score.red})`;
+        const scenarioFile=path.resolve(studyDir,ctxDoc.scenario);
         const cmdArgs=[
           rehearsalScript,'match',
-          '--scenario',path.resolve(studyDir,ctxDoc.scenario),
+          '--scenario',scenarioFile,
           '--mode',replayMode??studyDoc.mode??'kinematic',
           '--seed',String(pick.seed),
           '--swap-bot',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.concept.file)}`,
@@ -637,10 +641,18 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
         if(Number.isFinite(mergedRateLimits.intakePerS))cmdArgs.push('--rate-limit-intake',String(mergedRateLimits.intakePerS));
         if(studyDoc.seconds)cmdArgs.push('--seconds',String(studyDoc.seconds));
         if(gameRuntime)cmdArgs.push('--game-runtime',gameRuntime);
+        if(noHydrateField || hydratedScenarios.has(scenarioFile))cmdArgs.push('--no-hydrate-field');
         if(appendReplays || k>0)cmdArgs.push('--append');
         log(`[concept:study] Packing replay ${k + 1}/${picks.length}: ${runId} (${pick.contextId}, seed ${pick.seed})...`);
         const child=spawnSync(process.execPath,cmdArgs,{encoding:'utf8',windowsHide:true,maxBuffer:32*1024*1024});
-        if(child.status===0)packed++;
+        hydratedScenarios.add(scenarioFile);
+        if(child.status===0){
+          packed++;
+          if(!hydrationWarned && child.stderr){
+            const warnLine=String(child.stderr).split(/\r?\n/).find(line=>/warning:.*field cad|warning:.*hydrat/i.test(line));
+            if(warnLine){log(warnLine.trim());hydrationWarned=true;}
+          }
+        }
         else log(`Warning: failed to pack replay for ${pick.candidateId}: ${String(child.stderr||'').trim()}`);
       }
       log(`Packed ${packed} consequential replay(s) to ${replayDir}`);
