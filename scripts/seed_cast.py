@@ -246,10 +246,11 @@ def _make_concept(
     side_m = lim["frame_side_m"]
     out_port: dict[str, Any]
     if ranged:
+        is_front_op = bool(lim.get("primary_front_opening", False))
         ranged_cfg: dict[str, Any] = {
             "releaseHeight": _qty(min(0.55, stowed_m), "m", "Seeded release height within stowed envelope"),
-            "launchSpeed": _rng(5.0, 10.5, "m/s", "Seeded mid-range launch envelope"),
-            "elevation": _rng(45.0, 72.0, "deg", "Seeded launch elevation band"),
+            "launchSpeed": _rng(4.5 if is_front_op else 5.0, 12.5 if is_front_op else 10.5, "m/s", "Seeded mid-range launch envelope"),
+            "elevation": _rng(28.0 if is_front_op else 45.0, 65.0 if is_front_op else 72.0, "deg", "Seeded launch elevation band"),
             "elevationSlew": _qty(90.0, "deg/s", "Seeded hood elevation slew rate"),
             "aimTolerance": _qty(6.0, "deg", "Seeded aiming tolerance"),
         }
@@ -390,9 +391,57 @@ def _extract_floor_area_keys(field: Any, answers_doc: dict[str, Any]) -> list[st
     return areas
 
 
-def seed_cast_from_answers(answers_doc: dict[str, Any], native_areas: list[str] | None = None, field: Any = None) -> dict[str, dict[str, Any]]:
+def _is_primary_front_opening(field: Any, answers_doc: dict[str, Any], season: Any = None) -> bool:
+    if field is None:
+        return False
+    from math import sqrt
+    from game_model.geometry_types import GeometryKind
+
+    award_pts = _collect_award_target_points(season, answers_doc) if season is not None else {}
+    person_through: set[str] = set()
+    if season is not None and hasattr(season, "of_type"):
+        from game_model.pieces import Route
+        from game_model.scoring import unwrap
+        from game_model.vocab import ThingKind
+
+        for rt in season.of_type(Route):
+            mover = rt.moved_by
+            is_person = mover.kind is ThingKind.PERSON or (
+                mover.kind is ThingKind.GROUPING
+                and any(getattr(m, "kind", None) is ThingKind.PERSON for m in getattr(mover, "members", ()))
+            )
+            if is_person:
+                for thr in rt.through:
+                    person_through.add(unwrap(thr).id)
+    scoring_ops = []
+    for it in getattr(field, "items", ()):
+        if it.kind != GeometryKind.OPENING or not getattr(it, "through", None):
+            continue
+        if award_pts and it.of not in award_pts:
+            continue
+        if not award_pts and it.of in person_through:
+            continue
+        scoring_ops.append(it)
+    if not scoring_ops:
+        return False
+    for it in scoring_ops:
+        tx, ty, tz = float(it.through[0]), float(it.through[1]), float(it.through[2])
+        tn = sqrt(tx * tx + ty * ty + tz * tz) or 1.0
+        if (tz / tn) < -0.5:
+            return False
+    return True
+
+
+def seed_cast_from_answers(
+    answers_doc: dict[str, Any],
+    native_areas: list[str] | None = None,
+    field: Any = None,
+    season: Any = None,
+) -> dict[str, dict[str, Any]]:
     """Generate starter concept@1 bots, modular behaviors, and concept-alliance@1 trios from ``answers``."""
     lim = _extract_limits(answers_doc, field=field)
+    if _is_primary_front_opening(field, answers_doc, season=season):
+        lim["primary_front_opening"] = True
     areas = list(native_areas) if native_areas else _extract_floor_area_keys(field, answers_doc)
 
     area_map_even = {a: {"priority": 2.0, "max_route_m": 28.0} for a in areas}
@@ -738,7 +787,7 @@ def build_starter_scenario_and_graph(
     areas: list[str],
 ) -> dict[str, Any]:
     """Generate a season-neutral starter corridor-graph.json and scenario.json from native geometry."""
-    from math import hypot, isfinite, pi
+    from math import hypot, isfinite, pi, radians
     from game_model import Award
     from game_model.field import EventKind, Thing
     from game_model.geometry_types import GeometryKind
@@ -752,12 +801,22 @@ def build_starter_scenario_and_graph(
     )
     from frc_design_kernel.trials.concept_geometry import (
         extract_polygon_obstacles,
+        extract_season_supplies,
         point_in_polygon,
         push_out_of_polygons_and_boundary,
     )
+    from frc_design_kernel.trials.concept_human_transport import (
+        intuit_after_score_by_opening,
+    )
     from frc_design_kernel.trials.concept_season_env import (
+        _hydrate_one_target_opening,
         extract_traversable_ramps,
         ramp_surface_at,
+    )
+    from frc_design_kernel.trials.concept_spec import (
+        OutputPortSpec,
+        ScoringTargetSpec,
+        solve_ballistic_lead,
     )
 
     boundary = list(getattr(field, "boundary", ()))
@@ -892,6 +951,19 @@ def build_starter_scenario_and_graph(
     corridor_graph = {"nodes": nodes, "edges": edges, "ceiling_zones": ceiling_zones}
 
     # Discover award-backed scoring openings (ranged) AND placement supports (place).
+    lim = _extract_limits(answers_doc, field=field)
+    is_front_op = _is_primary_front_opening(field, answers_doc, season=season)
+    piece_radius_m = max(0.05, 0.5 * float(lim.get("piece_size_m", 0.18)))
+    seed_out_port = OutputPortSpec(
+        "out", "front", "ranged", 0.32,
+        release_height_m=min(0.55, float(lim["stowed_height_m"])),
+        launch_speed_min_mps=(4.5 if is_front_op else 5.0),
+        launch_speed_max_mps=(12.5 if is_front_op else 10.5),
+        elev_min_rad=radians(28.0 if is_front_op else 45.0),
+        elev_max_rad=radians(65.0 if is_front_op else 72.0),
+    )
+    sup_info = extract_season_supplies(season, field)
+    intuited_after = intuit_after_score_by_opening(season, field, sup_info.get("staffed_supplies", ()))
     award_pts = _collect_award_target_points(season, answers_doc)
     launch_guards = extract_launch_zone_guards(season, field)
     placements = PlacementLedger(season, field)
@@ -935,24 +1007,59 @@ def build_starter_scenario_and_graph(
         except Exception:
             pass
         al_sign = side_sign[al]
-        # Prefer a legal launch-zone shoot pose on the alliance's home side.
-        shoot_xy = None
-        for dist_x, off_y in ((1.8, 0.0), (2.2, 0.0), (1.4, 0.0), (2.0, 0.9), (2.0, -0.9), (-1.8, 0.0)):
+        base_tgt = ScoringTargetSpec(
+            alliance=al, opening_key=key,
+            center_xyz=(ox, oy, max(0.3, oz)), shoot_xy=(ox, oy),
+        )
+        hydrated_tgt, _ = _hydrate_one_target_opening(field, base_tgt, piece_radius_m, intuited_after)
+        # Prefer up to 3 deconflicted (>= 1.0 m apart), launch-zone-legal, ballistically verified shoot poses.
+        shoot_poses: list[list[float]] = []
+        fan_grid = [
+            (dx, dy)
+            for dx in (2.2, 2.6, 1.8, 3.0, 1.4, 3.4, -2.2, -1.8)
+            for dy in (0.0, 1.25, -1.25, 1.75, -1.75)
+        ]
+        for dist_x, off_y in fan_grid:
             cand = _safe_xy((ox + al_sign * dist_x, oy + off_y))
-            if launch_zone_allows(launch_guards, al, key, _bumper_parts((cand[0], cand[1]))):
-                shoot_xy = cand
+            if not launch_zone_allows(launch_guards, al, key, _bumper_parts((cand[0], cand[1]))):
+                continue
+            if any(hypot(cand[0] - p[0], cand[1] - p[1]) < 1.0 for p in shoot_poses):
+                continue
+            if solve_ballistic_lead(
+                (cand[0], cand[1], seed_out_port.release_height_m),
+                hydrated_tgt.center_xyz,
+                seed_out_port,
+                (0.0, 0.0),
+                opening_normal=hydrated_tgt.opening_normal,
+                rim_outer_radius_m=hydrated_tgt.rim_outer_radius_m,
+                rim_clearance_m=hydrated_tgt.rim_clearance_m,
+            ) is None:
+                continue
+            shoot_poses.append(cand)
+            if len(shoot_poses) >= 3:
                 break
-        if shoot_xy is None:
+        if not shoot_poses:
+            for dist_x, off_y in ((2.2, 0.0), (1.8, 0.0), (1.4, 0.0), (2.0, 0.9), (2.0, -0.9), (-1.8, 0.0)):
+                cand = _safe_xy((ox + al_sign * dist_x, oy + off_y))
+                if launch_zone_allows(launch_guards, al, key, _bumper_parts((cand[0], cand[1]))):
+                    shoot_poses.append(cand)
+                    break
+        if not shoot_poses:
             inward_dx = 1.8 if ox < cx else -1.8
-            shoot_xy = _safe_xy((ox + inward_dx, oy))
+            shoot_poses.append(_safe_xy((ox + inward_dx, oy)))
         entry_dict: dict[str, Any] = {
             "openingKey": key,
             "centerXYZ": [round(ox, 3), round(oy, 3), round(max(0.3, oz), 3)],
-            "shootXY": shoot_xy,
+            "shootXY": shoot_poses[0],
             "priority": round(award_pts.get(it.of, 1.0), 2),
         }
+        if len(shoot_poses) >= 2:
+            entry_dict["shootPosesXY"] = shoot_poses
         if sensor_key:
             entry_dict["sensorKey"] = sensor_key
+        after_sc = intuited_after.get((it.of, al), "")
+        if after_sc:
+            entry_dict["afterScore"] = after_sc
         openings_by_al[al].append(entry_dict)
 
     scoring_targets: dict[str, Any] = {}
@@ -1190,7 +1297,7 @@ def main(argv: list[str] | None = None) -> int:
     answers_doc = answers(season)
     field = season_geometry(season)
     resolved_areas = list(args.areas) if args.areas else _extract_floor_area_keys(field, answers_doc)
-    files = seed_cast_from_answers(answers_doc, resolved_areas, field=field)
+    files = seed_cast_from_answers(answers_doc, resolved_areas, field=field, season=season)
     if field is not None and not p.exists() and args.season != "example":
         files.update(build_starter_scenario_and_graph(args.season, season, field, answers_doc, resolved_areas))
     for rel, payload in files.items():
