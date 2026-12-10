@@ -184,3 +184,24 @@ print(json.dumps({
   assert.ok(data.supplyNodeCount >= 1, 'Expected at least one supply corridor node');
   assert.ok(data.supplyEdgeCount >= 2, 'Expected supply node connected to base corridor graph');
 });
+
+test('seeded cycler behaviors defer during closed windows with ferry and defense fallbacks', () => {
+  const pyExe = process.env.PYTHON || 'python';
+  const pyCode = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
+import seed_cast
+files = seed_cast.seed_cast_from_answers({}, native_areas=["zone.midfield"], field=None)
+cyc = files["behaviors/independent-cycler.json"]
+mods = {b["module"]: b for b in cyc["behaviors"]}
+print(json.dumps({"score": mods["score_target"]["params"], "ferry": mods["ferry_stock"]["params"], "defend": mods["defend_zone"]}))
+`;
+  const res = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const data = JSON.parse(res.stdout);
+  assert.equal(data.score.when_closed, 'defer');
+  assert.equal(data.score.stage_lead_s, 2.5);
+  assert.equal(data.ferry.only_when_window_closed, true);
+  assert.equal(data.ferry.min_next_window_s, 7.5);
+  assert.equal(data.defend.when.window_open, false);
+});

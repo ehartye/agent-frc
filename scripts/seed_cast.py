@@ -301,7 +301,11 @@ def _make_concept(
             "stowedHeight": _qty(stowed_m, "m", f"Within starting height limit ({lim['start_height_m']} m)"),
             "maxHeight": _qty(max_h_m, "m", lim["max_height_basis"]),
             "maxReach": _qty(0.25, "m", "Seeded intake/mechanism horizontal reach"),
-            "groundClearance": _qty(0.05, "m", "Seeded standard carpet clearance"),
+            "groundClearance": _qty(
+                float(lim.get("ground_clearance_m", 0.05)),
+                "m",
+                lim.get("ground_clearance_basis", "Seeded standard carpet clearance"),
+            ),
         },
         "mass": _rng(
             mass_frac[0] * lim["max_mass_kg"],
@@ -450,6 +454,13 @@ def seed_cast_from_answers(
     batch_min = max(1, round(0.65 * lim["cycler_cap"]))
     kit_batch_min = max(1, round(0.65 * lim["kit_cap"]))
     primary_ranged = bool(lim.get("primary_ranged", True))
+    if field is not None and "ground_clearance_m" not in lim:
+        try:
+            from frc_design_kernel.trials.concept_season_env import extract_traversable_ramps
+            if any(r.height_m >= 0.10 for r in extract_traversable_ramps(field)):
+                lim = {**lim, "ground_clearance_m": 0.063, "ground_clearance_basis": "Seeded bumper-zone high clearance for traversable interior ramps"}
+        except Exception:
+            pass
     endgame_mod = {"module": "endgame_climb", "priority": 4.0, "params": {"start_remaining_s": 16.0, "expected_points": 10.0, "cycle_points": 2.0}}
 
     strong_bot = _make_concept(
@@ -502,16 +513,20 @@ def seed_cast_from_answers(
             "Independent Cycler",
             [
                 endgame_mod,
-                {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "stage"}},
+                {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "defer", "stage_lead_s": 2.5}},
                 {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["cycler_cap"]}},
+                {"module": "ferry_stock", "priority": 1.8, "params": {"min_batch": 1, "only_when_window_closed": True, "min_next_window_s": 7.5}},
+                {"module": "defend_zone", "priority": 1.2, "when": {"phases": ["DRIVER_OPERATED"], "window_open": False}, "params": {"pin_margin_frac": 0.78}},
             ],
             area_map_even,
         ),
         "behaviors/kit-cycler.json": _role_policy(
             "Kit Cycler (No Climber)",
             [
-                {"module": "score_target", "priority": 3.0, "params": {"min_batch": kit_batch_min, "when_closed": "stage"}},
+                {"module": "score_target", "priority": 3.0, "params": {"min_batch": kit_batch_min, "when_closed": "defer", "stage_lead_s": 2.5}},
                 {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["kit_cap"]}},
+                {"module": "ferry_stock", "priority": 1.8, "params": {"min_batch": 1, "only_when_window_closed": True, "min_next_window_s": 7.5}},
+                {"module": "defend_zone", "priority": 1.2, "when": {"phases": ["DRIVER_OPERATED"], "window_open": False}, "params": {"pin_margin_frac": 0.78}},
             ],
             area_map_even,
         ),
@@ -519,8 +534,10 @@ def seed_cast_from_answers(
             "Primary-Lane Cycler",
             [
                 endgame_mod,
-                {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "stage"}},
+                {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "defer", "stage_lead_s": 2.5}},
                 {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["cycler_cap"]}},
+                {"module": "ferry_stock", "priority": 1.8, "params": {"min_batch": 1, "only_when_window_closed": True, "min_next_window_s": 7.5}},
+                {"module": "defend_zone", "priority": 1.2, "when": {"phases": ["DRIVER_OPERATED"], "window_open": False}, "params": {"pin_margin_frac": 0.78}},
             ],
             area_map_primary, "area-weighted",
         ),
@@ -528,8 +545,10 @@ def seed_cast_from_answers(
             "Secondary-Lane Cycler",
             [
                 endgame_mod,
-                {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "defer"}},
+                {"module": "score_target", "priority": 3.0, "params": {"min_batch": batch_min, "when_closed": "defer", "stage_lead_s": 2.5}},
                 {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": lim["cycler_cap"]}},
+                {"module": "ferry_stock", "priority": 1.8, "params": {"min_batch": 1, "only_when_window_closed": True, "min_next_window_s": 7.5}},
+                {"module": "defend_zone", "priority": 1.2, "when": {"phases": ["DRIVER_OPERATED"], "window_open": False}, "params": {"pin_margin_frac": 0.78}},
             ],
             area_map_secondary, "area-weighted",
         ),

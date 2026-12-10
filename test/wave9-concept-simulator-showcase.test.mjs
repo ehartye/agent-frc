@@ -433,7 +433,7 @@ extracted = {
 (out / "cycler.json").write_text(json.dumps({
     "format": 1, "label": "cycler",
     "arbiter": {"decision_interval_s": 0.25, "commitment_s": 0.4, "confirm_s": 1.0, "recovery_s": 0.8, "cooldown_s": 1.0},
-    "stock_selector": {"module": "area-weighted", "areas": {"zone.yard blue 1": {"priority": 2.0, "max_route_m": 10.0}}},
+    "stock_selector": {"module": "area-weighted", "areas": {"zone.yard blue 1": {"priority": 2.0, "max_route_m": 10.0}, "zone.yard red 1": {"priority": 2.0, "max_route_m": 10.0}}},
     "behaviors": [{"module": "score_target", "priority": 3.0, "params": {"min_batch": 1}}, {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": 2}}],
 }), encoding="utf-8")
 `], {encoding: 'utf8'});
@@ -466,12 +466,12 @@ extracted = {
   writeFileSync(path.join(root, 'scenario.json'), JSON.stringify({
     id: 'yard-partner-study', title: 'Yard Partner Study', scope: 'alliance',
     seasonSnapshot: 'snapshot.json', fieldGeometryDir: 'field', corridorGraph: 'graph.json',
-    nativeAreas: ['zone.yard blue 1'],
+    nativeAreas: ['zone.yard blue 1', 'zone.yard red 1'],
     robots: [
       {id: 'B1', alliance: 'BLUE', slot: 1, bot: 'concepts/fast.json', behavior: 'cycler.json', startXY: [1.0, -0.5], startYawRad: 0.0},
       {id: 'B2', alliance: 'BLUE', slot: 2, bot: 'concepts/partner.json', behavior: 'cycler.json', startXY: [1.0, 0.6], startYawRad: 0.0},
       {id: 'R1', alliance: 'RED', slot: 1, bot: 'concepts/partner.json', behavior: 'cycler.json', startXY: [-1.0, -0.5], startYawRad: 3.14159},
-      {id: 'R2', alliance: 'RED', slot: 2, bot: 'concepts/partner.json', behavior: 'cycler.json', startXY: [-1.0, 0.6], startYawRad: 3.14159},
+      {id: 'R2', alliance: 'RED', slot: 2, bot: 'concepts/slow.json', behavior: 'cycler.json', startXY: [-1.0, 0.6], startYawRad: 3.14159},
     ],
     stock: [
       {id: 'o1', kind: 'piece.orb', at: [1.7, -0.5, 0.08], area: 'zone.yard blue 1'},
@@ -520,6 +520,7 @@ extracted = {
   const code = await tournamentMain([
     studyFile, '--out', resultsFile,
     '--pack-replays', replaysDir,
+    '--replay-mode', 'kinematic',
     '--season-label', 'Synthetic Yard Season',
     '--workers', '1',
   ], {
