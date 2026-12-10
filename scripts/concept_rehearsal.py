@@ -1150,8 +1150,12 @@ def _build_score_timeline(
 
     def _linear_fallback(partial_log: dict[str, Any]) -> tuple[float, float]:
         pts = {"BLUE": 0.0, "RED": 0.0}
-        al_scores = score_doc.get("alliances") or ()
-        if not isinstance(al_scores, list):
+        al_scores = score_doc.get("alliances")
+        if isinstance(al_scores, dict):
+            al_items = [(str(k).upper(), v) for k, v in al_scores.items() if isinstance(v, dict)]
+        elif isinstance(al_scores, list):
+            al_items = [(str(v.get("alliance") or "").upper(), v) for v in al_scores if isinstance(v, dict)]
+        else:
             return 0.0, 0.0
         part_counts: dict[tuple[str, str], int] = {}
         for al_entry in partial_log.get("alliances") or ():
@@ -1159,9 +1163,19 @@ def _build_score_timeline(
             for h in al_entry.get("happened") or ():
                 k = (al_name, str(h.get("achievement") or ""))
                 part_counts[k] = part_counts.get(k, 0) + int(h.get("count", 1))
-        for al_sc in al_scores:
-            al_name = str(al_sc.get("alliance") or "").upper()
+        for al_name, al_sc in al_items:
             if al_name not in pts:
+                continue
+            tot_full = sum(v for (a, _), v in full_counts.items() if a == al_name)
+            tot_part = sum(v for (a, _), v in part_counts.items() if a == al_name)
+            if tot_full <= 0:
+                continue
+            ratio = min(1.0, tot_part / tot_full)
+            mp = al_sc.get("match_points")
+            if isinstance(mp, dict) and mp.get("si") is not None:
+                val = float(mp.get("si", 0.0))
+                if val > 0.0:
+                    pts[al_name] += val * ratio
                 continue
             for line in al_sc.get("lines") or ():
                 if not isinstance(line, dict):
@@ -1169,11 +1183,7 @@ def _build_score_timeline(
                 val = float((line.get("amount") or {}).get("si", 0.0)) if isinstance(line.get("amount"), dict) else 0.0
                 if val <= 0.0:
                     continue
-                # Scale proportionally by total happened ratio for that alliance
-                tot_full = sum(v for (a, _), v in full_counts.items() if a == al_name)
-                tot_part = sum(v for (a, _), v in part_counts.items() if a == al_name)
-                if tot_full > 0:
-                    pts[al_name] += val * min(1.0, tot_part / tot_full)
+                pts[al_name] += val * ratio
         return round(pts["BLUE"], 4), round(pts["RED"], 4)
 
     timeline_pts: list[list[float]] = [[0.0, 0.0, 0.0]]
@@ -1227,12 +1237,37 @@ def _build_score_timeline(
             "events": list(full_log.get("events") or ()),
             "alliances": partial_alliances,
         }
+        prev_b, prev_r = timeline_pts[-1][1], timeline_pts[-1][2]
         try:
             ms = score_match(season, log_from_json(partial_log))
-            b_pts = round(float(ms.alliances[Alliance.BLUE].match_points.si), 4)
-            r_pts = round(float(ms.alliances[Alliance.RED].match_points.si), 4)
+            if (Alliance.BLUE not in ms.alliances or Alliance.RED not in ms.alliances) and ms.incomplete:
+                bad_ids = {str(item).split(" ", 1)[0].strip() for item in ms.incomplete if item}
+                bad_ach_ids = set(bad_ids)
+                for rid in bad_ids:
+                    row = rows.get(rid)
+                    ach_ref = getattr(row, "achievement", None)
+                    if ach_ref is not None and getattr(ach_ref, "id", None):
+                        bad_ach_ids.add(str(ach_ref.id))
+                filtered_alliances = []
+                for pa in partial_alliances:
+                    kept = [
+                        h for h in pa.get("happened") or ()
+                        if (
+                            getattr(getattr(rows.get(str(h.get("achievement") or "")), "test", None), "nature", None) is Nature.EVENT
+                            or str(h.get("achievement") or "") not in bad_ach_ids
+                        )
+                    ]
+                    filtered_alliances.append({**pa, "happened": kept})
+                ms = score_match(season, log_from_json({**partial_log, "alliances": filtered_alliances}))
+            if Alliance.BLUE in ms.alliances and Alliance.RED in ms.alliances:
+                b_pts = round(float(ms.alliances[Alliance.BLUE].match_points.si), 4)
+                r_pts = round(float(ms.alliances[Alliance.RED].match_points.si), 4)
+            else:
+                fb_b, fb_r = _linear_fallback(partial_log)
+                b_pts, r_pts = max(prev_b, fb_b), max(prev_r, fb_r)
         except (LogError, KeyError, ValueError, TypeError):
-            b_pts, r_pts = _linear_fallback(partial_log)
+            fb_b, fb_r = _linear_fallback(partial_log)
+            b_pts, r_pts = max(prev_b, fb_b), max(prev_r, fb_r)
         if b_pts != timeline_pts[-1][1] or r_pts != timeline_pts[-1][2]:
             timeline_pts.append([round(t_i, 4), b_pts, r_pts])
 
@@ -1561,11 +1596,12 @@ def enrich_replay_trace(res: dict[str, Any], season: Any, field: Any, scenario: 
     robot_specs, candidates = _build_robot_specs_and_candidates(season, field, scenario, boundary, compute_ring=True)
     res["robotSpecs"] = robot_specs
     res["candidates"] = candidates
-    try:
-        from frc_design_kernel.trials.concept_stations import extract_human_mannequins
-        res["humanMannequins"] = extract_human_mannequins(season, field, getattr(scenario, "robots", ()))
-    except Exception:
-        res.setdefault("humanMannequins", [])
+    if not res.get("humanMannequins"):
+        try:
+            from frc_design_kernel.trials.concept_stations import extract_human_mannequins
+            res["humanMannequins"] = extract_human_mannequins(season, field, getattr(scenario, "robots", ()))
+        except ImportError:
+            res.setdefault("humanMannequins", [])
 
     if field is not None:
         from frc_design_kernel.trials.concept_season_env import hydrate_scoring_target_openings
@@ -2527,7 +2563,9 @@ def _dispatch(args: argparse.Namespace) -> int:
             same_as_focal_override=bool(args.same_as_focal),
             **common_kw,
         )
-        if args.pack_viewer is not None:
+        qc = (res.get("summary") or {}).get("matchQc") or {}
+        strict_failed = bool(getattr(args, "strict_qc", False) and qc and not qc.get("passed", True))
+        if args.pack_viewer is not None and not strict_failed:
             cad_json_path, field_cad_sha256 = _resolve_scenario_cad_map(args.scenario)
             pack_replay_viewer(
                 args.pack_viewer,
@@ -2548,8 +2586,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(payload, indent=2))
-        qc = (res.get("summary") or {}).get("matchQc") or {}
-        if getattr(args, "strict_qc", False) and qc and not qc.get("passed", True):
+        if strict_failed:
             return 1
         return 0
 

@@ -22,6 +22,8 @@
     steel: [0.42, 0.54, 0.60],
     wall: [0.48, 0.62, 0.68],
     chute: [0.58, 0.57, 0.43],
+    chuteBlue: [0.30, 0.54, 0.80],
+    chuteRed: [0.70, 0.31, 0.32],
     rampBlue: [0.20, 0.40, 0.67],
     rampRed: [0.62, 0.22, 0.24],
     rampNeutral: [0.56, 0.55, 0.44],
@@ -291,8 +293,15 @@
     }
     if (tAl === 'BLUE') return 'targetBlue';
     if (tAl === 'RED') return 'targetRed';
-    if (n.includes('chute') || n.includes('outpost') || n.includes('station') || n.includes('depot')) return 'chute';
-    if (n.includes('wall') || n.includes('perimeter') || n.includes('guard') || n.includes('barrier')) return 'wall';
+    if (n.includes('chute') || n.includes('outpost') || n.includes('station') || n.includes('depot')) {
+      return isBlue ? 'chuteBlue' : (isRed ? 'chuteRed' : 'chute');
+    }
+    if (n.includes('wall') || n.includes('perimeter') || n.includes('guard') || n.includes('barrier')) {
+      if ((isBlue || isRed) && !n.includes('perimeter') && !n.includes('guard') && !n.includes('barrier')) {
+        return isBlue ? 'structBlue' : 'structRed';
+      }
+      return 'wall';
+    }
     if (isBlue) return 'structBlue';
     if (isRed) return 'structRed';
     return 'steel';
@@ -1155,13 +1164,16 @@
     const pieceMesh = defaultPieceEntry.mesh;
     const pieceTint = defaultPieceEntry.tint;
 
-    // Static rule-counted Drive Team & Human Player mannequins (1.72 m ergonomic silhouette)
-    const manLegsV = [], manTorsoHpV = [], manTorsoCrewV = [], manHeadV = [];
+    // Rule-counted Drive Team & Human Player mannequins (1.72 m ergonomic silhouette, animated via frame.humanPoses)
+    const manLegsV = [], manTorsoHpV = [], manTorsoCarryV = [], manTorsoCrewV = [], manHeadV = [];
     pushExtrudedBox(manLegsV, 0, -0.09, 0.43, 0.065, 0.065, 0.43);
     pushExtrudedBox(manLegsV, 0, 0.09, 0.43, 0.065, 0.065, 0.43);
     pushExtrudedBox(manTorsoHpV, 0, 0, 1.15, 0.10, 0.20, 0.29);
     pushExtrudedBox(manTorsoHpV, 0.16, -0.23, 1.18, 0.15, 0.045, 0.045);
     pushExtrudedBox(manTorsoHpV, 0.16, 0.23, 1.18, 0.15, 0.045, 0.045);
+    pushExtrudedBox(manTorsoCarryV, 0, 0, 1.15, 0.10, 0.20, 0.29);
+    pushExtrudedBox(manTorsoCarryV, 0.22, -0.22, 1.28, 0.18, 0.048, 0.048);
+    pushExtrudedBox(manTorsoCarryV, 0.22, 0.22, 1.28, 0.18, 0.048, 0.048);
     pushExtrudedBox(manTorsoCrewV, 0, 0, 1.15, 0.10, 0.20, 0.29);
     pushExtrudedBox(manTorsoCrewV, 0.07, -0.23, 1.06, 0.07, 0.045, 0.18);
     pushExtrudedBox(manTorsoCrewV, 0.07, 0.23, 1.06, 0.07, 0.045, 0.18);
@@ -1169,6 +1181,7 @@
     const mannequinMeshes = {
       legs: { buf: track(makeBuf(manLegsV)), count: manLegsV.length / 6 },
       torsoHp: { buf: track(makeBuf(manTorsoHpV)), count: manTorsoHpV.length / 6 },
+      torsoCarry: { buf: track(makeBuf(manTorsoCarryV)), count: manTorsoCarryV.length / 6 },
       torsoCrew: { buf: track(makeBuf(manTorsoCrewV)), count: manTorsoCrewV.length / 6 },
       head: { buf: track(makeBuf(manHeadV)), count: manHeadV.length / 6 },
     };
@@ -1180,11 +1193,15 @@
       const al = String(hm.alliance || 'BLUE').toUpperCase();
       const isHp = String(hm.role || '') === 'human_player';
       mannequins.push({
+        id: hm.id || null,
+        basePos: [Number(hm.pos[0]) || 0, Number(hm.pos[1]) || 0, Number(hm.pos[2]) || 0],
+        baseYaw: yaw,
         model: quatToMat(Number(hm.pos[0]) || 0, Number(hm.pos[1]) || 0, Number(hm.pos[2]) || 0, c, 0, 0, s),
         isHp,
         torsoTint: isHp
           ? (al === 'RED' ? COLOR.mannequinRed : COLOR.mannequinBlue)
           : (al === 'RED' ? COLOR.mannequinCrewRed : COLOR.mannequinCrewBlue),
+        pieceCarryTint: pieceTint,
       });
     }
 
@@ -1239,13 +1256,55 @@
     return { i0, i1, alpha };
   }
 
+  function interpolateHumanPose(baseMan, f0, f1, alpha) {
+    const bp = Array.isArray(baseMan?.pos) ? baseMan.pos : [0, 0, 0];
+    const baseZ = Number(bp[2]) || 0;
+    const byaw = Number(baseMan?.yawRad) || 0;
+    const id = baseMan?.id;
+    const p0 = id ? f0?.humanPoses?.[id] : null;
+    const p1 = id ? f1?.humanPoses?.[id] : null;
+    if (!Array.isArray(p0) && !Array.isArray(p1)) {
+      return [Number(bp[0]) || 0, Number(bp[1]) || 0, baseZ, byaw, 0];
+    }
+    const norm = (p) => {
+      if (p.length >= 5) {
+        return [Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0, Number(p[3]) || 0, Number(p[4]) || 0];
+      }
+      if (p.length === 4) {
+        return [Number(p[0]) || 0, Number(p[1]) || 0, baseZ, Number(p[2]) || 0, Number(p[3]) || 0];
+      }
+      return [Number(p[0]) || 0, Number(p[1]) || 0, baseZ, byaw, 0];
+    };
+    const a = norm(Array.isArray(p0) ? p0 : p1);
+    const b = Array.isArray(p1) ? norm(p1) : a;
+    const t = Math.max(0, Math.min(1, Number(alpha) || 0));
+    const x = a[0] + (b[0] - a[0]) * t;
+    const y = a[1] + (b[1] - a[1]) * t;
+    const z = a[2] + (b[2] - a[2]) * t;
+    const y0 = a[3];
+    const y1 = b[3];
+    const dy = Math.atan2(Math.sin(y1 - y0), Math.cos(y1 - y0));
+    const yaw = y0 + dy * t;
+    const carrying = (t < 0.5 ? a : b)[4];
+    return [x, y, z, yaw, carrying];
+  }
+
   function buildInterpolatedFrame(t) {
     const { i0, i1, alpha } = findFrameBracket(t);
     const f0 = trace.frames[i0];
     const f1 = trace.frames[i1];
     const aiFrame = trace.aiFrames?.[Math.min(i0, (trace.aiFrames?.length || 1) - 1)] || null;
+    const buildHumans = (a) => {
+      if (!trace.humanMannequins?.length) return undefined;
+      const out = {};
+      for (const hm of trace.humanMannequins) {
+        if (hm?.id) out[hm.id] = interpolateHumanPose(hm, f0, f1, a);
+      }
+      return out;
+    };
     if (i0 === i1 || alpha <= 1e-5) {
-      return { frame: { ...f0, t }, aiFrame, i0 };
+      const humanPoses = buildHumans(0);
+      return { frame: humanPoses ? { ...f0, t, humanPoses } : { ...f0, t }, aiFrame, i0 };
     }
     const robotPoses = {};
     for (const [rid, p0] of Object.entries(f0.robotPoses || {})) {
@@ -1280,7 +1339,10 @@
         }
       }
     }
-    return { frame: pieceQuats ? { t, robotPoses, centersM, pieceQuats } : { t, robotPoses, centersM }, aiFrame, i0 };
+    const humanPoses = buildHumans(alpha);
+    const outFrame = pieceQuats ? { t, robotPoses, centersM, pieceQuats } : { t, robotPoses, centersM };
+    if (humanPoses) outFrame.humanPoses = humanPoses;
+    return { frame: outFrame, aiFrame, i0 };
   }
 
   function sideOpen(side, aiFrame, t) {
@@ -1409,21 +1471,47 @@
       gl.drawArrays(gl.TRIANGLES, 0, grp.count);
     }
 
-    // Rule-counted static Drive Team & Human Player mannequins
+    // Rule-counted Drive Team & Human Player mannequins (animated per frame via frame.humanPoses)
     if (sceneGL.mannequins?.length && sceneGL.mannequinMeshes) {
       resetInstancing();
       const mm = sceneGL.mannequinMeshes;
       for (const hm of sceneGL.mannequins) {
+        const hp = hm.id ? frame.humanPoses?.[hm.id] : null;
+        let model = hm.model;
+        let carrying = false;
+        let px = hm.basePos[0], py = hm.basePos[1], pz = hm.basePos[2], pyaw = hm.baseYaw;
+        if (Array.isArray(hp) && hp.length >= 4) {
+          px = Number(hp[0]) || 0;
+          py = Number(hp[1]) || 0;
+          if (hp.length >= 5) {
+            pz = Number(hp[2]) || 0;
+            pyaw = Number(hp[3]) || 0;
+            carrying = (Number(hp[4]) || 0) >= 0.5;
+          } else {
+            pyaw = Number(hp[2]) || 0;
+            carrying = (Number(hp[3]) || 0) >= 0.5;
+          }
+          model = quatToMat(px, py, pz, Math.cos(pyaw * 0.5), 0, 0, Math.sin(pyaw * 0.5));
+        }
         bindSurface(mm.legs.buf);
-        setMat(hm.model, COLOR.mannequinBase);
+        setMat(model, COLOR.mannequinBase);
         gl.drawArrays(gl.TRIANGLES, 0, mm.legs.count);
-        const tb = hm.isHp ? mm.torsoHp : mm.torsoCrew;
+        const tb = carrying ? mm.torsoCarry : (hm.isHp ? mm.torsoHp : mm.torsoCrew);
         bindSurface(tb.buf);
-        setMat(hm.model, hm.torsoTint);
+        setMat(model, hm.torsoTint);
         gl.drawArrays(gl.TRIANGLES, 0, tb.count);
         bindSurface(mm.head.buf);
-        setMat(hm.model, COLOR.mannequinSkin);
+        setMat(model, COLOR.mannequinSkin);
         gl.drawArrays(gl.TRIANGLES, 0, mm.head.count);
+        if (carrying && sceneGL.pieceMesh) {
+          const hx = px + 0.34 * Math.cos(pyaw);
+          const hy = py + 0.34 * Math.sin(pyaw);
+          const hz = pz + 1.24;
+          const pm = quatToMat(hx, hy, hz, Math.cos(pyaw * 0.5), 0, 0, Math.sin(pyaw * 0.5));
+          bindSurface(sceneGL.pieceMesh.buf);
+          setMat(pm, hm.pieceCarryTint || sceneGL.pieceTint);
+          gl.drawArrays(gl.TRIANGLES, 0, sceneGL.pieceMesh.count);
+        }
       }
     }
 
@@ -1656,10 +1744,19 @@
     }
     for (const hm of trace.humanMannequins || []) {
       if (!Array.isArray(hm?.pos)) continue;
+      const hp = hm.id ? frame.humanPoses?.[hm.id] : null;
+      const mx = Array.isArray(hp) ? hp[0] : hm.pos[0];
+      const my = Array.isArray(hp) ? hp[1] : hm.pos[1];
+      const carrying = Array.isArray(hp) && (Number(hp.length >= 5 ? hp[4] : (hp.length === 4 ? hp[3] : 0)) || 0) >= 0.5;
       ctx2d.fillStyle = String(hm.alliance || '').toUpperCase() === 'RED' ? '#d94848' : '#3b82f6';
       ctx2d.beginPath();
-      ctx2d.arc(px(hm.pos[0]), py(hm.pos[1]), hm.role === 'human_player' ? 4 : 3, 0, Math.PI * 2);
+      ctx2d.arc(px(mx), py(my), hm.role === 'human_player' ? 4 : 3, 0, Math.PI * 2);
       ctx2d.fill();
+      if (carrying) {
+        ctx2d.strokeStyle = '#facc15';
+        ctx2d.lineWidth = 1.5;
+        ctx2d.stroke();
+      }
     }
     ctx2d.fillStyle = '#facc15';
     for (const pt of frame.centersM || []) {
@@ -2334,6 +2431,7 @@
     scoringZoneLines,
     interpolatePose,
     interpolatePiece,
+    interpolateHumanPose,
     computeDeliveryArc,
     resolvePhaseLimit,
     polyLines,

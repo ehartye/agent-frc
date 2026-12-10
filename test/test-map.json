@@ -30,6 +30,7 @@
       "concept-check.test.mjs",
       "concept-collision-parity.test.mjs",
       "concept-promote.test.mjs",
+      "concept-rehearsal-score-timeline.test.mjs",
       "concept-rehearsal.test.mjs",
       "concept-replay-guardrails-and-qc.test.mjs",
       "concept-replay-parity-trace.test.mjs",

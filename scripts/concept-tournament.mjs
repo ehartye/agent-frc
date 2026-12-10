@@ -640,7 +640,8 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
         let lastErr='';
         for(let attempt=0;attempt<candidates.length;attempt++){
           const cand=candidates[attempt];
-          const runId=tagParts.length?`${pick.candidateId}-${tagParts.join('-')}-s${cand.seed}`:`${pick.candidateId}-s${cand.seed}`;
+          const sideSuffix=sideLower==='red'?'-red':'';
+          const runId=(tagParts.length?`${pick.candidateId}-${tagParts.join('-')}-s${cand.seed}`:`${pick.candidateId}-s${cand.seed}`)+sideSuffix;
           const runTitle=`#${pick.rank} ${pick.candidateId}${partnerTag} (seed ${cand.seed}, ${cand.score.blue}-${cand.score.red})`;
           const whyText=attempt===0?pick.why:`Rank #${pick.rank} (${pick.candidateId}) neighboring-seed trial on ${pick.contextId} (seed ${cand.seed}, margin ${cand.margin >= 0 ? '+' : ''}${cand.margin} pts; fallback after QC failure on median seed ${pick.seed}).`;
           const cmdArgs=[
