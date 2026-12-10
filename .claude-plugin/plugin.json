@@ -1,6 +1,6 @@
 {
   "name": "agent-frc",
-  "version": "0.185.1",
+  "version": "0.186.0",
   "description": "Select the kernel game, compare match roles and advance robot designs through Conceptual, Preliminary and Detailed Design. Includes WPILib development and optional local vault grounding.",
   "author": {
     "name": "ehartye"
