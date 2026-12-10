@@ -1,6 +1,6 @@
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:fs';
+import {readFileSync,writeFileSync,existsSync,mkdirSync,readdirSync,unlinkSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {LABELS, toSI} from './concept-bot.mjs';
@@ -508,16 +508,17 @@ export function selectConsequentialTrials(results) {
     const medianTrial=sorted[medianIdx];
     const margin=Number((medianTrial.score[side]-medianTrial.score[opp]).toFixed(1));
     const fallbackTrials=[];
-    for(const delta of [1,-1,2,-2]){
-      const idx=medianIdx+delta;
-      if(idx>=0 && idx<sorted.length && idx!==medianIdx){
-        const tr=sorted[idx];
-        fallbackTrials.push({
-          seed:tr.seed,
-          margin:Number((tr.score[side]-tr.score[opp]).toFixed(1)),
-          score:tr.score,
-        });
-        if(fallbackTrials.length>=2)break;
+    for(let step=1;step<sorted.length;step++){
+      for(const sign of [1,-1]){
+        const idx=medianIdx+sign*step;
+        if(idx>=0 && idx<sorted.length){
+          const tr=sorted[idx];
+          fallbackTrials.push({
+            seed:tr.seed,
+            margin:Number((tr.score[side]-tr.score[opp]).toFixed(1)),
+            score:tr.score,
+          });
+        }
       }
     }
     picks.push({
@@ -533,6 +534,46 @@ export function selectConsequentialTrials(results) {
     });
   }
   return picks;
+}
+
+export function extractPackFailureReason(stdout,stderr,status=null){
+  const err=String(stderr??'').trim();
+  if(err)return err;
+  const out=String(stdout??'').trim();
+  if(out){
+    const first=out.indexOf('{'), last=out.lastIndexOf('}');
+    if(first>=0 && last>first){
+      try{
+        const parsed=JSON.parse(out.slice(first,last+1));
+        const failures=parsed?.summary?.matchQc?.failures;
+        if(Array.isArray(failures) && failures.length){
+          return failures.map(f=>f?.detail || f?.code).filter(Boolean).join('; ').slice(0,260);
+        }
+      }catch{
+        // Non-JSON stdout; fall through to status fallback.
+      }
+    }
+  }
+  return status!==null && status!==undefined ? `exit code ${status}` : 'strict QC failed';
+}
+
+export function pruneOrphanReplayArtifacts(replayDir){
+  const mfPath=path.join(replayDir,'manifest.json');
+  if(!existsSync(mfPath))return [];
+  const mf=JSON.parse(readFileSync(mfPath,'utf8'));
+  const keep=new Set();
+  for(const r of mf?.runs??[]){
+    if(r?.trace)keep.add(path.basename(r.trace));
+    if(r?.native)keep.add(path.basename(r.native));
+  }
+  const pruned=[];
+  for(const entry of readdirSync(replayDir)){
+    if((entry.endsWith('.trace.json') || entry.endsWith('.native.json')) && !keep.has(entry)){
+      unlinkSync(path.join(replayDir,entry));
+      pruned.push(entry);
+    }
+  }
+  return pruned;
 }
 
 export function resolveDefaultReplayMode({replayMode,studyDoc,gameRuntime,probeFn}={}){
@@ -699,12 +740,15 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
             }
             break;
           }
-          lastErr=String(child.stderr||'').trim();
+          lastErr=extractPackFailureReason(child.stdout,child.stderr,child.status);
           if(attempt+1<candidates.length){
             log(`[concept:study] Seed ${cand.seed} failed strict QC for ${pick.candidateId}; retrying neighboring seed ${candidates[attempt+1].seed}...`);
           }
         }
         if(!packedThisPick)log(`Warning: failed to pack replay for ${pick.candidateId}: ${lastErr}`);
+      }
+      if(!appendReplays && packed>0){
+        pruneOrphanReplayArtifacts(replayDir);
       }
       log(`Packed ${packed} consequential replay(s) to ${replayDir}`);
     }

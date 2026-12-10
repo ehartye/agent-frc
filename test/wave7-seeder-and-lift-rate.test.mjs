@@ -105,3 +105,82 @@ print(json.dumps(out))
   assert.deepEqual(data.midSlots, ['B2', 'B3']);
   assert.equal(data.maxRoute, 28.0);
 });
+
+test('seed_cast aligns shootPosesXY along inward opening_normal for low side-wall slots and seeds supply transit nodes', (t) => {
+  const pyExe = process.env.PYTHON || 'python';
+  const probe = spawnSync(pyExe, ['-c', 'import game_model, frc_design_kernel'], { encoding: 'utf8', windowsHide: true });
+  if (probe.status !== 0) {
+    t.skip('Prepared kernel runtime not available on PYTHON');
+    return;
+  }
+  const pyCode = `
+import json, sys, types
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
+from game_model.cli import load as load_season
+from game_model.geometry_types import GeometryKind
+from game_model.vocab import Alliance
+import seed_cast
+
+ex_season = load_season("example")
+answers_doc = {
+    "clock": {"robots_per_alliance": {"si": 3.0}},
+    "limits": {"mass": [], "envelope": [], "piece_counts": []},
+    "supply": {"pieces": [{"term": "token", "sizes": []}]},
+    "scoring": {"awards": []},
+    "field": {"zones": [{"term": "yard"}]},
+}
+award_ids = seed_cast._collect_award_target_points(ex_season, answers_doc)
+opening_thing_id = next(iter(award_ids), "thing.side-slot")
+
+# Synthetic season-neutral field with a low frontal opening on the +Y wall (normal pointing +Y into wall -> robot stands at -Y)
+# and a corner staffed supply at (-7.5, 3.6).
+class FakeOpening:
+    kind = GeometryKind.OPENING
+    of = opening_thing_id
+    alliance = Alliance.BLUE
+    copy = 1
+    center = (5.0, 3.9, 0.90)
+    outline = ((4.7, 3.9, 0.65), (5.3, 3.9, 0.65), (5.3, 3.9, 1.15), (4.7, 3.9, 1.15))
+    through = (0.0, 1.0, 0.0)
+    pieces = ()
+    configurations = ()
+
+class FakeField:
+    boundary = ((-8.0, -4.0), (8.0, -4.0), (8.0, 4.0), (-8.0, 4.0))
+    items = (FakeOpening(),)
+    def item(self, of, alliance, copy):
+        return next(i for i in self.items if i.of == of and i.alliance == alliance and i.copy == copy)
+
+class FakeSupply:
+    drop_xyz = (-7.5, 3.6, 0.05)
+    slot_drops_xy = ((-7.4, 3.5), (-7.0, 3.7))
+
+import frc_design_kernel.trials.concept_geometry as cg
+orig_cg_extract = cg.extract_season_supplies
+cg.extract_season_supplies = lambda _s, _f: {"staffed_supplies": (FakeSupply(),)}
+try:
+    res = seed_cast.build_starter_scenario_and_graph("synthetic", ex_season, FakeField(), answers_doc, ["zone.yard"])
+finally:
+    cg.extract_season_supplies = orig_cg_extract
+
+blue_tgt = res["scenario.json"]["scoringTargets"]["BLUE"]
+if isinstance(blue_tgt, list):
+    blue_tgt = blue_tgt[0]
+supply_nodes = [n for n in res["corridor-graph.json"]["nodes"] if n.get("region") == "supply"]
+supply_edges = [e for e in res["corridor-graph.json"]["edges"] if e["from"].startswith("supply_") or e["to"].startswith("supply_")]
+print(json.dumps({
+    "shootXY": blue_tgt["shootXY"],
+    "centerXYZ": blue_tgt["centerXYZ"],
+    "supplyNodeCount": len(supply_nodes),
+    "supplyEdgeCount": len(supply_edges),
+}))
+`;
+  const res = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const data = JSON.parse(res.stdout);
+  // Low side-wall slot at (5.0, 3.9) with through=(0, 1, 0): shootXY must stand in front of it along -Y (y < 3.5, close in X near 5.0)
+  assert.ok(data.shootXY[1] < 3.45 && data.shootXY[1] > 2.2, `Expected shootXY on -Y field side of side-wall slot, got ${JSON.stringify(data.shootXY)}`);
+  assert.ok(Math.abs(data.shootXY[0] - 5.0) < 0.75, `Expected shootXY aligned in X with side-wall slot, got ${JSON.stringify(data.shootXY)}`);
+  assert.ok(data.supplyNodeCount >= 1, 'Expected at least one supply corridor node');
+  assert.ok(data.supplyEdgeCount >= 2, 'Expected supply node connected to base corridor graph');
+});

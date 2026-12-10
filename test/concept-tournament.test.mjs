@@ -268,5 +268,40 @@ test('resolveDefaultReplayMode prefers explicit overrides, defaults to physics3d
   });
   assert.equal(picks.length, 1);
   assert.equal(picks[0].seed, 3);
-  assert.deepEqual(picks[0].fallbackTrials.map(t => t.seed), [4, 2]);
+  assert.deepEqual(picks[0].fallbackTrials.map(t => t.seed), [4, 2, 1]);
+});
+
+test('extractPackFailureReason surfaces matchQc failures from stdout and pruneOrphanReplayArtifacts removes stale traces only', () => {
+  const qcStdout = JSON.stringify({
+    summary: {
+      matchQc: {
+        passed: false,
+        failures: [{ code: 'robot_loop_without_progress', detail: 'B2 stalled within 0.25 m for 16.0 s' }],
+      },
+    },
+  });
+  assert.match(tournament.extractPackFailureReason(qcStdout, '', 1), /B2 stalled within 0\.25 m/);
+  assert.equal(tournament.extractPackFailureReason(qcStdout, 'fatal stderr', 1), 'fatal stderr');
+  assert.equal(tournament.extractPackFailureReason('', '', 2), 'exit code 2');
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-prune-'));
+  try {
+    writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
+      runs: [{ id: 'keep-s1', trace: 'keep-s1.trace.json', native: 'keep-s1.native.json' }],
+    }));
+    writeFileSync(path.join(dir, 'keep-s1.trace.json'), '{}');
+    writeFileSync(path.join(dir, 'keep-s1.native.json'), '{}');
+    writeFileSync(path.join(dir, 'stale-old.trace.json'), '{}');
+    writeFileSync(path.join(dir, 'stale-old.native.json'), '{}');
+    writeFileSync(path.join(dir, 'index.html'), '<html></html>');
+
+    const pruned = tournament.pruneOrphanReplayArtifacts(dir).sort();
+    assert.deepEqual(pruned, ['stale-old.native.json', 'stale-old.trace.json']);
+    assert.equal(existsSync(path.join(dir, 'keep-s1.trace.json')), true);
+    assert.equal(existsSync(path.join(dir, 'keep-s1.native.json')), true);
+    assert.equal(existsSync(path.join(dir, 'index.html')), true);
+    assert.equal(existsSync(path.join(dir, 'stale-old.trace.json')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
