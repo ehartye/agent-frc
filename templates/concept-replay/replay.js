@@ -87,6 +87,7 @@
   let playStartS = 0;
   let rafId = 0;
   let selectedEvent = null;
+  let selectedComponent = null;
   let stockIndexMap = new Map();
   let drag = null;
   let isMaximized = false;
@@ -446,6 +447,14 @@
 
         primJobs.push({
           groupKey,
+          partKey: itemKey || rawName || 'field_part',
+          itemKey,
+          rawName,
+          ofName,
+          al,
+          meta,
+          posMin: Array.isArray(posAcc.min) && posAcc.min.length >= 3 ? posAcc.min.map(Number) : null,
+          posMax: Array.isArray(posAcc.max) && posAcc.max.length >= 3 ? posAcc.max.map(Number) : null,
           posOff,
           posStride,
           vertCount,
@@ -474,11 +483,13 @@
     }
 
     // Pass 2: copy positions and offset indices directly into pre-allocated typed arrays
+    const partsByKey = new Map();
     for (const job of primJobs) {
       const grp = groups[job.groupKey];
       const cur = cursors.get(job.groupKey);
       const dstPos = grp.positions;
       const baseVert = cur.baseVertex;
+      const idxStart = cur.idxCursor;
 
       if (job.posStride === 12 && (job.posOff % 4) === 0) {
         dstPos.set(new Float32Array(buf, job.posOff, job.vertCount * 3), baseVert * 3);
@@ -510,11 +521,65 @@
         }
       }
 
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      if (job.posMin && job.posMax && job.posMin.every(Number.isFinite) && job.posMax.every(Number.isFinite)) {
+        [minX, minY, minZ] = job.posMin;
+        [maxX, maxY, maxZ] = job.posMax;
+      } else {
+        const startF = baseVert * 3;
+        const endF = startF + job.vertCount * 3;
+        for (let f = startF; f < endF; f += 3) {
+          const vx = dstPos[f], vy = dstPos[f + 1], vz = dstPos[f + 2];
+          if (vx < minX) minX = vx;
+          if (vy < minY) minY = vy;
+          if (vz < minZ) minZ = vz;
+          if (vx > maxX) maxX = vx;
+          if (vy > maxY) maxY = vy;
+          if (vz > maxZ) maxZ = vz;
+        }
+      }
+      let part = partsByKey.get(job.partKey);
+      if (!part) {
+        part = {
+          itemKey: job.partKey,
+          name: job.meta?.name || job.itemKey || job.rawName || job.ofName,
+          thing: job.meta?.thing || job.ofName || null,
+          glbNodes: job.rawName ? [job.rawName] : [],
+          kind: job.meta?.traversable ? 'ramp' : 'fixture',
+          alliance: job.meta?.alliance || (job.al && job.al !== 'none' ? job.al.toUpperCase() : null),
+          targetAlliance: job.meta?.targetAlliance || null,
+          band: Array.isArray(job.meta?.band) ? job.meta.band : null,
+          draws: [],
+          bbox: [minX, minY, minZ, maxX, maxY, maxZ],
+        };
+        partsByKey.set(job.partKey, part);
+      } else {
+        if (job.rawName && !part.glbNodes.includes(job.rawName)) part.glbNodes.push(job.rawName);
+        if (minX < part.bbox[0]) part.bbox[0] = minX;
+        if (minY < part.bbox[1]) part.bbox[1] = minY;
+        if (minZ < part.bbox[2]) part.bbox[2] = minZ;
+        if (maxX > part.bbox[3]) part.bbox[3] = maxX;
+        if (maxY > part.bbox[4]) part.bbox[4] = maxY;
+        if (maxZ > part.bbox[5]) part.bbox[5] = maxZ;
+      }
+      part.draws.push({ groupKey: job.groupKey, idxOffsetBytes: idxStart * 4, idxCount: job.idxCount });
+
       cur.baseVertex += job.vertCount;
       cur.idxCursor = outI;
     }
 
-    return { groups, coveredKeys };
+    const parts = Array.from(partsByKey.values()).map(p => ({
+      ...p,
+      glbNode: p.glbNodes[0] || null,
+      center: [
+        (p.bbox[0] + p.bbox[3]) * 0.5,
+        (p.bbox[1] + p.bbox[4]) * 0.5,
+        (p.bbox[2] + p.bbox[5]) * 0.5,
+      ],
+    }));
+
+    return { groups, coveredKeys, coveredThingSides, parts };
   }
 
   function lookupScoreTimeline(scoreTimeline, t, fallbackSummary) {
@@ -548,6 +613,65 @@
       if (intersect) inside = !inside;
     }
     return inside;
+  }
+
+  function screenPointToWorldRay(ndcX, ndcY, cam = camera, bounds = arenaBounds, w = 1, h = 1) {
+    const s = Math.sin(cam.azimuth), c = Math.cos(cam.azimuth);
+    const l = Math.sin(cam.elevation), a = Math.cos(cam.elevation);
+    const u = [-s, c, 0];
+    const v = [-l * c, -l * s, a];
+    const d = [-a * c, -a * s, -l];
+    const aspect = Math.max(1, Number(w) || 1) / Math.max(1, Number(h) || 1);
+    const baseScale = 0.92 * (Number(cam.zoom) || 1) / Math.max(bounds.hx, bounds.hy * aspect);
+    const sx = baseScale, sy = baseScale * aspect;
+    const px = (Number(cam.panX) || 0) + (Number(bounds.cx) || 0);
+    const py = (Number(cam.panY) || 0) + (Number(bounds.cy) || 0);
+    const uCoord = (Number(ndcX) || 0) / sx + (u[0] * px + u[1] * py);
+    const vCoord = ((Number(ndcY) || 0) + 0.04) / sy + (v[0] * px + v[1] * py);
+    const bx = uCoord * u[0] + vCoord * v[0];
+    const by = uCoord * u[1] + vCoord * v[1];
+    const bz = uCoord * u[2] + vCoord * v[2];
+    return {
+      origin: [bx - 50 * d[0], by - 50 * d[1], bz - 50 * d[2]],
+      dir: [d[0], d[1], d[2]],
+    };
+  }
+
+  function pickFloorZoneAtXY(x, y, zones) {
+    if (!Array.isArray(zones) || !zones.length) return null;
+    let best = null;
+    let bestArea = Infinity;
+    for (const z of zones) {
+      if (!Array.isArray(z?.plan) || z.plan.length < 3) continue;
+      if (!pointInPoly2D(x, y, z.plan)) continue;
+      const area = Math.abs(polygonArea2D(z.plan));
+      if (area < bestArea) {
+        bestArea = area;
+        best = z;
+      }
+    }
+    return best;
+  }
+
+  function rayHitsAabb(ray, bbox) {
+    if (!ray?.origin || !ray?.dir || !Array.isArray(bbox) || bbox.length < 6) return null;
+    let tmin = -Infinity, tmax = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const o = ray.origin[i], d = ray.dir[i];
+      const lo = bbox[i], hi = bbox[i + 3];
+      if (Math.abs(d) < 1e-9) {
+        if (o < lo || o > hi) return null;
+      } else {
+        let t1 = (lo - o) / d;
+        let t2 = (hi - o) / d;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) return null;
+      }
+    }
+    if (tmax < 0) return null;
+    return { t: tmin >= 0 ? tmin : tmax };
   }
 
   function circleLines(cx, cy, r, z, n = 48, predicate = null) {
@@ -724,6 +848,22 @@
     gl.linkProgram(fieldProg);
     if (!gl.getProgramParameter(fieldProg, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(fieldProg));
 
+    const pickProg = gl.createProgram();
+    gl.attachShader(pickProg, compileShader(gl.VERTEX_SHADER, `#version 300 es
+      layout(location=0) in vec3 aPos;
+      uniform mat4 uView;
+      uniform mat4 uWorld;
+      void main() {
+        gl_Position = uView * uWorld * vec4(aPos, 1.0);
+      }`));
+    gl.attachShader(pickProg, compileShader(gl.FRAGMENT_SHADER, `#version 300 es
+      precision highp float;
+      uniform vec4 uPickColor;
+      out vec4 outColor;
+      void main() { outColor = uPickColor; }`));
+    gl.linkProgram(pickProg);
+    if (!gl.getProgramParameter(pickProg, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(pickProg));
+
     gl.useProgram(prog);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -735,11 +875,58 @@
       fieldProg,
       fieldView: gl.getUniformLocation(fieldProg, 'uView'),
       fieldColor: gl.getUniformLocation(fieldProg, 'uColor'),
+      pickProg,
+      pickView: gl.getUniformLocation(pickProg, 'uView'),
+      pickWorld: gl.getUniformLocation(pickProg, 'uWorld'),
+      pickColor: gl.getUniformLocation(pickProg, 'uPickColor'),
+      pickFbo: null,
+      pickTex: null,
+      pickDepth: null,
+      pickW: 0,
+      pickH: 0,
     };
+  }
+
+  function ensurePickFbo(w, h) {
+    if (!gl || !glState) return false;
+    if (glState.pickFbo && glState.pickW === w && glState.pickH === h) return true;
+    if (glState.pickFbo) gl.deleteFramebuffer(glState.pickFbo);
+    if (glState.pickTex) gl.deleteTexture(glState.pickTex);
+    if (glState.pickDepth) gl.deleteRenderbuffer(glState.pickDepth);
+    const fbo = gl.createFramebuffer();
+    const tex = gl.createTexture();
+    const depth = gl.createRenderbuffer();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    glState.pickFbo = fbo;
+    glState.pickTex = tex;
+    glState.pickDepth = depth;
+    glState.pickW = w;
+    glState.pickH = h;
+    return true;
+  }
+
+  function encodePickId(id) {
+    return [(id & 255) / 255, ((id >> 8) & 255) / 255, ((id >> 16) & 255) / 255, 1.0];
+  }
+
+  function decodePickPixel(px) {
+    return px[0] | (px[1] << 8) | (px[2] << 16);
   }
 
   function uploadFieldGlb(parsed) {
     const gpuGroups = [];
+    const groupByKey = {};
     if (gl && parsed?.groups) {
       for (const [key, g] of Object.entries(parsed.groups)) {
         if (!g.count) continue;
@@ -749,17 +936,25 @@
         const ibo = gl.createBuffer();
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.indices, gl.STATIC_DRAW);
-        gpuGroups.push({
+        const entry = {
           key,
           tint: COLOR[key] || COLOR.steel,
           vbo,
           ibo,
           count: g.count,
-        });
+        };
+        gpuGroups.push(entry);
+        groupByKey[key] = entry;
       }
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
     }
-    return { gpuGroups, coveredKeys: parsed.coveredKeys, coveredThingSides: parsed.coveredThingSides };
+    return {
+      gpuGroups,
+      groupByKey,
+      coveredKeys: parsed.coveredKeys,
+      coveredThingSides: parsed.coveredThingSides,
+      parts: parsed.parts || [],
+    };
   }
 
   function makeBuf(data, usage = gl.STATIC_DRAW) {
@@ -990,9 +1185,33 @@
     // Group world fixture meshes by tint category; extrude traversable ramps as symmetric 3D ridges
     // Skip items already covered by a hydrated 3D field .glb so hybrid authored-only fixtures remain visible.
     const worldBuckets = {};
+    const worldItems = [];
     const addTo = (k, fn) => {
       if (!worldBuckets[k]) worldBuckets[k] = [];
-      fn(worldBuckets[k]);
+      const arr = worldBuckets[k];
+      const startVert = arr.length / 6;
+      fn(arr);
+      return { startVert, vertCount: arr.length / 6 - startVert };
+    };
+    const computeMeshBbox = m => {
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      if (Array.isArray(m.plan) && m.plan.length >= 3 && Array.isArray(m.band)) {
+        for (const p of m.plan) {
+          const x = Number(p[0]), y = Number(p[1]);
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+        minZ = Number(m.band[0]) || 0;
+        maxZ = Math.max(minZ + 0.015, Number(m.band[1]) || 0.05);
+      } else if (m.pos && m.size) {
+        minX = m.pos[0] - m.size[0]; maxX = m.pos[0] + m.size[0];
+        minY = m.pos[1] - m.size[1]; maxY = m.pos[1] + m.size[1];
+        minZ = m.pos[2] - m.size[2]; maxZ = m.pos[2] + m.size[2];
+      }
+      return Number.isFinite(minX) ? [minX, minY, minZ, maxX, maxY, maxZ] : null;
     };
     const coveredKeys = activeFieldGlb?.coveredKeys || null;
     const coveredThingSides = activeFieldGlb?.coveredThingSides || null;
@@ -1001,20 +1220,101 @@
       if (coveredKeys && coveredKeys.has(normalizeWorldItemKey(m))) continue;
       if (coveredThingSides && !String(m?.name || '').includes(' ') && coveredThingSides.has(normalizeWorldThingSide(m))) continue;
       const key = classifyWorldGroup(m);
+      let span = null;
       if (Boolean(m.traversable) && Array.isArray(m.plan) && Array.isArray(m.band)) {
-        addTo(key, arr => buildRampPrismMesh(arr, m.plan, m.band, m.slopeDeg));
+        span = addTo(key, arr => buildRampPrismMesh(arr, m.plan, m.band, m.slopeDeg));
       } else if (Array.isArray(m.plan) && Array.isArray(m.band)) {
-        addTo(key, arr => pushExtrudedPolygon(arr, m.plan, m.band));
+        span = addTo(key, arr => pushExtrudedPolygon(arr, m.plan, m.band));
       } else if (m.pos && m.size) {
-        addTo(key, arr => pushExtrudedBox(arr, m.pos[0], m.pos[1], m.pos[2], m.size[0], m.size[1], m.size[2]));
+        span = addTo(key, arr => pushExtrudedBox(arr, m.pos[0], m.pos[1], m.pos[2], m.size[0], m.size[1], m.size[2]));
+      }
+      if (span && span.vertCount > 0) {
+        const bbox = computeMeshBbox(m);
+        worldItems.push({
+          source: 'world2d',
+          groupKey: key,
+          vertStart: span.startVert,
+          vertCount: span.vertCount,
+          itemKey: normalizeWorldItemKey(m),
+          name: m.name || m.thing || 'fixture',
+          thing: m.thing || null,
+          kind: m.traversable ? 'ramp' : 'fixture',
+          alliance: m.alliance || null,
+          targetAlliance: m.targetAlliance || null,
+          band: Array.isArray(m.band) ? m.band : null,
+          bbox,
+          center: bbox ? [(bbox[0] + bbox[3]) * 0.5, (bbox[1] + bbox[4]) * 0.5, (bbox[2] + bbox[5]) * 0.5] : (m.pos || [0, 0, 0]),
+        });
       }
     }
-    const worldGroups = Object.entries(worldBuckets).map(([key, verts]) => ({
-      key,
-      tint: COLOR[key] || COLOR.steel,
-      buf: track(makeBuf(verts)),
-      count: verts.length / 6,
-    }));
+    const worldGroupByKey = {};
+    const worldGroups = Object.entries(worldBuckets).map(([key, verts]) => {
+      const grp = {
+        key,
+        tint: COLOR[key] || COLOR.steel,
+        buf: track(makeBuf(verts)),
+        count: verts.length / 6,
+      };
+      worldGroupByKey[key] = grp;
+      return grp;
+    });
+
+    // Pickable triangles for scoring openings (outline polygon or 0.48 m disc around center)
+    const openingsPickVerts = [];
+    const openingItems = [];
+    for (const op of trace.fieldMarkings?.openings || []) {
+      const vertStart = openingsPickVerts.length / 6;
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      const extPt = p => {
+        if (p[0] < minX) minX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[2] < minZ) minZ = p[2];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] > maxY) maxY = p[1];
+        if (p[2] > maxZ) maxZ = p[2];
+      };
+      if (Array.isArray(op.outline) && op.outline.length >= 3) {
+        const pts = op.outline.map(p => [Number(p[0]) || 0, Number(p[1]) || 0, (Number(p[2]) || 0) + 0.008]);
+        for (const p of pts) extPt(p);
+        for (let i = 1; i < pts.length - 1; i++) {
+          pushTri(openingsPickVerts, pts[0], pts[i], pts[i + 1]);
+          pushTri(openingsPickVerts, pts[0], pts[i + 1], pts[i]);
+        }
+      } else if (Array.isArray(op.center) && op.center.length >= 3) {
+        const cx = Number(op.center[0]) || 0, cy = Number(op.center[1]) || 0, cz = (Number(op.center[2]) || 0) + 0.01;
+        const r = 0.48, segs = 16;
+        extPt([cx - r, cy - r, cz]); extPt([cx + r, cy + r, cz]);
+        for (let i = 0; i < segs; i++) {
+          const a0 = 2 * Math.PI * i / segs, a1 = 2 * Math.PI * (i + 1) / segs;
+          const p1 = [cx + r * Math.cos(a0), cy + r * Math.sin(a0), cz];
+          const p2 = [cx + r * Math.cos(a1), cy + r * Math.sin(a1), cz];
+          pushTri(openingsPickVerts, [cx, cy, cz], p1, p2);
+          pushTri(openingsPickVerts, [cx, cy, cz], p2, p1);
+        }
+      }
+      const vertCount = openingsPickVerts.length / 6 - vertStart;
+      if (vertCount > 0) {
+        const bbox = Number.isFinite(minX) ? [minX, minY, minZ, maxX, maxY, maxZ] : null;
+        const opName = op.name || 'opening';
+        openingItems.push({
+          source: 'opening',
+          vertStart,
+          vertCount,
+          name: opName,
+          thing: opName.split(/\s+/)[0] || 'opening',
+          kind: 'opening',
+          alliance: op.alliance || null,
+          targetAlliance: op.targetAlliance || null,
+          outline: op.outline || null,
+          center: Array.isArray(op.center) && op.center.length >= 3
+            ? op.center.map(Number)
+            : (bbox ? [(bbox[0] + bbox[3]) * 0.5, (bbox[1] + bbox[4]) * 0.5, (bbox[2] + bbox[5]) * 0.5] : [0, 0, 0]),
+          bbox,
+        });
+      }
+    }
+    const openingsPickBuf = openingsPickVerts.length ? track(makeBuf(openingsPickVerts)) : null;
 
     // Articulated 3D Concept Bot sub-meshes per robot (multi-face intake, turret pivot, 2-axis hook)
     const firstPoses = trace.frames?.[0]?.robotPoses || {};
@@ -1159,7 +1459,12 @@
       const info = rawShapes[k] || {};
       pieceMeshesByKind[k] = buildPieceKindEntry(info.shape, info.radiusM, info.heightM, multiKind);
     }
-    const defaultPieceEntry = buildPieceKindEntry(trace.pieceShape || 'sphere', trace.pieceRadiusM || 0.075, null, false);
+    const rawShapeFallback = buildPieceKindEntry(trace.pieceShape || 'sphere', trace.pieceRadiusM || 0.075, null, false);
+    const preferTypedDefault = shapeKeys.length > 0 && (
+      !trace.pieceShape
+      || (String(trace.pieceShape).toLowerCase() === 'sphere' && shapeKeys.every(k => String(rawShapes[k]?.shape || '').toLowerCase() !== 'sphere'))
+    );
+    const defaultPieceEntry = preferTypedDefault ? pieceMeshesByKind[shapeKeys[0]] : rawShapeFallback;
     pieceMeshesByKind.__default__ = defaultPieceEntry;
     const pieceMesh = defaultPieceEntry.mesh;
     const pieceTint = defaultPieceEntry.tint;
@@ -1192,8 +1497,14 @@
       const c = Math.cos(yaw * 0.5), s = Math.sin(yaw * 0.5);
       const al = String(hm.alliance || 'BLUE').toUpperCase();
       const isHp = String(hm.role || '') === 'human_player';
+      const carryEntry = (hm.pieceKind && pieceMeshesByKind[hm.pieceKind]) || defaultPieceEntry;
       mannequins.push({
         id: hm.id || null,
+        alliance: al,
+        role: hm.role || null,
+        station: hm.station || null,
+        pieceKind: hm.pieceKind || null,
+        heightM: Number(hm.heightM) || 1.72,
         basePos: [Number(hm.pos[0]) || 0, Number(hm.pos[1]) || 0, Number(hm.pos[2]) || 0],
         baseYaw: yaw,
         model: quatToMat(Number(hm.pos[0]) || 0, Number(hm.pos[1]) || 0, Number(hm.pos[2]) || 0, c, 0, 0, s),
@@ -1201,9 +1512,35 @@
         torsoTint: isHp
           ? (al === 'RED' ? COLOR.mannequinRed : COLOR.mannequinBlue)
           : (al === 'RED' ? COLOR.mannequinCrewRed : COLOR.mannequinCrewBlue),
-        pieceCarryTint: pieceTint,
+        pieceCarryMesh: carryEntry.mesh,
+        pieceCarryTint: carryEntry.tint,
       });
     }
+
+    const pickTable = [null];
+    for (const part of activeFieldGlb?.parts || []) {
+      pickTable.push({ source: 'glb', ...part });
+    }
+    for (const item of worldItems) {
+      pickTable.push(item);
+    }
+    for (const item of openingItems) {
+      pickTable.push(item);
+    }
+    mannequins.forEach((hm, idx) => {
+      pickTable.push({
+        source: 'mannequin',
+        mannequinIdx: idx,
+        id: hm.id,
+        name: hm.id || `mannequin ${idx + 1}`,
+        thing: hm.role || 'mannequin',
+        kind: 'mannequin',
+        alliance: hm.alliance,
+        role: hm.role,
+        station: hm.station,
+        center: [hm.basePos[0], hm.basePos[1], hm.basePos[2] + hm.heightM],
+      });
+    });
 
     return {
       buffersToFree,
@@ -1212,6 +1549,9 @@
       blue: { buf: track(makeBuf(blueLines)), count: blueLines.length / 6 },
       red: { buf: track(makeBuf(redLines)), count: redLines.length / 6 },
       worldGroups,
+      worldGroupByKey,
+      openingsPickBuf,
+      pickTable,
       robotMeshes,
       mannequinMeshes,
       mannequins,
@@ -1503,14 +1843,15 @@
         bindSurface(mm.head.buf);
         setMat(model, COLOR.mannequinSkin);
         gl.drawArrays(gl.TRIANGLES, 0, mm.head.count);
-        if (carrying && sceneGL.pieceMesh) {
+        const carryMesh = hm.pieceCarryMesh || sceneGL.pieceMesh;
+        if (carrying && carryMesh) {
           const hx = px + 0.34 * Math.cos(pyaw);
           const hy = py + 0.34 * Math.sin(pyaw);
           const hz = pz + 1.24;
           const pm = quatToMat(hx, hy, hz, Math.cos(pyaw * 0.5), 0, 0, Math.sin(pyaw * 0.5));
-          bindSurface(sceneGL.pieceMesh.buf);
+          bindSurface(carryMesh.buf);
           setMat(pm, hm.pieceCarryTint || sceneGL.pieceTint);
-          gl.drawArrays(gl.TRIANGLES, 0, sceneGL.pieceMesh.count);
+          gl.drawArrays(gl.TRIANGLES, 0, carryMesh.count);
         }
       }
     }
@@ -1533,6 +1874,115 @@
         verts.push(...circleLines(op.center[0], op.center[1], 0.48, op.center[2] + 0.01, 36));
       }
       if (verts.length) drawLinesGL(verts, IDENTITY, tint, gl.LINES);
+    }
+
+    // Selected field component 3D highlight & projected pin label
+    const pinEl = $('component-pin');
+    if (selectedComponent) {
+      let pinPos = selectedComponent.center || null;
+      if (selectedComponent.source === 'glb' && activeFieldGlb?.groupByKey) {
+        gl.enable(gl.POLYGON_OFFSET_FILL);
+        gl.polygonOffset(-1.5, -1.5);
+        gl.useProgram(glState.fieldProg);
+        gl.uniformMatrix4fv(glState.fieldView, false, view);
+        gl.uniform3fv(glState.fieldColor, COLOR.selected);
+        gl.disableVertexAttribArray(1);
+        gl.disableVertexAttribArray(2);
+        gl.enableVertexAttribArray(0);
+        for (const d of selectedComponent.draws || []) {
+          const grp = activeFieldGlb.groupByKey[d.groupKey];
+          if (!grp) continue;
+          gl.bindBuffer(gl.ARRAY_BUFFER, grp.vbo);
+          gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, grp.ibo);
+          gl.drawElements(gl.TRIANGLES, d.idxCount, gl.UNSIGNED_INT, d.idxOffsetBytes);
+        }
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+        gl.disable(gl.POLYGON_OFFSET_FILL);
+        gl.useProgram(glState.prog);
+        gl.uniformMatrix4fv(glState.view, false, view);
+        resetInstancing();
+        if (selectedComponent.bbox) {
+          const [x0, y0, z0, x1, y1, z1] = selectedComponent.bbox;
+          const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5;
+          const wire = wireBoxVerts((x1 - x0) * 0.5 + 0.015, (y1 - y0) * 0.5 + 0.015, z0, z1 + 0.015);
+          drawLinesGL(wire, quatToMat(cx, cy, 0, 1, 0, 0, 0), COLOR.selected, gl.LINES);
+          pinPos = [cx, cy, z1 + 0.14];
+        }
+      } else if (selectedComponent.source === 'world2d') {
+        const grp = sceneGL.worldGroupByKey?.[selectedComponent.groupKey];
+        if (grp) {
+          gl.enable(gl.POLYGON_OFFSET_FILL);
+          gl.polygonOffset(-1.5, -1.5);
+          bindSurface(grp.buf);
+          resetInstancing();
+          setMat(IDENTITY, COLOR.selected);
+          gl.drawArrays(gl.TRIANGLES, selectedComponent.vertStart, selectedComponent.vertCount);
+          gl.disable(gl.POLYGON_OFFSET_FILL);
+        }
+        if (selectedComponent.bbox) {
+          const [x0, y0, z0, x1, y1, z1] = selectedComponent.bbox;
+          const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5;
+          const wire = wireBoxVerts((x1 - x0) * 0.5 + 0.015, (y1 - y0) * 0.5 + 0.015, z0, z1 + 0.015);
+          drawLinesGL(wire, quatToMat(cx, cy, 0, 1, 0, 0, 0), COLOR.selected, gl.LINES);
+          pinPos = [cx, cy, z1 + 0.14];
+        }
+      } else if (selectedComponent.source === 'opening') {
+        const verts = [];
+        if (Array.isArray(selectedComponent.outline) && selectedComponent.outline.length >= 3) {
+          for (let i = 0; i < selectedComponent.outline.length; i++) {
+            const a = selectedComponent.outline[i], b = selectedComponent.outline[(i + 1) % selectedComponent.outline.length];
+            verts.push(a[0], a[1], a[2] + 0.018, 0, 0, 1, b[0], b[1], b[2] + 0.018, 0, 0, 1);
+          }
+        }
+        if (Array.isArray(selectedComponent.center) && selectedComponent.center.length >= 3) {
+          verts.push(...circleLines(selectedComponent.center[0], selectedComponent.center[1], 0.52, selectedComponent.center[2] + 0.02, 48));
+          pinPos = [selectedComponent.center[0], selectedComponent.center[1], selectedComponent.center[2] + 0.18];
+        }
+        if (verts.length) drawLinesGL(verts, IDENTITY, COLOR.selected, gl.LINES);
+      } else if (selectedComponent.source === 'mannequin') {
+        const hm = sceneGL.mannequins?.[selectedComponent.mannequinIdx];
+        const mm = sceneGL.mannequinMeshes;
+        if (hm && mm) {
+          const hp = hm.id ? frame.humanPoses?.[hm.id] : null;
+          let px = hm.basePos[0], py = hm.basePos[1], pz = hm.basePos[2], pyaw = hm.baseYaw;
+          let carrying = false;
+          if (Array.isArray(hp) && hp.length >= 4) {
+            px = Number(hp[0]) || 0; py = Number(hp[1]) || 0;
+            if (hp.length >= 5) { pz = Number(hp[2]) || 0; pyaw = Number(hp[3]) || 0; carrying = (Number(hp[4]) || 0) >= 0.5; }
+            else { pyaw = Number(hp[2]) || 0; carrying = (Number(hp[3]) || 0) >= 0.5; }
+          }
+          const model = quatToMat(px, py, pz, Math.cos(pyaw * 0.5), 0, 0, Math.sin(pyaw * 0.5));
+          gl.enable(gl.POLYGON_OFFSET_FILL);
+          gl.polygonOffset(-1.5, -1.5);
+          resetInstancing();
+          const tb = carrying ? mm.torsoCarry : (hm.isHp ? mm.torsoHp : mm.torsoCrew);
+          for (const part of [mm.legs, tb, mm.head]) {
+            bindSurface(part.buf);
+            setMat(model, COLOR.selected);
+            gl.drawArrays(gl.TRIANGLES, 0, part.count);
+          }
+          gl.disable(gl.POLYGON_OFFSET_FILL);
+          pinPos = [px, py, pz + (hm.heightM || 1.72) + 0.16];
+        }
+      } else if (selectedComponent.source === 'zone' && Array.isArray(selectedComponent.plan)) {
+        drawLinesGL([
+          ...polyLines(selectedComponent.plan, 0.016, true),
+          ...polyLines(selectedComponent.plan, 0.036, true),
+        ], IDENTITY, COLOR.selected, gl.LINES);
+      }
+      if (pinEl && Array.isArray(pinPos) && pinPos.length >= 3) {
+        const sx = 50 + 50 * (view[0] * pinPos[0] + view[4] * pinPos[1] + view[8] * pinPos[2] + view[12]);
+        const sy = 50 - 50 * (view[1] * pinPos[0] + view[5] * pinPos[1] + view[9] * pinPos[2] + view[13]);
+        pinEl.hidden = false;
+        pinEl.style.left = `${Math.max(6, Math.min(94, sx))}%`;
+        pinEl.style.top = `${Math.max(8, Math.min(92, sy))}%`;
+        pinEl.textContent = selectedComponent.name;
+      } else if (pinEl) {
+        pinEl.hidden = true;
+      }
+    } else if (pinEl) {
+      pinEl.hidden = true;
     }
 
     // Ballistic scoring zone overlay for inspected robot
@@ -1899,6 +2349,206 @@
     }
   }
 
+  function formatComponentMeta(comp) {
+    if (!comp) return '';
+    const bits = [];
+    if (comp.kind) bits.push(comp.kind);
+    if (comp.thing && comp.thing !== comp.name) bits.push(`thing: ${comp.thing}`);
+    if (comp.alliance && String(comp.alliance).toLowerCase() !== 'none') bits.push(String(comp.alliance).toUpperCase());
+    if (comp.targetAlliance) bits.push(`target: ${String(comp.targetAlliance).toUpperCase()}`);
+    if (comp.station) bits.push(`station: ${comp.station}`);
+    if (Array.isArray(comp.band) && comp.band.length >= 2) {
+      bits.push(`Z ${Number(comp.band[0]).toFixed(2)}–${Number(comp.band[1]).toFixed(2)} m`);
+    } else if (Array.isArray(comp.bbox) && comp.bbox.length >= 6) {
+      bits.push(`Z ${comp.bbox[2].toFixed(2)}–${comp.bbox[5].toFixed(2)} m`);
+    }
+    if (comp.glbNode && comp.glbNode !== comp.name) bits.push(`mesh: ${comp.glbNode}`);
+    return bits.join(' · ');
+  }
+
+  function selectFieldComponent(comp) {
+    selectedComponent = comp || null;
+    const box = $('field-selection');
+    const idEl = $('field-sel-id');
+    const metaEl = $('field-sel-meta');
+    const pinEl = $('component-pin');
+    const headingEl = $('focus-heading');
+    const detailEl = $('detail');
+    if (!selectedComponent) {
+      if (box) box.hidden = true;
+      if (pinEl) pinEl.hidden = true;
+      if (!selectedEvent) {
+        if (headingEl) headingEl.textContent = 'Inspect an event';
+        if (detailEl) detailEl.textContent = 'Select a shot, placement, or violation to follow the recorded piece.';
+      }
+      draw();
+      return;
+    }
+    const metaText = formatComponentMeta(selectedComponent);
+    if (box) box.hidden = false;
+    if (idEl) idEl.textContent = selectedComponent.name;
+    if (metaEl) metaEl.textContent = metaText || selectedComponent.source;
+    if (headingEl) headingEl.textContent = `Field component · ${selectedComponent.kind || 'field'}`;
+    if (detailEl) detailEl.textContent = metaText ? `${selectedComponent.name} — ${metaText}` : selectedComponent.name;
+    draw();
+  }
+
+  function pickFieldComponentAt(clientX, clientY) {
+    if (!canvas || !trace) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width), h = Math.max(1, rect.height);
+    const cx = clientX - rect.left, cy = clientY - rect.top;
+    if (cx < 0 || cy < 0 || cx > w || cy > h) return;
+    const ndcX = (cx / w) * 2 - 1;
+    const ndcY = 1 - (cy / h) * 2;
+
+    if (gl && glState && sceneGL && sceneGL.pickTable?.length > 1) {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const fbW = Math.max(1, Math.round(w * dpr));
+      const fbH = Math.max(1, Math.round(h * dpr));
+      if (canvas.width !== fbW || canvas.height !== fbH) {
+        canvas.width = fbW;
+        canvas.height = fbH;
+      }
+      if (ensurePickFbo(fbW, fbH)) {
+        const px = Math.max(0, Math.min(fbW - 1, Math.floor(cx * dpr)));
+        const py = Math.max(0, Math.min(fbH - 1, fbH - 1 - Math.floor(cy * dpr)));
+        const view = viewMatrix(w, h);
+        const { frame } = buildInterpolatedFrame(clockS);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, glState.pickFbo);
+        gl.viewport(0, 0, fbW, fbH);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(px, py, 1, 1);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.useProgram(glState.pickProg);
+        gl.uniformMatrix4fv(glState.pickView, false, view);
+        gl.uniformMatrix4fv(glState.pickWorld, false, IDENTITY);
+        gl.disableVertexAttribArray(1);
+        gl.disableVertexAttribArray(2);
+        gl.enableVertexAttribArray(0);
+
+        const mm = sceneGL.mannequinMeshes;
+        for (let id = 1; id < sceneGL.pickTable.length; id++) {
+          const item = sceneGL.pickTable[id];
+          if (!item) continue;
+          gl.uniform4fv(glState.pickColor, encodePickId(id));
+          if (item.source === 'glb' && activeFieldGlb?.groupByKey) {
+            for (const d of item.draws || []) {
+              const grp = activeFieldGlb.groupByKey[d.groupKey];
+              if (!grp) continue;
+              gl.bindBuffer(gl.ARRAY_BUFFER, grp.vbo);
+              gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+              gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, grp.ibo);
+              gl.drawElements(gl.TRIANGLES, d.idxCount, gl.UNSIGNED_INT, d.idxOffsetBytes);
+            }
+          } else if (item.source === 'world2d') {
+            const grp = sceneGL.worldGroupByKey?.[item.groupKey];
+            if (!grp) continue;
+            gl.bindBuffer(gl.ARRAY_BUFFER, grp.buf);
+            gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+            gl.drawArrays(gl.TRIANGLES, item.vertStart, item.vertCount);
+          } else if (item.source === 'opening' && sceneGL.openingsPickBuf) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, sceneGL.openingsPickBuf);
+            gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+            gl.drawArrays(gl.TRIANGLES, item.vertStart, item.vertCount);
+          } else if (item.source === 'mannequin' && mm) {
+            const hm = sceneGL.mannequins?.[item.mannequinIdx];
+            if (!hm) continue;
+            const hp = hm.id ? frame.humanPoses?.[hm.id] : null;
+            let mx = hm.basePos[0], my = hm.basePos[1], mz = hm.basePos[2], myaw = hm.baseYaw;
+            let carrying = false;
+            if (Array.isArray(hp) && hp.length >= 4) {
+              mx = Number(hp[0]) || 0; my = Number(hp[1]) || 0;
+              if (hp.length >= 5) { mz = Number(hp[2]) || 0; myaw = Number(hp[3]) || 0; carrying = (Number(hp[4]) || 0) >= 0.5; }
+              else { myaw = Number(hp[2]) || 0; carrying = (Number(hp[3]) || 0) >= 0.5; }
+            }
+            const model = quatToMat(mx, my, mz, Math.cos(myaw * 0.5), 0, 0, Math.sin(myaw * 0.5));
+            gl.uniformMatrix4fv(glState.pickWorld, false, model);
+            const tb = carrying ? mm.torsoCarry : (hm.isHp ? mm.torsoHp : mm.torsoCrew);
+            for (const part of [mm.legs, tb, mm.head]) {
+              gl.bindBuffer(gl.ARRAY_BUFFER, part.buf);
+              gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+              gl.drawArrays(gl.TRIANGLES, 0, part.count);
+            }
+            gl.uniformMatrix4fv(glState.pickWorld, false, IDENTITY);
+          }
+        }
+
+        const pixel = new Uint8Array(4);
+        gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        gl.disable(gl.SCISSOR_TEST);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+        const pickedId = decodePickPixel(pixel);
+        if (pickedId > 0 && sceneGL.pickTable[pickedId]) {
+          selectFieldComponent(sceneGL.pickTable[pickedId]);
+          return;
+        }
+      }
+    }
+
+    // Ray fallback: floor zone picking (or AABB picking when WebGL2 is unavailable)
+    const ray = screenPointToWorldRay(ndcX, ndcY, camera, arenaBounds, w, h);
+    if (!gl) {
+      let bestHit = null, bestT = Infinity;
+      for (const m of trace.viewerMeshes || []) {
+        if (m.body !== 'world') continue;
+        let bbox = null;
+        if (Array.isArray(m.plan) && m.plan.length >= 3 && Array.isArray(m.band)) {
+          const xs = m.plan.map(p => Number(p[0])), ys = m.plan.map(p => Number(p[1]));
+          bbox = [Math.min(...xs), Math.min(...ys), Number(m.band[0]) || 0, Math.max(...xs), Math.max(...ys), Number(m.band[1]) || 0.05];
+        } else if (m.pos && m.size) {
+          bbox = [m.pos[0] - m.size[0], m.pos[1] - m.size[1], m.pos[2] - m.size[2], m.pos[0] + m.size[0], m.pos[1] + m.size[1], m.pos[2] + m.size[2]];
+        }
+        const hit = bbox ? rayHitsAabb(ray, bbox) : null;
+        if (hit && hit.t < bestT) {
+          bestT = hit.t;
+          bestHit = {
+            source: 'world2d',
+            name: m.name || m.thing || 'fixture',
+            thing: m.thing || null,
+            kind: m.traversable ? 'ramp' : 'fixture',
+            alliance: m.alliance || null,
+            targetAlliance: m.targetAlliance || null,
+            band: m.band || null,
+            bbox,
+            center: [(bbox[0] + bbox[3]) * 0.5, (bbox[1] + bbox[4]) * 0.5, (bbox[2] + bbox[5]) * 0.5],
+          };
+        }
+      }
+      if (bestHit) {
+        selectFieldComponent(bestHit);
+        return;
+      }
+    }
+
+    if (Math.abs(ray.dir[2]) > 1e-6) {
+      const sFloor = -ray.origin[2] / ray.dir[2];
+      if (sFloor >= 0) {
+        const wx = ray.origin[0] + sFloor * ray.dir[0];
+        const wy = ray.origin[1] + sFloor * ray.dir[1];
+        const zone = pickFloorZoneAtXY(wx, wy, trace.fieldMarkings?.zones);
+        if (zone) {
+          const zName = zone.name || 'zone';
+          selectFieldComponent({
+            source: 'zone',
+            name: zName,
+            thing: zName.split(/\s+/)[0] || 'zone',
+            kind: 'zone',
+            alliance: zone.alliance || null,
+            plan: zone.plan,
+            center: [wx, wy, 0.04],
+          });
+          return;
+        }
+      }
+    }
+    selectFieldComponent(null);
+  }
+
   function selectEvent(ev, btnEl) {
     selectedEvent = ev;
     pause();
@@ -2178,6 +2828,9 @@
     computeArenaBounds();
     sceneGL = buildSceneGL();
     selectedEvent = null;
+    selectedComponent = null;
+    if ($('field-selection')) $('field-selection').hidden = true;
+    if ($('component-pin')) $('component-pin').hidden = true;
     stockIndexMap = new Map((trace.orderedStock || []).map((id, i) => [id, i]));
     const lastFrameT = Number(trace.frames?.[trace.frames.length - 1]?.t || 0);
     durationS = Math.max(Number(trace.durationS || 0), lastFrameT);
@@ -2356,21 +3009,51 @@
       $('top')?.addEventListener('click', () => setCameraMode(true, false));
       $('reset-cam')?.addEventListener('click', () => setCameraMode(camera.overhead, true));
       $('maximize')?.addEventListener('click', () => setMaximized(!isMaximized));
+      $('field-sel-clear')?.addEventListener('click', () => selectFieldComponent(null));
+      $('field-sel-copy')?.addEventListener('click', async () => {
+        if (!selectedComponent?.name) return;
+        const btn = $('field-sel-copy');
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(selectedComponent.name);
+          }
+          if (btn) {
+            btn.textContent = 'Copied';
+            setTimeout(() => { if (btn) btn.textContent = 'Copy ID'; }, 1200);
+          }
+        } catch {
+          if (btn) btn.textContent = 'Copy ID';
+        }
+      });
       window.addEventListener('keydown', e => {
         if (e.target && e.target.matches && e.target.matches('input,select,textarea')) return;
         if (e.key === 'f' || e.key === 'F') setMaximized(!isMaximized);
-        else if (e.key === 'Escape' && isMaximized) setMaximized(false);
+        else if (e.key === 'Escape') {
+          if (selectedComponent) selectFieldComponent(null);
+          else if (isMaximized) setMaximized(false);
+        }
       });
 
       canvas.addEventListener('contextmenu', e => e.preventDefault());
       canvas.addEventListener('pointerdown', e => {
-        drag = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 1 || e.button === 2 };
+        drag = {
+          x: e.clientX,
+          y: e.clientY,
+          startX: e.clientX,
+          startY: e.clientY,
+          button: e.button,
+          moved: false,
+          pan: e.shiftKey || e.button === 1 || e.button === 2,
+        };
         canvas.setPointerCapture(e.pointerId);
       });
       canvas.addEventListener('pointermove', e => {
         if (!drag) return;
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         drag.x = e.clientX; drag.y = e.clientY;
+        if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 5) {
+          drag.moved = true;
+        }
         if (drag.pan) {
           const w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight);
           const aspect = w / h;
@@ -2386,7 +3069,12 @@
         }
         draw();
       });
-      for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, () => { drag = null; });
+      canvas.addEventListener('pointerup', e => {
+        const wasClick = drag && !drag.moved && drag.button === 0 && !e.shiftKey;
+        drag = null;
+        if (wasClick) pickFieldComponentAt(e.clientX, e.clientY);
+      });
+      canvas.addEventListener('pointercancel', () => { drag = null; });
       canvas.addEventListener('wheel', e => {
         e.preventDefault();
         camera.zoom = Math.max(0.45, Math.min(6.5, camera.zoom * Math.exp(-e.deltaY * 0.0015)));
@@ -2435,6 +3123,10 @@
     computeDeliveryArc,
     resolvePhaseLimit,
     polyLines,
+    polygonArea2D,
+    screenPointToWorldRay,
+    pickFloorZoneAtXY,
+    rayHitsAabb,
   };
 
   if (HAS_DOM) init();

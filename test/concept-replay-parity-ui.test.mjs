@@ -22,7 +22,8 @@ test('WP2 HTML/CSS contracts preserve Field Lab slicing, required IDs, progressi
 
   // Every required existing + new DOM ID
   const requiredIds = [
-    'run', 'scope', 'run-why', 'run-candidates', 'viewer-caption', 'field', 'robot-labels',
+    'run', 'scope', 'run-why', 'run-candidates', 'viewer-caption', 'field', 'robot-labels', 'component-pin',
+    'field-selection', 'field-sel-id', 'field-sel-copy', 'field-sel-clear', 'field-sel-meta',
     'overlay-toggles', 'toggle-ai', 'toggle-zone', 'toggle-rules',
     'orbit', 'top', 'reset-cam', 'maximize', 'max-hud', 'max-run', 'max-blue', 'max-red', 'max-bot', 'max-ai',
     'load-error', 'play', 'back', 'next', 'clock', 'speed', 'timeline', 'phases', 'phase',
@@ -100,6 +101,10 @@ test('WP2 replay.js imports cleanly in Node and exposes pure __conceptReplayHelp
     'interpolateHumanPose',
     'computeDeliveryArc',
     'resolvePhaseLimit',
+    'polygonArea2D',
+    'screenPointToWorldRay',
+    'pickFloorZoneAtXY',
+    'rayHitsAabb',
   ]) {
     assert.equal(typeof h[fn], 'function', `missing helper ${fn}`);
   }
@@ -340,7 +345,38 @@ test('WP2 interpolateHumanPose wraps yaw across +/-pi, tracks carrying flag, and
 
   // WebGL2 carry rendering & 2D fallback carry ring contracts
   assert.ok(js.includes('mm.torsoCarry'), 'drawWebGL must switch to mm.torsoCarry when carrying');
-  assert.ok(js.includes('sceneGL.pieceMesh'), 'drawWebGL must render held pieceMesh when carrying');
+  assert.ok(js.includes('hm.pieceCarryMesh'), 'drawWebGL must render typed per-station hm.pieceCarryMesh when carrying');
+  assert.ok(js.includes('hm.pieceKind && pieceMeshesByKind[hm.pieceKind]'), 'mannequins must resolve typed pieceKind mesh from pieceMeshesByKind rather than defaulting to a sphere');
   assert.ok(js.includes('0.34 * Math.cos(pyaw)') && js.includes('pz + 1.24'), 'drawWebGL must place held piece +0.34m along yaw and +1.24m above pz');
   assert.ok(js.includes("ctx2d.strokeStyle = '#facc15'"), 'drawFallback2D must draw yellow carry ring');
+});
+
+test('WP2 field component picking helpers invert orthographic viewMatrix and prefer smallest nested floor zone', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { screenPointToWorldRay, pickFloorZoneAtXY, rayHitsAabb } = globalThis.__conceptReplayHelpers;
+
+  // Overhead camera centered at (0, 0): screen center with ndcY = -0.04 must hit world (0, 0, 0)
+  const cam = { azimuth: -Math.PI / 2, elevation: Math.PI / 2, zoom: 1.0, panX: 0, panY: 0 };
+  const bounds = { cx: 0, cy: 0, hx: 8.6, hy: 4.4 };
+  const rayCenter = screenPointToWorldRay(0, -0.04, cam, bounds, 1200, 600);
+  assert.ok(rayCenter.dir[2] < -0.99, `overhead ray dir.z must point straight down, got ${rayCenter.dir[2]}`);
+  const sFloor = -rayCenter.origin[2] / rayCenter.dir[2];
+  const wx = rayCenter.origin[0] + sFloor * rayCenter.dir[0];
+  const wy = rayCenter.origin[1] + sFloor * rayCenter.dir[1];
+  assert.ok(Math.hypot(wx, wy) < 1e-6, `expected center ray to hit (0, 0), got (${wx}, ${wy})`);
+
+  // Tilted 3D ray hits an elevated AABB at (0, 0, 0..2) and misses a far-away AABB (failing control)
+  const tiltCam = { azimuth: -1.25, elevation: 0.68, zoom: 1.0, panX: 0, panY: 0 };
+  const tiltRay = screenPointToWorldRay(0, -0.04, tiltCam, bounds, 1200, 600);
+  assert.ok(rayHitsAabb(tiltRay, [-0.5, -0.5, 0, 0.5, 0.5, 2.0]) !== null, 'tilted center ray must hit origin AABB');
+  assert.equal(rayHitsAabb(tiltRay, [5.0, 5.0, 0, 6.0, 6.0, 1.0]), null, 'failing control: center ray must miss far AABB');
+
+  // Floor zone picking selects smallest-area nested zone and returns null outside all zones (failing control)
+  const zones = [
+    { name: 'zone.outer-area blue 1', alliance: 'BLUE', plan: [[-8, -4], [0, -4], [0, 4], [-8, 4]] },
+    { name: 'zone.inner-station blue 1', alliance: 'BLUE', plan: [[-6, -1], [-4, -1], [-4, 1], [-6, 1]] },
+  ];
+  assert.equal(pickFloorZoneAtXY(-5, 0, zones)?.name, 'zone.inner-station blue 1', 'must prefer smaller nested zone');
+  assert.equal(pickFloorZoneAtXY(-2, 0, zones)?.name, 'zone.outer-area blue 1', 'must fall back to outer zone outside inner');
+  assert.equal(pickFloorZoneAtXY(4, 0, zones), null, 'failing control: point outside all zones must return null');
 });

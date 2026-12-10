@@ -236,6 +236,27 @@ test('WP4 parseFieldGlb merges indexed tint groups, inherits viewerMeshes metada
 
   // Authored-only viewerMeshes item must remain outside coveredKeys for hybrid 2.5D fallback
   assert.equal(result.coveredKeys.has('thing.authored-fixture none 1'), false);
+
+  // Per-component parts table coalesces _trim sub-nodes under the same itemKey with unioned bbox & draw spans
+  assert.ok(Array.isArray(result.parts), 'parseFieldGlb must emit parts array for field component picking');
+  assert.equal(result.parts.length, 2, 'two visible field components should coalesce into 2 pickable parts');
+  const goalPart = result.parts.find(p => p.itemKey === 'thing.goal-structure blue 1');
+  assert.ok(goalPart, 'coalesced goal-structure part must exist');
+  assert.equal(goalPart.name, 'thing.goal-structure blue 1');
+  assert.equal(goalPart.thing, 'thing.goal-structure');
+  assert.equal(goalPart.targetAlliance, 'BLUE');
+  assert.equal(goalPart.draws.length, 2, 'base + _trim nodes must coalesce into 2 draw ranges');
+  assert.equal(goalPart.draws[0].idxOffsetBytes, 0);
+  assert.equal(goalPart.draws[0].idxCount, 3);
+  assert.equal(goalPart.draws[1].idxOffsetBytes, 12);
+  assert.equal(goalPart.draws[1].idxCount, 3);
+  assert.deepEqual(goalPart.bbox.map(v => Number(v.toFixed(3))), [0, 0, 0, 2, 1, 1.8]);
+  assert.deepEqual(goalPart.glbNodes, ['thing.goal-structure_blue_1', 'thing.goal-structure_blue_1_trim']);
+
+  const crossingPart = result.parts.find(p => p.itemKey === 'thing.crossing red 1');
+  assert.ok(crossingPart, 'crossing part must exist');
+  assert.equal(crossingPart.kind, 'ramp');
+  assert.equal(crossingPart.draws.length, 1);
 });
 
 test('WP4 parseFieldGlb rejects corrupt magic bytes cleanly (failing control)', async () => {
@@ -267,7 +288,8 @@ test('WP4 replay.js wires indexed WebGL2 dFdx/dFdy shader, fieldGlbCache, and /_
   assert.match(src, /fieldCadSha256/, 'replay.js must read fieldCadSha256 from run or manifest');
   assert.match(src, /fieldGlbCache/, 'replay.js must cache uploaded GPU buffers across run switches');
   assert.match(src, /coveredKeys/, 'replay.js must preserve non-covered authored world items in 2.5D fallback');
-  assert.match(src, /return\s*\{\s*gpuGroups,\s*coveredKeys:\s*parsed\.coveredKeys,\s*coveredThingSides:\s*parsed\.coveredThingSides\s*\};/, 'uploadFieldGlb must not retain CPU parsed typed arrays after GPU upload');
+  assert.match(src, /return\s*\{\s*gpuGroups,\s*groupByKey,\s*coveredKeys:\s*parsed\.coveredKeys,\s*coveredThingSides:\s*parsed\.coveredThingSides,\s*parts:\s*parsed\.parts\s*\|\|\s*\[\],?\s*\};/, 'uploadFieldGlb must return GPU groups + lightweight pick metadata without retaining CPU typed arrays');
+  assert.doesNotMatch(src, /return\s*\{[^}]*groups:\s*parsed\.groups/, 'uploadFieldGlb must not retain CPU parsed.groups typed arrays after GPU upload');
 });
 
 test('interpolatePiece supports dt-scaled ballistic maxJumpM, preserves 1.5m default, and blocks off-field reserve interpolation', async () => {

@@ -33,8 +33,9 @@
     <div class="layout">
       <section class="player" aria-label="3D match playback">
         <div class="arena">
-          <canvas id="field" tabindex="0" aria-label="3D field. Drag to orbit, scroll to zoom, Shift plus drag to pan."></canvas>
+          <canvas id="field" tabindex="0" aria-label="3D field. Click to inspect a field component, drag to orbit, scroll to zoom, Shift plus drag to pan."></canvas>
           <div id="robot-labels" aria-hidden="true"></div>
+          <span id="component-pin" class="component-pin" hidden></span>
           <div class="overlay-toggles" id="overlay-toggles">
             <label><input type="checkbox" id="toggle-ai" checked> AI paths &amp; arcs</label>
             <label id="toggle-zone-wrap"><input type="checkbox" id="toggle-zone" checked> Scoring zone</label>
@@ -52,7 +53,15 @@
             <select id="max-bot" aria-label="Inspect robot"></select>
             <span id="max-ai" class="max-ai">—</span>
           </div>
-          <p class="canvas-help">Drag: orbit · Scroll: zoom · Shift+drag: pan</p>
+          <div class="field-selection" id="field-selection" role="status" aria-live="polite" hidden>
+            <div class="field-sel-head">
+              <code id="field-sel-id" class="field-sel-id"></code>
+              <button type="button" id="field-sel-copy" class="field-sel-btn" title="Copy component identifier">Copy ID</button>
+              <button type="button" id="field-sel-clear" class="field-sel-btn" aria-label="Clear selected field component">×</button>
+            </div>
+            <p id="field-sel-meta" class="field-sel-meta"></p>
+          </div>
+          <p class="canvas-help">Click: inspect component · Drag: orbit · Scroll: zoom · Shift+drag: pan</p>
           <p id="load-error" role="alert" hidden></p>
         </div>
         <div class="transport">
