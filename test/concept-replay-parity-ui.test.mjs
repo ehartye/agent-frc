@@ -97,6 +97,7 @@ test('WP2 replay.js imports cleanly in Node and exposes pure __conceptReplayHelp
     'scoringZoneLines',
     'interpolatePose',
     'interpolatePiece',
+    'interpolateHumanPose',
     'computeDeliveryArc',
     'resolvePhaseLimit',
   ]) {
@@ -286,4 +287,60 @@ test('WP2 polyLines respects closed=false for open multi-segment floor markings 
   // Verify buildSceneGL passes closed=false for native fieldMarkings lines
   assert.match(js, /polyLines\(pl,\s*0\.004,\s*false\)/);
   assert.match(js, /polyLines\(pl,\s*0\.005,\s*false\)/);
+});
+
+test('WP2 interpolateHumanPose wraps yaw across +/-pi, tracks carrying flag, and falls back to base pose', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { interpolateHumanPose, classifyWorldGroup } = globalThis.__conceptReplayHelpers;
+
+  const base = { id: 'hp_blue_1', pos: [-8.4, 4.2, 0.0], yawRad: -1.0 };
+  // Fallback when frame.humanPoses is absent
+  assert.deepEqual(interpolateHumanPose(base, {}, {}, 0.5), [-8.4, 4.2, 0.0, -1.0, 0]);
+
+  // Shortest-angle yaw wrap across +/-pi and carry flag propagation
+  const f0 = { humanPoses: { hp_blue_1: [-8.4, 4.2, 0.0, 3.04, 1] } };
+  const f1 = { humanPoses: { hp_blue_1: [-7.6, 3.8, 0.0, -3.04, 0] } };
+  const mid = interpolateHumanPose(base, f0, f1, 0.25);
+  assert.ok(Math.abs(mid[0] - (-8.2)) < 1e-6);
+  assert.ok(Math.abs(mid[1] - 4.1) < 1e-6);
+  // 3.04 -> -3.04 shortest arc goes through +pi (delta ~ +0.2032 rad), so +25% is ~3.091 rad (not near 0)
+  assert.ok(Math.abs(mid[3] - 3.090796) < 1e-3, `expected wrapped yaw near 3.091, got ${mid[3]}`);
+  assert.equal(mid[4], 1);
+  const late = interpolateHumanPose(base, f0, f1, 0.75);
+  assert.equal(late[4], 0);
+
+  // Canonical 5-tuple z interpolation
+  const f0z = { humanPoses: { hp_blue_1: [-8.4, 4.2, 0.1, 0.5, 1] } };
+  const f1z = { humanPoses: { hp_blue_1: [-7.4, 3.2, 0.5, 1.5, 1] } };
+  const midZ = interpolateHumanPose(base, f0z, f1z, 0.5);
+  assert.ok(Math.abs(midZ[2] - 0.3) < 1e-6, `expected interpolated z=0.3, got ${midZ[2]}`);
+  assert.ok(Math.abs(midZ[3] - 1.0) < 1e-6, `expected interpolated yaw=1.0, got ${midZ[3]}`);
+  assert.equal(midZ[4], 1);
+
+  // Legacy 4-tuple [x, y, yawRad, carrying] normalization (failing control: z must stay base.pos[2], NEVER become yawRad)
+  const elevatedBase = { id: 'hp_blue_2', pos: [-8.4, 4.2, 0.25], yawRad: -1.0 };
+  const leg0 = { humanPoses: { hp_blue_2: [-8.4, 4.2, 3.04, 1] } };
+  const leg1 = { humanPoses: { hp_blue_2: [-7.6, 3.8, -3.04, 0] } };
+  const legMid = interpolateHumanPose(elevatedBase, leg0, leg1, 0.25);
+  assert.ok(Math.abs(legMid[0] - (-8.2)) < 1e-6);
+  assert.ok(Math.abs(legMid[1] - 4.1) < 1e-6);
+  assert.ok(Math.abs(legMid[2] - 0.25) < 1e-6, `4-tuple z must stay base.pos[2]=0.25 (not yawRad), got ${legMid[2]}`);
+  assert.ok(Math.abs(legMid[3] - 3.090796) < 1e-3, `4-tuple yaw must wrap across +/-pi to ~3.091, got ${legMid[3]}`);
+  assert.equal(legMid[4], 1, '4-tuple carrying flag at alpha=0.25 must be 1');
+  const legLate = interpolateHumanPose(elevatedBase, leg0, leg1, 0.75);
+  assert.ok(Math.abs(legLate[2] - 0.25) < 1e-6, `4-tuple z at alpha=0.75 must stay 0.25, got ${legLate[2]}`);
+  assert.equal(legLate[4], 0, '4-tuple carrying flag at alpha=0.75 must be 0');
+
+  // Alliance-owned chutes and source walls get alliance tints while neutral ones keep neutral groups
+  assert.equal(classifyWorldGroup({ thing: 'thing.chute', alliance: 'BLUE' }), 'chuteBlue');
+  assert.equal(classifyWorldGroup({ thing: 'thing.chute', alliance: 'RED' }), 'chuteRed');
+  assert.equal(classifyWorldGroup({ thing: 'thing.source-wall', alliance: 'RED' }), 'structRed');
+  assert.equal(classifyWorldGroup({ thing: 'thing.supply-chute' }), 'chute');
+  assert.equal(classifyWorldGroup({ thing: 'thing.perimeter-wall' }), 'wall');
+
+  // WebGL2 carry rendering & 2D fallback carry ring contracts
+  assert.ok(js.includes('mm.torsoCarry'), 'drawWebGL must switch to mm.torsoCarry when carrying');
+  assert.ok(js.includes('sceneGL.pieceMesh'), 'drawWebGL must render held pieceMesh when carrying');
+  assert.ok(js.includes('0.34 * Math.cos(pyaw)') && js.includes('pz + 1.24'), 'drawWebGL must place held piece +0.34m along yaw and +1.24m above pz');
+  assert.ok(js.includes("ctx2d.strokeStyle = '#facc15'"), 'drawFallback2D must draw yellow carry ring');
 });
