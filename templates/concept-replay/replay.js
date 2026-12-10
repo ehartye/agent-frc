@@ -56,6 +56,12 @@
     shotArc: [1.0, 0.56, 0.16],
     ruleOk: [0.25, 0.88, 0.64],
     ruleBad: [0.98, 0.22, 0.22],
+    mannequinBlue: [0.22, 0.56, 0.94],
+    mannequinRed: [0.86, 0.25, 0.24],
+    mannequinCrewBlue: [0.28, 0.42, 0.58],
+    mannequinCrewRed: [0.56, 0.30, 0.32],
+    mannequinSkin: [0.78, 0.82, 0.86],
+    mannequinBase: [0.20, 0.26, 0.32],
   };
 
   const PHASE_LABEL = {
@@ -611,19 +617,24 @@
     return [c0[0] + dx * a, c0[1] + dy * a, c0[2] + dz * a];
   }
 
-  function computeDeliveryArc(startXYZ, targetXY, targetZ = 1.35, steps = 14) {
+  function computeDeliveryArc(startXYZ, targetXY, targetZ = 1.35, steps = 14, openingThrough = null) {
     if (!Array.isArray(startXYZ) || !Array.isArray(targetXY)) return [];
     const x0 = Number(startXYZ[0]) || 0, y0 = Number(startXYZ[1]) || 0, z0 = Number(startXYZ[2]) || 0.5;
     const tx = Number(targetXY[0]) || 0, ty = Number(targetXY[1]) || 0, tz = Number(targetZ) || 1.35;
     const distXY = Math.hypot(tx - x0, ty - y0);
-    const apexZ = Math.max(z0, tz) + Math.max(0.35, Math.min(1.6, distXY * 0.28));
+    const isFront = Array.isArray(openingThrough) && openingThrough.length >= 3 && Number(openingThrough[2]) >= -0.5;
+    const apexZ = isFront
+      ? Math.max(z0, tz) + Math.min(0.06, distXY * 0.02)
+      : Math.max(z0, tz) + Math.max(0.35, Math.min(1.6, distXY * 0.28));
     const n = Math.max(4, Math.round(steps));
     const pts = [];
     for (let i = 0; i <= n; i++) {
       const s = i / n;
       const x = x0 + (tx - x0) * s;
       const y = y0 + (ty - y0) * s;
-      const z = (1 - s) * z0 + s * tz + 4 * s * (1 - s) * (apexZ - 0.5 * (z0 + tz));
+      const z = isFront
+        ? (1 - s) * z0 + s * tz + 4 * s * (1 - s) * Math.min(0.10, distXY * 0.025)
+        : (1 - s) * z0 + s * tz + 4 * s * (1 - s) * (apexZ - 0.5 * (z0 + tz));
       pts.push([x, y, z]);
     }
     return pts;
@@ -1144,6 +1155,39 @@
     const pieceMesh = defaultPieceEntry.mesh;
     const pieceTint = defaultPieceEntry.tint;
 
+    // Static rule-counted Drive Team & Human Player mannequins (1.72 m ergonomic silhouette)
+    const manLegsV = [], manTorsoHpV = [], manTorsoCrewV = [], manHeadV = [];
+    pushExtrudedBox(manLegsV, 0, -0.09, 0.43, 0.065, 0.065, 0.43);
+    pushExtrudedBox(manLegsV, 0, 0.09, 0.43, 0.065, 0.065, 0.43);
+    pushExtrudedBox(manTorsoHpV, 0, 0, 1.15, 0.10, 0.20, 0.29);
+    pushExtrudedBox(manTorsoHpV, 0.16, -0.23, 1.18, 0.15, 0.045, 0.045);
+    pushExtrudedBox(manTorsoHpV, 0.16, 0.23, 1.18, 0.15, 0.045, 0.045);
+    pushExtrudedBox(manTorsoCrewV, 0, 0, 1.15, 0.10, 0.20, 0.29);
+    pushExtrudedBox(manTorsoCrewV, 0.07, -0.23, 1.06, 0.07, 0.045, 0.18);
+    pushExtrudedBox(manTorsoCrewV, 0.07, 0.23, 1.06, 0.07, 0.045, 0.18);
+    pushExtrudedBox(manHeadV, 0, 0, 1.57, 0.095, 0.095, 0.105);
+    const mannequinMeshes = {
+      legs: { buf: track(makeBuf(manLegsV)), count: manLegsV.length / 6 },
+      torsoHp: { buf: track(makeBuf(manTorsoHpV)), count: manTorsoHpV.length / 6 },
+      torsoCrew: { buf: track(makeBuf(manTorsoCrewV)), count: manTorsoCrewV.length / 6 },
+      head: { buf: track(makeBuf(manHeadV)), count: manHeadV.length / 6 },
+    };
+    const mannequins = [];
+    for (const hm of trace.humanMannequins || []) {
+      if (!Array.isArray(hm?.pos) || hm.pos.length < 2) continue;
+      const yaw = Number(hm.yawRad) || 0;
+      const c = Math.cos(yaw * 0.5), s = Math.sin(yaw * 0.5);
+      const al = String(hm.alliance || 'BLUE').toUpperCase();
+      const isHp = String(hm.role || '') === 'human_player';
+      mannequins.push({
+        model: quatToMat(Number(hm.pos[0]) || 0, Number(hm.pos[1]) || 0, Number(hm.pos[2]) || 0, c, 0, 0, s),
+        isHp,
+        torsoTint: isHp
+          ? (al === 'RED' ? COLOR.mannequinRed : COLOR.mannequinBlue)
+          : (al === 'RED' ? COLOR.mannequinCrewRed : COLOR.mannequinCrewBlue),
+      });
+    }
+
     return {
       buffersToFree,
       floor: { buf: track(makeBuf(floorTris)), count: floorTris.length / 6 },
@@ -1152,6 +1196,8 @@
       red: { buf: track(makeBuf(redLines)), count: redLines.length / 6 },
       worldGroups,
       robotMeshes,
+      mannequinMeshes,
+      mannequins,
       pieceMesh,
       pieceTint,
       pieceMeshesByKind,
@@ -1363,6 +1409,24 @@
       gl.drawArrays(gl.TRIANGLES, 0, grp.count);
     }
 
+    // Rule-counted static Drive Team & Human Player mannequins
+    if (sceneGL.mannequins?.length && sceneGL.mannequinMeshes) {
+      resetInstancing();
+      const mm = sceneGL.mannequinMeshes;
+      for (const hm of sceneGL.mannequins) {
+        bindSurface(mm.legs.buf);
+        setMat(hm.model, COLOR.mannequinBase);
+        gl.drawArrays(gl.TRIANGLES, 0, mm.legs.count);
+        const tb = hm.isHp ? mm.torsoHp : mm.torsoCrew;
+        bindSurface(tb.buf);
+        setMat(hm.model, hm.torsoTint);
+        gl.drawArrays(gl.TRIANGLES, 0, tb.count);
+        bindSurface(mm.head.buf);
+        setMat(hm.model, COLOR.mannequinSkin);
+        gl.drawArrays(gl.TRIANGLES, 0, mm.head.count);
+      }
+    }
+
     // Elevated 3D opening rims + target circles dimming with sideOpen(side)
     for (const op of trace.fieldMarkings?.openings || []) {
       const opSide = String(op.targetAlliance || op.alliance || '').toUpperCase();
@@ -1480,7 +1544,7 @@
           const relZ = Number(spec.outputs?.[0]?.releaseHeightM) || rm.stowedH;
           const op = (trace.fieldMarkings?.openings || []).find(o => String(o.targetAlliance || o.alliance || '').toUpperCase() === rm.alliance);
           const targetZ = Number(op?.center?.[2]) || 1.35;
-          const arcPts = computeDeliveryArc([px, py, pz + relZ], st.targetXY, targetZ);
+          const arcPts = computeDeliveryArc([px, py, pz + relZ], st.targetXY, targetZ, 14, op?.through || null);
           const arcV = [];
           for (const pt of arcPts) arcV.push(pt[0], pt[1], pt[2], 0, 0, 1);
           drawLinesGL(arcV, IDENTITY, COLOR.shotArc, gl.LINE_STRIP);
@@ -1589,6 +1653,13 @@
     for (const [rid, pose] of Object.entries(frame.robotPoses || {})) {
       ctx2d.fillStyle = rid.startsWith('R') ? '#c73636' : '#1d5fd1';
       ctx2d.fillRect(px(pose[0]) - 10, py(pose[1]) - 10, 20, 20);
+    }
+    for (const hm of trace.humanMannequins || []) {
+      if (!Array.isArray(hm?.pos)) continue;
+      ctx2d.fillStyle = String(hm.alliance || '').toUpperCase() === 'RED' ? '#d94848' : '#3b82f6';
+      ctx2d.beginPath();
+      ctx2d.arc(px(hm.pos[0]), py(hm.pos[1]), hm.role === 'human_player' ? 4 : 3, 0, Math.PI * 2);
+      ctx2d.fill();
     }
     ctx2d.fillStyle = '#facc15';
     for (const pt of frame.centersM || []) {

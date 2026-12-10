@@ -241,3 +241,32 @@ auth["items"].append({
   assert.equal(selection.selected, results.leader);
   assert.ok(selection.premises.some(p => p.id.endsWith('.massKg')));
 });
+
+test('resolveDefaultReplayMode prefers explicit overrides, defaults to physics3d when mujoco is available, and selectConsequentialTrials includes neighboring fallback seeds', () => {
+  assert.equal(tournament.resolveDefaultReplayMode({replayMode: 'kinematic', probeFn: () => true}), 'kinematic');
+  assert.equal(tournament.resolveDefaultReplayMode({studyDoc: {replayMode: 'kinematic'}, probeFn: () => true}), 'kinematic');
+  assert.equal(tournament.resolveDefaultReplayMode({studyDoc: {mode: 'kinematic'}, probeFn: () => true}), 'physics3d');
+  assert.equal(tournament.resolveDefaultReplayMode({studyDoc: {mode: 'kinematic'}, probeFn: () => false}), 'kinematic');
+
+  const picks = tournament.selectConsequentialTrials({
+    side: 'blue',
+    contexts: [{id: 'base'}],
+    ranking: [{id: 'cand-a', rank: 1}],
+    comparison: {
+      cells: [{
+        role: 'cand-a',
+        context: 'base',
+        focal: {robotId: 'B1'},
+        trials: [
+          {seed: 1, score: {blue: 50, red: 60}},
+          {seed: 2, score: {blue: 70, red: 60}},
+          {seed: 3, score: {blue: 90, red: 60}},
+          {seed: 4, score: {blue: 110, red: 60}},
+        ],
+      }],
+    },
+  });
+  assert.equal(picks.length, 1);
+  assert.equal(picks[0].seed, 3);
+  assert.deepEqual(picks[0].fallbackTrials.map(t => t.seed), [4, 2]);
+});

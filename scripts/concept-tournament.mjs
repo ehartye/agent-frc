@@ -6,6 +6,7 @@ import {pathToFileURL,fileURLToPath} from 'node:url';
 import {LABELS, toSI} from './concept-bot.mjs';
 import {expandConceptStudy} from './concept-study.mjs';
 import {STUDY_SCHEMA,compareKernelConcepts,KERNEL_CONCEPT_SCOPE} from './concept-study-kernel.mjs';
+import {resolveKernelCliPython} from './game-runtime.mjs';
 
 export const RESULTS_SCHEMA='agent-frc/concept-results@1';
 export const DEFAULT_MAX_MATCHES=2000;
@@ -503,8 +504,22 @@ export function selectConsequentialTrials(results) {
     const trials=(cell?.trials??[]).filter(t=>t?.score && Number.isFinite(t.score[side]) && Number.isFinite(t.score[opp]));
     if(!trials.length)continue;
     const sorted=[...trials].sort((a,b)=>(a.score[side]-a.score[opp])-(b.score[side]-b.score[opp]));
-    const medianTrial=sorted[Math.floor(sorted.length/2)];
+    const medianIdx=Math.floor(sorted.length/2);
+    const medianTrial=sorted[medianIdx];
     const margin=Number((medianTrial.score[side]-medianTrial.score[opp]).toFixed(1));
+    const fallbackTrials=[];
+    for(const delta of [1,-1,2,-2]){
+      const idx=medianIdx+delta;
+      if(idx>=0 && idx<sorted.length && idx!==medianIdx){
+        const tr=sorted[idx];
+        fallbackTrials.push({
+          seed:tr.seed,
+          margin:Number((tr.score[side]-tr.score[opp]).toFixed(1)),
+          score:tr.score,
+        });
+        if(fallbackTrials.length>=2)break;
+      }
+    }
     picks.push({
       candidateId:row.id,
       rank:row.rank,
@@ -513,10 +528,27 @@ export function selectConsequentialTrials(results) {
       seed:medianTrial.seed,
       margin,
       score:medianTrial.score,
+      fallbackTrials,
       why:`Rank #${row.rank} (${row.id}) median-margin trial on ${primaryCtx} (seed ${medianTrial.seed}, margin ${margin >= 0 ? '+' : ''}${margin} pts).`,
     });
   }
   return picks;
+}
+
+export function resolveDefaultReplayMode({replayMode,studyDoc,gameRuntime,probeFn}={}){
+  if(replayMode==='kinematic' || replayMode==='physics3d')return replayMode;
+  if(studyDoc?.replayMode==='kinematic' || studyDoc?.replayMode==='physics3d')return studyDoc.replayMode;
+  if(typeof probeFn==='function')return probeFn()?'physics3d':(studyDoc?.mode??'kinematic');
+  try{
+    const py=resolveKernelCliPython({gameRuntime});
+    if(py){
+      const probe=spawnSync(py,['-c','import mujoco'],{encoding:'utf8',windowsHide:true,timeout:8000});
+      if(probe.status===0)return 'physics3d';
+    }
+  }catch{
+    // Fall back to study mode or kinematic when managed runtime is unavailable.
+  }
+  return studyDoc?.mode??'kinematic';
 }
 
 const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--replay-mode kinematic|physics3d] [--season-label TEXT] [--append] [--no-hydrate-field] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
@@ -576,6 +608,7 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
       const rehearsalScript=fileURLToPath(new URL('./concept-rehearsal.mjs',import.meta.url));
       const replayDir=path.resolve(packReplays);
       const effectiveSeasonLabel=seasonLabel ?? studyDoc.title ?? studyDoc.id ?? 'Concept study';
+      const effectiveReplayMode=resolveDefaultReplayMode({replayMode,studyDoc,gameRuntime});
       const sideLower=String(studyDoc.side ?? 'blue').toLowerCase();
       let packed=0;
       const hydratedScenarios=new Set();
@@ -597,63 +630,80 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
         const tagParts=[];
         if(psId)tagParts.push(psId);
         if(swId && swRawVal!==null)tagParts.push(`${swId}-${swRawVal}`);
-        const runId=tagParts.length?`${pick.candidateId}-${tagParts.join('-')}-s${pick.seed}`:`${pick.candidateId}-s${pick.seed}`;
         const partnerTag=psId?` [partners: ${psId}]`:'';
-        const runTitle=`#${pick.rank} ${pick.candidateId}${partnerTag} (seed ${pick.seed}, ${pick.score.blue}-${pick.score.red})`;
         const scenarioFile=path.resolve(studyDir,ctxDoc.scenario);
-        const cmdArgs=[
-          rehearsalScript,'match',
-          '--scenario',scenarioFile,
-          '--mode',replayMode??studyDoc.mode??'kinematic',
-          '--seed',String(pick.seed),
-          '--swap-bot',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.concept.file)}`,
-          '--pack-viewer',replayDir,
-          '--season-label',effectiveSeasonLabel,
-          '--run-id',runId,
-          '--run-title',runTitle,
-          '--why',pick.why,
+        const candidates=[
+          {seed:pick.seed,margin:pick.margin,score:pick.score},
+          ...(effectiveReplayMode==='physics3d'?(pick.fallbackTrials??[]):[]),
         ];
-        if(roleDoc.behavior?.file)cmdArgs.push('--swap-behavior',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.behavior.file)}`);
-        const ecoFile=psDoc?.ecosystem?.file ?? (typeof psDoc?.ecosystem==='string'?psDoc.ecosystem:null) ?? ctxDoc?.ecosystem?.file ?? (typeof ctxDoc?.ecosystem==='string'?ctxDoc.ecosystem:null);
-        if(ecoFile)cmdArgs.push('--ecosystem',path.resolve(studyDir,ecoFile));
-        const allianceFile=psDoc?.alliance?.file ?? (typeof psDoc?.alliance==='string'?psDoc.alliance:null);
-        const blueAllianceFile=(sideLower==='blue'?allianceFile:null) ?? ctxDoc?.blueAlliance?.file ?? (typeof ctxDoc?.blueAlliance==='string'?ctxDoc.blueAlliance:null);
-        const redAllianceFile=(sideLower==='red'?allianceFile:null) ?? ctxDoc?.redAlliance?.file ?? (typeof ctxDoc?.redAlliance==='string'?ctxDoc.redAlliance:null);
-        if(blueAllianceFile)cmdArgs.push('--blue-alliance',path.resolve(studyDir,blueAllianceFile));
-        if(redAllianceFile)cmdArgs.push('--red-alliance',path.resolve(studyDir,redAllianceFile));
-        if(Boolean(psDoc?.sameAsFocal || ctxDoc?.sameAsFocal))cmdArgs.push('--same-as-focal','--focal-slot',pick.focalSlot);
-        const mirrorList=[];
-        if(typeof ctxDoc.mirrorSlot==='string' && ctxDoc.mirrorSlot.trim())mirrorList.push(ctxDoc.mirrorSlot.trim());
-        if(Array.isArray(ctxDoc.mirrorSlots)){
-          for(const m of ctxDoc.mirrorSlots)if(typeof m==='string' && m.trim())mirrorList.push(m.trim());
-        } else if(ctxDoc.mirrorSlots && typeof ctxDoc.mirrorSlots==='object'){
-          for(const [src,dst] of Object.entries(ctxDoc.mirrorSlots))mirrorList.push(`${src}=${dst}`);
-        }
-        for(const m of mirrorList)cmdArgs.push('--mirror-slot',m);
-        const mergedRateLimits={...(studyDoc.rateLimits??{}),...(ctxDoc.rateLimits??{})};
-        if(swDoc && Number.isFinite(swVal)){
-          if(swDoc.kind==='rateLimitFirePerS')mergedRateLimits.firePerS=swVal;
-          else if(swDoc.kind==='rateLimitIntakePerS')mergedRateLimits.intakePerS=swVal;
-          else if(swDoc.kind==='staffedSupplyInterval')cmdArgs.push('--staffed-supply-interval',String(swVal));
-          else if(swDoc.kind==='staffedSupplyCount')cmdArgs.push('--staffed-supply-count',String(Math.max(1,Math.round(swVal))));
-        }
-        if(Number.isFinite(mergedRateLimits.firePerS))cmdArgs.push('--rate-limit-fire',String(mergedRateLimits.firePerS));
-        if(Number.isFinite(mergedRateLimits.intakePerS))cmdArgs.push('--rate-limit-intake',String(mergedRateLimits.intakePerS));
-        if(studyDoc.seconds)cmdArgs.push('--seconds',String(studyDoc.seconds));
-        if(gameRuntime)cmdArgs.push('--game-runtime',gameRuntime);
-        if(noHydrateField || hydratedScenarios.has(scenarioFile))cmdArgs.push('--no-hydrate-field');
-        if(appendReplays || k>0)cmdArgs.push('--append');
-        log(`[concept:study] Packing replay ${k + 1}/${picks.length}: ${runId} (${pick.contextId}, seed ${pick.seed})...`);
-        const child=spawnSync(process.execPath,cmdArgs,{encoding:'utf8',windowsHide:true,maxBuffer:32*1024*1024});
-        hydratedScenarios.add(scenarioFile);
-        if(child.status===0){
-          packed++;
-          if(!hydrationWarned && child.stderr){
-            const warnLine=String(child.stderr).split(/\r?\n/).find(line=>/warning:.*field cad|warning:.*hydrat/i.test(line));
-            if(warnLine){log(warnLine.trim());hydrationWarned=true;}
+        let packedThisPick=false;
+        let lastErr='';
+        for(let attempt=0;attempt<candidates.length;attempt++){
+          const cand=candidates[attempt];
+          const runId=tagParts.length?`${pick.candidateId}-${tagParts.join('-')}-s${cand.seed}`:`${pick.candidateId}-s${cand.seed}`;
+          const runTitle=`#${pick.rank} ${pick.candidateId}${partnerTag} (seed ${cand.seed}, ${cand.score.blue}-${cand.score.red})`;
+          const whyText=attempt===0?pick.why:`Rank #${pick.rank} (${pick.candidateId}) neighboring-seed trial on ${pick.contextId} (seed ${cand.seed}, margin ${cand.margin >= 0 ? '+' : ''}${cand.margin} pts; fallback after QC failure on median seed ${pick.seed}).`;
+          const cmdArgs=[
+            rehearsalScript,'match',
+            '--scenario',scenarioFile,
+            '--mode',effectiveReplayMode,
+            '--seed',String(cand.seed),
+            '--swap-bot',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.concept.file)}`,
+            '--pack-viewer',replayDir,
+            '--season-label',effectiveSeasonLabel,
+            '--run-id',runId,
+            '--run-title',runTitle,
+            '--why',whyText,
+          ];
+          if(effectiveReplayMode==='physics3d')cmdArgs.push('--strict-qc');
+          if(roleDoc.behavior?.file)cmdArgs.push('--swap-behavior',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.behavior.file)}`);
+          const ecoFile=psDoc?.ecosystem?.file ?? (typeof psDoc?.ecosystem==='string'?psDoc.ecosystem:null) ?? ctxDoc?.ecosystem?.file ?? (typeof ctxDoc?.ecosystem==='string'?ctxDoc.ecosystem:null);
+          if(ecoFile)cmdArgs.push('--ecosystem',path.resolve(studyDir,ecoFile));
+          const allianceFile=psDoc?.alliance?.file ?? (typeof psDoc?.alliance==='string'?psDoc.alliance:null);
+          const blueAllianceFile=(sideLower==='blue'?allianceFile:null) ?? ctxDoc?.blueAlliance?.file ?? (typeof ctxDoc?.blueAlliance==='string'?ctxDoc.blueAlliance:null);
+          const redAllianceFile=(sideLower==='red'?allianceFile:null) ?? ctxDoc?.redAlliance?.file ?? (typeof ctxDoc?.redAlliance==='string'?ctxDoc.redAlliance:null);
+          if(blueAllianceFile)cmdArgs.push('--blue-alliance',path.resolve(studyDir,blueAllianceFile));
+          if(redAllianceFile)cmdArgs.push('--red-alliance',path.resolve(studyDir,redAllianceFile));
+          if(Boolean(psDoc?.sameAsFocal || ctxDoc?.sameAsFocal))cmdArgs.push('--same-as-focal','--focal-slot',pick.focalSlot);
+          const mirrorList=[];
+          if(typeof ctxDoc.mirrorSlot==='string' && ctxDoc.mirrorSlot.trim())mirrorList.push(ctxDoc.mirrorSlot.trim());
+          if(Array.isArray(ctxDoc.mirrorSlots)){
+            for(const m of ctxDoc.mirrorSlots)if(typeof m==='string' && m.trim())mirrorList.push(m.trim());
+          } else if(ctxDoc.mirrorSlots && typeof ctxDoc.mirrorSlots==='object'){
+            for(const [src,dst] of Object.entries(ctxDoc.mirrorSlots))mirrorList.push(`${src}=${dst}`);
+          }
+          for(const m of mirrorList)cmdArgs.push('--mirror-slot',m);
+          const mergedRateLimits={...(studyDoc.rateLimits??{}),...(ctxDoc.rateLimits??{})};
+          if(swDoc && Number.isFinite(swVal)){
+            if(swDoc.kind==='rateLimitFirePerS')mergedRateLimits.firePerS=swVal;
+            else if(swDoc.kind==='rateLimitIntakePerS')mergedRateLimits.intakePerS=swVal;
+            else if(swDoc.kind==='staffedSupplyInterval')cmdArgs.push('--staffed-supply-interval',String(swVal));
+            else if(swDoc.kind==='staffedSupplyCount')cmdArgs.push('--staffed-supply-count',String(Math.max(1,Math.round(swVal))));
+          }
+          if(Number.isFinite(mergedRateLimits.firePerS))cmdArgs.push('--rate-limit-fire',String(mergedRateLimits.firePerS));
+          if(Number.isFinite(mergedRateLimits.intakePerS))cmdArgs.push('--rate-limit-intake',String(mergedRateLimits.intakePerS));
+          if(studyDoc.seconds)cmdArgs.push('--seconds',String(studyDoc.seconds));
+          if(gameRuntime)cmdArgs.push('--game-runtime',gameRuntime);
+          if(noHydrateField || hydratedScenarios.has(scenarioFile))cmdArgs.push('--no-hydrate-field');
+          if(appendReplays || packed>0)cmdArgs.push('--append');
+          log(`[concept:study] Packing replay ${k + 1}/${picks.length}: ${runId} (${pick.contextId}, seed ${cand.seed}, mode ${effectiveReplayMode})...`);
+          const child=spawnSync(process.execPath,cmdArgs,{encoding:'utf8',windowsHide:true,maxBuffer:32*1024*1024});
+          hydratedScenarios.add(scenarioFile);
+          if(child.status===0){
+            packed++;
+            packedThisPick=true;
+            if(!hydrationWarned && child.stderr){
+              const warnLine=String(child.stderr).split(/\r?\n/).find(line=>/warning:.*field cad|warning:.*hydrat/i.test(line));
+              if(warnLine){log(warnLine.trim());hydrationWarned=true;}
+            }
+            break;
+          }
+          lastErr=String(child.stderr||'').trim();
+          if(attempt+1<candidates.length){
+            log(`[concept:study] Seed ${cand.seed} failed strict QC for ${pick.candidateId}; retrying neighboring seed ${candidates[attempt+1].seed}...`);
           }
         }
-        else log(`Warning: failed to pack replay for ${pick.candidateId}: ${String(child.stderr||'').trim()}`);
+        if(!packedThisPick)log(`Warning: failed to pack replay for ${pick.candidateId}: ${lastErr}`);
       }
       log(`Packed ${packed} consequential replay(s) to ${replayDir}`);
     }

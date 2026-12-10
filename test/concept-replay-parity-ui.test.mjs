@@ -249,6 +249,10 @@ test('WP2 computeDeliveryArc and resolvePhaseLimit produce valid arc geometry an
   assert.ok(Math.abs(arc[10][0] - 4.0) < 1e-6 && Math.abs(arc[10][2] - 1.4) < 1e-6);
   assert.ok(arc[5][2] > Math.max(0.6, 1.4), `arc apex ${arc[5][2]} should rise above endpoints`);
 
+  // Front/slanted underside opening (through_z >= -0.5) uses a low line-drive trajectory, never lobbing above target roof
+  const lineArc = computeDeliveryArc([5.4, -1.4, 0.55], [8.04, -1.4], 2.04, 10, [0.9703, 0, -0.2419]);
+  assert.ok(Math.max(...lineArc.map(p => p[2])) <= 2.12, 'slanted-opening delivery arc must stay a low line drive');
+
   const limits = [
     { when: ['period.auto'], mostM: 0.762 },
     { when: ['period.teleop'], mostM: 1.219 },

@@ -647,13 +647,17 @@ def _extract_viewer_field_assets(
                     round(sum(p[1] for p in pts3) / len(pts3), 4),
                     round(sum(p[2] for p in pts3) / len(pts3), 4),
                 ]
-                openings.append({
+                op_entry = {
                     "name": item_key,
                     "alliance": al,
                     "targetAlliance": _resolve_target_alliance(it.of, al, season, target_map),
                     "outline": pts3,
                     "center": center,
-                })
+                }
+                thr = getattr(it, "through", None)
+                if thr and len(thr) >= 3 and all(math.isfinite(float(c)) for c in thr[:3]):
+                    op_entry["through"] = [round(float(c), 4) for c in thr[:3]]
+                openings.append(op_entry)
 
     # Infer a season-neutral 3D game-piece shape from piece dimensions/metadata (no hard-coded season names).
     piece_shape = "sphere"
@@ -1248,8 +1252,11 @@ def _build_robot_specs_and_candidates(
     compute_ring: bool = True,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     from frc_design_kernel.trials.concept_field import extract_launch_zone_guards
+    from frc_design_kernel.trials.concept_season_env import hydrate_scoring_target_openings
     from frc_design_kernel.trials.concept_spec import face_normal, solve_ballistic_lead
 
+    if field is not None:
+        scenario = hydrate_scoring_target_openings(field, scenario, season=season)
     guards = extract_launch_zone_guards(season, field) if (compute_ring and season is not None and field is not None) else {}
     boundary_poly = [[round(float(x), 4), round(float(y), 4)] for x, y in boundary] if len(boundary) >= 3 else []
 
@@ -1320,7 +1327,12 @@ def _build_robot_specs_and_candidates(
                 feasible = []
                 for step_k in range(2, 81):
                     d_m = step_k * 0.15
-                    if solve_ballistic_lead((0.0, 0.0, mz), (d_m, 0.0, tz), ranged_out) is not None:
+                    if solve_ballistic_lead(
+                        (0.0, 0.0, mz), (d_m, 0.0, tz), ranged_out,
+                        opening_normal=getattr(ranged_tgt, "opening_normal", None),
+                        rim_outer_radius_m=float(getattr(ranged_tgt, "rim_outer_radius_m", 0.0) or 0.0),
+                        rim_clearance_m=float(getattr(ranged_tgt, "rim_clearance_m", 0.0) or 0.0),
+                    ) is not None:
                         feasible.append(d_m)
                 if feasible:
                     clip_polys: list[list[list[float]]] = []
@@ -1446,8 +1458,22 @@ def _enrich_ai_frames(
             eg_tgt = eg_targets[0] if eg_targets else None
 
             target_xy = None
+            shot_arc_xyz = None
             if action in ("deliver", "drive_to_score") and tgt is not None:
                 target_xy = [round(float(tgt.center_xyz[0]), 4), round(float(tgt.center_xyz[1]), 4)]
+                if action == "deliver" and getattr(tgt, "mode", "ranged") == "ranged":
+                    ranged_o = next((o for o in spec.outputs if getattr(o, "kind", "") == "ranged"), None)
+                    if ranged_o is not None:
+                        from frc_design_kernel.trials.concept_spec import sample_ballistic_arc, solve_ballistic_lead
+                        muzzle_pt = (px, py, float(pose[2]) + float(getattr(ranged_o, "release_height_m", 0.5)))
+                        sol = solve_ballistic_lead(
+                            muzzle_pt, tgt.center_xyz, ranged_o,
+                            opening_normal=getattr(tgt, "opening_normal", None),
+                            rim_outer_radius_m=float(getattr(tgt, "rim_outer_radius_m", 0.0) or 0.0),
+                            rim_clearance_m=float(getattr(tgt, "rim_clearance_m", 0.0) or 0.0),
+                        )
+                        if sol is not None:
+                            shot_arc_xyz = sample_ballistic_arc(muzzle_pt, sol[0], sol[1], n=12)
             elif action == "ferry_release":
                 ftgt = next((t for t in targets if getattr(t, "ferry_xy", None) is not None), None)
                 if ftgt is not None and ftgt.ferry_xy is not None:
@@ -1535,7 +1561,15 @@ def enrich_replay_trace(res: dict[str, Any], season: Any, field: Any, scenario: 
     robot_specs, candidates = _build_robot_specs_and_candidates(season, field, scenario, boundary, compute_ring=True)
     res["robotSpecs"] = robot_specs
     res["candidates"] = candidates
+    try:
+        from frc_design_kernel.trials.concept_stations import extract_human_mannequins
+        res["humanMannequins"] = extract_human_mannequins(season, field, getattr(scenario, "robots", ()))
+    except Exception:
+        res.setdefault("humanMannequins", [])
 
+    if field is not None:
+        from frc_design_kernel.trials.concept_season_env import hydrate_scoring_target_openings
+        scenario = hydrate_scoring_target_openings(field, scenario, season=season)
     _enrich_ai_frames(res, scenario, ordered_stock, phases)
     return res
 
