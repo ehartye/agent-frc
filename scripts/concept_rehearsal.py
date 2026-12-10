@@ -1580,6 +1580,17 @@ def enrich_replay_trace(res: dict[str, Any], season: Any, field: Any, scenario: 
         res["viewerMeshes"] = non_world
 
     res["fieldMarkings"] = field_markings
+    piece_shapes = res.get("pieceShapes") if isinstance(res.get("pieceShapes"), dict) else {}
+    if piece_shapes:
+        primary_kind = next(
+            (s.kind for s in getattr(scenario, "staffed_supplies", ()) if s.kind in piece_shapes),
+            next((s.kind for s in getattr(scenario, "stock", ()) if s.kind in piece_shapes), next(iter(piece_shapes))),
+        )
+        p_info = piece_shapes.get(primary_kind) or {}
+        if p_info.get("shape"):
+            res["pieceShape"] = str(p_info["shape"])
+        if p_info.get("radiusM") is not None:
+            res["pieceRadiusM"] = float(p_info["radiusM"])
     res.setdefault("pieceShape", piece_shape)
     res.setdefault("pieceRadiusM", getattr(scenario, "piece_radius_m", 0.075))
 
@@ -2239,16 +2250,12 @@ def _load_scenario_and_run(
             for s in (cfg.get("staffedSupplies") if isinstance(cfg.get("staffedSupplies"), list) else ())
         )
     if staffed_supply_interval_s is not None or staffed_supply_count is not None:
+        from dataclasses import replace as dc_replace
         staffed_supplies = tuple(
-            StaffedSupplySpec(
-                supply_id=sp.supply_id,
-                alliance=sp.alliance,
-                kind=sp.kind,
+            dc_replace(
+                sp,
                 count=int(staffed_supply_count) if staffed_supply_count is not None else sp.count,
-                drop_xyz=sp.drop_xyz,
-                area=sp.area,
                 interval_s=float(staffed_supply_interval_s) if staffed_supply_interval_s is not None else sp.interval_s,
-                max_uncollected=sp.max_uncollected,
             )
             for sp in staffed_supplies
         )
