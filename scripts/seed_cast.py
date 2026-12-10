@@ -948,6 +948,28 @@ def build_starter_scenario_and_graph(
             )
             edges.append({"from": pid_n, "to": nearest_base})
 
+    sup_info = extract_season_supplies(season, field)
+    for s_idx, sup in enumerate(sup_info.get("staffed_supplies", ())):
+        slot_drops = getattr(sup, "slot_drops_xy", ())
+        if slot_drops:
+            sx = sum(float(p[0]) for p in slot_drops) / len(slot_drops)
+            sy = sum(float(p[1]) for p in slot_drops) / len(slot_drops)
+        else:
+            sx, sy = float(sup.drop_xyz[0]), float(sup.drop_xyz[1])
+        dx_c, dy_c = cx - sx, cy - sy
+        dn_c = hypot(dx_c, dy_c) or 1.0
+        wp = _safe_xy((sx + (dx_c / dn_c) * 0.65, sy + (dy_c / dn_c) * 0.65), r=0.48)
+        if all(hypot(wp[0] - px, wp[1] - py) >= 1.25 for px, py in node_xy.values()):
+            nid = f"supply_{s_idx + 1}"
+            nodes.append({"id": nid, "x_m": wp[0], "y_m": wp[1], "region": "supply"})
+            base_keys = sorted(
+                (k for k in node_xy if not k.startswith(("pass_", "ramp_", "supply_"))),
+                key=lambda k: hypot(node_xy[k][0] - wp[0], node_xy[k][1] - wp[1]),
+            )
+            for bk in base_keys[:2]:
+                edges.append({"from": nid, "to": bk})
+            node_xy[nid] = (wp[0], wp[1])
+
     corridor_graph = {"nodes": nodes, "edges": edges, "ceiling_zones": ceiling_zones}
 
     # Discover award-backed scoring openings (ranged) AND placement supports (place).
@@ -962,7 +984,6 @@ def build_starter_scenario_and_graph(
         elev_min_rad=radians(28.0 if is_front_op else 45.0),
         elev_max_rad=radians(65.0 if is_front_op else 72.0),
     )
-    sup_info = extract_season_supplies(season, field)
     intuited_after = intuit_after_score_by_opening(season, field, sup_info.get("staffed_supplies", ()))
     award_pts = _collect_award_target_points(season, answers_doc)
     launch_guards = extract_launch_zone_guards(season, field)
@@ -1012,21 +1033,38 @@ def build_starter_scenario_and_graph(
             center_xyz=(ox, oy, max(0.3, oz)), shoot_xy=(ox, oy),
         )
         hydrated_tgt, _ = _hydrate_one_target_opening(field, base_tgt, piece_radius_m, intuited_after)
-        # Prefer up to 3 deconflicted (>= 1.0 m apart), launch-zone-legal, ballistically verified shoot poses.
+        # Prefer up to 3 deconflicted, launch-zone-legal, ballistically verified shoot poses along the opening's approach normal.
         shoot_poses: list[list[float]] = []
-        fan_grid = [
-            (dx, dy)
-            for dx in (2.2, 2.6, 1.8, 3.0, 1.4, 3.4, -2.2, -1.8)
-            for dy in (0.0, 1.25, -1.25, 1.75, -1.75)
-        ]
-        for dist_x, off_y in fan_grid:
-            cand = _safe_xy((ox + al_sign * dist_x, oy + off_y))
+        n_vec = hydrated_tgt.opening_normal
+        nx, ny, nz = (float(n_vec[0]), float(n_vec[1]), float(n_vec[2])) if n_vec is not None else (0.0, 0.0, 0.0)
+        hn = hypot(nx, ny)
+        is_low_slot = bool(hn > 0.5 and abs(nz) < 0.12 and hydrated_tgt.center_xyz[2] < 1.35)
+        if hn > 0.35:
+            ax, ay = -nx / hn, -ny / hn
+            tx, ty = -ay, ax
+            if is_low_slot:
+                fan_grid = [(d, lat) for d in (0.62, 0.75, 0.90, 1.15, 1.50) for lat in (0.0, 0.45, -0.45)]
+                min_pose_sep = 0.85
+            else:
+                fan_grid = [(d, lat) for d in (1.8, 2.2, 2.6, 1.4, 3.0, 3.4) for lat in (0.0, 1.15, -1.15, 1.65, -1.65)]
+                min_pose_sep = 1.0
+        else:
+            ax, ay = al_sign, 0.0
+            tx, ty = 0.0, 1.0
+            fan_grid = [(d, lat) for d in (2.2, 2.6, 1.8, 3.0, 1.4, 3.4, -2.2, -1.8) for lat in (0.0, 1.25, -1.25, 1.75, -1.75)]
+            min_pose_sep = 1.0
+        cand_r = 0.45 if is_low_slot else 0.52
+        for dist_s, lat_s in fan_grid:
+            cand = _safe_xy((ox + ax * dist_s + tx * lat_s, oy + ay * dist_s + ty * lat_s), r=cand_r)
             if not launch_zone_allows(launch_guards, al, key, _bumper_parts((cand[0], cand[1]))):
                 continue
-            if any(hypot(cand[0] - p[0], cand[1] - p[1]) < 1.0 for p in shoot_poses):
+            if any(hypot(cand[0] - p[0], cand[1] - p[1]) < min_pose_sep for p in shoot_poses):
                 continue
+            mdx, mdy = ox - cand[0], oy - cand[1]
+            mdn = hypot(mdx, mdy) or 1.0
+            reach_step = min(0.45, max(0.0, mdn - 0.15))
             if solve_ballistic_lead(
-                (cand[0], cand[1], seed_out_port.release_height_m),
+                (cand[0] + (mdx / mdn) * reach_step, cand[1] + (mdy / mdn) * reach_step, seed_out_port.release_height_m),
                 hydrated_tgt.center_xyz,
                 seed_out_port,
                 (0.0, 0.0),
@@ -1039,8 +1077,9 @@ def build_starter_scenario_and_graph(
             if len(shoot_poses) >= 3:
                 break
         if not shoot_poses:
-            for dist_x, off_y in ((2.2, 0.0), (1.8, 0.0), (1.4, 0.0), (2.0, 0.9), (2.0, -0.9), (-1.8, 0.0)):
-                cand = _safe_xy((ox + al_sign * dist_x, oy + off_y))
+            fallback_grid = ((0.75, 0.0), (0.95, 0.0), (1.2, 0.0)) if is_low_slot else ((1.8, 0.0), (2.2, 0.0), (1.4, 0.0), (2.0, 0.9), (2.0, -0.9), (-1.8, 0.0))
+            for dist_s, lat_s in fallback_grid:
+                cand = _safe_xy((ox + ax * dist_s + tx * lat_s, oy + ay * dist_s + ty * lat_s), r=cand_r)
                 if launch_zone_allows(launch_guards, al, key, _bumper_parts((cand[0], cand[1]))):
                     shoot_poses.append(cand)
                     break

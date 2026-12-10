@@ -87,7 +87,7 @@ Start a drive from these bounds when the team has no module, gearing or current 
 
 Give `massLb` its own project basis. Treat an estimated range as a design budget. When the game supplies a single applicable inspection accounting limit, the native screen can propose 75–95% of that limit as an assumed starting range. Narrow it as component and assembly evidence becomes available.
 
-Use exact kernel field copies for openings and placement surfaces. Give the project’s pose, face, release height and launch assumptions. The planar rehearsal follows the physical pickup, retention, placement or passage. The kernel evaluates each resulting observation. A missing geometric witness leaves the associated finding open. Confirm close clearances and actual launches in the receiving design trials.
+Use exact kernel field copies for openings and placement surfaces. Give the project’s pose, face, release height and launch assumptions. The two-tier rehearsal (kinematic and 3D MuJoCo) follows the physical pickup, retention, placement or passage. The kernel evaluates each resulting observation. A missing geometric witness leaves the associated finding open. Confirm close clearances and actual launches in the receiving design trials.
 
 ## Screen a concept against native robot limits
 
@@ -130,12 +130,12 @@ Choose the same focal slot and task for each trial. Use the [concept study](conc
 ## What the model leaves out
 
 - `concurrency.intakeWhileScoring` is recorded for preliminary design but has no effect in the version 1 rehearsal, because a robot runs one leg at a time.
-- No drag, spin or contact on release. Confirm flight and contact in the deciding physical trial.
+- Ballistic lead solving is drag- and spin-free (Tier-2 `physics3d` models full 3D MuJoCo contact with rims, bounded station interiors, sloped aprons, ramps, obstacles, and rolling pieces; confirm aerodynamic drag and shooter spin in physical bench trials).
 - One success fraction per port, plus one while moving. Accuracy does not vary with range.
-- No input trajectory and no piece orientation at pickup. Acquisition is modelled by face, heading tolerance, mouth geometry and `acquireHeightIn`.
-- Mass is a budget only and never changes the motion.
-- Collision while rotating is conservative: a turning robot occupies its whole circumscribed circle.
+- No input trajectory and no piece orientation at pickup. Acquisition is modelled by face, heading tolerance, mouth geometry and `acquireHeight`.
+- Mass is a budget only in Tier-1 kinematic mode and does not include wheel-slip traction or battery sag models.
+- Kinematic collision while rotating is conservative; Tier-2 `physics3d` uses continuous 3D OBB/mesh contact.
 - Motion is optimistic. Acceleration follows a trapezoid with no traction or current model. Rotation runs independently of translation, although a real swerve at top speed has less wheel speed left to turn, so fast turning sprints come out too quick.
-- Swerve only in version 1. Tank, mecanum, underbody and top acquisition faces, defence and pushing are not modelled.
+- Concept-study kinematics assume swerve holonomic motion (`tank` and `other` drive types are schema-accepted), and acquisition faces are planar perimeter faces (`front`, `back`, `left`, `right`; underbody and top acquisition faces are not modelled). Robot-to-robot OBB pushing/collisions and modular defense (`corridor_warden`, `source_denier`, `pin_and_release`, `defend_zone`) are modelled in both rehearsal tiers.
 
 Every number is a premise to test. A concept that wins on assumed numbers has only shown which assumptions to measure first.
