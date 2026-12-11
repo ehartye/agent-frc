@@ -26,6 +26,7 @@ test('WP2 HTML/CSS contracts preserve Field Lab slicing, required IDs, progressi
     'field-selection', 'field-sel-id', 'field-sel-copy', 'field-sel-clear', 'field-sel-meta',
     'overlay-toggles', 'toggle-ai', 'toggle-zone', 'toggle-rules',
     'orbit', 'top', 'reset-cam', 'maximize', 'max-hud', 'max-run', 'max-blue', 'max-red', 'max-bot', 'max-ai',
+    'load-overlay', 'load-eyebrow', 'load-stage', 'load-pct', 'load-track', 'load-fill', 'load-detail',
     'load-error', 'play', 'back', 'next', 'clock', 'speed', 'timeline', 'phases', 'phase',
     'blue', 'red', 'project-scoreboard', 'project-score-label', 'project-score-basis', 'project-blue', 'project-red',
     'concept-panel', 'bot-picker-wrap', 'inspect-bot', 'target-window', 'rule-badge', 'driver-badge', 'fault-badge',
@@ -379,4 +380,28 @@ test('WP2 field component picking helpers invert orthographic viewMatrix and pre
   assert.equal(pickFloorZoneAtXY(-5, 0, zones)?.name, 'zone.inner-station blue 1', 'must prefer smaller nested zone');
   assert.equal(pickFloorZoneAtXY(-2, 0, zones)?.name, 'zone.outer-area blue 1', 'must fall back to outer zone outside inner');
   assert.equal(pickFloorZoneAtXY(4, 0, zones), null, 'failing control: point outside all zones must return null');
+});
+
+test('WP2 loading overlay helpers handle raw gzip size hints, indeterminate fallback, and MB formatting', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { expectedDecodedBytes, formatTransferProgress } = globalThis.__conceptReplayHelpers;
+
+  // Prefer X-Raw-Content-Length when gzip-encoded so decoded ReadableStream bytes match 100% accurately
+  const gzHeaders = new Headers({ 'content-encoding': 'gzip', 'content-length': '2000000', 'x-raw-content-length': '24000000' });
+  assert.equal(expectedDecodedBytes(gzHeaders), 24000000);
+  // Failing control: compressed stream without raw-length hint must return 0 (indeterminate) instead of overshooting 100%
+  const unknownGz = new Headers({ 'content-encoding': 'br', 'content-length': '2000000' });
+  assert.equal(expectedDecodedBytes(unknownGz), 0);
+  // Plain uncompressed response uses Content-Length directly
+  assert.equal(expectedDecodedBytes(new Headers({ 'content-length': '10485760' })), 10485760);
+
+  const det = formatTransferProgress(5 * 1024 * 1024, 10 * 1024 * 1024);
+  assert.equal(det.indeterminate, false);
+  assert.equal(det.pct, 44);
+  assert.equal(det.detail, '5.0 / 10.0 MB streamed');
+
+  const indet = formatTransferProgress(3 * 1024 * 1024, 0);
+  assert.equal(indet.indeterminate, true);
+  assert.equal(indet.pct, null);
+  assert.equal(indet.detail, '3.0 MB streamed');
 });

@@ -97,6 +97,114 @@
   const fieldGlbCache = new Map();
   let activeFieldGlb = null;
   let robotLabels = {};
+  let activeLoadController = null;
+  let activeLoadSeq = 0;
+
+  function expectedDecodedBytes(headers) {
+    if (!headers || typeof headers.get !== 'function') return 0;
+    const rawLen = Number(headers.get('x-raw-content-length') || 0);
+    if (Number.isFinite(rawLen) && rawLen > 0) return rawLen;
+    if (headers.get('content-encoding')) return 0;
+    const cl = Number(headers.get('content-length') || 0);
+    return Number.isFinite(cl) && cl > 0 ? cl : 0;
+  }
+
+  function formatTransferProgress(loadedBytes, totalBytes) {
+    const loaded = Math.max(0, Number(loadedBytes) || 0);
+    const total = Math.max(0, Number(totalBytes) || 0);
+    const toMb = b => (b / (1024 * 1024)).toFixed(1);
+    if (total > 0) {
+      const ratio = Math.min(1, loaded / total);
+      return {
+        pct: Math.min(88, Math.max(2, Math.round(ratio * 88))),
+        indeterminate: false,
+        detail: `${toMb(loaded)} / ${toMb(total)} MB streamed`,
+      };
+    }
+    return {
+      pct: null,
+      indeterminate: true,
+      detail: loaded > 0 ? `${toMb(loaded)} MB streamed` : 'Requesting recorded trace & field geometry…',
+    };
+  }
+
+  function setTransportBusy(busy) {
+    for (const id of ['play', 'back', 'next', 'timeline']) {
+      const el = $(id);
+      if (el) el.disabled = Boolean(busy);
+    }
+  }
+
+  function updateLoadOverlay({ eyebrow, stage, pct = null, indeterminate = false, detail = '' } = {}) {
+    const overlay = $('load-overlay');
+    if (overlay) {
+      overlay.hidden = false;
+      overlay.setAttribute('aria-busy', 'true');
+    }
+    if (eyebrow !== undefined && $('load-eyebrow')) $('load-eyebrow').textContent = eyebrow;
+    if (stage !== undefined && $('load-stage')) $('load-stage').textContent = stage;
+    if ($('load-pct')) $('load-pct').textContent = pct != null && !indeterminate ? `${pct}%` : '';
+    const track = $('load-track');
+    if (track) track.dataset.indeterminate = indeterminate ? 'true' : 'false';
+    const fill = $('load-fill');
+    if (fill) fill.style.width = pct != null && !indeterminate ? `${Math.max(0, Math.min(100, pct))}%` : '';
+    if (detail !== undefined && $('load-detail')) $('load-detail').textContent = detail;
+    if ($('frame-time') && stage) $('frame-time').textContent = detail ? `${stage} · ${detail}` : stage;
+  }
+
+  function hideLoadOverlay() {
+    const overlay = $('load-overlay');
+    if (overlay) {
+      overlay.hidden = true;
+      overlay.setAttribute('aria-busy', 'false');
+    }
+    setTransportBusy(false);
+  }
+
+  function nextPaint() {
+    return new Promise(resolve => {
+      if (!HAS_DOM || typeof requestAnimationFrame !== 'function') return resolve();
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+    });
+  }
+
+  async function fetchBytesWithProgress(url, { signal, onProgress } = {}) {
+    const resp = await fetch(url, { signal });
+    if (!resp.ok) return { ok: false, status: resp.status, bytes: null };
+    const total = expectedDecodedBytes(resp.headers);
+    if (onProgress) onProgress(0, total);
+    if (!resp.body || typeof resp.body.getReader !== 'function') {
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      if (onProgress) onProgress(buf.byteLength, total || buf.byteLength);
+      return { ok: true, status: resp.status, bytes: buf };
+    }
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+    let lastEmit = 0;
+    const nowFn = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength) {
+        chunks.push(value);
+        loaded += value.byteLength;
+        const now = nowFn();
+        if (onProgress && now - lastEmit >= 45) {
+          lastEmit = now;
+          onProgress(loaded, total);
+        }
+      }
+    }
+    if (onProgress) onProgress(loaded, total || loaded);
+    const out = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, status: resp.status, bytes: out };
+  }
 
   // ---- Pure geometry, interpolation & timeline helpers (also exported for Node tests) ----
 
@@ -2789,147 +2897,220 @@
     const run = manifest.runs[idx];
     if (!run) return;
     pause();
+    if (activeLoadController) {
+      try { activeLoadController.abort(); } catch {}
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activeLoadController = controller;
+    const seq = ++activeLoadSeq;
+    const signal = controller?.signal;
+
     currentRunIdx = idx;
     if ($('run')) $('run').value = String(idx);
     if ($('max-run')) $('max-run').value = String(idx);
+    if ($('load-error')) $('load-error').hidden = true;
+    setTransportBusy(true);
 
-    const cadSha = run.fieldCadSha256 || manifest?.fieldCadSha256 || null;
-    const validCadSha = /^[0-9a-f]{64}$/.test(cadSha || '') ? cadSha : null;
-    const needGlbFetch = Boolean(gl && validCadSha && !fieldGlbCache.has(validCadSha));
+    const modeEyebrow = run.mode === 'physics3d' ? '3D physics simulation' : 'Kinematic simulation';
+    const runLabel = run.title || run.id || 'Loading simulation…';
+    updateLoadOverlay({
+      eyebrow: modeEyebrow,
+      stage: runLabel,
+      pct: null,
+      indeterminate: true,
+      detail: 'Requesting recorded trace & field geometry…',
+    });
 
-    const [traceResp, nativeResp, glbResp] = await Promise.all([
-      fetch(assetUrl(run.trace)),
-      run.native ? fetch(assetUrl(run.native)).catch(() => null) : Promise.resolve(null),
-      needGlbFetch ? fetch('/__field-cache/' + validCadSha + '/viewer-field.glb').catch(() => null) : Promise.resolve(null),
-    ]);
-    if (!traceResp.ok) throw Error(`HTTP ${traceResp.status} loading ${run.trace}`);
-    trace = await traceResp.json();
-    nativeData = nativeResp && nativeResp.ok ? await nativeResp.json() : null;
+    try {
+      const cadSha = run.fieldCadSha256 || manifest?.fieldCadSha256 || null;
+      const validCadSha = /^[0-9a-f]{64}$/.test(cadSha || '') ? cadSha : null;
+      const needGlbFetch = Boolean(gl && validCadSha && !fieldGlbCache.has(validCadSha));
 
-    if (gl && validCadSha) {
-      if (fieldGlbCache.has(validCadSha)) {
-        activeFieldGlb = fieldGlbCache.get(validCadSha);
-      } else if (glbResp && glbResp.ok) {
-        try {
-          const parsed = parseFieldGlb(await glbResp.arrayBuffer(), trace.viewerMeshes);
-          activeFieldGlb = uploadFieldGlb(parsed);
-          fieldGlbCache.set(validCadSha, activeFieldGlb);
-        } catch {
+      const loaded = [0, 0, 0];
+      const totals = [0, 0, 0];
+      const reportStream = slot => (bytesLoaded, bytesTotal) => {
+        if (seq !== activeLoadSeq) return;
+        loaded[slot] = bytesLoaded;
+        if (bytesTotal > 0) totals[slot] = bytesTotal;
+        const sumLoaded = loaded[0] + loaded[1] + loaded[2];
+        const sumTotal = totals[0] > 0 ? totals[0] + totals[1] + totals[2] : 0;
+        const prog = formatTransferProgress(sumLoaded, sumTotal);
+        updateLoadOverlay({ eyebrow: modeEyebrow, stage: runLabel, ...prog });
+      };
+
+      const [traceRes, nativeRes, glbRes] = await Promise.all([
+        fetchBytesWithProgress(assetUrl(run.trace), { signal, onProgress: reportStream(0) }),
+        run.native ? fetchBytesWithProgress(assetUrl(run.native), { signal, onProgress: reportStream(1) }).catch(err => {
+          if (err?.name === 'AbortError') throw err;
+          return null;
+        }) : Promise.resolve(null),
+        needGlbFetch ? fetchBytesWithProgress('/__field-cache/' + validCadSha + '/viewer-field.glb', { signal, onProgress: reportStream(2) }).catch(err => {
+          if (err?.name === 'AbortError') throw err;
+          return null;
+        }) : Promise.resolve(null),
+      ]);
+      if (seq !== activeLoadSeq || signal?.aborted) return;
+      if (!traceRes.ok) throw Error(`HTTP ${traceRes.status} loading ${run.trace}`);
+
+      updateLoadOverlay({
+        eyebrow: modeEyebrow,
+        stage: 'Unpacking recorded frames & referee ledger…',
+        pct: 92,
+        indeterminate: false,
+        detail: runLabel,
+      });
+      await nextPaint();
+      if (seq !== activeLoadSeq || signal?.aborted) return;
+
+      const decoder = new TextDecoder();
+      trace = JSON.parse(decoder.decode(traceRes.bytes));
+      nativeData = nativeRes && nativeRes.ok && nativeRes.bytes ? JSON.parse(decoder.decode(nativeRes.bytes)) : null;
+
+      updateLoadOverlay({
+        eyebrow: modeEyebrow,
+        stage: 'Building 3D arena & robot meshes…',
+        pct: 97,
+        indeterminate: false,
+        detail: `${trace.frames?.length || 0} frames ready`,
+      });
+      await nextPaint();
+      if (seq !== activeLoadSeq || signal?.aborted) return;
+
+      if (gl && validCadSha) {
+        if (fieldGlbCache.has(validCadSha)) {
+          activeFieldGlb = fieldGlbCache.get(validCadSha);
+        } else if (glbRes && glbRes.ok && glbRes.bytes) {
+          try {
+            const ab = glbRes.bytes.buffer.slice(glbRes.bytes.byteOffset, glbRes.bytes.byteOffset + glbRes.bytes.byteLength);
+            const parsed = parseFieldGlb(ab, trace.viewerMeshes);
+            activeFieldGlb = uploadFieldGlb(parsed);
+            fieldGlbCache.set(validCadSha, activeFieldGlb);
+          } catch {
+            activeFieldGlb = null;
+            fieldGlbCache.set(validCadSha, null);
+          }
+        } else {
           activeFieldGlb = null;
           fieldGlbCache.set(validCadSha, null);
         }
       } else {
         activeFieldGlb = null;
-        fieldGlbCache.set(validCadSha, null);
       }
-    } else {
-      activeFieldGlb = null;
-    }
-    computeArenaBounds();
-    sceneGL = buildSceneGL();
-    selectedEvent = null;
-    selectedComponent = null;
-    if ($('field-selection')) $('field-selection').hidden = true;
-    if ($('component-pin')) $('component-pin').hidden = true;
-    stockIndexMap = new Map((trace.orderedStock || []).map((id, i) => [id, i]));
-    const lastFrameT = Number(trace.frames?.[trace.frames.length - 1]?.t || 0);
-    durationS = Math.max(Number(trace.durationS || 0), lastFrameT);
-    clockS = 0;
+      computeArenaBounds();
+      sceneGL = buildSceneGL();
+      selectedEvent = null;
+      selectedComponent = null;
+      if ($('field-selection')) $('field-selection').hidden = true;
+      if ($('component-pin')) $('component-pin').hidden = true;
+      stockIndexMap = new Map((trace.orderedStock || []).map((id, i) => [id, i]));
+      const lastFrameT = Number(trace.frames?.[trace.frames.length - 1]?.t || 0);
+      durationS = Math.max(Number(trace.durationS || 0), lastFrameT);
+      clockS = 0;
 
-    if ($('scope')) $('scope').textContent = `${run.title || trace.title} · ${trace.scope || 'rehearsal'} · mode: ${trace.summary?.mode || run.mode}`;
-    if ($('timeline')) {
-      $('timeline').min = '0';
-      $('timeline').max = String(Math.max(1, Math.round(durationS * 1000)));
-      $('timeline').value = '0';
-    }
-    if ($('raw')) $('raw').href = assetUrl(run.trace);
-    if (run.native && $('native')) $('native').href = assetUrl(run.native);
-
-    const whyEl = $('run-why');
-    if (whyEl) {
-      if (run.why) { whyEl.hidden = false; whyEl.textContent = `Why this match matters: ${run.why}`; }
-      else { whyEl.hidden = true; }
-    }
-    const capText = run.caption || manifest.caption;
-    const capEl = $('viewer-caption');
-    if (capEl) {
-      if (capText) { capEl.hidden = false; capEl.textContent = String(capText); }
-      else { capEl.hidden = true; }
-    }
-    const proj = run.projectScore || manifest.projectScore;
-    const projBox = $('project-scoreboard');
-    if (projBox) {
-      if (proj && typeof proj === 'object') {
-        projBox.hidden = false;
-        if ($('project-score-label')) $('project-score-label').textContent = proj.label || 'Project score';
-        if ($('project-score-basis')) $('project-score-basis').textContent = proj.basis || '';
-        if ($('project-blue')) $('project-blue').textContent = String(proj.blue ?? 0);
-        if ($('project-red')) $('project-red').textContent = String(proj.red ?? 0);
-      } else {
-        projBox.hidden = true;
+      if ($('scope')) $('scope').textContent = `${run.title || trace.title} · ${trace.scope || 'rehearsal'} · mode: ${trace.summary?.mode || run.mode}`;
+      if ($('timeline')) {
+        $('timeline').min = '0';
+        $('timeline').max = String(Math.max(1, Math.round(durationS * 1000)));
+        $('timeline').value = '0';
       }
-    }
+      if ($('raw')) $('raw').href = assetUrl(run.trace);
+      if (run.native && $('native')) $('native').href = assetUrl(run.native);
 
-    // Robot labels & selector
-    const botSel = $('inspect-bot');
-    const maxBotSel = $('max-bot');
-    const labelsWrap = $('robot-labels');
-    const rids = Object.keys(trace.frames?.[0]?.robotPoses || {});
-    labelsWrap.replaceChildren();
-    robotLabels = {};
-    const optHtml = rids.map(id => {
-      const spec = trace.robotSpecs?.[id];
-      const roleSuffix = spec?.roleLabel ? ` (${spec.roleLabel})` : '';
-      const lbl = spec?.name && spec.name !== id ? `${id} · ${spec.name}${roleSuffix}` : id;
-      return `<option value="${id}">${lbl}</option>`;
-    }).join('');
-    botSel.innerHTML = optHtml;
-    if (maxBotSel) maxBotSel.innerHTML = optHtml;
-    for (const id of rids) {
-      const el = document.createElement('span');
-      el.className = 'robot-label ' + (id.startsWith('R') ? 'red' : 'blue');
-      el.textContent = id;
-      labelsWrap.append(el);
-      robotLabels[id] = el;
-    }
-    if (preferredBot && rids.includes(preferredBot)) {
-      botSel.value = preferredBot;
-      if (maxBotSel) maxBotSel.value = preferredBot;
-    }
-    updateZoneToggleState(botSel.value);
-
-    // Candidate chips for this run
-    const candWrap = $('run-candidates');
-    if (candWrap) {
-      const cands = Array.isArray(run.candidates) ? run.candidates : (Array.isArray(trace.candidates) ? trace.candidates : []);
-      if (cands.length) {
-        candWrap.hidden = false;
-        candWrap.innerHTML = cands.map(c => {
-          const slots = Array.isArray(c.slots) ? c.slots : [];
-          const primarySlot = slots[0] || '';
-          const active = primarySlot && botSel.value === primarySlot;
-          return `<button type="button" class="cand-chip${active ? ' active' : ''}" data-slot="${primarySlot}">${c.name || c.id} (${slots.join(', ')})</button>`;
-        }).join('');
-        for (const btn of candWrap.querySelectorAll('button[data-slot]')) {
-          btn.addEventListener('click', () => {
-            if (btn.dataset.slot && rids.includes(btn.dataset.slot)) {
-              botSel.value = btn.dataset.slot;
-              updateZoneToggleState(botSel.value);
-              syncUrlQuery(run.id, botSel.value);
-              draw();
-            }
-          });
+      const whyEl = $('run-why');
+      if (whyEl) {
+        if (run.why) { whyEl.hidden = false; whyEl.textContent = `Why this match matters: ${run.why}`; }
+        else { whyEl.hidden = true; }
+      }
+      const capText = run.caption || manifest.caption;
+      const capEl = $('viewer-caption');
+      if (capEl) {
+        if (capText) { capEl.hidden = false; capEl.textContent = String(capText); }
+        else { capEl.hidden = true; }
+      }
+      const proj = run.projectScore || manifest.projectScore;
+      const projBox = $('project-scoreboard');
+      if (projBox) {
+        if (proj && typeof proj === 'object') {
+          projBox.hidden = false;
+          if ($('project-score-label')) $('project-score-label').textContent = proj.label || 'Project score';
+          if ($('project-score-basis')) $('project-score-basis').textContent = proj.basis || '';
+          if ($('project-blue')) $('project-blue').textContent = String(proj.blue ?? 0);
+          if ($('project-red')) $('project-red').textContent = String(proj.red ?? 0);
+        } else {
+          projBox.hidden = true;
         }
-      } else {
-        candWrap.hidden = true;
+      }
+
+      // Robot labels & selector
+      const botSel = $('inspect-bot');
+      const maxBotSel = $('max-bot');
+      const labelsWrap = $('robot-labels');
+      const rids = Object.keys(trace.frames?.[0]?.robotPoses || {});
+      labelsWrap.replaceChildren();
+      robotLabels = {};
+      const optHtml = rids.map(id => {
+        const spec = trace.robotSpecs?.[id];
+        const roleSuffix = spec?.roleLabel ? ` (${spec.roleLabel})` : '';
+        const lbl = spec?.name && spec.name !== id ? `${id} · ${spec.name}${roleSuffix}` : id;
+        return `<option value="${id}">${lbl}</option>`;
+      }).join('');
+      botSel.innerHTML = optHtml;
+      if (maxBotSel) maxBotSel.innerHTML = optHtml;
+      for (const id of rids) {
+        const el = document.createElement('span');
+        el.className = 'robot-label ' + (id.startsWith('R') ? 'red' : 'blue');
+        el.textContent = id;
+        labelsWrap.append(el);
+        robotLabels[id] = el;
+      }
+      if (preferredBot && rids.includes(preferredBot)) {
+        botSel.value = preferredBot;
+        if (maxBotSel) maxBotSel.value = preferredBot;
+      }
+      updateZoneToggleState(botSel.value);
+
+      // Candidate chips for this run
+      const candWrap = $('run-candidates');
+      if (candWrap) {
+        const cands = Array.isArray(run.candidates) ? run.candidates : (Array.isArray(trace.candidates) ? trace.candidates : []);
+        if (cands.length) {
+          candWrap.hidden = false;
+          candWrap.innerHTML = cands.map(c => {
+            const slots = Array.isArray(c.slots) ? c.slots : [];
+            const primarySlot = slots[0] || '';
+            const active = primarySlot && botSel.value === primarySlot;
+            return `<button type="button" class="cand-chip${active ? ' active' : ''}" data-slot="${primarySlot}">${c.name || c.id} (${slots.join(', ')})</button>`;
+          }).join('');
+          for (const btn of candWrap.querySelectorAll('button[data-slot]')) {
+            btn.addEventListener('click', () => {
+              if (btn.dataset.slot && rids.includes(btn.dataset.slot)) {
+                botSel.value = btn.dataset.slot;
+                updateZoneToggleState(botSel.value);
+                syncUrlQuery(run.id, botSel.value);
+                draw();
+              }
+            });
+          }
+        } else {
+          candWrap.hidden = true;
+        }
+      }
+
+      renderPhasesBar();
+      renderEventsList();
+      renderRefereePanel();
+      syncUrlQuery(run.id, botSel.value);
+      draw();
+      if (seq === activeLoadSeq) hideLoadOverlay();
+    } catch (err) {
+      if (err?.name === 'AbortError' || seq !== activeLoadSeq) return;
+      hideLoadOverlay();
+      const el = $('load-error');
+      if (el) {
+        el.hidden = false;
+        el.textContent = `Could not load simulation: ${err.message}`;
       }
     }
-
-    renderPhasesBar();
-    renderEventsList();
-    renderRefereePanel();
-    syncUrlQuery(run.id, botSel.value);
-    draw();
   }
 
   function setCameraMode(overhead, reset = false) {
@@ -2956,6 +3137,15 @@
 
   async function init() {
     try {
+      updateLoadOverlay({
+        eyebrow: 'Simulation stream',
+        stage: 'Loading match manifest…',
+        pct: null,
+        indeterminate: true,
+        detail: 'Connecting to replay archive…',
+      });
+      if ($('load-error')) $('load-error').hidden = true;
+      setTransportBusy(true);
       if (gl) glState = initWebGL();
       const resp = await fetch(assetUrl('manifest.json'));
       if (!resp.ok) throw Error(`HTTP ${resp.status} loading manifest.json`);
@@ -3103,6 +3293,7 @@
       }
       await loadRun(startIdx, reqBot);
     } catch (err) {
+      hideLoadOverlay();
       const el = $('load-error');
       if (el) {
         el.hidden = false;
@@ -3127,6 +3318,8 @@
     screenPointToWorldRay,
     pickFloorZoneAtXY,
     rayHitsAabb,
+    expectedDecodedBytes,
+    formatTransferProgress,
   };
 
   if (HAS_DOM) init();

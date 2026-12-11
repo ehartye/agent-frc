@@ -262,3 +262,41 @@ test('readGlbHeader reads only header + JSON chunk on large GLB files', t => {
   );
   assert.equal(scanRes.skippedBinary, 1);
 });
+
+test('showcase-serve gzips large JSON with X-Raw-Content-Length when client accepts gzip and leaves plain requests uncompressed', async t => {
+  const {gunzipSync} = await import('node:zlib');
+  const work = mkdtempSync(path.join(tmpdir(), 'showcase-gzip-'));
+  t.after(() => rmSync(work, {recursive: true, force: true}));
+
+  const payload = JSON.stringify({frames: Array.from({length: 400}, (_, i) => ({t: i * 0.1, x: i}))});
+  const rawBytes = Buffer.from(payload, 'utf8');
+  assert.ok(rawBytes.length >= 4096);
+  writeFileSync(path.join(work, 'sample.trace.json'), rawBytes);
+
+  const server = createShowcaseServer(work);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const {port} = server.address();
+
+  const gzRes = await new Promise((resolve, reject) => {
+    const req = http.request({host: '127.0.0.1', port, path: '/sample.trace.json', headers: {'Accept-Encoding': 'gzip'}}, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks)}));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(gzRes.status, 200);
+  assert.equal(gzRes.headers['content-encoding'], 'gzip');
+  assert.equal(Number(gzRes.headers['x-raw-content-length']), rawBytes.length);
+  assert.ok(gzRes.body.length < rawBytes.length, 'gzipped JSON payload must be smaller than raw bytes');
+  assert.deepEqual(gunzipSync(gzRes.body), rawBytes);
+
+  // Control: without Accept-Encoding: gzip, serves uncompressed with exact Content-Length
+  const rawRes = await request(port, 'GET', '/sample.trace.json');
+  assert.equal(rawRes.status, 200);
+  assert.equal(rawRes.headers['content-encoding'], undefined);
+  assert.equal(Number(rawRes.headers['content-length']), rawBytes.length);
+  assert.deepEqual(rawRes.body, rawBytes);
+});
