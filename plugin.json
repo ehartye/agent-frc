@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agent-frc",
-  "version": "0.186.1",
+  "version": "0.186.2",
   "description": "Select the kernel game, compare match roles and advance robot designs through Conceptual, Preliminary and Detailed Design. Includes WPILib development and optional local vault grounding.",
   "author": {
     "name": "ehartye"
