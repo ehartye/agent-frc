@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {constants as zlibConstants, createGzip} from 'node:zlib';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -159,6 +160,33 @@ export function createShowcaseServer(rootDir, {fieldCacheDir, log = console.log}
       return;
     }
     const ext = path.extname(target).toLowerCase();
+    if (!isHead && ext === '.json' && stat.size >= 4096 && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
+      res.writeHead(200, {
+        'Content-Type': MIME[ext],
+        'Content-Encoding': 'gzip',
+        'Vary': 'Accept-Encoding',
+        'X-Raw-Content-Length': String(stat.size),
+        'Cache-Control': 'no-cache',
+      });
+      const raw = createReadStream(target);
+      const gz = createGzip({level: zlibConstants.Z_BEST_SPEED});
+      const abort = () => {
+        if (!raw.destroyed) raw.destroy();
+        if (!gz.destroyed) gz.destroy();
+      };
+      raw.on('error', () => {
+        abort();
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      });
+      gz.on('error', () => {
+        abort();
+        res.end();
+      });
+      res.on('close', abort);
+      raw.pipe(gz).pipe(res);
+      return;
+    }
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': stat.size,
