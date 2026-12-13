@@ -165,19 +165,53 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
         "captured": int((summary.get("capturedCounts") or {}).get(fid, 0)),
         "shot": int((summary.get("shotCounts") or {}).get(fid, 0)),
         "placed": int((summary.get("placedCounts") or {}).get(fid, 0)),
+        "banked": int((summary.get("bankedCounts") or {}).get(fid, 0)),
         "latchedAtS": (summary.get("latchedAtS") or {}).get(fid),
+        "climbs": list((summary.get("climbs") or {}).get(fid) or ()),
         "confirmTimeouts": int(tb.get("confirmTimeouts", 0)),
         "noSolutions": int(tb.get("noSolutions", 0)),
         "idleS": round(float(tb.get("idleOrDisabledS", 0.0)), 2),
         "creditCounts": dict((summary.get("creditCountsByRobot") or {}).get(fid) or {}),
     }
 
+    blue_rp = summary.get("blueRankingPoints")
+    red_rp = summary.get("redRankingPoints")
+    rp_pair = (
+        {"blue": float(blue_rp), "red": float(red_rp)}
+        if (blue_rp is not None and red_rp is not None)
+        else None
+    )
+
+    raw_solo_audit = summary.get("soloAudit")
+    solo_audit = (
+        {
+            **raw_solo_audit,
+            "studyId": task.get("studyId") or raw_solo_audit.get("studyId"),
+            "contextId": task["ctxId"],
+            "candidateId": task["cid"],
+        }
+        if isinstance(raw_solo_audit, dict)
+        else None
+    )
+
     return {
         "ctxId": task["ctxId"],
         "cid": task["cid"],
         "seed": int(task["seed"]),
+        "durationS": float(res.get("durationS") if res.get("durationS") is not None else (task.get("seconds") if task.get("seconds") is not None else 166.0)),
         "status": "complete" if is_complete else "open",
         "score": {"blue": float(blue_pts), "red": float(red_pts)} if (blue_pts is not None and red_pts is not None) else None,
+        "blueRankingPoints": float(blue_rp) if blue_rp is not None else None,
+        "redRankingPoints": float(red_rp) if red_rp is not None else None,
+        "rankingPoints": rp_pair,
+        "bonusRankingPoints": summary.get("bonusRankingPoints") or {"BLUE": [], "RED": []},
+        "awardLines": summary.get("awardLines") or {"BLUE": {}, "RED": {}},
+        "deliveryRoutes": summary.get("deliveryRoutes") or {"ALLOWED": {}, "UNRESOLVED": {}, "VIOLATION": {}},
+        "bankedCounts": summary.get("bankedCounts") or {},
+        "climbs": summary.get("climbs") or {},
+        "humanShots": int(summary.get("humanShots", 0)),
+        "humanScored": int(summary.get("humanScored", 0)),
+        "matchQc": summary.get("matchQc"),
         "violationCount": int(summary.get("violationCount", 0)),
         "scoreError": str(score_error) if score_error else None,
         "incompleteRows": incomplete_rows,
@@ -185,6 +219,7 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
         "rateLimitsInEffect": summary.get("rateLimitsInEffect"),
         "focalRateLimited": bool((summary.get("rateLimitedRobots") or {}).get(fid)),
         "focalSummary": focal_summary,
+        **({"soloAudit": solo_audit} if solo_audit is not None else {}),
     }
 
 
@@ -221,6 +256,86 @@ def inspect_basis(req: dict[str, Any]) -> dict[str, Any]:
     return {"rules": rules, "firstSnapshotPath": bases[0]["snapshotPath"]}
 
 
+def _aggregate_cell_opportunities(trials: list[dict[str, Any]], side: str, focal_id: str) -> dict[str, Any]:
+    n = len(trials)
+    if n == 0:
+        return {
+            "meanRp": None,
+            "rankingPoints": None,
+            "bonusRpRates": {},
+            "awardMeans": {},
+            "routeMeans": {"ALLOWED": {}, "UNRESOLVED": {}, "VIOLATION": {}, "bankedFocalMean": 0.0, "humanShotsMean": 0.0, "humanScoredMean": 0.0},
+            "climbMeans": {"focalRate": 0.0, "focalLevels": {}, "allLevels": {}},
+        }
+    side_u = side.upper()
+    rp_vals = [t["rankingPoints"] for t in trials if isinstance(t.get("rankingPoints"), dict)]
+    if rp_vals:
+        avg_blue_rp = round(sum(float(x["blue"]) for x in rp_vals) / len(rp_vals), 3)
+        avg_red_rp = round(sum(float(x["red"]) for x in rp_vals) / len(rp_vals), 3)
+        rp_pair = {"blue": avg_blue_rp, "red": avg_red_rp}
+        mean_rp = rp_pair[side]
+    else:
+        rp_pair = None
+        mean_rp = None
+
+    bonus_counts: dict[str, int] = {}
+    award_sums: dict[str, float] = {}
+    route_sums: dict[str, dict[str, float]] = {"ALLOWED": {}, "UNRESOLVED": {}, "VIOLATION": {}}
+    banked_focal_sum = 0.0
+    human_shots_sum = 0.0
+    human_scored_sum = 0.0
+    focal_climb_hits = 0
+    focal_level_counts: dict[str, int] = {}
+    all_level_counts: dict[str, int] = {}
+
+    for t in trials:
+        for b_id in (t.get("bonusRankingPoints") or {}).get(side_u) or ():
+            bonus_counts[str(b_id)] = bonus_counts.get(str(b_id), 0) + 1
+        for aw_id, amt in ((t.get("awardLines") or {}).get(side_u) or {}).items():
+            award_sums[str(aw_id)] = award_sums.get(str(aw_id), 0.0) + float(amt)
+        dr = t.get("deliveryRoutes") or {}
+        for status_k in ("ALLOWED", "UNRESOLVED", "VIOLATION"):
+            for r_id, cnt in (dr.get(status_k) or {}).items():
+                bucket = route_sums[status_k]
+                bucket[str(r_id)] = bucket.get(str(r_id), 0.0) + float(cnt)
+        banked_focal_sum += float((t.get("bankedCounts") or {}).get(focal_id, 0))
+        human_shots_sum += float(t.get("humanShots", 0))
+        human_scored_sum += float(t.get("humanScored", 0))
+        climbs_map = t.get("climbs") or {}
+        f_climbs = climbs_map.get(focal_id) or []
+        if f_climbs:
+            focal_climb_hits += 1
+        for cl in f_climbs:
+            tag = f"{cl.get('period', 'TELEOP')}:L{int(cl.get('levelRank', 1))}"
+            focal_level_counts[tag] = focal_level_counts.get(tag, 0) + 1
+        for rid_c, r_climbs in climbs_map.items():
+            if not isinstance(r_climbs, list):
+                continue
+            for cl in r_climbs:
+                tag = f"{cl.get('period', 'TELEOP')}:L{int(cl.get('levelRank', 1))}"
+                all_level_counts[tag] = all_level_counts.get(tag, 0) + 1
+
+    return {
+        "meanRp": mean_rp,
+        "rankingPoints": rp_pair,
+        "bonusRpRates": {k: round(v / n, 4) for k, v in sorted(bonus_counts.items())},
+        "awardMeans": {k: round(v / n, 4) for k, v in sorted(award_sums.items())},
+        "routeMeans": {
+            "ALLOWED": {k: round(v / n, 4) for k, v in sorted(route_sums["ALLOWED"].items())},
+            "UNRESOLVED": {k: round(v / n, 4) for k, v in sorted(route_sums["UNRESOLVED"].items())},
+            "VIOLATION": {k: round(v / n, 4) for k, v in sorted(route_sums["VIOLATION"].items())},
+            "bankedFocalMean": round(banked_focal_sum / n, 4),
+            "humanShotsMean": round(human_shots_sum / n, 4),
+            "humanScoredMean": round(human_scored_sum / n, 4),
+        },
+        "climbMeans": {
+            "focalRate": round(focal_climb_hits / n, 4),
+            "focalLevels": {k: round(v / n, 4) for k, v in sorted(focal_level_counts.items())},
+            "allLevels": {k: round(v / n, 4) for k, v in sorted(all_level_counts.items())},
+        },
+    }
+
+
 def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
     side = str(req["side"]).lower()
     opp = "red" if side == "blue" else "blue"
@@ -230,6 +345,8 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
     contexts = req["contexts"]
     candidates = req["candidates"]
     allow_long = bool(req.get("allowLong", False))
+    strict_qc = bool(req.get("strictQc", False))
+    allow_violations = bool(req.get("allowViolations", False))
     budget_s = float(req.get("budgetSeconds") or 300.0)
     requested_workers = req.get("workers")
     rate_limits = req.get("rateLimits") if isinstance(req.get("rateLimits"), dict) else None
@@ -274,6 +391,7 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                 swap_beh = [f"{focal_id}={cand['behaviorPath']}"] if cand.get("behaviorPath") else []
                 for seed in seeds:
                     tasks.append({
+                        "studyId": req.get("studyId") or study_key or None,
                         "ctxId": ctx_id,
                         "cid": cid,
                         "seed": seed,
@@ -393,6 +511,7 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                 open_reasons.append(why)
 
     cells: list[dict[str, Any]] = []
+    qc_failure_count = 0
     for ctx in contexts:
         ctx_id = str(ctx["id"])
         focal_id, focal_slot = focal_by_ctx[ctx_id]
@@ -407,7 +526,17 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                     "status": r["status"],
                     "score": r["score"],
                     "violationCount": r["violationCount"],
+                    **({"rankingPoints": r["rankingPoints"], "blueRankingPoints": r["blueRankingPoints"], "redRankingPoints": r["redRankingPoints"]} if r.get("rankingPoints") is not None else {}),
+                    **({"bonusRankingPoints": r["bonusRankingPoints"]} if r.get("bonusRankingPoints") is not None else {}),
+                    **({"awardLines": r["awardLines"]} if r.get("awardLines") is not None else {}),
+                    **({"deliveryRoutes": r["deliveryRoutes"]} if r.get("deliveryRoutes") is not None else {}),
+                    **({"bankedCounts": r["bankedCounts"]} if r.get("bankedCounts") is not None else {}),
+                    **({"climbs": r["climbs"]} if r.get("climbs") is not None else {}),
+                    "humanShots": int(r.get("humanShots", 0)),
+                    "humanScored": int(r.get("humanScored", 0)),
+                    **({"matchQc": r["matchQc"]} if r.get("matchQc") is not None else {}),
                     **({"focalSummary": r["focalSummary"]} if r.get("focalSummary") else {}),
+                    **({"soloAudit": r["soloAudit"]} if r.get("soloAudit") is not None else {}),
                 }
                 for r in raw_trials
             ]
@@ -415,10 +544,34 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
             tot_timeouts = sum(int((t.get("focalSummary") or {}).get("confirmTimeouts", 0)) for t in trials)
             if tot_timeouts > 0:
                 cell_warnings.append(f"confirmTimeouts ({tot_timeouts} across {len(trials)} trial(s))")
+            for r, t in zip(raw_trials, trials):
+                qc = t.get("matchQc")
+                qc_bad = isinstance(qc, dict) and not qc.get("passed", True)
+                viol_cnt = int(t.get("violationCount", 0))
+                viol_bad = strict_qc and (not allow_violations) and viol_cnt > 0
+                sa = t.get("soloAudit")
+                trial_dur = float(r.get("durationS") if r.get("durationS") is not None else (seconds if seconds is not None else 166.0))
+                solo_bad = (
+                    strict_qc
+                    and trial_dur >= 45.0
+                    and isinstance(sa, dict)
+                    and sa.get("allChecksPassed") is False
+                )
+                if qc_bad or viol_bad or solo_bad:
+                    qc_failure_count += 1
+                if strict_qc and qc_bad:
+                    cell_warnings.append(f"seed {t['seed']} matchQc failed: {'; '.join(str(x.get('message') or x.get('code') or x) for x in (qc.get('failures') or ())[:2])}")
+                if viol_bad:
+                    cell_warnings.append(f"seed {t['seed']} recorded {viol_cnt} native rule violation(s)")
+                if solo_bad and not qc_bad:
+                    detail = sa.get("explanation") or ", ".join(str(c) for c in (sa.get("failureCodes") or ())) or "solo expectation audit failed"
+                    cell_warnings.append(f"seed {t['seed']} soloAudit failed: {detail}")
+            cell_total_violations = sum(int(t.get("violationCount", 0)) for t in trials)
             if trials and all(
                 int((t.get("focalSummary") or {}).get("captured", 0)) == 0
                 and int((t.get("focalSummary") or {}).get("shot", 0)) == 0
                 and int((t.get("focalSummary") or {}).get("placed", 0)) == 0
+                and int((t.get("focalSummary") or {}).get("banked", 0)) == 0
                 for t in trials
             ):
                 cell_warnings.append("focal robot recorded 0 captures/shots/placements in every trial")
@@ -439,6 +592,7 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                 margin = None
                 margin_spread = None
 
+            opp_agg = _aggregate_cell_opportunities(trials, side, focal_id)
             cells.append({
                 "context": ctx_id,
                 "role": cid,
@@ -446,6 +600,8 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                 "score": avg_score,
                 "margin": margin,
                 "marginSpread": margin_spread,
+                "totalViolations": cell_total_violations,
+                **opp_agg,
                 "trials": trials,
                 **({"warnings": cell_warnings} if cell_warnings else {}),
             })
@@ -457,9 +613,18 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
     ]
     rate_limits_in_effect = next((r.get("rateLimitsInEffect") for r in results_list if r.get("rateLimitsInEffect")), rate_limits)
     rate_limited_candidates = sorted({r["cid"] for r in results_list if r.get("focalRateLimited")})
+    overall_total_violations = sum(int(r.get("violationCount", 0)) for r in results_list)
+    overall_opp = _aggregate_cell_opportunities(results_list, side, focal_by_ctx[str(contexts[0]["id"])][0]) if contexts else {}
+    if overall_opp is not None:
+        overall_opp["totalViolations"] = overall_total_violations
     return {
         "status": "complete" if all_complete else "open",
         "openReason": "; ".join(open_reasons) if open_reasons else None,
+        "strictQc": strict_qc,
+        "allowViolations": allow_violations,
+        "qcPassed": qc_failure_count == 0,
+        "qcFailureCount": qc_failure_count,
+        "totalViolations": overall_total_violations,
         "rules": rules,
         "firstSnapshotPath": first_basis["snapshotPath"],
         "contexts": [
@@ -475,6 +640,7 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
             for c in contexts
         ],
         "cells": cells,
+        "summary": overall_opp,
         "openRefereeTests": open_referee_tests,
         "incompleteScoreNotes": sorted(incomplete_notes),
         "rateLimitsInEffect": rate_limits_in_effect,

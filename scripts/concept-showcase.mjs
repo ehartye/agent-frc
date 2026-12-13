@@ -61,13 +61,335 @@ h3{font-size:1.3rem}
 .reel-card a{color:var(--blue);font-weight:700;text-decoration:none}
 .reel-card a:hover{text-decoration:underline}
 .muted{color:var(--muted);font-size:.9rem}
+.opp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr));gap:16px}
+.opp-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--blue);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.opp-pills{display:flex;flex-wrap:wrap;gap:5px}
+.opp-pill{display:inline-block;padding:2px 7px;border-radius:3px;font:600 .74rem var(--mono);background:var(--good-bg);color:var(--good);border:1px solid #96ccb4}
+.opp-pill.warn{background:#fae3ce;color:#8a4018;border-color:#d79b68}
+.opp-pill.bad{background:#fbe1dc;color:#932917;border-color:#d98b7c}
+.opp-table{width:100%;border-collapse:collapse;font-size:.86rem;font-variant-numeric:tabular-nums}
+.opp-table th,.opp-table td{padding:6px 8px;border-bottom:1px solid #e4ecef;text-align:left;vertical-align:top}
+.opp-table th{background:#f0f5f8;font:700 .72rem var(--mono);text-transform:uppercase;color:var(--navy)}
+.opp-table td.n{text-align:right}
 `;
+
+export function numericPeakPitch(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (raw && typeof raw === 'object') {
+    const vals = Object.values(raw).map(Number).filter(Number.isFinite);
+    if (vals.length) return Math.max(...vals);
+  }
+  return null;
+}
+
+export function isSoloReplayRun(run) {
+  if (!run || typeof run !== 'object') return false;
+  if (run.solo === true || String(run.id || '').startsWith('solo-')) return true;
+  const slots = (run.candidates || []).flatMap(c => c.slots || []);
+  const hasRedBot = slots.some(s => String(s).startsWith('R'));
+  if (hasRedBot || slots.length > 1) return false;
+  return slots.length === 1 && run.score != null && Number(run.score.red) === 0;
+}
+
+export function formatReplayTitle(run) {
+  const titleStr = String(run?.title || run?.id || '');
+  const hasScore = run?.score && run.score.blue != null && run.score.red != null;
+  if (!hasScore) return titleStr;
+  const hasScoreAlready =
+    titleStr.includes(`${run.score.blue}-${run.score.red}`) ||
+    titleStr.includes(`${run.score.blue}–${run.score.red}`);
+  if (hasScoreAlready) return titleStr;
+  if (/\(seed\s+\d+,\s*-?\d+(?:\.\d+)?\s*[-–]\s*-?\d+(?:\.\d+)?\)/i.test(titleStr)) {
+    return titleStr.replace(
+      /(\(seed\s+\d+,\s*)-?\d+(?:\.\d+)?\s*[-–]\s*-?\d+(?:\.\d+)?(\))/i,
+      `$1${run.score.blue}-${run.score.red}$2`,
+    );
+  }
+  return `${titleStr} (${run.score.blue}–${run.score.red})`;
+}
+
+export function matchPrimaryRunCandidates(run, candidates) {
+  if (!run || !Array.isArray(candidates) || candidates.length === 0) return [];
+  if (run.roleId) {
+    const byRole = candidates.filter(c => c.id === run.roleId);
+    if (byRole.length) return byRole;
+  }
+  const rid = String(run.id || '');
+  const title = String(run.title || '');
+  const runCands = Array.isArray(run.candidates) ? run.candidates : [];
+  const matchesToken = (candId) => {
+    const re = new RegExp(`(?:^|[^a-zA-Z0-9])${escapeRegex(candId)}(?:$|[^a-zA-Z0-9])`);
+    return re.test(rid) || re.test(title);
+  };
+  const raw = candidates.filter(c =>
+    runCands.some(rc => rc.id === c.id || (c.name && c.name !== c.id && rc.name === c.name)) ||
+    rid.includes(c.id) ||
+    title.includes(c.id),
+  );
+  return raw.filter(c => !candidates.some(other =>
+    other.id !== c.id &&
+    String(other.id).startsWith(`${c.id}-`) &&
+    matchesToken(other.id),
+  ));
+}
+
+export function matchSoloRunCandidates(run, soloCandidates) {
+  if (!run || !Array.isArray(soloCandidates) || soloCandidates.length === 0) return [];
+  if (run.roleId) {
+    const byRole = soloCandidates.filter(c => c.id === run.roleId);
+    if (byRole.length) return byRole;
+  }
+  const rid = String(run.id || '');
+  const title = String(run.title || '');
+  const runCands = Array.isArray(run.candidates) ? run.candidates : [];
+
+  // 1. Prefer explicit solo-<candidateId> / solo-<candidateId>-s<seed> prefix (single longest candidateId match).
+  const firstPrefix = [...soloCandidates]
+    .sort((a, b) => String(b.id).length - String(a.id).length)
+    .find(c =>
+      rid === `solo-${c.id}` ||
+      new RegExp(`^solo-${escapeRegex(c.id)}-s\\d+(?:-[a-z0-9._-]+)?$`).test(rid) ||
+      rid.startsWith(`solo-${c.id}-`),
+    );
+  if (firstPrefix) return [firstPrefix];
+
+  const matchesToken = (candId) => {
+    const re = new RegExp(`(?:^|[^a-zA-Z0-9])${escapeRegex(candId)}(?:$|[^a-zA-Z0-9])`);
+    return re.test(rid) || re.test(title);
+  };
+
+  // 2. Direct candidate ID or distinct name match in run.candidates (excluding shorter shadowed prefixes).
+  const byCandMeta = soloCandidates
+    .filter(c => runCands.some(rc => rc.id === c.id || (c.name && c.name !== c.id && rc.name === c.name)))
+    .filter(c => !soloCandidates.some(other =>
+      other.id !== c.id &&
+      String(other.id).startsWith(`${c.id}-`) &&
+      matchesToken(other.id),
+    ));
+  if (byCandMeta.length) return byCandMeta;
+
+  // 3. Fallback substring match on run id/title when run id lacks solo-<id>- prefix.
+  const firstSub = [...soloCandidates]
+    .sort((a, b) => String(b.id).length - String(a.id).length)
+    .find(c => rid.includes(c.id) || title.includes(c.id));
+  return firstSub ? [firstSub] : [];
+}
+
+function renderSoloStudyPageHtml({
+  title = 'Solo Bot Scoring Study',
+  seasonLabel = 'Conceptual design',
+  soloCandidates = [],
+  soloRuns = [],
+  replayHrefBase = '../replays/index.html',
+} = {}) {
+  const rowsHtml = soloCandidates.map(c => {
+    const appearances = soloRuns.filter(r => matchSoloRunCandidates(r, soloCandidates).some(m => m.id === c.id));
+    const linksHtml = appearances.map(r => {
+      const slot = (r.candidates || []).find(rc => rc.id === c.id || rc.name === c.name)?.slots?.[0] || 'B1';
+      const href = `${replayHrefBase}?run=${encodeURIComponent(r.id)}&bot=${encodeURIComponent(slot)}`;
+      return `<div><a href="${esc(href)}">${esc(r.title || r.id)}</a></div>`;
+    }).join('');
+    const qcLabel = c.qcPassed === true ? 'PASS' : (c.qcPassed === false ? 'FAIL' : '—');
+    const pitchLabel = Number.isFinite(c.peakPitchDeg) ? `${Number(c.peakPitchDeg).toFixed(1)}°` : '—';
+    return `<tr>
+      <td><strong>#${esc(c.rank ?? '—')} ${esc(c.name || c.id)}</strong><br><small class="muted"><code>${esc(c.id)}</code></small></td>
+      <td>${num(c.meanScore)}</td>
+      <td>${num(c.worstScore)}</td>
+      <td>${c.massLbMax != null ? num(c.massLbMax) + ' lb' : '—'}</td>
+      <td>${esc(qcLabel)}</td>
+      <td>${esc(pitchLabel)}</td>
+      <td>${linksHtml || '<span class="muted">No 3D replay packed</span>'}</td>
+    </tr>`;
+  }).join('\n');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#142f63">
+  <link rel="icon" href="data:,">
+  <title>${esc(title)} · Agent FRC</title>
+  <style>${inlineThemeFonts()}${STYLE}
+    table.solo-table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);margin-top:1rem}
+    table.solo-table th,table.solo-table td{padding:10px 12px;border-bottom:1px solid #e4ecef;text-align:left;vertical-align:top;font-size:.92rem}
+    table.solo-table th{background:#edf3f7;font:700 .76rem var(--mono);text-transform:uppercase;color:var(--navy)}
+    table.solo-table a{color:var(--blue);font-weight:700;text-decoration:none}
+    table.solo-table a:hover{text-decoration:underline}
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-bar">
+      <span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span>
+      <span class="site-context">Conceptual design · Solo scoring baseline</span>
+    </div>
+  </header>
+  <main>
+    <p class="eyebrow">${esc(seasonLabel)}</p>
+    <h1>${esc(title)}</h1>
+    <p class="lead">Single-robot scoring capability study (no partners or opponents), isolated from 6-robot alliance tournament rankings.</p>
+    <div class="cta-row"><a class="cta secondary" href="../index.html">Back to Showcase</a><a class="cta" href="${esc(replayHrefBase)}">Open 3D Replay Viewer</a></div>
+    <table class="solo-table" id="solo-study-table">
+      <thead><tr><th>Candidate</th><th>Mean solo pts</th><th>Worst seed pts</th><th>Mass max</th><th>QC</th><th>Peak pitch</th><th>3D Replays</th></tr></thead>
+      <tbody>${rowsHtml || '<tr><td colspan="7" class="muted">No solo candidates evaluated.</td></tr>'}</tbody>
+    </table>
+  </main>
+</body>
+</html>
+`;
+}
+
+function formatOppPills(bonusRpRates) {
+  const entries = Object.entries(bonusRpRates ?? {}).filter(([, v]) => Number(v) > 0);
+  if (!entries.length) return '<span class="muted">—</span>';
+  return `<div class="opp-pills">${entries.map(([k, v]) => `<span class="opp-pill">${esc(k.replace(/^award\./, ''))} ${Math.round(Number(v) * 100)}%</span>`).join('')}</div>`;
+}
+
+function formatOppAwards(awardMeans) {
+  const entries = Object.entries(awardMeans ?? {}).filter(([, v]) => Number.isFinite(v) && v > 0);
+  if (!entries.length) return '—';
+  return entries.map(([k, v]) => `<code>${esc(k.replace(/^award\./, ''))}</code>: ${num(v)}`).join(' · ');
+}
+
+function formatOppRoutes(routeMeans, bankedCounts) {
+  const parts = [];
+  if (routeMeans) {
+    for (const [status, cls] of [['ALLOWED', ''], ['UNRESOLVED', ' warn'], ['VIOLATION', ' bad']]) {
+      for (const [rid, cnt] of Object.entries(routeMeans[status] ?? {})) {
+        if (cnt > 0) parts.push(`<span class="opp-pill${cls}">${esc(status)} ${esc(rid.replace(/^route\./, ''))} (${num(cnt)})</span>`);
+      }
+    }
+    if (Number(routeMeans.bankedFocalMean) > 0) parts.push(`<span class="opp-pill">banked ${num(routeMeans.bankedFocalMean)}</span>`);
+    if (Number(routeMeans.humanShotsMean) > 0) parts.push(`<span class="opp-pill">human ${num(routeMeans.humanScoredMean ?? 0)}/${num(routeMeans.humanShotsMean)}</span>`);
+  }
+  if (!parts.length && bankedCounts && typeof bankedCounts === 'object') {
+    const tot = Object.values(bankedCounts).reduce((s, v) => s + Number(v || 0), 0);
+    if (tot > 0) parts.push(`<span class="opp-pill">banked ${tot}</span>`);
+  }
+  return parts.length ? `<div class="opp-pills">${parts.join('')}</div>` : '—';
+}
+
+function formatOppClimbs(climbMeans) {
+  const levels = Object.entries(climbMeans?.focalLevels ?? {}).filter(([, v]) => Number(v) > 0);
+  if (!levels.length) return '—';
+  return levels.map(([k, v]) => `<code>${esc(k)}</code> ${Math.round(Number(v) * 100)}%`).join(' · ');
+}
+
+const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function focalSlotForRun(r, candId, side = 'blue') {
+  if (r?.focalSlot) return r.focalSlot;
+  const sidePrefix = String(side || 'blue').toLowerCase() === 'red' ? 'R' : 'B';
+  const match = (r?.candidates || []).find(
+    rc => rc.id === candId && Array.isArray(rc.slots) && rc.slots.some(s => String(s).toUpperCase().startsWith(sidePrefix)),
+  );
+  if (match) {
+    return match.slots.find(s => String(s).toUpperCase().startsWith(sidePrefix)) || match.slots[0];
+  }
+  return sidePrefix === 'R' ? 'R1' : 'B1';
+}
+
+function runMatchesOpportunityCell(opp, r, candId, ctxId = null) {
+  if (!r || !candId) return false;
+  if (r.studyId && opp?.studyId && r.studyId !== opp.studyId) return false;
+
+  if (r.roleId) {
+    if (r.roleId !== candId) return false;
+  } else {
+    const sidePrefix = String(opp?.side || 'blue').toLowerCase() === 'red' ? 'R' : 'B';
+    const titleStr = String(r.title || '');
+    const hasRankedTitle = /^#\d+\s+/.test(titleStr);
+    const hasTitleRole = new RegExp('(?:^|\\s)#\\d+\\s+' + escapeRegex(candId) + '(?:\\s|$|\\[|\\()').test(titleStr);
+    if (hasRankedTitle && !hasTitleRole) return false;
+    const hasFocalCand = (r.candidates || []).some(c => {
+      if (c.id !== candId) return false;
+      if (!Array.isArray(c.slots) || !c.slots.length) return true;
+      if (r.focalSlot) return c.slots.includes(r.focalSlot);
+      return c.slots.some(s => String(s).toUpperCase().startsWith(sidePrefix));
+    });
+    const rid = String(r.id || '');
+    const hasExactRid = new RegExp('(?:^|-)' + escapeRegex(candId) + '-(?:.+-)?s\\d+(?:-[a-z]+)?$').test(rid);
+    if (!hasFocalCand && !hasTitleRole && !hasExactRid) return false;
+  }
+
+  if (!ctxId) return true;
+  if (r.contextId) return r.contextId === ctxId;
+  if (String(r.title || '').includes(`[${ctxId}]`)) return true;
+  const slug = String(ctxId).replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!slug) return false;
+  const rid = String(r.id || '');
+  return new RegExp('(?:^|-)' + escapeRegex(candId) + '-' + escapeRegex(slug) + '-s\\d+(?:-[a-z]+)?$').test(rid);
+}
+
+function matchOpportunityReplays(opp, allRuns) {
+  const rows = (opp.cells && opp.cells.length) ? opp.cells : (opp.rows || []);
+  return allRuns.filter(r => rows.some(row => runMatchesOpportunityCell(opp, r, row.role || row.id, row.context || null)));
+}
+
+function renderOpportunityStudyPageHtml({
+  study,
+  seasonLabel = 'Conceptual design',
+  allRuns = [],
+  replayHrefBase = '../replays/index.html',
+} = {}) {
+  const matchedRuns = matchOpportunityReplays(study, allRuns);
+  const rowsHtml = (study.cells || study.rows || []).map(row => {
+    const isCell = Boolean(row.context && row.role);
+    const candId = isCell ? row.role : row.id;
+    const ctxId = isCell ? row.context : null;
+    const runMatches = matchedRuns.filter(r => runMatchesOpportunityCell(study, r, candId, ctxId));
+    const linksHtml = runMatches.map(r => {
+      const slot = focalSlotForRun(r, candId, study.side || 'blue');
+      return `<div><a href="${esc(`${replayHrefBase}?run=${encodeURIComponent(r.id)}&bot=${encodeURIComponent(slot)}`)}">${esc(r.title || r.id)}</a></div>`;
+    }).join('');
+    const meanPts = isCell ? (row.score?.[study.side || 'blue'] ?? row.margin) : row.meanMargin;
+    return `<tr>
+      ${ctxId ? `<td><code>${esc(ctxId)}</code></td>` : ''}
+      <td><strong>${esc(candId)}</strong></td>
+      <td class="n">${num(meanPts)}</td>
+      <td class="n">${num(row.meanRp)}</td>
+      <td>${formatOppPills(row.bonusRpRates)}</td>
+      <td>${formatOppAwards(row.awardMeans)}</td>
+      <td>${formatOppRoutes(row.routeMeans)}</td>
+      <td>${formatOppClimbs(row.climbMeans)}</td>
+      <td>${linksHtml || '<span class="muted">—</span>'}</td>
+    </tr>`;
+  }).join('\n');
+  const hasContextCol = Boolean((study.cells || []).length);
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#142f63"><link rel="icon" href="data:,">
+<title>${esc(study.title)} · Agent FRC</title>
+<style>${inlineThemeFonts()}${STYLE}</style></head>
+<body>
+  <header class="site-header"><div class="site-bar"><span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span><span class="site-context">Conceptual design · Scoring-opportunity study</span></div></header>
+  <main>
+    <p class="eyebrow">${esc(seasonLabel)} · ${esc(study.mode || 'physics3d')}</p>
+    <h1>${esc(study.title)}</h1>
+    <p class="lead">Native scoring-opportunity breakdown across Ranking Points, bonus RP thresholds, award lines, delivery routes, and staged climbs.</p>
+    <div class="cta-row"><a class="cta secondary" href="../index.html">Back to Showcase</a><a class="cta" href="${esc(replayHrefBase)}">Open 3D Replay Viewer</a></div>
+    <div style="overflow-x:auto;margin-top:1rem">
+      <table class="opp-table" id="opportunity-study-table">
+        <thead><tr>${hasContextCol ? '<th>Context</th>' : ''}<th>Candidate</th><th>Score</th><th>Mean RP</th><th>Bonus RP</th><th>Award breakdown</th><th>Delivery routes &amp; banking</th><th>Climbs</th><th>3D Replays</th></tr></thead>
+        <tbody>${rowsHtml || '<tr><td colspan="9" class="muted">No opportunity trials recorded.</td></tr>'}</tbody>
+      </table>
+    </div>
+  </main>
+</body></html>`;
+}
 
 export function renderConceptShowcaseHtml({
   title = 'Conceptual Design Showcase',
   seasonLabel = 'Conceptual design',
   candidates = [],
   runs = [],
+  soloCandidates = [],
+  soloRuns = [],
+  allRuns = null,
+  soloStudyHref = null,
+  soloExpectation = null,
+  opportunityStudies = [],
   studies = [],
   selection = null,
   replayHrefBase = 'replays/index.html',
@@ -91,42 +413,49 @@ export function renderConceptShowcaseHtml({
     return (a.rank ?? 999) - (b.rank ?? 999);
   });
 
+  const matchRuns = runs.filter(r => !isSoloReplayRun(r));
+  const splitSoloRuns = soloRuns.length ? soloRuns : runs.filter(r => isSoloReplayRun(r));
+  const topSoloRun = soloCandidates.length && splitSoloRuns.length
+    ? (splitSoloRuns.find(r => matchSoloRunCandidates(r, soloCandidates).some(m => m.id === soloCandidates[0].id)) || splitSoloRuns[0])
+    : null;
+  const topSoloCta = topSoloRun
+    ? `<a class="cta secondary" href="${esc(`${replayHrefBase}?run=${encodeURIComponent(topSoloRun.id)}&bot=${encodeURIComponent(focalSlotForRun(topSoloRun, soloCandidates[0]?.id, 'blue'))}`)}">Watch #1 Solo Baseline</a>`
+    : '';
+  const bannerCtas = `<div class="cta-row" style="margin-top:0">${topSoloCta}<a class="cta" href="${esc(replayHrefBase)}">Open 3D Match Simulator</a></div>`;
+
   const bannerHtml = hasSelection
     ? `<section class="status-banner selected" id="selection-status">
         <div>
           <span class="status-pill">SELECTED FOR PRELIMINARY DESIGN</span>
           <p style="margin:.4rem 0 0"><strong>Selected:</strong> ${[...selectedIds].map(esc).join(', ')}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
         </div>
-        <a class="cta" href="${esc(replayHrefBase)}">Open 3D Match Simulator</a>
+        ${bannerCtas}
       </section>`
     : `<section class="status-banner" id="selection-status">
         <div>
           <span class="status-pill">CANDIDATE POOL · AWAITING TEAM SELECTION</span>
           <p style="margin:.4rem 0 0">Observe each candidate in the local 3D match simulator below, then record the team's selection with <code>npm run concept:select</code>.</p>
         </div>
-        <a class="cta" href="${esc(replayHrefBase)}">Open 3D Match Simulator</a>
+        ${bannerCtas}
       </section>`;
 
   const cardsHtml = ordered.map(c => {
     const isSel = selectedIds.has(c.id);
-    const appearances = runs.filter(r =>
-      (r.candidates || []).some(rc => rc.id === c.id || rc.name === c.name) ||
-      String(r.id || '').includes(c.id) ||
-      String(r.title || '').includes(c.id),
-    );
+    const appearances = matchRuns.filter(r => matchPrimaryRunCandidates(r, ordered).some(m => m.id === c.id));
     const matchItems = appearances.map(r => {
-      const matchCand = (r.candidates || []).find(rc => rc.id === c.id || rc.name === c.name);
-      const slot = matchCand?.slots?.[0] || 'B1';
+      const slot = focalSlotForRun(r, c.id, 'blue');
       const href = `${replayHrefBase}?run=${encodeURIComponent(r.id)}&bot=${encodeURIComponent(slot)}`;
-      const hasScore = r.score && r.score.blue != null && r.score.red != null;
-      const titleStr = String(r.title || '');
-      const scoreInTitle = hasScore && (
-        titleStr.includes(`${r.score.blue}-${r.score.red}`) ||
-        titleStr.includes(`${r.score.blue}–${r.score.red}`)
-      );
-      const scoreTxt = hasScore && !scoreInTitle ? ` (${r.score.blue}–${r.score.red})` : '';
-      return `<li><a class="match-link" href="${esc(href)}"><strong>Watch: ${esc(r.title)}${esc(scoreTxt)}</strong>${r.why ? `<small>${esc(r.why)}</small>` : ''}</a></li>`;
+      const label = formatReplayTitle(r);
+      return `<li><a class="match-link" href="${esc(href)}"><strong>Watch: ${esc(label)}</strong>${r.why ? `<small>${esc(r.why)}</small>` : ''}</a></li>`;
     }).join('\n');
+
+    const soloFoundationPill = c.soloFoundationStatus === 'pass'
+      ? '<div class="opp-pills"><span class="opp-pill">Solo foundation PASS</span></div>'
+      : c.soloFoundationStatus === 'fail'
+        ? '<div class="opp-pills"><span class="opp-pill bad">Solo foundation FAIL</span></div>'
+        : c.soloFoundationStatus === 'missing'
+          ? '<div class="opp-pills"><span class="opp-pill warn">Solo foundation MISSING</span></div>'
+          : '';
 
     return `<article class="cand-card${isSel ? ' is-selected' : ''}" data-candidate="${esc(c.id)}"${isSel ? ' data-selected="true"' : ''}>
       <div class="cand-head">
@@ -136,6 +465,7 @@ export function renderConceptShowcaseHtml({
         </div>
         ${isSel ? '<span class="selected-badge">SELECTED</span>' : (c.rank ? `<span class="rank-badge">RANK #${c.rank}</span>` : '')}
       </div>
+      ${soloFoundationPill}
       <dl class="metrics">
         <div><dt>Mean margin</dt><dd>${num(c.meanMargin)}</dd></div>
         <div><dt>Worst margin</dt><dd>${num(c.worstMargin)}</dd></div>
@@ -148,18 +478,189 @@ export function renderConceptShowcaseHtml({
     </article>`;
   }).join('\n');
 
-  const reelHtml = runs.map(r => {
+  const expRuns = Array.isArray(soloExpectation?.runs) ? soloExpectation.runs : [];
+  const soloCardsHtml = soloCandidates.map(c => {
+    const appearances = splitSoloRuns.filter(r => matchSoloRunCandidates(r, soloCandidates).some(m => m.id === c.id));
+    const expMatch = expRuns.find(er => er.candidateId === c.id && String(er.runId || '').startsWith('solo-')) ||
+      expRuns.find(er => er.candidateId === c.id);
+    const matchItems = appearances.map(r => {
+      const slot = focalSlotForRun(r, c.id, 'blue');
+      const href = `${replayHrefBase}?run=${encodeURIComponent(r.id)}&bot=${encodeURIComponent(slot)}`;
+      const label = formatReplayTitle(r);
+      return `<li><a class="match-link" href="${esc(href)}"><strong>Watch 3D solo: ${esc(label)}</strong>${r.why ? `<small>${esc(r.why)}</small>` : ''}</a></li>`;
+    }).join('\n');
+    const expStrip = expMatch
+      ? (() => {
+          const rng = Array.isArray(expMatch.expectedRangePts) && expMatch.expectedRangePts.length === 2
+            ? `${num(expMatch.expectedRangePts[0])}–${num(expMatch.expectedRangePts[1])}`
+            : num(expMatch.expectedTotalPts);
+          const deltaVal = Number(expMatch.deltaPts);
+          const deltaTxt = Number.isFinite(deltaVal) ? `${deltaVal >= 0 ? '+' : ''}${num(deltaVal)}` : '—';
+          const pathClass = expMatch.pathSmoothnessOk === false ? 'opp-pill bad' : 'opp-pill';
+          const pathTxt = expMatch.pathSmoothnessOk === false
+            ? `Path FAIL (${expMatch.uncommandedReversals ?? '?'} rev)`
+            : `Path PASS (${expMatch.uncommandedReversals ?? 0} rev)`;
+          const laneTxt = expMatch.laneSummary || expMatch.primaryLane || '';
+          return `<div class="opp-pills" style="margin-top:2px">
+            <span class="opp-pill">Exp ${esc(rng)} · Act ${esc(num(expMatch.actualTotalPts))} (${esc(deltaTxt)})</span>
+            ${laneTxt ? `<span class="opp-pill">${esc(laneTxt)}</span>` : ''}
+            <span class="${pathClass}">${esc(pathTxt)}</span>
+          </div>${expMatch.explanation ? `<p class="muted" style="margin:2px 0 0;font-size:.82rem">${esc(expMatch.explanation)}</p>` : ''}`;
+        })()
+      : '';
+    return `<article class="cand-card" data-solo-candidate="${esc(c.id)}">
+      <div class="cand-head">
+        <div>
+          <h3>${esc(c.name || c.id)}</h3>
+          <p class="muted" style="margin:2px 0 0"><code>${esc(c.id)}</code></p>
+        </div>
+        ${c.rank ? `<span class="rank-badge">SOLO #${c.rank}</span>` : '<span class="rank-badge">SOLO</span>'}
+      </div>
+      <dl class="metrics">
+        <div><dt>Mean solo pts</dt><dd>${num(c.meanScore)}</dd></div>
+        <div><dt>Worst seed</dt><dd>${num(c.worstScore)}</dd></div>
+        <div><dt>${Number.isFinite(c.peakPitchDeg) ? 'Peak pitch' : 'Mass max'}</dt><dd>${Number.isFinite(c.peakPitchDeg) ? Number(c.peakPitchDeg).toFixed(1) + '°' : (c.massLbMax != null ? num(c.massLbMax) + ' lb' : '—')}</dd></div>
+      </dl>
+      ${expStrip}
+      <div>
+        <p class="eyebrow" style="margin-bottom:6px">3D Solo Replays (${appearances.length})</p>
+        ${appearances.length ? `<ul class="match-links">${matchItems}</ul>` : '<p class="muted">No solo 3D replays linked yet.</p>'}
+      </div>
+    </article>`;
+  }).join('\n');
+
+  const expAuditHtml = expRuns.length
+    ? (() => {
+        const passedN = expRuns.filter(r => r.allChecksPassed).length;
+        const rowsHtml = expRuns.map(er => {
+          const rng = Array.isArray(er.expectedRangePts) && er.expectedRangePts.length === 2
+            ? `${num(er.expectedTotalPts)} (${num(er.expectedRangePts[0])}–${num(er.expectedRangePts[1])})`
+            : num(er.expectedTotalPts);
+          const dVal = Number(er.deltaPts);
+          const dStr = Number.isFinite(dVal) ? `${dVal >= 0 ? '+' : ''}${num(dVal)}` : '—';
+          const periodParts = [];
+          if (er.autoPts != null) periodParts.push(`A:${num(er.autoPts)}`);
+          if (er.teleopPts != null) periodParts.push(`T:${num(er.teleopPts)}`);
+          if (er.climbPts != null && Number(er.climbPts) > 0) periodParts.push(`C:${num(er.climbPts)}`);
+          if (er.humanPts != null && Number(er.humanPts) > 0) periodParts.push(`H:${num(er.humanPts)}`);
+          const lanePath = [
+            er.laneSummary || er.primaryLane || '',
+            er.pathSmoothnessOk === false ? `Path FAIL (${er.uncommandedReversals ?? '?'} rev)` : `Path PASS (${er.uncommandedReversals ?? 0} rev)`,
+          ].filter(Boolean).join(' · ');
+          const badge = er.allChecksPassed
+            ? '<span class="opp-pill">PASS</span>'
+            : '<span class="opp-pill bad">FAIL</span>';
+          const href = `${replayHrefBase}?run=${encodeURIComponent(er.runId)}&bot=B1`;
+          return `<tr>
+            <td><strong>${esc(er.candidateId || er.runId)}</strong>${er.contextId ? `<br><small class="muted"><code>${esc(er.studyId ? `${er.studyId}/${er.contextId}` : er.contextId)}</code></small>` : (er.studyId ? `<br><small class="muted"><code>${esc(er.studyId)}</code></small>` : '')}</td>
+            <td class="n">${esc(rng)}</td>
+            <td class="n"><strong>${esc(num(er.actualTotalPts))}</strong> <small class="muted">(${esc(dStr)})</small></td>
+            <td>${esc(periodParts.join(' / ') || '—')}</td>
+            <td>${esc(lanePath)}</td>
+            <td>${badge} <small class="muted">${esc(er.explanation || '')}</small></td>
+            <td><a href="${esc(href)}">Watch 3D</a></td>
+          </tr>`;
+        }).join('\n');
+        return `<div class="opp-card" id="solo-expectation-audit" style="margin-top:16px">
+          <div class="cand-head">
+            <div>
+              <h3>Expected vs. Actual Solo Study Audit (${passedN}/${expRuns.length} PASS)</h3>
+              <p class="muted" style="margin:2px 0 0">First-principles cycle expectation compared against 3D physics across all solo runs (serial intake, path smoothness, lane fidelity, climb docking, and route exercise).</p>
+            </div>
+            <span class="${passedN === expRuns.length ? 'opp-pill' : 'opp-pill warn'}">${passedN}/${expRuns.length} ALL CHECKS</span>
+          </div>
+          <div style="overflow-x:auto">
+            <table class="opp-table">
+              <thead><tr><th>Candidate / Study</th><th>Expected (Range)</th><th>Actual 3D (Δ)</th><th>Breakdown</th><th>Lane &amp; Path QC</th><th>Verdict &amp; Explanation</th><th>Replay</th></tr></thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>`;
+      })()
+    : '';
+
+  const soloSectionHtml = (soloCandidates.length || splitSoloRuns.length || soloStudyHref || expAuditHtml)
+    ? `<section id="solo-scoring-study">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:10px">
+          <h2>Solo Bot Scoring Study</h2>
+          ${soloStudyHref ? `<a class="cta secondary" href="${esc(soloStudyHref)}">Open full solo study table</a>` : ''}
+        </div>
+        <p class="muted" style="margin:0 0 10px">Single-robot capability baseline (isolated from 6-robot alliance margin rankings).</p>
+        ${soloCardsHtml ? `<div class="candidate-grid" id="solo-candidates">${soloCardsHtml}</div>` : ''}
+        ${expAuditHtml}
+      </section>`
+    : '';
+
+  const allRunsForLookup = Array.isArray(allRuns) && allRuns.length ? allRuns : [...matchRuns, ...splitSoloRuns];
+  const oppCardsHtml = opportunityStudies.map(opp => {
+    const matchedRuns = matchOpportunityReplays(opp, allRunsForLookup);
+    const displayRows = (opp.cells && opp.cells.length) ? opp.cells : (opp.rows || []);
+    const tableRows = displayRows.map(row => {
+      const candId = row.role || row.id;
+      const ctxId = row.context || null;
+      const meanPts = row.score ? row.score[opp.side || 'blue'] : row.meanMargin;
+      const linkRun = matchedRuns.find(r => runMatchesOpportunityCell(opp, r, candId, ctxId));
+      const slot = linkRun ? focalSlotForRun(linkRun, candId, opp.side || 'blue') : 'B1';
+      const replayAnchor = linkRun ? `<a href="${esc(`${replayHrefBase}?run=${encodeURIComponent(linkRun.id)}&bot=${encodeURIComponent(slot)}`)}">Watch 3D</a>` : '<span class="muted">—</span>';
+      return `<tr>
+        <td><strong>${esc(candId)}</strong>${ctxId ? `<br><small class="muted"><code>${esc(ctxId)}</code></small>` : ''}</td>
+        <td class="n">${num(meanPts)}</td>
+        <td class="n">${num(row.meanRp)}</td>
+        <td>${formatOppPills(row.bonusRpRates)}</td>
+        <td>${formatOppAwards(row.awardMeans)}</td>
+        <td>${formatOppRoutes(row.routeMeans)}</td>
+        <td>${formatOppClimbs(row.climbMeans)}</td>
+        <td>${replayAnchor}</td>
+      </tr>`;
+    }).join('\n');
+    const qcBadge = opp.qcPassed === true ? '<span class="opp-pill">QC PASS</span>' : (opp.qcPassed === false ? '<span class="opp-pill bad">QC FAIL</span>' : '');
+    return `<article class="opp-card" data-opportunity-study="${esc(opp.id)}">
+      <div class="cand-head">
+        <div>
+          <h3>${esc(opp.title)}</h3>
+          <p class="muted" style="margin:2px 0 0"><code>${esc(opp.id)}</code> · ${esc(opp.mode || 'physics3d')}</p>
+        </div>
+        <div class="opp-pills">${qcBadge}${opp.pageHref ? `<a class="rank-badge" style="text-decoration:none" href="${esc(opp.pageHref)}">Full table</a>` : ''}</div>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="opp-table">
+          <thead><tr><th>Candidate / Context</th><th>Score</th><th>Mean RP</th><th>Bonus RP</th><th>Awards</th><th>Delivery routes &amp; banking</th><th>Climbs</th><th>Replay</th></tr></thead>
+          <tbody>${tableRows || '<tr><td colspan="8" class="muted">No cells evaluated.</td></tr>'}</tbody>
+        </table>
+      </div>
+    </article>`;
+  }).join('\n');
+
+  const oppSectionHtml = opportunityStudies.length
+    ? `<section id="scoring-opportunity-studies">
+        <h2>Scoring-Opportunity Studies (${opportunityStudies.length})</h2>
+        <p class="muted" style="margin:0 0 12px">Targeted capability studies covering Ranking Point thresholds, staged climbs, and human/robot delivery routes.</p>
+        <div class="opp-grid">${oppCardsHtml}</div>
+      </section>`
+    : '';
+
+  const reelHtml = matchRuns.map(r => {
     const href = `${replayHrefBase}?run=${encodeURIComponent(r.id)}`;
     const scoreTxt = r.score && r.score.blue != null && r.score.red != null ? `Blue ${r.score.blue} – Red ${r.score.red}` : r.mode || 'rehearsal';
+    const rpTxt = r.rankingPoints && (r.rankingPoints.blue != null || r.rankingPoints.red != null) ? ` · RP ${r.rankingPoints.blue ?? '—'}–${r.rankingPoints.red ?? '—'}` : '';
     return `<article class="reel-card">
       <a href="${esc(href)}">${esc(r.title)}</a>
-      <span class="muted">${esc(scoreTxt)}</span>
+      <span class="muted">${esc(scoreTxt + rpTxt)}</span>
       ${r.why ? `<p style="margin:0;font-size:.88rem">${esc(r.why)}</p>` : ''}
     </article>`;
   }).join('\n');
 
   const studiesHtml = studies.length
     ? `<section><h2>Concept study reports</h2><div class="cta-row">${studies.map(s => `<a class="cta secondary" href="${esc(s.href)}">${esc(s.label)}</a>`).join('')}</div></section>`
+    : '';
+
+  const jumpLinks = [];
+  if (soloSectionHtml) jumpLinks.push(`<a class="cta secondary" href="#solo-scoring-study">Solo Bot Baseline (${soloCandidates.length})</a>`);
+  if (ordered.length) jumpLinks.push(`<a class="cta secondary" href="#candidates">Alliance Candidate Pool (${ordered.length})</a>`);
+  if (oppSectionHtml) jumpLinks.push(`<a class="cta secondary" href="#scoring-opportunity-studies">Opportunity Studies (${opportunityStudies.length})</a>`);
+  if (matchRuns.length) jumpLinks.push(`<a class="cta secondary" href="#match-reel">Saved Matches (${matchRuns.length})</a>`);
+  const jumpNavHtml = jumpLinks.length >= 2
+    ? `<nav class="cta-row" aria-label="Showcase sections" style="margin:0 0 1.2rem">${jumpLinks.join('')}</nav>`
     : '';
 
   return `<!doctype html>
@@ -184,10 +685,13 @@ export function renderConceptShowcaseHtml({
     <h1>${esc(title)}</h1>
     <p class="lead">Top conceptual design candidates linked directly to the consequential 3D matches that determine the candidate pool.</p>
     ${bannerHtml}
+    ${jumpNavHtml}
+    ${soloSectionHtml}
     <h2>Candidate pool</h2>
     <section class="candidate-grid" id="candidates">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section>
+    ${oppSectionHtml}
     ${studiesHtml}
-    <h2>Saved consequential matches (${runs.length})</h2>
+    <h2>Saved consequential matches (${matchRuns.length})</h2>
     <section class="reel" id="match-reel">${reelHtml || '<p class="muted">No saved matches found in replays/manifest.json.</p>'}</section>
   </main>
 </body>
@@ -195,10 +699,52 @@ export function renderConceptShowcaseHtml({
 `;
 }
 
+export function synthesizeSoloExpectation({manifestRuns = [], soloStudies = [], opportunityStudies = []} = {}) {
+  const byRunId = new Map();
+  for (const r of Array.isArray(manifestRuns) ? manifestRuns : []) {
+    if (!r?.soloAudit || typeof r.soloAudit !== 'object') continue;
+    const rid = String(r.soloAudit.runId || r.id || '').trim();
+    if (!rid) continue;
+    byRunId.set(rid, {
+      ...r.soloAudit,
+      runId: rid,
+      studyId: r.soloAudit.studyId ?? r.studyId ?? null,
+      contextId: r.soloAudit.contextId ?? r.contextId ?? null,
+      candidateId: r.soloAudit.candidateId ?? r.roleId ?? r.candidates?.[0]?.id ?? rid,
+    });
+  }
+  for (const doc of [...(Array.isArray(soloStudies) ? soloStudies : []), ...(Array.isArray(opportunityStudies) ? opportunityStudies : [])]) {
+    const runs = doc?.soloExpectation?.runs;
+    if (!Array.isArray(runs)) continue;
+    for (const er of runs) {
+      if (!er || typeof er !== 'object') continue;
+      const rid = String(er.runId || `${er.candidateId || 'solo'}-${er.contextId || 'default'}`).trim();
+      if (!rid || byRunId.has(rid)) continue;
+      byRunId.set(rid, {...er, runId: rid});
+    }
+  }
+  const runs = [...byRunId.values()];
+  if (!runs.length) return null;
+  const passedCount = runs.filter(r => r.allChecksPassed === true).length;
+  const totalCount = runs.length;
+  return {
+    schema: 'agent-frc/solo-expectation@1',
+    passedCount,
+    totalCount,
+    allPassed: passedCount === totalCount,
+    runs,
+  };
+}
+
 export function buildConceptShowcase({
   replaysDir,
   studyFiles = [],
+  soloStudyFiles = [],
+  opportunityStudyFiles = [],
   studyPages = [],
+  soloStudyPages = [],
+  opportunityStudyPages = [],
+  soloExpectationFile = null,
   selectionFile = null,
   title = 'Conceptual Design Showcase',
   outDir,
@@ -220,12 +766,81 @@ export function buildConceptShowcase({
     }
   }
 
+  const allRuns = manifest.runs || [];
+  const allMatchRuns = allRuns.filter(r => !isSoloReplayRun(r));
+  const allSoloRuns = allRuns.filter(r => isSoloReplayRun(r));
+
+  const primaryStudyIds = new Set();
+  const parsedPrimaryStudies = studyFiles.map(sf => {
+    const doc = JSON.parse(readFileSync(path.resolve(sf), 'utf8'));
+    const sid = String(doc.comparison?.study || doc.study?.id || path.basename(sf, path.extname(sf))).trim();
+    if (sid) primaryStudyIds.add(sid);
+    return {file: sf, doc};
+  });
+  const soloStudyIds = new Set();
+  const parsedSoloStudies = soloStudyFiles.map(ssf => {
+    const doc = JSON.parse(readFileSync(path.resolve(ssf), 'utf8'));
+    const sid = String(doc.comparison?.study || doc.study?.id || path.basename(ssf, path.extname(ssf))).trim();
+    if (sid) soloStudyIds.add(sid);
+    return {file: ssf, doc};
+  });
+
+  const parsedOpportunityStudies = opportunityStudyFiles.map((osf, idx) => {
+    const doc = JSON.parse(readFileSync(path.resolve(osf), 'utf8'));
+    const fileStem = path.basename(osf, path.extname(osf));
+    const studyId = String(doc.comparison?.study || doc.study?.id || fileStem);
+    const oppId = studyId.replace(/[^a-zA-Z0-9._-]+/g, '-');
+    const oppTitle = String(doc.title || doc.study?.file?.split('/').pop()?.replace(/\.json$/i, '') || fileStem);
+    return {
+      idx,
+      fileStem,
+      doc,
+      oppObj: {
+        id: oppId,
+        studyId,
+        title: oppTitle,
+        mode: doc.native?.mode || 'physics3d',
+        side: doc.side || 'blue',
+        qcPassed: doc.qcPassed ?? null,
+        contexts: doc.contexts || [],
+        rows: doc.ranking || [],
+        cells: doc.comparison?.cells || [],
+        summary: doc.summary || null,
+        pageHref: null,
+      },
+    };
+  });
+  const oppStudyIds = new Set(parsedOpportunityStudies.flatMap(p => [p.oppObj.studyId, p.oppObj.id].filter(Boolean)));
+  const oppMatchedRunIds = new Set(parsedOpportunityStudies.flatMap(p => matchOpportunityReplays(p.oppObj, allRuns).map(r => r.id)));
+  const isOpportunityOnlyRun = r => (
+    r?.studyId
+      ? (oppStudyIds.has(r.studyId) && !primaryStudyIds.has(r.studyId) && !soloStudyIds.has(r.studyId))
+      : oppMatchedRunIds.has(r?.id)
+  );
+
+  const matchRuns = allMatchRuns.filter(r => !isOpportunityOnlyRun(r));
+  const soloRuns = allSoloRuns.filter(r => !isOpportunityOnlyRun(r));
+
   const candMap = new Map();
   const meanAccum = new Map();
-  if (studyFiles.length > 0) {
-    for (const sf of studyFiles) {
-      const doc = JSON.parse(readFileSync(path.resolve(sf), 'utf8'));
+  const soloFoundationRank = {fail: 3, missing: 2, pass: 1};
+  const mergeSoloFoundationStatus = (prev, next) => {
+    if (!next) return prev ?? null;
+    if (!prev) return next;
+    return (soloFoundationRank[next] ?? 0) > (soloFoundationRank[prev] ?? 0) ? next : prev;
+  };
+  const statusInSoloFoundation = (sf, cid) => {
+    if (!sf || typeof sf !== 'object') return null;
+    if (Array.isArray(sf.failedCandidates) && sf.failedCandidates.includes(cid)) return 'fail';
+    if (Array.isArray(sf.missingCandidates) && sf.missingCandidates.includes(cid)) return 'missing';
+    if (Array.isArray(sf.coveredCandidates) && sf.coveredCandidates.includes(cid)) return 'pass';
+    return 'missing';
+  };
+  if (parsedPrimaryStudies.length > 0) {
+    for (const {doc} of parsedPrimaryStudies) {
+      const sf = doc.soloFoundation && typeof doc.soloFoundation === 'object' ? doc.soloFoundation : null;
       for (const row of doc.ranking || []) {
+        const sfStatus = statusInSoloFoundation(sf, row.id);
         const existing = candMap.get(row.id);
         if (!existing) {
           candMap.set(row.id, {
@@ -236,11 +851,13 @@ export function buildConceptShowcase({
             meanMargin: row.meanMargin,
             worstMargin: row.worstMargin,
             massLbMax: row.costSignals?.massLbMax ?? null,
+            soloFoundationStatus: sfStatus,
           });
           if (Number.isFinite(row.meanMargin)) {
             meanAccum.set(row.id, {sum: row.meanMargin, count: 1});
           }
         } else {
+          existing.soloFoundationStatus = mergeSoloFoundationStatus(existing.soloFoundationStatus, sfStatus);
           if (Number.isFinite(row.rank)) {
             existing.rank = Number.isFinite(existing.rank) ? Math.min(existing.rank, row.rank) : row.rank;
           }
@@ -279,7 +896,7 @@ export function buildConceptShowcase({
         cand.rank = idx + 1;
       });
     }
-    for (const run of manifest.runs || []) {
+    for (const run of matchRuns) {
       for (const c of run.candidates || []) {
         const existing = candMap.get(c.id);
         if (existing && existing.name === existing.id && typeof c.name === 'string' && c.name.trim() && c.name.trim() !== c.id) {
@@ -288,7 +905,7 @@ export function buildConceptShowcase({
       }
     }
   } else {
-    for (const run of manifest.runs || []) {
+    for (const run of matchRuns) {
       for (const c of run.candidates || []) {
         if (!candMap.has(c.id)) {
           candMap.set(c.id, {id: c.id, name: c.name || c.id, concept: c.id, rank: null, meanMargin: null, worstMargin: null, massLbMax: null});
@@ -297,16 +914,139 @@ export function buildConceptShowcase({
     }
   }
 
-  const copiedStudies = [];
-  if (studyPages.length) {
-    const studiesOut = path.join(outAbs, 'studies');
-    mkdirSync(studiesOut, {recursive: true});
-    for (const sp of studyPages) {
-      const abs = path.resolve(sp);
-      const base = path.basename(abs);
-      cpSync(abs, path.join(studiesOut, base));
-      copiedStudies.push({label: base.replace(/\.html$/i, ''), href: `studies/${base}`});
+  const soloCandMap = new Map();
+  if (parsedSoloStudies.length > 0) {
+    for (const {doc} of parsedSoloStudies) {
+      const rows = doc.ranking || doc.candidates || doc.results || [];
+      for (const row of rows) {
+        const cid = row.id || row.candidateId;
+        if (!cid) continue;
+        const meanScore = row.meanScore ?? row.meanBluePoints ?? row.meanMargin ?? null;
+        const worstScore = row.worstScore ?? row.worstMargin ?? meanScore;
+        const existing = soloCandMap.get(cid);
+        if (!existing) {
+          soloCandMap.set(cid, {
+            id: cid,
+            name: row.name || cid,
+            concept: row.concept ?? cid,
+            rank: row.rank ?? null,
+            meanScore,
+            worstScore,
+            massLbMax: row.costSignals?.massLbMax ?? row.massLbMax ?? null,
+            qcPassed: row.qcPassed ?? row.matchQc?.passed ?? null,
+            peakPitchDeg: numericPeakPitch(row.peakPitchDeg),
+          });
+        }
+      }
     }
+    const studySoloList = [...soloCandMap.values()];
+    for (const run of soloRuns) {
+      const runPitch = numericPeakPitch(run.peakPitchDeg);
+      const matched = matchSoloRunCandidates(run, studySoloList);
+      for (const entry of matched) {
+        const sameCand = (run.candidates || []).find(c => c.id === entry.id);
+        if (sameCand && entry.name === entry.id && typeof sameCand.name === 'string' && sameCand.name.trim() && sameCand.name.trim() !== sameCand.id) {
+          entry.name = sameCand.name.trim();
+        }
+        if (entry.qcPassed == null && run.qcPassed != null) entry.qcPassed = run.qcPassed;
+        if (entry.peakPitchDeg == null && runPitch != null) entry.peakPitchDeg = runPitch;
+      }
+    }
+  } else {
+    for (const run of soloRuns) {
+      const runPitch = numericPeakPitch(run.peakPitchDeg);
+      for (const c of run.candidates || []) {
+        let entry = soloCandMap.get(c.id);
+        if (!entry) {
+          const pts = run.score?.blue ?? null;
+          entry = {
+            id: c.id,
+            name: c.name || c.id,
+            concept: c.id,
+            rank: null,
+            meanScore: pts,
+            worstScore: pts,
+            massLbMax: null,
+            qcPassed: run.qcPassed ?? null,
+            peakPitchDeg: runPitch,
+          };
+          soloCandMap.set(c.id, entry);
+        } else {
+          if (entry.name === entry.id && typeof c.name === 'string' && c.name.trim() && c.name.trim() !== c.id) {
+            entry.name = c.name.trim();
+          }
+          if (entry.qcPassed == null && run.qcPassed != null) entry.qcPassed = run.qcPassed;
+          if (entry.peakPitchDeg == null && runPitch != null) entry.peakPitchDeg = runPitch;
+        }
+      }
+    }
+  }
+  const soloCandidates = [...soloCandMap.values()].sort((a, b) => {
+    const as = Number.isFinite(a.meanScore) ? a.meanScore : -Infinity;
+    const bs = Number.isFinite(b.meanScore) ? b.meanScore : -Infinity;
+    if (bs !== as) return bs - as;
+    return (a.rank ?? 999) - (b.rank ?? 999) || String(a.id).localeCompare(String(b.id));
+  });
+  soloCandidates.forEach((c, i) => {
+    if (c.rank == null) c.rank = i + 1;
+  });
+
+  const copiedStudies = [];
+  const studiesOut = path.join(outAbs, 'studies');
+  if (studyPages.length || soloStudyPages.length || opportunityStudyPages.length || soloStudyFiles.length || opportunityStudyFiles.length || soloRuns.length) {
+    mkdirSync(studiesOut, {recursive: true});
+  }
+  for (const sp of [...studyPages, ...soloStudyPages, ...opportunityStudyPages]) {
+    const abs = path.resolve(sp);
+    const base = path.basename(abs);
+    cpSync(abs, path.join(studiesOut, base));
+    copiedStudies.push({label: base.replace(/\.html$/i, ''), href: `studies/${base}`, stem: base.replace(/\.html$/i, '')});
+  }
+
+  const opportunityStudies = [];
+  for (const {idx, fileStem, oppObj} of parsedOpportunityStudies) {
+    const oppId = oppObj.id;
+    const oppTitle = oppObj.title;
+    const explicitPage = opportunityStudyPages[idx]
+      ? `studies/${path.basename(opportunityStudyPages[idx])}`
+      : copiedStudies.find(s => s.stem === fileStem || s.stem === oppId || s.stem.includes(fileStem))?.href ?? null;
+    if (explicitPage) {
+      oppObj.pageHref = explicitPage;
+    } else {
+      const oppFileName = `opp-${fileStem}.html`;
+      writeFileSync(path.join(studiesOut, oppFileName), renderOpportunityStudyPageHtml({
+        study: oppObj,
+        seasonLabel: manifest.seasonLabel || 'Conceptual design',
+        allRuns,
+      }), 'utf8');
+      oppObj.pageHref = `studies/${oppFileName}`;
+      copiedStudies.push({label: oppTitle, href: oppObj.pageHref, stem: `opp-${fileStem}`});
+    }
+    opportunityStudies.push(oppObj);
+  }
+
+  let soloStudyHref = copiedStudies.find(s => /solo/i.test(s.href))?.href ?? null;
+  if (!soloStudyHref && (soloStudyFiles.length > 0 || soloRuns.length > 0)) {
+    const soloPagePath = path.join(studiesOut, 'solo-scoring.html');
+    writeFileSync(soloPagePath, renderSoloStudyPageHtml({
+      title: 'Solo Bot Scoring Study',
+      seasonLabel: manifest.seasonLabel || 'Conceptual design',
+      soloCandidates,
+      soloRuns,
+    }), 'utf8');
+    soloStudyHref = 'studies/solo-scoring.html';
+    copiedStudies.push({label: 'solo-scoring', href: soloStudyHref});
+  }
+
+  let soloExpectation = null;
+  if (soloExpectationFile && existsSync(path.resolve(soloExpectationFile))) {
+    soloExpectation = JSON.parse(readFileSync(path.resolve(soloExpectationFile), 'utf8'));
+  } else {
+    soloExpectation = synthesizeSoloExpectation({
+      manifestRuns: allRuns,
+      soloStudies: parsedSoloStudies.map(p => p.doc),
+      opportunityStudies: parsedOpportunityStudies.map(p => p.doc),
+    });
   }
 
   let selection = null;
@@ -318,23 +1058,43 @@ export function buildConceptShowcase({
     title,
     seasonLabel: manifest.seasonLabel || 'Conceptual design',
     candidates: [...candMap.values()],
-    runs: manifest.runs || [],
+    runs: matchRuns,
+    soloCandidates,
+    soloRuns,
+    allRuns,
+    soloStudyHref,
+    soloExpectation,
+    opportunityStudies,
     studies: copiedStudies,
     selection,
   });
   const indexPath = path.join(outAbs, 'index.html');
   writeFileSync(indexPath, html, 'utf8');
-  return {outDir: outAbs, indexPath, candidateCount: candMap.size, runCount: (manifest.runs || []).length, hasSelection: Boolean(selection)};
+  return {
+    outDir: outAbs,
+    indexPath,
+    candidateCount: candMap.size,
+    runCount: matchRuns.length,
+    soloCandidateCount: soloCandidates.length,
+    soloRunCount: soloRuns.length,
+    opportunityStudyCount: opportunityStudies.length,
+    hasSelection: Boolean(selection),
+  };
 }
 
 function parseArgs(argv) {
-  const opts = {studyFiles: [], studyPages: []};
+  const opts = {studyFiles: [], soloStudyFiles: [], opportunityStudyFiles: [], studyPages: [], soloStudyPages: [], opportunityStudyPages: []};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--help' || a === '-h') return {help: true};
     if (a === '--replays') opts.replaysDir = argv[++i];
     else if (a === '--study') opts.studyFiles.push(argv[++i]);
+    else if (a === '--solo-study') opts.soloStudyFiles.push(argv[++i]);
+    else if (a === '--opportunity-study') opts.opportunityStudyFiles.push(argv[++i]);
     else if (a === '--study-page') opts.studyPages.push(argv[++i]);
+    else if (a === '--solo-study-page') opts.soloStudyPages.push(argv[++i]);
+    else if (a === '--opportunity-study-page') opts.opportunityStudyPages.push(argv[++i]);
+    else if (a === '--solo-expectation') opts.soloExpectationFile = argv[++i];
     else if (a === '--selection') opts.selectionFile = argv[++i];
     else if (a === '--title') opts.title = argv[++i];
     else if (a === '--out') opts.outDir = argv[++i];
@@ -345,7 +1105,7 @@ function parseArgs(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const usage =
-    'Usage: node scripts/concept-showcase.mjs --replays DIR --out DIR [--study RESULTS.json]... [--study-page RESULTS.html]... [--selection kickoff/concept-selection.json] [--title TEXT]';
+    'Usage: node scripts/concept-showcase.mjs --replays DIR --out DIR [--study RESULTS.json]... [--solo-study RESULTS.json]... [--opportunity-study RESULTS.json]... [--study-page RESULTS.html]... [--selection kickoff/concept-selection.json] [--title TEXT]';
   try {
     const opts = parseArgs(process.argv.slice(2));
     if (opts.help) {

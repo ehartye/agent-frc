@@ -101,9 +101,16 @@
           <p id="phase" class="phase-status"></p>
         </div>
         <div class="scoreboard" aria-label="Running match score from the native referee">
-          <div class="alliance blue"><span>Blue (Native)</span><output id="blue">0</output></div>
-          <div class="alliance red"><span>Red (Native)</span><output id="red">0</output></div>
+          <div class="alliance blue">
+            <div class="alliance-head"><span>Blue (Native)</span><span class="rp-badge" id="blue-rp" hidden>0 RP</span></div>
+            <output id="blue">0</output>
+          </div>
+          <div class="alliance red">
+            <div class="alliance-head"><span>Red (Native)</span><span class="rp-badge" id="red-rp" hidden>0 RP</span></div>
+            <output id="red">0</output>
+          </div>
         </div>
+        <div id="bonus-rp-bar" class="bonus-rp-bar" hidden aria-label="Bonus Ranking Points"></div>
         <div id="project-scoreboard" class="project-scoreboard" hidden aria-label="Project-scored match result">
           <div class="project-score-head">
             <strong id="project-score-label">Project score</strong>
@@ -121,6 +128,8 @@
           <div class="chip-row">
             <span id="target-window" class="chip active">WINDOW OPEN</span>
             <span id="rule-badge" class="chip pass">RULES PASS</span>
+            <span id="qc-badge" class="chip neutral" hidden>QC</span>
+            <span id="climb-badge" class="chip active" hidden></span>
             <span id="driver-badge" class="chip neutral">DRIVER: ELITE</span>
             <span id="fault-badge" class="chip fail" hidden></span>
           </div>
@@ -130,9 +139,18 @@
             <div><dt>Module</dt><dd id="ai-module">—</dd></div>
             <div><dt>AI Goal</dt><dd id="ai-state">—</dd></div>
             <div><dt>Held</dt><dd id="ai-held">—</dd></div>
+            <div><dt>Shots</dt><dd id="shot-telemetry">—</dd></div>
+            <div id="climb-row" hidden><dt>Climbs</dt><dd id="climb-telemetry">—</dd></div>
+            <div id="routes-row" hidden><dt>Routes</dt><dd id="routes-telemetry">—</dd></div>
+            <div><dt>Pitch</dt><dd id="pitch-telemetry">—</dd></div>
+            <div><dt>QC</dt><dd id="qc-summary">—</dd></div>
             <div><dt>Limits</dt><dd id="rule-status">—</dd></div>
             <div><dt>Insight</dt><dd id="ai-bottleneck">—</dd></div>
           </dl>
+          <div id="solo-cycle-box" class="solo-cycle-box" hidden>
+            <h4 class="solo-cycle-heading">Solo cycle isolation</h4>
+            <ul class="ledger" id="solo-cycle-stages" aria-label="Solo cycle stages"></ul>
+          </div>
           <p id="custom-provenance" class="provenance" hidden></p>
         </section>
         <ul class="events" id="events" aria-label="Observed match events"></ul>
@@ -152,6 +170,10 @@
             <div class="referee-group">
               <h4>Paid match credits</h4>
               <ul class="ledger" id="referee-credits" aria-label="Paid match credits"></ul>
+            </div>
+            <div class="referee-group" id="referee-routes-group" hidden>
+              <h4>Delivery routes &amp; climbs</h4>
+              <ul class="ledger" id="referee-routes" aria-label="Delivery route verdicts and climbs"></ul>
             </div>
             <div class="referee-group">
               <h4>Rule violations</h4>

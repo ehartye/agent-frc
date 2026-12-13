@@ -436,6 +436,16 @@ def _is_primary_front_opening(field: Any, answers_doc: dict[str, Any], season: A
     return True
 
 
+def _area_priority(area_key: str) -> float:
+    low = area_key.lower()
+    base = low.split(" ", 1)[0]
+    if base in ("zone.field", "zone.field-space"):
+        return 1.5
+    if " none " in f" {low} " or "neutral" in low or "mid" in low or "center" in low:
+        return 2.5
+    return 2.0
+
+
 def seed_cast_from_answers(
     answers_doc: dict[str, Any],
     native_areas: list[str] | None = None,
@@ -448,7 +458,7 @@ def seed_cast_from_answers(
         lim["primary_front_opening"] = True
     areas = list(native_areas) if native_areas else _extract_floor_area_keys(field, answers_doc)
 
-    area_map_even = {a: {"priority": 2.0, "max_route_m": 28.0} for a in areas}
+    area_map_even = {a: {"priority": _area_priority(a), "max_route_m": 28.0} for a in areas}
     area_map_primary = {a: {"priority": 3.0 if idx == 0 else 1.0, "max_route_m": 28.0} for idx, a in enumerate(areas)}
     area_map_secondary = {a: {"priority": 3.0 if idx == len(areas) - 1 else 1.0, "max_route_m": 28.0} for idx, a in enumerate(areas)}
     batch_min = max(1, round(0.65 * lim["cycler_cap"]))
@@ -518,7 +528,7 @@ def seed_cast_from_answers(
                 {"module": "ferry_stock", "priority": 1.8, "params": {"min_batch": 1, "only_when_window_closed": True, "min_next_window_s": 7.5}},
                 {"module": "defend_zone", "priority": 1.2, "when": {"phases": ["DRIVER_OPERATED"], "window_open": False}, "params": {"pin_margin_frac": 0.78}},
             ],
-            area_map_even,
+            area_map_even, "area-weighted",
         ),
         "behaviors/kit-cycler.json": _role_policy(
             "Kit Cycler (No Climber)",
@@ -528,7 +538,7 @@ def seed_cast_from_answers(
                 {"module": "ferry_stock", "priority": 1.8, "params": {"min_batch": 1, "only_when_window_closed": True, "min_next_window_s": 7.5}},
                 {"module": "defend_zone", "priority": 1.2, "when": {"phases": ["DRIVER_OPERATED"], "window_open": False}, "params": {"pin_margin_frac": 0.78}},
             ],
-            area_map_even,
+            area_map_even, "area-weighted",
         ),
         "behaviors/primary-lane-cycler.json": _role_policy(
             "Primary-Lane Cycler",
@@ -804,38 +814,47 @@ def build_starter_scenario_and_graph(
     field: Any,
     answers_doc: dict[str, Any],
     areas: list[str],
+    *,
+    route_modes: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Generate a season-neutral starter corridor-graph.json and scenario.json from native geometry."""
-    from math import hypot, isfinite, pi, radians
+    from math import atan2, hypot, isfinite, pi, radians
     from game_model import Award
     from game_model.field import EventKind, Thing
     from game_model.geometry_types import GeometryKind
     from game_model.referee import passage_stage_roles
     from game_model.scoring import Touches, unwrap
     from game_model.vocab import Actor, Alliance
+    import frc_design_kernel.trials.concept_geometry as cg
     from frc_design_kernel.trials.concept_field import (
-        PlacementLedger,
         extract_launch_zone_guards,
         launch_zone_allows,
     )
-    from frc_design_kernel.trials.concept_geometry import (
-        extract_polygon_obstacles,
-        extract_season_supplies,
-        point_in_polygon,
-        push_out_of_polygons_and_boundary,
-    )
-    from frc_design_kernel.trials.concept_human_transport import (
-        intuit_after_score_by_opening,
-    )
+    from frc_design_kernel.trials.concept_geometry import point_in_polygon
+    from frc_design_kernel.trials.concept_endgame import discover_endgame_targets
+    from frc_design_kernel.trials.concept_human_routes import extract_season_human_routes
+    from frc_design_kernel.trials.concept_human_transport import intuit_after_score_by_opening
     from frc_design_kernel.trials.concept_season_env import (
         _hydrate_one_target_opening,
         extract_traversable_ramps,
         ramp_surface_at,
     )
     from frc_design_kernel.trials.concept_spec import (
+        ConceptRobotSpec,
+        IntakePortSpec,
         OutputPortSpec,
         ScoringTargetSpec,
-        solve_ballistic_lead,
+    )
+    from frc_design_kernel.trials.corridor_compiler import (
+        compile_field_graph,
+        corridor_graph_to_dict,
+        validate_corridor_graph,
+    )
+    from frc_design_kernel.trials.corridor_nav import BotEnvelope
+    from frc_design_kernel.trials.spatial_oracle import (
+        check_ballistic_clearance,
+        discover_scoring_targets_from_field,
+        sample_feasible_launch_poses,
     )
 
     boundary = list(getattr(field, "boundary", ()))
@@ -848,7 +867,7 @@ def build_starter_scenario_and_graph(
         min_x, max_x, min_y, max_y = -8.0, 8.0, -4.0, 4.0
     cx, cy = 0.5 * (min_x + max_x), 0.5 * (min_y + max_y)
     hx, hy = max(1.0, 0.5 * (max_x - min_x)), max(1.0, 0.5 * (max_y - min_y))
-    polygons = extract_polygon_obstacles(field)
+    polygons = cg.extract_polygon_obstacles(field)
     ramps = extract_traversable_ramps(field)
     items = list(getattr(field, "items", ()))
 
@@ -865,7 +884,7 @@ def build_starter_scenario_and_graph(
     side_sign = {"BLUE": blue_sign, "RED": red_sign}
 
     def _safe_xy(xy: tuple[float, float], r: float = 0.52) -> list[float]:
-        pos, _ = push_out_of_polygons_and_boundary(xy, r, 0.05, 0.70, polygons, boundary)
+        pos, _ = cg.push_out_of_polygons_and_boundary(xy, r, 0.05, 0.70, polygons, boundary)
         return [round(float(pos[0]), 3), round(float(pos[1]), 3)]
 
     def _bumper_parts(xy: tuple[float, float]) -> dict[str, dict[str, Any]]:
@@ -873,128 +892,36 @@ def build_starter_scenario_and_graph(
         plan = [[x - 0.42, y - 0.42], [x + 0.42, y - 0.42], [x + 0.42, y + 0.42], [x - 0.42, y + 0.42]]
         return {"ROBOT": {"plan": plan}, "BUMPERS": {"plan": plan}}
 
-    # Build oriented corridor graph with ceiling_zones, low-passage edges, and ramp edges.
-    raw_nodes = [
-        ("blue_home", (cx + blue_sign * 0.65 * hx, cy), "blue"),
-        ("blue_top", (cx + blue_sign * 0.58 * hx, cy + 0.58 * hy), "blue"),
-        ("blue_bot", (cx + blue_sign * 0.58 * hx, cy - 0.58 * hy), "blue"),
-        ("mid_top", (cx, cy + 0.62 * hy), "neutral"),
-        ("mid_center", (cx, cy), "neutral"),
-        ("mid_bot", (cx, cy - 0.62 * hy), "neutral"),
-        ("red_top", (cx + red_sign * 0.58 * hx, cy + 0.58 * hy), "red"),
-        ("red_home", (cx + red_sign * 0.65 * hx, cy), "red"),
-        ("red_bot", (cx + red_sign * 0.58 * hx, cy - 0.58 * hy), "red"),
-    ]
-    nodes: list[dict[str, Any]] = []
-    node_xy: dict[str, tuple[float, float]] = {}
-    for nid, pt, reg in raw_nodes:
-        xy = _safe_xy(pt)
-        nodes.append({"id": nid, "x_m": xy[0], "y_m": xy[1], "region": reg})
-        node_xy[nid] = (xy[0], xy[1])
-
-    edges: list[dict[str, Any]] = [
-        {"from": "blue_home", "to": "blue_top"},
-        {"from": "blue_home", "to": "blue_bot"},
-        {"from": "blue_top", "to": "mid_top"},
-        {"from": "blue_bot", "to": "mid_bot"},
-        {"from": "blue_home", "to": "mid_center"},
-        {"from": "mid_top", "to": "mid_center"},
-        {"from": "mid_center", "to": "mid_bot"},
-        {"from": "mid_top", "to": "red_top"},
-        {"from": "mid_bot", "to": "red_bot"},
-        {"from": "mid_center", "to": "red_home"},
-        {"from": "red_top", "to": "red_home"},
-        {"from": "red_bot", "to": "red_home"},
-    ]
-
-    ceiling_zones: list[dict[str, Any]] = []
-    for z_idx, it in enumerate(items):
-        if it.kind != GeometryKind.SHAPE or not it.of.startswith("zone.under-"):
-            continue
-        for p_idx, pc in enumerate(getattr(it, "pieces", ())):
-            z1 = float(pc.band[1])
-            if not (0.30 <= z1 <= 1.50) or len(pc.plan) < 3:
-                continue
-            xs = [float(p[0]) for p in pc.plan]
-            ys = [float(p[1]) for p in pc.plan]
-            x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-            side = it.alliance.name.lower() if isinstance(it.alliance, Alliance) else "shared"
-            cz_id = f"{it.of.split('.', 1)[-1]}-{side}-{it.copy}-{p_idx + 1}"
-            ceiling_zones.append({
-                "id": cz_id,
-                "x_min_m": round(x0, 4),
-                "x_max_m": round(x1, 4),
-                "y_min_m": round(y0, 4),
-                "y_max_m": round(y1, 4),
-                "max_height_m": round(z1, 4),
-            })
-            # Add a low-passage transit link across narrow side passages.
-            if abs(x1 - x0) <= 2.4 and abs(y1 - y0) <= 2.4:
-                my = 0.5 * (y0 + y1)
-                a_xy = _safe_xy((x0 - 0.55, my), r=0.45)
-                b_xy = _safe_xy((x1 + 0.55, my), r=0.45)
-                na, nb = f"pass_{z_idx}_{p_idx}_a", f"pass_{z_idx}_{p_idx}_b"
-                nodes.append({"id": na, "x_m": a_xy[0], "y_m": a_xy[1], "region": "passage"})
-                nodes.append({"id": nb, "x_m": b_xy[0], "y_m": b_xy[1], "region": "passage"})
-                node_xy[na], node_xy[nb] = (a_xy[0], a_xy[1]), (b_xy[0], b_xy[1])
-                edges.append({"from": na, "to": nb, "tag": cz_id, "max_height_m": round(z1, 4)})
-                for pid_n, pxy in ((na, node_xy[na]), (nb, node_xy[nb])):
-                    nearest_base = min(
-                        (k for k in node_xy if not k.startswith("pass_") and not k.startswith("ramp_")),
-                        key=lambda k: hypot(node_xy[k][0] - pxy[0], node_xy[k][1] - pxy[1]),
-                    )
-                    edges.append({"from": pid_n, "to": nearest_base})
-
-    for r_idx, ramp in enumerate(ramps):
-        xs = [float(p[0]) for p in ramp.plan]
-        ys = [float(p[1]) for p in ramp.plan]
-        x0, x1, my = min(xs), max(xs), 0.5 * (min(ys) + max(ys))
-        a_xy = _safe_xy((x0 - 0.55, my), r=0.45)
-        b_xy = _safe_xy((x1 + 0.55, my), r=0.45)
-        na, nb = f"ramp_{r_idx}_a", f"ramp_{r_idx}_b"
-        nodes.append({"id": na, "x_m": a_xy[0], "y_m": a_xy[1], "region": "ramp"})
-        nodes.append({"id": nb, "x_m": b_xy[0], "y_m": b_xy[1], "region": "ramp"})
-        node_xy[na], node_xy[nb] = (a_xy[0], a_xy[1]), (b_xy[0], b_xy[1])
-        edges.append({
-            "from": na, "to": nb, "tag": f"ramp-{r_idx + 1}",
-            "grade_deg": round(float(ramp.slope_deg), 2),
-            "min_clearance_m": round(float(ramp.min_clearance_m), 4),
-        })
-        for pid_n, pxy in ((na, node_xy[na]), (nb, node_xy[nb])):
-            nearest_base = min(
-                (k for k in node_xy if not k.startswith("pass_") and not k.startswith("ramp_")),
-                key=lambda k: hypot(node_xy[k][0] - pxy[0], node_xy[k][1] - pxy[1]),
-            )
-            edges.append({"from": pid_n, "to": nearest_base})
-
-    sup_info = extract_season_supplies(season, field)
-    for s_idx, sup in enumerate(sup_info.get("staffed_supplies", ())):
-        slot_drops = getattr(sup, "slot_drops_xy", ())
-        if slot_drops:
-            sx = sum(float(p[0]) for p in slot_drops) / len(slot_drops)
-            sy = sum(float(p[1]) for p in slot_drops) / len(slot_drops)
-        else:
-            sx, sy = float(sup.drop_xyz[0]), float(sup.drop_xyz[1])
-        dx_c, dy_c = cx - sx, cy - sy
-        dn_c = hypot(dx_c, dy_c) or 1.0
-        wp = _safe_xy((sx + (dx_c / dn_c) * 0.65, sy + (dy_c / dn_c) * 0.65), r=0.48)
-        if all(hypot(wp[0] - px, wp[1] - py) >= 1.25 for px, py in node_xy.values()):
-            nid = f"supply_{s_idx + 1}"
-            nodes.append({"id": nid, "x_m": wp[0], "y_m": wp[1], "region": "supply"})
-            base_keys = sorted(
-                (k for k in node_xy if not k.startswith(("pass_", "ramp_", "supply_"))),
-                key=lambda k: hypot(node_xy[k][0] - wp[0], node_xy[k][1] - wp[1]),
-            )
-            for bk in base_keys[:2]:
-                edges.append({"from": nid, "to": bk})
-            node_xy[nid] = (wp[0], wp[1])
-
-    corridor_graph = {"nodes": nodes, "edges": edges, "ceiling_zones": ceiling_zones}
-
-    # Discover award-backed scoring openings (ranged) AND placement supports (place).
     lim = _extract_limits(answers_doc, field=field)
     is_front_op = _is_primary_front_opening(field, answers_doc, season=season)
     piece_radius_m = max(0.05, 0.5 * float(lim.get("piece_size_m", 0.18)))
+
+    sup_info = cg.extract_season_supplies(season, field)
+    staffed_sups = tuple(sup_info.get("staffed_supplies", ()))
+
+    bot_width_m = float(lim["frame_side_m"]) + 0.16
+    compiled_graph = compile_field_graph(
+        field,
+        clearance_m=0.04,
+        supplies=staffed_sups,
+        bot_width_m=bot_width_m,
+    )
+    val_env = BotEnvelope(
+        width_m=bot_width_m,
+        upright_height_m=float(lim["stowed_height_m"]),
+        clearance_m=float(lim.get("ground_clearance_m", 0.05)),
+        max_grade_deg=35.0,
+        speed_mps=4.4,
+    )
+    val_report = validate_corridor_graph(compiled_graph, val_env)
+    if not val_report.valid and val_report.node_count > 0:
+        print(
+            f"seed_cast: warning: corridor graph validation issues: blocked={val_report.blocked_edges}, "
+            f"disconnected={val_report.disconnected_nodes}, ramps={val_report.ramp_issues}",
+            file=sys.stderr,
+        )
+    corridor_graph = corridor_graph_to_dict(compiled_graph)
+
     seed_out_port = OutputPortSpec(
         "out", "front", "ranged", 0.32,
         release_height_m=min(0.55, float(lim["stowed_height_m"])),
@@ -1003,10 +930,10 @@ def build_starter_scenario_and_graph(
         elev_min_rad=radians(28.0 if is_front_op else 45.0),
         elev_max_rad=radians(65.0 if is_front_op else 72.0),
     )
-    intuited_after = intuit_after_score_by_opening(season, field, sup_info.get("staffed_supplies", ()))
-    award_pts = _collect_award_target_points(season, answers_doc)
+    intuited_after = cg.intuit_after_score_by_opening(season, field, staffed_sups) if hasattr(cg, "intuit_after_score_by_opening") else {}
+    if not intuited_after:
+        intuited_after = intuit_after_score_by_opening(season, field, staffed_sups)
     launch_guards = extract_launch_zone_guards(season, field)
-    placements = PlacementLedger(season, field)
     detectors_by_asm: dict[tuple[str, str, int], str] = {}
     for it in items:
         if not isinstance(it.alliance, Alliance):
@@ -1021,143 +948,202 @@ def build_starter_scenario_and_graph(
             if st["role"] == "DETECTOR":
                 detectors_by_asm.setdefault((st["assembly"], it.alliance.name, it.copy), key)
 
-    openings_by_al: dict[str, list[dict[str, Any]]] = {"BLUE": [], "RED": []}
-    for it in items:
-        if it.kind != GeometryKind.OPENING or not isinstance(it.alliance, Alliance):
-            continue
-        if award_pts and it.of not in award_pts:
-            continue
-        if not award_pts and any(tok in it.of for tok in ("chute", "outpost", "source", "station", "tape")):
-            continue
-        center = _item_center_xyz(it)
-        if center is None:
-            continue
-        ox, oy, oz = center
-        al = it.alliance.name
-        side = al.lower()
-        key = f"{it.of} {side} {it.copy}"
-        sensor_key = None
+    def _sensor_for_key(key: str, al: str, copy_idx: int) -> str | None:
         try:
             info = passage_stage_roles(season, key, geometry=field)
             for st in info.get("stages") or ():
                 if st["role"] == "ENTRY":
-                    sensor_key = detectors_by_asm.get((st["assembly"], al, it.copy))
-                    if sensor_key:
-                        break
+                    sk = detectors_by_asm.get((st["assembly"], al, copy_idx))
+                    if sk:
+                        return sk
         except Exception:
             pass
-        al_sign = side_sign[al]
-        base_tgt = ScoringTargetSpec(
-            alliance=al, opening_key=key,
-            center_xyz=(ox, oy, max(0.3, oz)), shoot_xy=(ox, oy),
-        )
-        hydrated_tgt, _ = _hydrate_one_target_opening(field, base_tgt, piece_radius_m, intuited_after)
-        # Prefer up to 3 deconflicted, launch-zone-legal, ballistically verified shoot poses along the opening's approach normal.
-        shoot_poses: list[list[float]] = []
-        n_vec = hydrated_tgt.opening_normal
-        nx, ny, nz = (float(n_vec[0]), float(n_vec[1]), float(n_vec[2])) if n_vec is not None else (0.0, 0.0, 0.0)
+        return None
+
+    def _low_slot_poses(tgt: ScoringTargetSpec) -> list[list[float]]:
+        n_vec = tgt.opening_normal
+        if n_vec is None:
+            return []
+        nx, ny, nz = float(n_vec[0]), float(n_vec[1]), float(n_vec[2])
         hn = hypot(nx, ny)
-        is_low_slot = bool(hn > 0.5 and abs(nz) < 0.12 and hydrated_tgt.center_xyz[2] < 1.35)
-        if hn > 0.35:
-            ax, ay = -nx / hn, -ny / hn
-            tx, ty = -ay, ax
-            if is_low_slot:
-                fan_grid = [(d, lat) for d in (0.62, 0.75, 0.90, 1.15, 1.50) for lat in (0.0, 0.45, -0.45)]
-                min_pose_sep = 0.85
-            else:
-                fan_grid = [(d, lat) for d in (1.8, 2.2, 2.6, 1.4, 3.0, 3.4) for lat in (0.0, 1.15, -1.15, 1.65, -1.65)]
-                min_pose_sep = 1.0
-        else:
-            ax, ay = al_sign, 0.0
-            tx, ty = 0.0, 1.0
-            fan_grid = [(d, lat) for d in (2.2, 2.6, 1.8, 3.0, 1.4, 3.4, -2.2, -1.8) for lat in (0.0, 1.25, -1.25, 1.75, -1.75)]
-            min_pose_sep = 1.0
-        cand_r = 0.45 if is_low_slot else 0.52
-        for dist_s, lat_s in fan_grid:
-            cand = _safe_xy((ox + ax * dist_s + tx * lat_s, oy + ay * dist_s + ty * lat_s), r=cand_r)
-            if not launch_zone_allows(launch_guards, al, key, _bumper_parts((cand[0], cand[1]))):
+        if not (hn > 0.5 and abs(nz) < 0.12 and tgt.center_xyz[2] < 1.35):
+            return []
+        ox, oy, _ = tgt.center_xyz
+        ax, ay = -nx / hn, -ny / hn
+        tx, ty = -ay, ax
+        key = tgt.opening_key
+        al = tgt.alliance
+        out_poses: list[list[float]] = []
+        for dist_s, lat_s in ((d, lat) for d in (0.75, 0.95, 1.15, 1.40) for lat in (0.0, 0.45, -0.45)):
+            cand = _safe_xy((ox + ax * dist_s + tx * lat_s, oy + ay * dist_s + ty * lat_s), r=0.45)
+            if launch_guards and not launch_zone_allows(launch_guards, al, key, _bumper_parts((cand[0], cand[1]))):
                 continue
-            if any(hypot(cand[0] - p[0], cand[1] - p[1]) < min_pose_sep for p in shoot_poses):
+            if any(hypot(cand[0] - p[0], cand[1] - p[1]) < 0.85 for p in out_poses):
                 continue
             mdx, mdy = ox - cand[0], oy - cand[1]
             mdn = hypot(mdx, mdy) or 1.0
             reach_step = min(0.45, max(0.0, mdn - 0.15))
-            if solve_ballistic_lead(
-                (cand[0] + (mdx / mdn) * reach_step, cand[1] + (mdy / mdn) * reach_step, seed_out_port.release_height_m),
-                hydrated_tgt.center_xyz,
-                seed_out_port,
-                (0.0, 0.0),
-                opening_normal=hydrated_tgt.opening_normal,
-                rim_outer_radius_m=hydrated_tgt.rim_outer_radius_m,
-                rim_clearance_m=hydrated_tgt.rim_clearance_m,
-            ) is None:
-                continue
-            shoot_poses.append(cand)
-            if len(shoot_poses) >= 3:
-                break
-        if not shoot_poses:
-            fallback_grid = ((0.75, 0.0), (0.95, 0.0), (1.2, 0.0)) if is_low_slot else ((1.8, 0.0), (2.2, 0.0), (1.4, 0.0), (2.0, 0.9), (2.0, -0.9), (-1.8, 0.0))
-            for dist_s, lat_s in fallback_grid:
-                cand = _safe_xy((ox + ax * dist_s + tx * lat_s, oy + ay * dist_s + ty * lat_s), r=cand_r)
-                if launch_zone_allows(launch_guards, al, key, _bumper_parts((cand[0], cand[1]))):
-                    shoot_poses.append(cand)
+            shot_yaw = atan2(mdy, mdx)
+            muzzle = (cand[0] + (mdx / mdn) * reach_step, cand[1] + (mdy / mdn) * reach_step, seed_out_port.release_height_m)
+            chk = check_ballistic_clearance(
+                muzzle, tgt.center_xyz, seed_out_port,
+                piece_radius_m=piece_radius_m,
+                field_obstacles=polygons,
+                target_thing_id=key.split(" ", 1)[0] if key else None,
+                opening_normal=tgt.opening_normal,
+                rim_outer_radius_m=tgt.rim_outer_radius_m or None,
+                rim_clearance_m=tgt.rim_clearance_m or None,
+                robot_yaw_rad=shot_yaw,
+                check_yaw=False,
+            )
+            if chk.feasible:
+                out_poses.append(cand)
+                if len(out_poses) >= 3:
                     break
-        if not shoot_poses:
-            inward_dx = 1.8 if ox < cx else -1.8
-            shoot_poses.append(_safe_xy((ox + inward_dx, oy)))
-        entry_dict: dict[str, Any] = {
-            "openingKey": key,
-            "centerXYZ": [round(ox, 3), round(oy, 3), round(max(0.3, oz), 3)],
-            "shootXY": shoot_poses[0],
-            "priority": round(award_pts.get(it.of, 1.0), 2),
-        }
-        if len(shoot_poses) >= 2:
-            entry_dict["shootPosesXY"] = shoot_poses
-        if sensor_key:
-            entry_dict["sensorKey"] = sensor_key
-        after_sc = intuited_after.get((it.of, al), "")
-        if after_sc:
-            entry_dict["afterScore"] = after_sc
-        openings_by_al[al].append(entry_dict)
+        return out_poses
 
-    scoring_targets: dict[str, Any] = {}
-    endgame_targets: dict[str, Any] = {}
+    def _target_to_dict(tgt: ScoringTargetSpec) -> dict[str, Any]:
+        ox, oy, oz = tgt.center_xyz
+        shoot_poses = _low_slot_poses(tgt)
+        if not shoot_poses:
+            shoot_poses = [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in tgt.shoot_poses_xy]
+        if not shoot_poses and tgt.shoot_xy:
+            shoot_poses = [[round(float(tgt.shoot_xy[0]), 3), round(float(tgt.shoot_xy[1]), 3)]]
+        if not shoot_poses:
+            shoot_poses = [_safe_xy((ox + (1.8 if ox < cx else -1.8), oy))]
+        entry: dict[str, Any] = {
+            "centerXYZ": [round(float(ox), 3), round(float(oy), 3), round(float(oz), 3)],
+            "shootXY": shoot_poses[0],
+            "priority": round(float(tgt.priority), 2),
+        }
+        if tgt.mode != "ranged":
+            entry["mode"] = tgt.mode
+        if tgt.opening_key:
+            entry["openingKey"] = tgt.opening_key
+            parts_k = tgt.opening_key.split()
+            copy_idx = int(parts_k[2]) if len(parts_k) >= 3 and parts_k[2].isdigit() else 1
+            sk = tgt.sensor_key or _sensor_for_key(tgt.opening_key, tgt.alliance, copy_idx)
+            if sk:
+                entry["sensorKey"] = sk
+            after_sc = tgt.after_score or intuited_after.get((parts_k[0], tgt.alliance), "")
+            if after_sc:
+                entry["afterScore"] = after_sc
+        if tgt.support_key:
+            entry["supportKey"] = tgt.support_key
+            entry.setdefault("afterScore", tgt.after_score or "rest")
+        if tgt.piece_kinds:
+            entry["pieceKinds"] = list(tgt.piece_kinds)
+        if len(shoot_poses) >= 2:
+            entry["shootPosesXY"] = shoot_poses
+        return entry
+
+    discovered = discover_scoring_targets_from_field(season, field, graph=compiled_graph)
+    targets_by_al: dict[str, list[dict[str, Any]]] = {"BLUE": [], "RED": []}
+    for tgt in discovered:
+        if tgt.alliance in targets_by_al:
+            targets_by_al[tgt.alliance].append(_target_to_dict(tgt))
+
+    # Duck-typed FakeField fallback when rule-backed discovery finds no openings for an alliance.
     for al in ("BLUE", "RED"):
-        al_sign = side_sign[al]
-        place_tgts: list[dict[str, Any]] = []
+        if targets_by_al[al]:
+            continue
         for it in items:
-            if it.kind != GeometryKind.SHAPE or not isinstance(it.alliance, Alliance) or it.alliance.name != al:
+            if it.kind != GeometryKind.OPENING or not isinstance(it.alliance, Alliance) or it.alliance.name != al:
                 continue
-            if any(tok in it.of for tok in ("wall", "station", "perimeter", "guardrail", "carpet", "tape", "zone.")):
-                continue
-            if award_pts and it.of not in award_pts:
-                continue
-            support_key = f"{it.of} {al.lower()} {it.copy}"
-            try:
-                placements.validate_support(support_key)
-            except Exception:
+            if any(tok in it.of for tok in ("chute", "outpost", "source", "station", "tape")):
                 continue
             center = _item_center_xyz(it)
             if center is None:
                 continue
             ox, oy, oz = center
-            dx, dy = (cx + al_sign * 0.65 * hx) - ox, cy - oy
-            dn = hypot(dx, dy) or 1.0
-            place_tgts.append({
-                "mode": "place",
-                "supportKey": support_key,
-                "centerXYZ": [round(ox, 3), round(oy, 3), round(max(0.25, min(2.2, oz)), 3)],
-                "shootXY": _safe_xy((ox + (dx / dn) * 0.72, oy + (dy / dn) * 0.72), r=0.45),
-                "afterScore": "rest",
-                "priority": round(award_pts.get(it.of, 1.0), 2),
-            })
-        combined = openings_by_al[al] + place_tgts
+            key = f"{it.of} {al.lower()} {it.copy}"
+            base_tgt = ScoringTargetSpec(alliance=al, opening_key=key, center_xyz=(ox, oy, max(0.3, oz)), shoot_xy=(ox, oy))
+            hydrated_tgt, _ = _hydrate_one_target_opening(field, base_tgt, piece_radius_m, intuited_after)
+            ref_bot = ConceptRobotSpec(
+                "seed", "Seed", float(lim["frame_side_m"]), float(lim["frame_side_m"]), 0.08,
+                float(lim["stowed_height_m"]), float(lim["max_height_m"]), 0.25, 45.0,
+                4.4, 4.5, 5.0, int(lim["cycler_cap"]), 0.15,
+                (IntakePortSpec("in", "front", 0.55, 0.16, 0.7, 0.3),),
+                (seed_out_port,),
+            )
+            sampled = sample_feasible_launch_poses(hydrated_tgt, ref_bot, field, compiled_graph, max_poses=4)
+            s_xys = tuple((p[0], p[1]) for p in sampled)
+            if s_xys:
+                hydrated_tgt = ScoringTargetSpec(
+                    alliance=hydrated_tgt.alliance,
+                    opening_key=hydrated_tgt.opening_key,
+                    center_xyz=hydrated_tgt.center_xyz,
+                    shoot_xy=s_xys[0],
+                    shoot_poses_xy=s_xys,
+                    opening_normal=hydrated_tgt.opening_normal,
+                    rim_outer_radius_m=hydrated_tgt.rim_outer_radius_m,
+                    rim_clearance_m=hydrated_tgt.rim_clearance_m,
+                    after_score=hydrated_tgt.after_score,
+                )
+            targets_by_al[al].append(_target_to_dict(hydrated_tgt))
+
+    try:
+        discovered_endgame = discover_endgame_targets(season, field)
+    except Exception:
+        discovered_endgame = {}
+    banking_targets: dict[str, list[dict[str, Any]]] = {}
+    if route_modes:
+        _, discovered_bank = extract_season_human_routes(season, field, route_modes=list(route_modes))
+        for bt in discovered_bank:
+            entry_bt: dict[str, Any] = {
+                "routeId": bt.route_id,
+                "key": bt.key,
+                "openingKey": bt.opening_key,
+                "openingThrough": [round(float(c), 4) for c in bt.opening_through],
+                "approachXY": _safe_xy(bt.approach_xy, r=0.45),
+                "dropXYZ": [round(float(c), 4) for c in bt.drop_xyz],
+                "capacityPieces": int(bt.capacity_pieces),
+            }
+            if bt.during_periods:
+                entry_bt["duringPeriods"] = list(bt.during_periods)
+            if bt.lane_drops_xyz:
+                entry_bt["laneDropsXYZ"] = [[round(float(c), 4) for c in pt] for pt in bt.lane_drops_xyz]
+            banking_targets.setdefault(bt.alliance, []).append(entry_bt)
+
+    scoring_targets: dict[str, Any] = {}
+    endgame_targets: dict[str, Any] = {}
+    for al in ("BLUE", "RED"):
+        al_sign = side_sign[al]
+        combined = list(targets_by_al[al])
         combined.sort(key=lambda t: (-float(t.get("priority", 1.0)), str(t.get("openingKey") or t.get("supportKey") or "")))
         if combined:
             combined[0]["ferryXY"] = _safe_xy((cx + al_sign * 0.55 * hx, cy + 0.35 * hy))
             scoring_targets[al] = combined[0] if len(combined) == 1 else combined
 
-        # Discover award-backed robot endgame climb/support Thing IDs from native rules.
+        if discovered_endgame.get(al):
+            native_eg_list: list[dict[str, Any]] = []
+            for eg_spec in discovered_endgame[al]:
+                ax, ay = _safe_xy(eg_spec.approach_xy, r=0.45)
+                eg_dict: dict[str, Any] = {
+                    "key": eg_spec.key,
+                    "approachXY": [ax, ay],
+                    "targetXYZ": [round(float(c), 4) for c in eg_spec.target_xyz],
+                    "periods": list(eg_spec.periods),
+                    "pointsByPeriod": {str(k): float(v) for k, v in eg_spec.points_by_period.items()},
+                    "minReachHeightM": round(float(eg_spec.min_reach_height_m), 4),
+                    "stepReachM": round(float(eg_spec.step_reach_m), 4),
+                    "requiredBumperBottomM": round(float(eg_spec.required_bumper_bottom_m), 4),
+                    "liftBodyBottomM": round(float(eg_spec.lift_body_bottom_m), 4),
+                    "levelRank": int(eg_spec.level_rank),
+                }
+                if eg_spec.ends_xyz:
+                    eg_dict["endsXYZ"] = [[round(float(c), 4) for c in pt] for pt in eg_spec.ends_xyz]
+                if eg_spec.approach_poses_xy:
+                    eg_dict["approachPosesXY"] = [_safe_xy(pt, r=0.45) for pt in eg_spec.approach_poses_xy]
+                if eg_spec.award_ids:
+                    eg_dict["awardIds"] = list(eg_spec.award_ids)
+                if eg_spec.ladder_keys:
+                    eg_dict["ladderKeys"] = list(eg_spec.ladder_keys)
+                native_eg_list.append(eg_dict)
+            endgame_targets[al] = native_eg_list
+            continue
+
+        # Discover award-backed robot endgame climb/support Thing IDs from native rules (FakeField fallback).
         eg_thing_ids: set[str] = set()
         eg_seen: set[int] = set()
 
@@ -1224,7 +1210,7 @@ def build_starter_scenario_and_graph(
                 "endsXYZ": [[round(ex, 3), round(ey - 0.35, 3), round(ez, 3)], [round(ex, 3), round(ey + 0.35, 3), round(ez, 3)]],
             })
         if eg_list:
-            endgame_targets[al] = eg_list[:3]
+            endgame_targets[al] = eg_list
 
     robots_per = max(1, int(round(_si((answers_doc.get("clock") or {}).get("robots_per_alliance"), 3.0) or 3.0)))
     robots: list[dict[str, Any]] = []
@@ -1332,6 +1318,10 @@ def build_starter_scenario_and_graph(
         "preload": "season",
         "scoringTargets": scoring_targets,
     }
+    if route_modes:
+        scenario["routeModes"] = list(route_modes)
+    if banking_targets:
+        scenario["bankingTargets"] = banking_targets
     if endgame_targets:
         scenario["endgameTargets"] = endgame_targets
     if physical_events:
@@ -1344,6 +1334,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--season", required=True, help="Installed season name, snapshot.json, season.py, or 'example'")
     parser.add_argument("--out-dir", required=True, type=Path, help="Output directory for bots/, behaviors/, alliances/, and starter scenario")
     parser.add_argument("--area", action="append", default=[], dest="areas", help="Explicit native area key(s) for stock_selector")
+    parser.add_argument("--route-mode", action="append", default=[], dest="route_modes", help="Optional human/banking route mode(s) to discover")
     args = parser.parse_args(argv)
 
     from game_model.answers import answers
@@ -1357,7 +1348,10 @@ def main(argv: list[str] | None = None) -> int:
     resolved_areas = list(args.areas) if args.areas else _extract_floor_area_keys(field, answers_doc)
     files = seed_cast_from_answers(answers_doc, resolved_areas, field=field, season=season)
     if field is not None and not p.exists() and args.season != "example":
-        files.update(build_starter_scenario_and_graph(args.season, season, field, answers_doc, resolved_areas))
+        files.update(build_starter_scenario_and_graph(
+            args.season, season, field, answers_doc, resolved_areas,
+            route_modes=args.route_modes or None,
+        ))
     for rel, payload in files.items():
         dst = args.out_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)

@@ -559,3 +559,520 @@ extracted = {
     assert.deepEqual(packedRun.score, expectedScore, `Packed replay score for ${row.id} must match study cell score`);
   }
 });
+
+test('M3: concept:showcase --solo-study isolates solo runs into studies/solo-scoring.html without corrupting 6-bot margins', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-solo-showcase-'));
+  try {
+    const replaysDir = path.join(dir, 'replays');
+    mkdirSync(replaysDir, {recursive: true});
+    writeFileSync(path.join(replaysDir, 'index.html'), '<html></html>\n', 'utf8');
+    writeFileSync(path.join(replaysDir, 'manifest.json'), JSON.stringify({
+      schema: 'agent-frc/concept-replay-manifest@1',
+      seasonLabel: 'Synthetic Yard',
+      runs: [
+        {
+          id: 'alpha-s3',
+          title: '#1 alpha (seed 3, 50-30)',
+          mode: 'physics3d',
+          trace: 'alpha-s3.trace.json',
+          native: 'alpha-s3.native.json',
+          score: {blue: 50, red: 30},
+          candidates: [{id: 'alpha', name: 'Alpha Shooter', slots: ['B1']}],
+        },
+        {
+          id: 'solo-alpha-s1',
+          solo: true,
+          title: '#1 alpha [solo] (seed 1, 180-0)',
+          mode: 'physics3d',
+          trace: 'solo-alpha-s1.trace.json',
+          native: 'solo-alpha-s1.native.json',
+          score: {blue: 180, red: 0},
+          qcPassed: true,
+          peakPitchDeg: 14.2,
+          candidates: [{id: 'alpha', name: 'Alpha Shooter', slots: ['B1']}],
+        },
+      ],
+    }, null, 2) + '\n', 'utf8');
+
+    const matchStudy = path.join(dir, 'match-study.json');
+    writeFileSync(matchStudy, JSON.stringify({
+      ranking: [{rank: 1, id: 'alpha', meanMargin: 20, worstMargin: 10, costSignals: {massLbMax: 112}}],
+    }) + '\n', 'utf8');
+
+    const soloStudy = path.join(dir, 'solo-study.json');
+    writeFileSync(soloStudy, JSON.stringify({
+      ranking: [{rank: 1, id: 'alpha', meanMargin: 180, worstMargin: 165, costSignals: {massLbMax: 112}}],
+    }) + '\n', 'utf8');
+
+    const outDir = path.join(dir, 'showcase');
+    const res = buildConceptShowcase({
+      replaysDir,
+      studyFiles: [matchStudy],
+      soloStudyFiles: [soloStudy],
+      outDir,
+    });
+    assert.equal(res.candidateCount, 1);
+    assert.equal(res.runCount, 1);
+    assert.equal(res.soloCandidateCount, 1);
+    assert.equal(res.soloRunCount, 1);
+
+    const html = readFileSync(res.indexPath, 'utf8');
+    // Failing control: 6-bot alpha card must retain meanMargin=20, worstMargin=10 (NOT averaged with 180 solo score!)
+    const matchCard = html.match(/<article class="cand-card[^"]*" data-candidate="alpha"[\s\S]*?<\/article>/)?.[0] ?? '';
+    assert.match(matchCard, /<dt>Mean margin<\/dt><dd>20<\/dd>/);
+    assert.match(matchCard, /<dt>Worst margin<\/dt><dd>10<\/dd>/);
+    assert.doesNotMatch(matchCard, /solo-alpha-s1/);
+
+    // Solo section & dedicated studies/solo-scoring.html exist and link solo-alpha-s1
+    assert.match(html, /id="solo-scoring-study"/);
+    assert.match(html, /studies\/solo-scoring\.html/);
+    assert.match(html, /solo-alpha-s1/);
+    const soloPage = readFileSync(path.join(outDir, 'studies', 'solo-scoring.html'), 'utf8');
+    assert.match(soloPage, /180/);
+    assert.match(soloPage, /14\.2°/);
+    assert.match(soloPage, /PASS/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('M3: concept-tournament --help advertises --run-id-prefix and --isolate-solo', () => {
+  const res = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'concept-tournament.mjs'), '--help'], {encoding: 'utf8'});
+  assert.equal(res.status, 0);
+  assert.match(res.stdout, /--run-id-prefix/);
+  assert.match(res.stdout, /--isolate-solo/);
+});
+
+test('M3: concept:showcase --solo-study keys off study candidates without duplicating internal bot IDs from solo runs', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-solo-dedupe-'));
+  try {
+    const replaysDir = path.join(dir, 'replays');
+    mkdirSync(replaysDir, {recursive: true});
+    writeFileSync(path.join(replaysDir, 'index.html'), '<html></html>\n', 'utf8');
+    writeFileSync(path.join(replaysDir, 'manifest.json'), JSON.stringify({
+      schema: 'agent-frc/concept-replay-manifest@1',
+      seasonLabel: 'Synthetic Yard',
+      runs: [
+        {
+          id: 'solo-median-reference-s3',
+          solo: true,
+          title: '#1 median-reference [solo] (seed 3, 140-0)',
+          mode: 'physics3d',
+          trace: 'solo-median-reference-s3.trace.json',
+          native: 'solo-median-reference-s3.native.json',
+          score: {blue: 140, red: 0},
+          qcPassed: true,
+          peakPitchDeg: {B1: 9.8},
+          // Bot JSON inside the trace carries internal template id `median-cycler`, distinct from study candidateId `median-reference`.
+          candidates: [{id: 'median-cycler', name: 'Median Cycler', slots: ['B1']}],
+        },
+      ],
+    }, null, 2) + '\n', 'utf8');
+
+    const soloStudy = path.join(dir, 'solo-study.json');
+    writeFileSync(soloStudy, JSON.stringify({
+      ranking: [{rank: 1, id: 'median-reference', meanMargin: 140, worstMargin: 125, costSignals: {massLbMax: 108}}],
+    }) + '\n', 'utf8');
+
+    const outDir = path.join(dir, 'showcase');
+    const res = buildConceptShowcase({
+      replaysDir,
+      soloStudyFiles: [soloStudy],
+      outDir,
+    });
+    // Failing control: previously soloCandMap invented a 2nd card for `median-cycler` (soloCandidateCount === 2).
+    assert.equal(res.soloCandidateCount, 1);
+
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /data-solo-candidate="median-reference"/);
+    assert.doesNotMatch(html, /data-solo-candidate="median-cycler"/);
+    assert.match(html, /9\.8°/);
+    assert.match(html, /solo-median-reference-s3/);
+
+    const soloPage = readFileSync(path.join(outDir, 'studies', 'solo-scoring.html'), 'utf8');
+    assert.match(soloPage, /median-reference/);
+    assert.doesNotMatch(soloPage, /data-solo-candidate="median-cycler"|<code>median-cycler<\/code>/);
+    assert.match(soloPage, /9\.8°/);
+    assert.match(soloPage, /PASS/);
+    assert.match(soloPage, /solo-median-reference-s3/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('M3: concept-showcase --opportunity-study renders RP, bonus pills, awards, delivery route verdicts, climbs & replay links', () => {
+  // Catches dropped --opportunity-study cards/tables or missing replay deep-links.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-opp-showcase-'));
+  try {
+    const replaysDir = path.join(dir, 'replays');
+    mkdirSync(replaysDir, {recursive: true});
+    writeFileSync(path.join(replaysDir, 'index.html'), '<html></html>\n', 'utf8');
+    writeFileSync(path.join(replaysDir, 'manifest.json'), JSON.stringify({
+      schema: 'agent-frc/concept-replay-manifest@1',
+      seasonLabel: 'Synthetic Arena',
+      runs: [
+        {
+          id: 'opp-climber-l3-ctx-l3-s1',
+          title: '#1 climber-l3 [ctx-l3] (seed 1, 90-40)',
+          mode: 'physics3d',
+          trace: 'opp-climber-l3-ctx-l3-s1.trace.json',
+          native: 'opp-climber-l3-ctx-l3-s1.native.json',
+          score: {blue: 90, red: 40},
+          rankingPoints: {blue: 4, red: 0},
+          qcPassed: true,
+          candidates: [{id: 'climber-l3', name: 'Climber L3', slots: ['B1']}],
+        },
+      ],
+    }) + '\n', 'utf8');
+
+    const oppStudy = path.join(dir, 'climb-opp.json');
+    writeFileSync(oppStudy, JSON.stringify({
+      title: 'Staged Climb & Route Study',
+      side: 'blue',
+      qcPassed: true,
+      native: {mode: 'physics3d'},
+      contexts: [{id: 'ctx-l3'}],
+      ranking: [{
+        rank: 1,
+        id: 'climber-l3',
+        meanMargin: 50,
+        meanRp: 4.0,
+        bonusRpRates: {'award.bonus-climb': 1.0},
+        awardMeans: {'award.climb-3': 30, 'award.climb-1-auto': 15},
+        routeMeans: {ALLOWED: {'route.bottom': 3}, UNRESOLVED: {}, VIOLATION: {}, bankedFocalMean: 4, humanShotsMean: 2, humanScoredMean: 1},
+        climbMeans: {focalRate: 1.0, focalLevels: {'AUTO:L1': 1.0, 'TELEOP:L3': 1.0}},
+      }],
+      comparison: {
+        cells: [{
+          context: 'ctx-l3',
+          role: 'climber-l3',
+          score: {blue: 90, red: 40},
+          meanRp: 4.0,
+          bonusRpRates: {'award.bonus-climb': 1.0},
+          awardMeans: {'award.climb-3': 30, 'award.climb-1-auto': 15},
+          routeMeans: {ALLOWED: {'route.bottom': 3}, UNRESOLVED: {}, VIOLATION: {}, bankedFocalMean: 4, humanShotsMean: 2, humanScoredMean: 1},
+          climbMeans: {focalRate: 1.0, focalLevels: {'AUTO:L1': 1.0, 'TELEOP:L3': 1.0}},
+        }],
+      },
+    }) + '\n', 'utf8');
+
+    const outDir = path.join(dir, 'showcase');
+    const res = buildConceptShowcase({
+      replaysDir,
+      opportunityStudyFiles: [oppStudy],
+      outDir,
+    });
+    assert.equal(res.opportunityStudyCount, 1);
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /id="scoring-opportunity-studies"/);
+    assert.match(html, /Staged Climb &amp; Route Study/);
+    assert.match(html, /bonus-climb 100%/);
+    assert.match(html, /ALLOWED bottom \(3\)/);
+    assert.match(html, /banked 4/);
+    assert.match(html, /AUTO:L1/);
+    assert.match(html, /TELEOP:L3/);
+    assert.match(html, /opp-climber-l3-ctx-l3-s1/);
+
+    const oppPage = readFileSync(path.join(outDir, 'studies', 'opp-climb-opp.html'), 'utf8');
+    assert.match(oppPage, /id="opportunity-study-table"/);
+    assert.match(oppPage, /opp-climber-l3-ctx-l3-s1/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('M3: opportunity showcase avoids substring context collisions (auto-leader vs not-auto-leader) and RED-slot opponent matching', () => {
+  // Catches false substring match `-not-auto-leader-` -> `-auto-leader-` and opponent R1 slot candidate collision.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-opp-exact-'));
+  try {
+    const replaysDir = path.join(dir, 'replays');
+    mkdirSync(replaysDir, {recursive: true});
+    writeFileSync(path.join(replaysDir, 'index.html'), '<html></html>\n', 'utf8');
+    writeFileSync(path.join(replaysDir, 'manifest.json'), JSON.stringify({
+      schema: 'agent-frc/concept-replay-manifest@1',
+      seasonLabel: 'Synthetic Arena',
+      runs: [
+        {
+          id: 'win-banker-bot-not-auto-leader-s2',
+          title: '#1 banker-bot [not-auto-leader] (seed 2, 120-70)',
+          mode: 'physics3d',
+          trace: 'win-banker-bot-not-auto-leader-s2.trace.json',
+          native: 'win-banker-bot-not-auto-leader-s2.native.json',
+          score: {blue: 120, red: 70},
+          roleId: 'banker-bot',
+          contextId: 'not-auto-leader',
+          studyId: 'window-study',
+          focalSlot: 'B1',
+          // `runner-bot` appears ONLY as RED opponent R1 here — must NOT match BLUE focal `runner-bot`!
+          candidates: [
+            {id: 'banker-bot', name: 'Banker Bot', slots: ['B1']},
+            {id: 'runner-bot', name: 'Runner Bot', slots: ['R1']},
+          ],
+        },
+        {
+          // Legacy-style entry without roleId/contextId to test boundary fallback regex too.
+          id: 'win-alt-bot-not-auto-leader-s3',
+          title: '#2 alt-bot (seed 3, 110-80)',
+          mode: 'physics3d',
+          trace: 'win-alt-bot-not-auto-leader-s3.trace.json',
+          native: 'win-alt-bot-not-auto-leader-s3.native.json',
+          score: {blue: 110, red: 80},
+          candidates: [
+            {id: 'alt-bot', name: 'Alt Bot', slots: ['B1']},
+            {id: 'runner-bot', name: 'Runner Bot', slots: ['R2']},
+          ],
+        },
+      ],
+    }) + '\n', 'utf8');
+
+    const oppStudy = path.join(dir, 'window-study.json');
+    writeFileSync(oppStudy, JSON.stringify({
+      title: 'Window Split Study',
+      side: 'blue',
+      comparison: {
+        study: 'window-study',
+        cells: [
+          {context: 'auto-leader', role: 'banker-bot', score: {blue: 100, red: 80}, meanRp: 3.0},
+          {context: 'not-auto-leader', role: 'banker-bot', score: {blue: 120, red: 70}, meanRp: 4.0},
+          {context: 'auto-leader', role: 'runner-bot', score: {blue: 90, red: 85}, meanRp: 2.0},
+          {context: 'not-auto-leader', role: 'alt-bot', score: {blue: 110, red: 80}, meanRp: 3.0},
+        ],
+      },
+      contexts: [{id: 'auto-leader'}, {id: 'not-auto-leader'}],
+      ranking: [
+        {rank: 1, id: 'banker-bot', meanMargin: 35, meanRp: 3.5},
+        {rank: 2, id: 'runner-bot', meanMargin: 5, meanRp: 2.0},
+        {rank: 3, id: 'alt-bot', meanMargin: 30, meanRp: 3.0},
+      ],
+    }) + '\n', 'utf8');
+
+    const outDir = path.join(dir, 'showcase');
+    buildConceptShowcase({
+      replaysDir,
+      opportunityStudyFiles: [oppStudy],
+      outDir,
+    });
+    const oppPage = readFileSync(path.join(outDir, 'studies', 'opp-window-study.html'), 'utf8');
+    const rowFor = (ctx, role) => {
+      const m = oppPage.match(new RegExp(`<tr>\\s*<td><code>${ctx}</code></td>\\s*<td><strong>${role}</strong></td>[\\s\\S]*?</tr>`));
+      assert.ok(m, `missing row for ${ctx} / ${role}`);
+      return m[0];
+    };
+    // Exact match succeeds for not-auto-leader / banker-bot and not-auto-leader / alt-bot
+    assert.match(rowFor('not-auto-leader', 'banker-bot'), /win-banker-bot-not-auto-leader-s2/);
+    assert.match(rowFor('not-auto-leader', 'alt-bot'), /win-alt-bot-not-auto-leader-s3/);
+    // Failing controls: auto-leader / banker-bot must NOT falsely link to not-auto-leader; auto-leader / runner-bot must NOT match RED R1!
+    assert.doesNotMatch(rowFor('auto-leader', 'banker-bot'), /win-banker-bot-not-auto-leader-s2/);
+    assert.doesNotMatch(rowFor('auto-leader', 'runner-bot'), /win-banker-bot-not-auto-leader-s2|win-alt-bot-not-auto-leader-s3/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('Showcase decluttering: scopes primary and solo cards 1-to-1 without prefix or opportunity-study leakage', () => {
+  // Catches cross-study replay pollution (opportunity runs leaking onto #candidates/#solo-candidates/#match-reel)
+  // and shorter-prefix IDs (`drum` matching `drum-v1`, `hopper` matching `hopper-climb`).
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-declutter-'));
+  try {
+    const replaysDir = path.join(dir, 'replays');
+    mkdirSync(replaysDir, {recursive: true});
+    writeFileSync(path.join(replaysDir, 'index.html'), '<html></html>\n', 'utf8');
+    writeFileSync(path.join(replaysDir, 'manifest.json'), JSON.stringify({
+      schema: 'agent-frc/concept-replay-manifest@1',
+      seasonLabel: 'Synthetic Yard',
+      runs: [
+        {
+          id: 'route-drum-feed-s1',
+          studyId: 'feed-routes',
+          roleId: 'drum-cycler',
+          contextId: 'feed',
+          solo: true,
+          title: '#1 drum-cycler [feed] (seed 1, 210-0)',
+          mode: 'physics3d',
+          trace: 'route-drum-feed-s1.trace.json',
+          native: 'route-drum-feed-s1.native.json',
+          score: {blue: 210, red: 0},
+          candidates: [{id: 'drum', name: 'Drum', slots: ['B1']}],
+        },
+        {
+          id: 'climb-hopper-alliance-s1',
+          studyId: 'climb-levels',
+          roleId: 'hopper-climb',
+          contextId: 'alliance',
+          title: '#1 hopper-climb [alliance] (seed 1, 300-150)',
+          mode: 'physics3d',
+          trace: 'climb-hopper-alliance-s1.trace.json',
+          native: 'climb-hopper-alliance-s1.native.json',
+          score: {blue: 300, red: 150},
+          candidates: [
+            {id: 'hopper', name: 'Hopper', slots: ['B1']},
+            {id: 'drum', name: 'Drum', slots: ['B2']},
+          ],
+        },
+        {
+          id: 'solo-drum-s1',
+          studyId: 'solo-scoring',
+          roleId: 'drum',
+          contextId: 'solo',
+          solo: true,
+          title: '#1 drum [solo] (seed 1, 200-0)',
+          mode: 'physics3d',
+          trace: 'solo-drum-s1.trace.json',
+          native: 'solo-drum-s1.native.json',
+          score: {blue: 200, red: 0},
+          candidates: [{id: 'drum', name: 'Drum', slots: ['B1']}],
+        },
+        {
+          id: 'solo-drum-v1-s2',
+          studyId: 'solo-scoring',
+          roleId: 'drum-v1',
+          contextId: 'solo',
+          solo: true,
+          title: '#2 drum-v1 [solo] (seed 2, 160-0)',
+          mode: 'physics3d',
+          trace: 'solo-drum-v1-s2.trace.json',
+          native: 'solo-drum-v1-s2.native.json',
+          score: {blue: 160, red: 0},
+          candidates: [{id: 'drum-v1', name: 'Drum v1', slots: ['B1']}],
+        },
+        {
+          id: 'drum-s3',
+          studyId: 'ranking',
+          roleId: 'drum',
+          contextId: 'regional',
+          title: '#1 drum (seed 3, 250-180)',
+          mode: 'physics3d',
+          trace: 'drum-s3.trace.json',
+          native: 'drum-s3.native.json',
+          score: {blue: 265, red: 190},
+          candidates: [{id: 'drum', name: 'Drum', slots: ['B1']}],
+        },
+        {
+          id: 'drum-v1-s4',
+          studyId: 'ranking',
+          roleId: 'drum-v1',
+          contextId: 'regional',
+          title: '#2 drum-v1 (seed 4, 210-180)',
+          mode: 'physics3d',
+          trace: 'drum-v1-s4.trace.json',
+          native: 'drum-v1-s4.native.json',
+          score: {blue: 215, red: 185},
+          candidates: [{id: 'drum-v1', name: 'Drum v1', slots: ['B1']}],
+        },
+      ],
+    }, null, 2) + '\n', 'utf8');
+
+    const rankStudy = path.join(dir, 'ranking.json');
+    writeFileSync(rankStudy, JSON.stringify({
+      comparison: {study: 'ranking'},
+      ranking: [
+        {rank: 1, id: 'drum', meanMargin: 75, worstMargin: 60},
+        {rank: 2, id: 'drum-v1', meanMargin: 30, worstMargin: 20},
+      ],
+    }) + '\n', 'utf8');
+
+    const soloStudy = path.join(dir, 'solo-scoring.json');
+    writeFileSync(soloStudy, JSON.stringify({
+      comparison: {study: 'solo-scoring'},
+      ranking: [
+        {rank: 1, id: 'drum', meanMargin: 200, worstMargin: 200},
+        {rank: 2, id: 'drum-v1', meanMargin: 160, worstMargin: 160},
+      ],
+    }) + '\n', 'utf8');
+
+    const oppStudy = path.join(dir, 'feed-routes.json');
+    writeFileSync(oppStudy, JSON.stringify({
+      title: 'Feed Routes',
+      side: 'blue',
+      comparison: {
+        study: 'feed-routes',
+        cells: [{context: 'feed', role: 'drum-cycler', score: {blue: 210, red: 0}, meanRp: 4}],
+      },
+      ranking: [{rank: 1, id: 'drum-cycler', meanMargin: 210}],
+    }) + '\n', 'utf8');
+
+    const oppClimb = path.join(dir, 'climb-levels.json');
+    writeFileSync(oppClimb, JSON.stringify({
+      title: 'Climb Levels',
+      side: 'blue',
+      comparison: {
+        study: 'climb-levels',
+        cells: [{context: 'alliance', role: 'hopper-climb', score: {blue: 300, red: 150}, meanRp: 6}],
+      },
+      ranking: [{rank: 1, id: 'hopper-climb', meanMargin: 150}],
+    }) + '\n', 'utf8');
+
+    const outDir = path.join(dir, 'showcase');
+    const res = buildConceptShowcase({
+      replaysDir,
+      studyFiles: [rankStudy],
+      soloStudyFiles: [soloStudy],
+      opportunityStudyFiles: [oppStudy, oppClimb],
+      outDir,
+    });
+    assert.equal(res.runCount, 2);
+    assert.equal(res.soloRunCount, 2);
+
+    const html = readFileSync(res.indexPath, 'utf8');
+    const soloDrumCard = html.match(/<article class="cand-card" data-solo-candidate="drum"[\s\S]*?<\/article>/)?.[0] ?? '';
+    const rankDrumCard = html.match(/<article class="cand-card[^"]*" data-candidate="drum"[\s\S]*?<\/article>/)?.[0] ?? '';
+    const matchReel = html.match(/<section class="reel" id="match-reel"[\s\S]*?<\/section>/)?.[0] ?? '';
+
+    // 1-to-1 links on solo & ranking cards, with normalized score replacing stale study score
+    assert.match(soloDrumCard, /3D Solo Replays \(1\)/);
+    assert.match(soloDrumCard, /solo-drum-s1/);
+    assert.doesNotMatch(soloDrumCard, /solo-drum-v1-s2|route-drum-feed-s1/);
+    assert.doesNotMatch(soloDrumCard, /\(\d+\s+solo pts\)/);
+
+    assert.match(rankDrumCard, /Consequential matches \(1\)/);
+    assert.match(rankDrumCard, /drum-s3/);
+    assert.match(rankDrumCard, /seed 3, 265-190/);
+    assert.doesNotMatch(rankDrumCard, /250-180|drum-v1-s4|climb-hopper-alliance-s1/);
+
+    // Match reel excludes opportunity runs; opportunity section still links both opportunity replays
+    assert.doesNotMatch(matchReel, /climb-hopper-alliance-s1/);
+    assert.match(html, /route-drum-feed-s1/);
+    assert.match(html, /climb-hopper-alliance-s1/);
+    assert.match(html, /Watch #1 Solo Baseline/);
+    // Failing control: without --solo-expectation, #solo-expectation-audit is not rendered
+    assert.doesNotMatch(html, /id="solo-expectation-audit"/);
+
+    // Passing case: with --solo-expectation, #solo-expectation-audit renders Expected vs Actual + Path QC + Watch 3D
+    const expPath = path.join(dir, 'solo-exp.json');
+    writeFileSync(expPath, JSON.stringify({
+      runs: [{
+        runId: 'solo-drum-s1',
+        studyId: 'solo-scoring',
+        candidateId: 'drum',
+        expectedTotalPts: 200,
+        expectedRangePts: [165, 235],
+        actualTotalPts: 215,
+        deltaPts: 15,
+        autoPts: 28,
+        teleopPts: 187,
+        climbPts: 0,
+        primaryLane: 'underpass',
+        laneSummary: 'Underpass 92%',
+        pathSmoothnessOk: true,
+        uncommandedReversals: 1,
+        allChecksPassed: true,
+        explanation: 'Within expected range; serial intake and flat underpass verified.',
+      }],
+    }) + '\n', 'utf8');
+    const resExp = buildConceptShowcase({
+      replaysDir,
+      studyFiles: [rankStudy],
+      soloStudyFiles: [soloStudy],
+      soloExpectationFile: expPath,
+      outDir: path.join(dir, 'showcase-exp'),
+    });
+    const htmlExp = readFileSync(resExp.indexPath, 'utf8');
+    assert.match(htmlExp, /id="solo-expectation-audit"/);
+    assert.match(htmlExp, /Expected vs\. Actual Solo Study Audit \(1\/1 PASS\)/);
+    assert.match(htmlExp, /Path PASS \(1 rev\)/);
+    assert.match(htmlExp, /Underpass 92%/);
+    assert.match(htmlExp, /replays\/index\.html\?run=solo-drum-s1&amp;bot=B1/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

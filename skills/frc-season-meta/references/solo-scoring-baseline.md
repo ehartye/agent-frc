@@ -22,4 +22,14 @@ Give the robot a legal opening and a repeatable acquisition, transport and deliv
 
 Compute a score ceiling under named premises. A relaxed bound can assume perfect delivery or immediate access to stock. A route estimate includes travel and the volume and rates the robot can handle. A witnessed score uses the observations from the physical run and the native referee's credits. Record the assumptions that account for the differences. If the rates needed for a defensible number are missing, give the timing or capacity bound the evidence supports and name the missing inputs.
 
-Compare continuing ordinary play with any terminal action the case can support. Include the time required to reach the objective, complete it and satisfy the native assessment. Carry the best supported solo policy and its open assumptions to the full-roster study, where traffic, partners and opponents can change the result.
+Compare continuing ordinary play with any terminal action the case can support. Include the time required to reach the objective, complete it and satisfy the native assessment.
+
+## Verify Expected vs. Actual and Resolve Pathing Oscillation
+
+Before accepting any simulated solo baseline, pair the first-principles expected range (`expectedSolo`: expected points by period, cycle count, serial intake floor, and primary corridor lane) with the 3D physics rehearsal (`concept-rehearsal.mjs isolate --mode physics3d --bot B1 --strict-qc`).
+
+1. **Flag pathing oscillation as a defect:** Frequent oscillation, `4 s` back-and-forth thrashing (`path >= 3.8 m` for `<= 0.45 m` net movement), or repeated uncommanded `>125°` moving reversals (`robot_path_oscillation`) indicates a pathing or arbiter-hysteresis defect (corridor cost tie, waypoint handoff, batch-unload preemption, or closed-window transition deadband). Resolve it before trusting the score.
+2. **Verify physical invariants:** Confirm serial intake cadence (`acquireS / captured >= effective_intake_s`), intended flat-underpass vs. ramp routing, physical climb docking before elevation/latch credit, and active-window closing return timing.
+3. **Explain, gate, and carry forward:** If actual 3D points fall outside the expected range without a verified physical cause (for example, an exact window cutoff or finite supply limit), fix the underlying scenario, corridor graph, or behavior and re-run until expected and actual align (`soloAudit.allChecksPassed === true`). Running `concept:study` on a solo study with `--run-id-prefix solo- --pack-replays <dir> --strict-qc` automatically populates `results.soloExpectation` (and optional `--solo-expectation-out <file>`).
+
+Carry the verified solo results into the full-roster alliance study via `--solo-foundation <solo-results.json> --require-solo-foundation` (or `"soloFoundation"` / `"requireSoloFoundation"` in `STUDY.json`), where traffic, partners and opponents can change the result while the gate confirms every candidate has a passing solo foundation.

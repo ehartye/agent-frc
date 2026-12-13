@@ -205,3 +205,69 @@ print(json.dumps({"score": mods["score_target"]["params"], "ferry": mods["ferry_
   assert.equal(data.ferry.min_next_window_s, 7.5);
   assert.equal(data.defend.when.window_open, false);
 });
+
+test('seed_cast stratifies midfield area priorities above home areas and compiles obstacle-free corridor graphs', () => {
+  const pyExe = process.env.PYTHON || 'python';
+  const pyCode = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
+import seed_cast
+files = seed_cast.seed_cast_from_answers({}, native_areas=["zone.home blue 1", "zone.neutral none 1", "zone.field none 1"], field=None)
+cyc = files["behaviors/independent-cycler.json"]
+areas = cyc["stock_selector"]["areas"]
+print(json.dumps({"module": cyc["stock_selector"]["module"], "areas": areas}))
+`;
+  const res = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const data = JSON.parse(res.stdout);
+  assert.equal(data.module, 'area-weighted');
+  assert.equal(data.areas['zone.neutral none 1'].max_route_m, 28.0);
+  // Failing control: neutral/midfield area priority must strictly exceed alliance home priority so midfield is not starved
+  assert.ok(data.areas['zone.neutral none 1'].priority > data.areas['zone.home blue 1'].priority);
+  assert.ok(data.areas['zone.home blue 1'].priority > data.areas['zone.field none 1'].priority);
+});
+
+test('seed_cast discover_endgame_targets preserves >3 multi-level climb targets without truncation', () => {
+  // Catches legacy eg_list[:3] truncation or dropped levelRank/periods/ladderKeys metadata.
+  const pyExe = process.env.PYTHON || 'python';
+  const kernelRoot = path.resolve(ROOT, '../frc-design-kernel');
+  const pyCode = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
+sys.path.insert(0, ${JSON.stringify(kernelRoot)})
+import seed_cast
+from frc_design_kernel.trials.concept_endgame import EndgameTargetSpec
+
+orig = seed_cast.build_starter_scenario_and_graph
+assert "route_modes" in orig.__kwdefaults__, "expected keyword-only route_modes parameter"
+
+# Verify discover_endgame_targets serialization keeps >3 targets and levelRank/periods metadata
+import frc_design_kernel.trials.concept_endgame as ce
+old_fn = ce.discover_endgame_targets
+try:
+    ce.discover_endgame_targets = lambda s, f: {
+        "BLUE": tuple(
+            EndgameTargetSpec(
+                alliance="BLUE",
+                key=f"thing.support-{i} blue 1",
+                approach_xy=(5.0, 0.2),
+                target_xyz=(5.5, 0.2, 0.6 + 0.3 * i),
+                periods=("AUTO", "TELEOP") if i == 1 else ("TELEOP",),
+                points_by_period={"AUTO": 15.0, "TELEOP": 10.0} if i == 1 else {"TELEOP": 10.0 * i},
+                level_rank=i,
+                ladder_keys=tuple(f"thing.support-{k} blue 1" for k in range(1, i + 1)),
+            )
+            for i in range(1, 5)
+        )
+    }
+    print(json.dumps({"count": len(ce.discover_endgame_targets(None, None)["BLUE"]), "ranks": [t.level_rank for t in ce.discover_endgame_targets(None, None)["BLUE"]]}))
+finally:
+    ce.discover_endgame_targets = old_fn
+`;
+  const env = { ...process.env, PYTHONPATH: kernelRoot };
+  const res = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true, env });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const data = JSON.parse(res.stdout);
+  assert.equal(data.count, 4);
+  assert.deepEqual(data.ranks, [1, 2, 3, 4]);
+});

@@ -35,6 +35,8 @@ svg{display:block;width:100%;height:auto}svg text{fill:var(--muted);font:11px va
 .range{fill:var(--band)}.even{stroke:var(--bad);stroke-width:1.5;stroke-dasharray:2 2}.base{stroke:var(--ink);stroke-width:1}
 .dot-in{fill:var(--good)}.dot-out{fill:var(--bad)}code{font-size:.9em}
 .badge{display:inline-block;border-radius:4px;padding:0 6px;font-size:.85rem;white-space:nowrap}.badge.warn{background:var(--warn-bg);border:1px solid var(--warn-edge)}
+.rp-pills{display:flex;flex-wrap:wrap;gap:4px}.rp-pill{display:inline-block;padding:1px 6px;border-radius:3px;font:600 .78rem ui-monospace,Consolas,monospace;background:var(--band);color:var(--good);border:1px solid var(--good)}
+.verdict-allowed{color:var(--good);font-weight:600}.verdict-unresolved{color:var(--warn-edge);font-weight:600}.verdict-violation{color:var(--bad);font-weight:600}
 #official-limits details{padding:.6rem 0;border-bottom:1px solid var(--line)}#official-limits summary{cursor:pointer;overflow-wrap:anywhere}
 #official-limits th,#official-limits td{min-width:6.5rem}#official-limits td:nth-child(5){min-width:15rem}
 `;
@@ -113,14 +115,46 @@ function sweepCaption(row) {
   return `${range}${unused} ${esc(row.statement??'Other swept quantities are held at their base values.')}`;
 }
 
+function formatAwardsSummary(awardMeans) {
+  const entries = Object.entries(awardMeans ?? {}).filter(([, v]) => Number.isFinite(v) && v > 0);
+  if (!entries.length) return '—';
+  return entries.map(([k, v]) => `<code>${esc(k.replace(/^award\./, ''))}</code>: ${num(v)}`).join('<br>');
+}
+
+function formatRoutesSummary(routeMeans) {
+  if (!routeMeans) return '—';
+  const parts = [];
+  for (const [status, cls] of [['ALLOWED', 'verdict-allowed'], ['UNRESOLVED', 'verdict-unresolved'], ['VIOLATION', 'verdict-violation']]) {
+    for (const [rid, cnt] of Object.entries(routeMeans[status] ?? {})) {
+      if (cnt > 0) parts.push(`<span class="${cls}">${esc(status)}</span> <code>${esc(rid.replace(/^route\./, ''))}</code> (${num(cnt)})`);
+    }
+  }
+  if (Number(routeMeans.bankedFocalMean) > 0) parts.push(`banked: ${num(routeMeans.bankedFocalMean)}`);
+  if (Number(routeMeans.humanShotsMean) > 0) parts.push(`human shots: ${num(routeMeans.humanScoredMean ?? 0)}/${num(routeMeans.humanShotsMean)}`);
+  return parts.length ? parts.join('<br>') : '—';
+}
+
+function formatClimbsSummary(climbMeans) {
+  const levels = Object.entries(climbMeans?.focalLevels ?? {}).filter(([, v]) => Number(v) > 0);
+  if (!levels.length) return '—';
+  return levels.map(([k, v]) => `<code>${esc(k)}</code>: ${pct(Number(v))}`).join('<br>');
+}
+
+function formatBonusPills(bonusRpRates) {
+  const entries = Object.entries(bonusRpRates ?? {}).filter(([, v]) => Number(v) > 0);
+  if (!entries.length) return '—';
+  return `<div class="rp-pills">${entries.map(([k, v]) => `<span class="rp-pill">${esc(k.replace(/^award\./, ''))} ${pct(Number(v))}</span>`).join('')}</div>`;
+}
+
 export function resultsPage(results) {
   const ranking=results.ranking??[], contexts=results.contexts??[], flips=results.fragility?.flips??[];
+  const hasRp=ranking.some(r=>Number.isFinite(r.meanRp));
   const leader=ranking[0], second=ranking[1];
   const decided={meanMargin:'by mean margin',worstMargin:`on worst margin: ${esc(second?.id)} has the same mean`,id:`only by ID order: ${esc(second?.id)} has the same mean and worst margin`}[results.leaderDecidedBy]??'';
   const s=r=>r.costSignals??{};
   const screens=results.officialLimits;
   const rows=ranking.map(r=>`<tr><td class="n">${r.rank}</td><th scope="row">${esc(r.id)}</th><td>${esc(r.concept??'—')}</td>
-<td class="n">${num(r.meanMargin)}</td><td class="n">${num(r.worstMargin)}</td><td class="n">${num(r.maximumRegret)}</td>
+<td class="n">${num(r.meanMargin)}</td><td class="n">${num(r.worstMargin)}</td><td class="n">${num(r.maximumRegret)}</td>${hasRp?`<td class="n">${num(r.meanRp)}</td>`:''}
 <td class="n">${num(s(r).massLbMax)}</td><td class="n">${num(s(r).inputPorts)}</td><td class="n">${num(s(r).outputPorts)}</td>
 <td>${yes(s(r).ranged)}</td><td>${yes(s(r).turret)}</td><td>${yes(s(r).adjustableElevation)}</td><td>${yes(s(r).firesWhileMoving)}</td>
 <td class="n">${pct(s(r).assumedShare)}</td><td class="n">${num(r.featureCount)}</td><td>${yes(r.pareto)}</td><td>${screens?.[r.id]?
@@ -153,6 +187,23 @@ ${openTests.length?`<details><summary>${openTests.length} grouped undecided refe
     rl.firePerS!=null?`fire ≤ ${num(rl.firePerS)}/s`:null,
     rl.intakePerS!=null?`intake ≤ ${num(rl.intakePerS)}/s`:null,
   ].filter(Boolean).join(', ')}${rl.basis?` (${esc(rl.basis)})`:''}${rlCapped.length?` · Capped candidates: ${rlCapped.map(c=>`<code>${esc(c)}</code>`).join(', ')}`:''}</p>`:'';
+  const hasOpportunity = ranking.some(r => Number.isFinite(r.meanRp) || r.bonusRpRates || r.awardMeans || r.routeMeans || r.climbMeans);
+  const opportunityRows = hasOpportunity
+    ? ranking.map(r => `<tr><th scope="row">${esc(r.id)}</th><td class="n">${num(r.meanRp)}</td><td>${formatBonusPills(r.bonusRpRates)}</td><td>${formatAwardsSummary(r.awardMeans)}</td><td>${formatRoutesSummary(r.routeMeans)}</td><td>${formatClimbsSummary(r.climbMeans)}</td></tr>`).join('\n')
+    : '';
+  const oppCells = (results.comparison?.cells ?? []).filter(c => Number.isFinite(c.meanRp) || c.awardMeans || c.routeMeans || c.climbMeans);
+  const oppCellRows = oppCells.length > 1
+    ? oppCells.map(c => `<tr><td>${esc(c.context)}</td><th scope="row">${esc(c.role)}</th><td class="n">${num(c.meanRp)}</td><td>${formatBonusPills(c.bonusRpRates)}</td><td>${formatAwardsSummary(c.awardMeans)}</td><td>${formatRoutesSummary(c.routeMeans)}</td><td>${formatClimbsSummary(c.climbMeans)}</td></tr>`).join('\n')
+    : '';
+  const opportunitySection = hasOpportunity
+    ? `<section id="scoring-opportunities"><h2>Scoring opportunities, Ranking Points &amp; routes</h2>
+<div class="scroll"><table class="opp-table"><thead><tr><th>Candidate</th><th>Mean RP</th><th>Bonus RP attainment</th><th>Awards (mean)</th><th>Delivery routes &amp; banking</th><th>Climbs (period:level)</th></tr></thead>
+<tbody>${opportunityRows}</tbody></table></div>
+${oppCellRows ? `<details style="margin-top:.75rem"><summary>Per-context opportunity breakdown (${oppCells.length} cell${oppCells.length===1?'':'s'})</summary>
+<div class="scroll"><table class="opp-table"><thead><tr><th>Context</th><th>Candidate</th><th>Mean RP</th><th>Bonus RP attainment</th><th>Awards (mean)</th><th>Delivery routes &amp; banking</th><th>Climbs</th></tr></thead>
+<tbody>${oppCellRows}</tbody></table></div></details>` : ''}
+</section>`
+    : '';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Concept study results</title><style>${inlineThemeFonts()}${STYLE}</style></head>
@@ -163,10 +214,11 @@ ${rateLimitLine}
 ${heading}
 ${banner}
 <h2>Ranking</h2>
-<div class="scroll"><table id="ranking"><thead><tr><th>Rank</th><th>Candidate</th><th>Concept</th><th>Mean margin</th><th>Worst margin</th><th>Max regret</th>
+<div class="scroll"><table id="ranking"><thead><tr><th>Rank</th><th>Candidate</th><th>Concept</th><th>Mean margin</th><th>Worst margin</th><th>Max regret</th>${hasRp?'<th>Mean RP</th>':''}
 <th>Mass max (lb)</th><th>Input ports</th><th>Output ports</th><th>Ranged</th><th>Turret</th><th>Adjustable elevation</th><th>Fires moving</th><th>Assumed</th><th>Features</th><th>Pareto</th><th>Limits</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
 <p class="muted">Margins are alliance points minus opponent points in paid match points, averaged over the contexts. Regret is against the best base candidate in each context. Pareto: no other candidate has an equal or higher mean margin with an equal or lower maximum mass and feature count and is better in one of them.</p>
+${opportunitySection}
 ${screens?nativeLimitDetails(screens):''}
 ${openRefereeSection}
 <h2>Margin by context</h2>

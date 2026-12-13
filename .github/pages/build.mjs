@@ -31,7 +31,7 @@ import { buildPractice } from './practice.mjs';
 const source=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(source,'../..');
 const {positionals,values}=parseArgs({allowPositionals:true,options:{
-  'kernel-source':{type:'string'}, 'guide-only':{type:'boolean'}
+  'kernel-source':{type:'string'}, 'guide-only':{type:'boolean'}, 'allow-unpinned':{type:'boolean'}
 }});
 const kernelSource=values['kernel-source'];
 if (positionals.length>1 || (values['guide-only'] ? Boolean(kernelSource) : !kernelSource)) {
@@ -225,7 +225,7 @@ buildRoleReport(reviewConcepts(architectureStudy,evidenceReader(root)),path.join
 if (values['guide-only']) await writeFile(path.join(output,'field-lab.html'),
   '<!doctype html><html><head><title>3D Field Lab</title></head><body><header><h1>3D Field Lab</h1></header>'+
   '<main><p>This is a guide-only preview. Build with --kernel-source to solve the four 3D MuJoCo practice matches and official referee receipts.</p></main></body></html>');
-else await buildPractice(output,{source:path.resolve(kernelSource)});
+else await buildPractice(output,{source:path.resolve(kernelSource), allowUnpinned: Boolean(values['allow-unpinned'])});
 for (const [filename, kind] of [
   ['field-lab.html', 'lab'],
   ['alliance-completion.html', 'report'],

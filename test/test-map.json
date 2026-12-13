@@ -96,6 +96,7 @@
       "showcase-evidence.test.mjs",
       "simulation-checks.test.mjs",
       "simulation-input-roles.test.mjs",
+      "solo-foundation-gate.test.mjs",
       "spatial-elevation.test.mjs",
       "subsystem-contracts.test.mjs",
       "swerve-loaded.test.mjs",
