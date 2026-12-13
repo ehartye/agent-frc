@@ -227,14 +227,13 @@ print(json.dumps({"module": cyc["stock_selector"]["module"], "areas": areas}))
   assert.ok(data.areas['zone.home blue 1'].priority > data.areas['zone.field none 1'].priority);
 });
 
-test('seed_cast discover_endgame_targets preserves >3 multi-level climb targets without truncation', () => {
+test('seed_cast discover_endgame_targets preserves >3 multi-level climb targets without truncation',
+  { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Run the CAD kernel checks at the qualified station' }, () => {
   // Catches legacy eg_list[:3] truncation or dropped levelRank/periods/ladderKeys metadata.
-  const pyExe = process.env.PYTHON || 'python';
-  const kernelRoot = path.resolve(ROOT, '../frc-design-kernel');
+  const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   const pyCode = `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
-sys.path.insert(0, ${JSON.stringify(kernelRoot)})
 import seed_cast
 from frc_design_kernel.trials.concept_endgame import EndgameTargetSpec
 
@@ -264,8 +263,7 @@ try:
 finally:
     ce.discover_endgame_targets = old_fn
 `;
-  const env = { ...process.env, PYTHONPATH: kernelRoot };
-  const res = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true, env });
+  const res = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stderr || res.stdout);
   const data = JSON.parse(res.stdout);
   assert.equal(data.count, 4);

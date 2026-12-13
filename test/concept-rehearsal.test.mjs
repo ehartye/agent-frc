@@ -166,14 +166,13 @@ print(json.dumps(manifest["runs"][0]))
   assert.equal(entry.missedShots.B1.total, 2);
 });
 
-test('concept_rehearsal parses extended endgame/banking targets and preserves summary replayEvents & zero liftExtM', async t => {
+test('concept_rehearsal parses extended endgame/banking targets and preserves summary replayEvents & zero liftExtM',
+  { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Run the CAD kernel checks at the qualified station' }, async t => {
   // Catches dropped extended endgame/banking metadata, dropped human/bank/climb replayEvents, and falsy zero liftExtM overwrite.
   const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-  const kernelRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../../frc-design-kernel');
   const pyCode = `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../scripts'))})
-sys.path.insert(0, ${JSON.stringify(kernelRoot)})
 from frc_design_kernel.trials.concept_human_routes import BankingTargetSpec
 from frc_design_kernel.trials.concept_spec import EndgameTargetSpec, StaffedSupplySpec
 from concept_rehearsal import _parse_endgame_target, _parse_banking_target, _parse_staffed_supply, _build_replay_events
@@ -242,8 +241,7 @@ print(json.dumps({
 }))
 `;
   const { spawnSync } = await import('node:child_process');
-  const env = { ...process.env, PYTHONPATH: kernelRoot };
-  const out = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true, env });
+  const out = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
   assert.equal(out.status, 0, out.stderr || out.stdout);
   const data = JSON.parse(out.stdout);
   assert.equal(data.egLevel, 3);
@@ -419,19 +417,18 @@ print(json.dumps({
   assert.match(data.txtFail, /SOLO AUDIT FAIL.*failures=\[lane_fidelity_failed\]/);
 });
 
-test('isolate attaches expectedSolo and soloAudit without re-simulating and fails --strict-qc when soloAudit fails', async t => {
+test('isolate attaches expectedSolo and soloAudit without re-simulating and fails --strict-qc when soloAudit fails',
+  { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Run the CAD kernel checks at the qualified station' }, async t => {
   // Catches dropped scenario= forwarding to isolate_solo_cycle_faults and --strict-qc ignoring failed soloAudit on full-length runs.
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'concept-isolate-audit-'));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   const scriptsDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../scripts');
-  const kernelRoot = path.resolve(scriptsDir, '../../frc-design-kernel');
   const pyCode = `
 import io, json, sys
 from contextlib import redirect_stdout
 from pathlib import Path
 sys.path.insert(0, ${JSON.stringify(scriptsDir)})
-sys.path.insert(0, ${JSON.stringify(kernelRoot)})
 import concept_rehearsal as cr
 from frc_design_kernel.trials.concept_spec import (
     ConceptMatchScenario, ConceptRobotSpec, EndgamePortSpec, IntakePortSpec, OutputPortSpec,
@@ -531,8 +528,7 @@ print(json.dumps({
 }))
 `;
   const { spawnSync } = await import('node:child_process');
-  const env = { ...process.env, PYTHONPATH: kernelRoot };
-  const out = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true, env });
+  const out = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
   assert.equal(out.status, 0, out.stderr || out.stdout);
   const data = JSON.parse(out.stdout);
   assert.equal(data.failHasExpected, true);
