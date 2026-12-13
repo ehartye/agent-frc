@@ -34,7 +34,7 @@
 import { VALIDITY, fromSI, validateConceptBot } from './concept-bot.mjs';
 
 export const SWEEP_MULTIPLIERS=Object.freeze([0.5,0.75,1,1.25,1.5]);
-const MIN_ROLES=2, MAX_ROLES=8, MIN_VALUES=2, MAX_VALUES=9;
+const MIN_ROLES=1, MAX_ROLES=8, MIN_VALUES=2, MAX_VALUES=9;
 
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const quantity=x=>object(x)&&Number.isFinite(x.value)&&typeof x.label==='string';
@@ -108,7 +108,7 @@ function readSweeps(study) {
 export function expandConceptStudy(study,documentsByRole) {
   const docs=documentsByRole instanceof Map?documentsByRole:new Map(Object.entries(documentsByRole??{}));
   if(!Array.isArray(study?.roles)||study.roles.length<MIN_ROLES||study.roles.length>MAX_ROLES)
-    throw Error('A concept study needs 2–8 base roles.');
+    throw Error('A concept study needs 1–8 base roles.');
   const baseRoles=study.roles, ids=new Set(baseRoles.map(r=>r?.id));
   const {defaults,axes:explicit}=readSweeps(study);
   for(const roleId of Object.keys(explicit)){

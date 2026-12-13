@@ -405,3 +405,148 @@ test('WP2 loading overlay helpers handle raw gzip size hints, indeterminate fall
   assert.equal(indet.pct, null);
   assert.equal(indet.detail, '3.0 MB streamed');
 });
+
+test('M3: scoringZoneLines draws feasiblePolys, formatDiagnosticTelemetry formats pitch/missedShots/QC/soloCycleReport, and __replayReady hook exists', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { scoringZoneLines, formatDiagnosticTelemetry } = globalThis.__conceptReplayHelpers;
+
+  // Failing control: without feasiblePolys, a ring with no min/max radius emits 0 vertices; with feasiblePolys it emits polygon edges
+  const emptyVerts = scoringZoneLines({ centerXY: [0, 0], minRadiusM: 0, maxRadiusM: 0 });
+  assert.equal(emptyVerts.length, 0);
+  const polyVerts = scoringZoneLines({
+    centerXY: [0, 0],
+    minRadiusM: 1.5,
+    maxRadiusM: 3.5,
+    feasiblePolys: [[[-2, -1], [-1, -1], [-1, 1], [-2, 1]]],
+  });
+  assert.ok(polyVerts.length >= 48, 'feasiblePolys must emit polygon perimeter segments');
+  assert.ok(js.includes('window.__replayReady'));
+  assert.ok(html.includes('id="solo-cycle-box"'));
+  assert.ok(html.includes('id="shot-telemetry"'));
+  assert.ok(html.includes('id="pitch-telemetry"'));
+  assert.ok(html.includes('id="qc-summary"'));
+
+  // M2 exact kernel summary schema: missedShots[rid].total = misses, peakPitchDeg = {rid: deg}, areaCoverage = {BLUE: {...}}
+  const diagM2 = formatDiagnosticTelemetry({
+    peakPitchDeg: { B1: 18.4, B2: 4.1 },
+    shotCounts: { B1: 50, B2: 12 },
+    placedCounts: { B1: 0, B2: 12 },
+    openingPassages: { B1: 46, B2: 0 },
+    missedShots: {
+      B1: { total: 4, accuracyRollMiss: 3, rimOrWallCollision: 1 },
+      B2: { total: 0, accuracyRollMiss: 0, rimOrWallCollision: 0 },
+    },
+    matchQc: {
+      passed: true,
+      status: 'PASS',
+      failureCount: 0,
+      failures: [],
+      areaCoverage: {
+        BLUE: {
+          'zone.mid none 1': { pieces: 14, share: 0.7, policyBots: 1, captured: 10, visited: true },
+          'zone.home own 1': { pieces: 6, share: 0.3, policyBots: 1, captured: 4, visited: true },
+        },
+        RED: {
+          'zone.mid none 1': { pieces: 10, share: 1.0, policyBots: 1, captured: 8, visited: true },
+        },
+      },
+    },
+    soloCycleReport: {
+      botId: 'B1',
+      mode: 'physics3d',
+      durationS: 166.0,
+      passed: false,
+      stages: [
+        { stage: 'acquire', status: 'ok', count: 10, timeS: 12.5, failureCodes: [], rootHints: [], sampleTimestampsS: [2.0] },
+        { stage: 'deliver', status: 'failed', count: 0, timeS: 5.0, failureCodes: ['shot_occluded_by_obstacle'], rootHints: ['Clear obstacle'], sampleTimestampsS: [18.0] },
+      ],
+      failureCodes: ['shot_occluded_by_obstacle'],
+      rootHints: ['Clear obstacle'],
+      summary: {},
+    },
+  }, null, 'B1');
+  assert.equal(diagM2.pitchText, '18.4° (18.4° max)');
+  assert.equal(diagM2.shotText, '46 / 50 scored (roll 3, rim 1)');
+  assert.equal(diagM2.qcPassed, true);
+  assert.equal(diagM2.qcText, 'PASS · 2 area(s) tracked');
+  assert.equal(diagM2.soloStages.length, 2);
+  assert.equal(diagM2.soloStages[1].status, 'failed');
+
+  // Placer robot (B2) with 0 ranged shots and 12 placed still reports "12 placed", never "0 / 0 scored"
+  const diagPlacer = formatDiagnosticTelemetry({
+    shotCounts: { B2: 12 },
+    placedCounts: { B2: 12 },
+    openingPassages: { B2: 0 },
+    missedShots: { B2: { total: 0, accuracyRollMiss: 0, rimOrWallCollision: 0 } },
+  }, null, 'B2');
+  assert.equal(diagPlacer.shotText, '12 placed');
+});
+
+test('3D replay UI renders Ranking Points, active bonus RP pills, climb badges, delivery routes, and keeps falsy zero liftExtM', () => {
+  // Catches missing RP/climb/route DOM hooks or helper breakage in templates/concept-replay.
+  for (const id of ['blue-rp', 'red-rp', 'bonus-rp-bar', 'climb-badge', 'climb-row', 'climb-telemetry', 'routes-row', 'routes-telemetry', 'referee-routes-group', 'referee-routes']) {
+    assert.ok(html.includes(`id="${id}"`), `index.html missing id="${id}"`);
+  }
+  // Failing control: falsy 0 liftExtM must NOT fallback via || to 0.20 / 0.35 when hook is retracted.
+  assert.match(js, /st\.liftExtM \?\?/);
+
+  new Function(js)();
+  const { lookupRankingPointsTimeline, formatClimbBadges, formatDeliveryRoutesSummary } = globalThis.__conceptReplayHelpers;
+  const rp = lookupRankingPointsTimeline([
+    { t: 0, blueRp: 0, redRp: 0, blueBonusRp: [], redBonusRp: [] },
+    { t: 160, blueRp: 4, redRp: 1, blueBonusRp: ['award.bonus-a', 'award.bonus-b'], redBonusRp: [] },
+  ], 162, {});
+  assert.equal(rp.blueRp, 4);
+  assert.equal(rp.redRp, 1);
+  assert.deepEqual(rp.blueBonusRp, ['award.bonus-a', 'award.bonus-b']);
+  assert.equal(lookupRankingPointsTimeline(null, 10, {}), null);
+
+  assert.deepEqual(formatClimbBadges([
+    { period: 'AUTO', levelRank: 1 },
+    { period: 'TELEOP', levelRank: 3 },
+  ]), ['Auto L1', 'Teleop L3']);
+  const routeTxt = formatDeliveryRoutesSummary({
+    deliveryRoutes: { ALLOWED: { 'route.feed': 4 }, UNRESOLVED: {}, VIOLATION: {} },
+    bankedCounts: { B1: 6 },
+    humanShots: 5,
+    humanScored: 3,
+  }, 'B1');
+  assert.match(routeTxt, /ALLOWED: route\.feed \(4\)/);
+  assert.match(routeTxt, /banked 6/);
+  assert.match(routeTxt, /human 3\/5/);
+});
+
+test('3D replay UI groups run selector by study (<optgroup>) and defaults to first Solo Bot Baseline run', () => {
+  // Catches flat ungrouped dropdowns and defaulting to an opportunity-study run when ?run= is omitted.
+  new Function(js)();
+  const { buildRunSelectHtml, pickDefaultRunIndex, formatRunOptionLabel } = globalThis.__conceptReplayHelpers;
+
+  const mixedRuns = [
+    { id: 'route-a-s1', studyId: 'feed-routes', solo: true, title: '#1 a [feed] (seed 1, 210-0)', score: { blue: 210, red: 0 } },
+    { id: 'win-a-s1', studyId: 'scoring-windows-rp', title: '#1 a [win] (seed 1, 300-200)', score: { blue: 300, red: 200 } },
+    { id: 'solo-alpha-s1', studyId: 'solo-scoring', solo: true, title: '#1 alpha [solo] (seed 1, 320-0)', score: { blue: 320, red: 0 } },
+    { id: 'alpha-s2', studyId: 'ranking', title: '#1 alpha (seed 2, 250-180)', score: { blue: 265, red: 190 } },
+  ];
+
+  const groupedHtml = buildRunSelectHtml(mixedRuns);
+  assert.match(groupedHtml, /<optgroup label="Solo Bot Baseline \(1\)">/);
+  assert.match(groupedHtml, /<optgroup label="Alliance Tournament \(6-Bot\) \(1\)">/);
+  assert.match(groupedHtml, /<optgroup label="Study: Feed Routes \(1\)">/);
+  assert.match(groupedHtml, /<optgroup label="Study: Scoring Windows RP \(1\)">/);
+  // Solo Bot Baseline appears before Alliance Tournament, which appears before targeted studies
+  assert.ok(groupedHtml.indexOf('Solo Bot Baseline') < groupedHtml.indexOf('Alliance Tournament (6-Bot)'));
+  assert.ok(groupedHtml.indexOf('Alliance Tournament (6-Bot)') < groupedHtml.indexOf('Study: Feed Routes'));
+  // Original manifest indices preserved in option values & stale title scores normalized
+  assert.match(groupedHtml, /<option value="2">#1 alpha \[solo\] \(seed 1, 320–0\)<\/option>/);
+  assert.match(groupedHtml, /<option value="3">#1 alpha \(seed 2, 265–190\)<\/option>/);
+  assert.equal(formatRunOptionLabel(mixedRuns[3]), '#1 alpha (seed 2, 265–190)');
+
+  // Failing control: pickDefaultRunIndex must select index 2 (Solo Bot Baseline), NOT index 0 (feed-routes)
+  assert.equal(pickDefaultRunIndex(mixedRuns), 2);
+  assert.equal(pickDefaultRunIndex([mixedRuns[0], mixedRuns[3]]), 1);
+
+  // Single-group manifest omits redundant <optgroup>
+  const singleGroupHtml = buildRunSelectHtml([mixedRuns[3]]);
+  assert.doesNotMatch(singleGroupHtml, /<optgroup/);
+  assert.match(singleGroupHtml, /<option value="0">/);
+});

@@ -583,7 +583,34 @@ body.is-maximized .arena { aspect-ratio: auto; height: 100%; min-height: 0; }
   padding: 7px 10px;
   min-height: 48px;
 }
+.alliance-head { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .alliance span { font: 700 0.88rem var(--replay-display); letter-spacing: 0.02em; }
+.rp-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font: 700 0.68rem/1.2 var(--replay-mono);
+  background: rgba(20, 47, 99, 0.12);
+  color: inherit;
+  border: 1px solid currentColor;
+}
+.rp-badge[hidden] { display: none !important; }
+.bonus-rp-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: -5px 13px 10px;
+}
+.bonus-rp-bar[hidden] { display: none !important; }
+.bonus-rp-pill {
+  font: 600 0.65rem var(--replay-mono);
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: #d4efe3;
+  color: var(--replay-pass);
+  border: 1px solid #8ecdb2;
+}
+.bonus-rp-pill.red { background: #fbe4e1; color: var(--replay-red); border-color: #df9a96; }
 .alliance output { font: 600 1.65rem var(--replay-mono); font-variant-numeric: tabular-nums; }
 .alliance.blue { color: var(--replay-blue); background: #e4eef9; border-right: 1px solid var(--replay-line); }
 .alliance.red { color: var(--replay-red); background: #f5e5e4; }
@@ -624,6 +651,9 @@ body.is-maximized .arena { aspect-ratio: auto; height: 100%; min-height: 0; }
 .telemetry dt { font: 600 0.70rem var(--replay-mono); color: var(--replay-muted); }
 .telemetry dd { margin: 0; font: 500 0.73rem var(--replay-mono); color: var(--replay-ink); overflow-wrap: anywhere; }
 .provenance { margin: 8px 0 0; font: 400 0.70rem var(--replay-mono); color: var(--replay-muted); }
+.solo-cycle-box { margin: 8px 0 0; padding-top: 7px; border-top: 1px solid var(--replay-line); }
+.solo-cycle-box[hidden] { display: none !important; }
+.solo-cycle-heading { margin: 0 0 4px; font: 600 0.70rem var(--replay-mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--replay-muted); }
 
 .referee-drawer {
   margin: 0 13px 12px;

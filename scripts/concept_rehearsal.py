@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import inspect
 import json
 import math
 from math import pi
@@ -214,21 +215,26 @@ def _infer_decline_reasons(
     scoring: dict[str, Any],
     stock_list: list[Any],
     staffed_supplies: tuple[Any, ...],
+    banking_targets: dict[str, Any] | None = None,
 ) -> dict[str, list[str]]:
     reasons_by_bot: dict[str, list[str]] = {}
     stock_areas = {str(s.area) for s in stock_list if getattr(s, "area", "")} | {str(s.area) for s in staffed_supplies if getattr(s, "area", "")}
     for r in robots:
         reasons: list[str] = []
+        behaviors = getattr(r.policy, "behaviors", ()) or ()
+        mod_names = {str(getattr(b, "module", "")) for b in behaviors}
+        is_pure_banker = ("bank_stock" in mod_names) and ("score_target" not in mod_names) and bool((banking_targets or {}).get(r.alliance))
         t_raw = scoring.get(r.alliance)
         targets = list(t_raw) if isinstance(t_raw, tuple) else ([t_raw] if t_raw is not None else [])
         target_kinds = {getattr(t, "mode", None) or getattr(t, "kind", "ranged") for t in targets}
         bot_out_kinds = {getattr(o, "kind", "ranged") for o in getattr(r.spec, "outputs", ())}
-        if targets and bot_out_kinds and not (bot_out_kinds & target_kinds):
-            reasons.append(
-                f"score_target: robot outputs {sorted(bot_out_kinds)} do not match any {r.alliance} target kind {sorted(target_kinds)}"
-            )
-        elif not targets:
-            reasons.append(f"score_target: no scoringTargets defined for {r.alliance}")
+        if not is_pure_banker:
+            if targets and bot_out_kinds and not (bot_out_kinds & target_kinds):
+                reasons.append(
+                    f"score_target: robot outputs {sorted(bot_out_kinds)} do not match any {r.alliance} target kind {sorted(target_kinds)}"
+                )
+            elif not targets:
+                reasons.append(f"score_target: no scoringTargets defined for {r.alliance}")
         opp_tag = " red " if r.alliance == "BLUE" else " blue "
         usable_stock_areas = {a for a in stock_areas if opp_tag not in f" {a} "}
         usable_stock_bases = {a.split(" ", 1)[0] for a in usable_stock_areas}
@@ -344,12 +350,24 @@ def _load_alliance_doc(path: Path | None) -> tuple[dict[int, dict[str, Any]], Pa
 
 def _remap_policy_for_alliance(pol_raw: dict[str, Any], target_alliance: str, native_areas: set[str]) -> dict[str, Any]:
     out = copy.deepcopy(pol_raw)
-    sel = out.get("stock_selector")
-    if not isinstance(sel, dict) or not isinstance(sel.get("areas"), dict):
-        return out
     al_low = target_alliance.lower()
     src_tag = " red " if target_alliance == "BLUE" else " blue "
     dst_tag = " blue " if target_alliance == "BLUE" else " red "
+    if isinstance(out.get("behaviors"), list):
+        for beh in out["behaviors"]:
+            if not isinstance(beh, dict):
+                continue
+            if beh.get("module") == "bank":
+                beh["module"] = "bank_stock"
+            params = beh.get("params")
+            if isinstance(params, dict):
+                for pk in ("target_key", "targetKey", "buffer_key", "bufferKey"):
+                    val = params.get(pk)
+                    if isinstance(val, str) and (src_tag in f" {val} " or dst_tag in f" {val} "):
+                        params[pk] = val.replace(src_tag, dst_tag)
+    sel = out.get("stock_selector")
+    if not isinstance(sel, dict) or not isinstance(sel.get("areas"), dict):
+        return out
     new_areas: dict[str, Any] = {}
     for area_id, cfg in sel["areas"].items():
         if area_id in native_areas and src_tag not in area_id:
@@ -1004,7 +1022,63 @@ def _build_replay_events(
             "rule": rule,
         })
 
-    kind_order = {"score": 0, "placement": 1, "detection": 2, "violation": 3}
+    # Extended summary events (human_delivery, human_throw, robot_bank, climb_latch, climb_unlatch)
+    for ev in (res.get("summary") or {}).get("replayEvents") or ():
+        if not isinstance(ev, dict):
+            continue
+        kind = str(ev.get("kind") or "event")
+        at_s = round(float(ev.get("at", ev.get("t", 0.0))), 4)
+        robot = str(ev["robot"]) if ev.get("robot") is not None else None
+        piece = str(ev["piece"]) if ev.get("piece") is not None else None
+        key_text = str(ev.get("targetKey") or ev.get("routeId") or "")
+        al = _infer_al(ev.get("alliance"), robot, key_text)
+        award_id = str(ev["awardId"]) if ev.get("awardId") else None
+        pts = round(_award_points_for_achievement(season, award_id, at_s), 3) if award_id else 0.0
+        if ev.get("label"):
+            lbl = str(ev["label"])
+        elif kind == "human_throw":
+            lbl = "Human throw (scored)" if ev.get("scored") else "Human throw"
+        elif kind == "human_delivery":
+            lbl = f"Human delivery ({ev.get('routeId') or 'route'})"
+        elif kind == "robot_bank":
+            lbl = f"Robot bank ({ev.get('routeId') or 'buffer'})"
+        elif kind == "climb_latch":
+            lbl = f"Climb latch L{int(ev.get('levelRank', 1))} ({ev.get('period', 'TELEOP')})"
+        elif kind == "climb_unlatch":
+            lbl = f"Climb unlatch ({ev.get('period', 'AUTO')})"
+        else:
+            lbl = kind
+        item_ev: dict[str, Any] = {
+            "kind": kind,
+            "at": at_s,
+            "entryAt": None,
+            "releaseAt": None,
+            "captureAt": None,
+            "piece": piece,
+            "stockIndex": stock_idx_map.get(piece) if piece else None,
+            "robot": robot,
+            "alliance": al,
+            "credited": [award_id] if award_id else [],
+            "points": pts,
+            "label": lbl,
+            "rule": None,
+        }
+        for extra_k in ("routeId", "routeKind", "targetKey", "period", "levelRank", "awardId", "arc", "scored", "direction", "status"):
+            if ev.get(extra_k) is not None:
+                item_ev[extra_k] = ev[extra_k]
+        events_out.append(item_ev)
+
+    kind_order = {
+        "score": 0,
+        "placement": 1,
+        "climb_latch": 1,
+        "climb_unlatch": 1,
+        "human_delivery": 2,
+        "human_throw": 2,
+        "robot_bank": 2,
+        "detection": 3,
+        "violation": 4,
+    }
     events_out.sort(key=lambda e: (e["at"], kind_order.get(e["kind"], 9)))
     return events_out
 
@@ -1387,6 +1461,26 @@ def _build_robot_specs_and_candidates(
                         "maxRadiusM": round(max(feasible), 3),
                         "clipPolys": clip_polys,
                     }
+                    if field is not None:
+                        try:
+                            from frc_design_kernel.trials.spatial_oracle import compute_feasible_scoring_footprint
+
+                            launch_polys = [zp for _, z_polys in (reqs or ()) for zp in z_polys]
+                            f_polys = compute_feasible_scoring_footprint(
+                                ranged_tgt,
+                                spec,
+                                field,
+                                getattr(scenario, "graph", None),
+                                allowed_launch_zones=launch_polys,
+                                piece_radius_m=float(getattr(scenario, "piece_radius_m", 0.075)),
+                            )
+                            if f_polys:
+                                scoring_ring["feasiblePolys"] = [
+                                    [[round(float(x), 4), round(float(y), 4)] for x, y in poly]
+                                    for poly in f_polys
+                                ]
+                        except ImportError:
+                            pass
 
         robot_specs[r.id] = {
             "id": cid,
@@ -1401,6 +1495,20 @@ def _build_robot_specs_and_candidates(
             "capacity": int(getattr(spec, "capacity", 1)),
             "hasRanged": ranged_out is not None,
             "hasEndgame": has_endgame,
+            "endgame": (
+                {
+                    "targetKey": str(getattr(eg_spec, "target_key", "") or ""),
+                    "climbTimeS": round(float(getattr(eg_spec, "climb_s", 3.0)), 3),
+                    "reachHeightM": round(float(getattr(eg_spec, "reach_height_m", 0.74)), 4),
+                    "liftHeightM": round(float(eg_spec.lift_height_m), 4) if getattr(eg_spec, "lift_height_m", None) is not None else None,
+                    "climbPeriods": list(getattr(eg_spec, "climb_periods", ("TELEOP",))),
+                    "unlatchAfterAuto": bool(getattr(eg_spec, "unlatch_after_auto", True)),
+                    "multiStage": bool(getattr(eg_spec, "multi_stage", False)),
+                    "maxStages": int(getattr(eg_spec, "max_stages", 1)),
+                }
+                if has_endgame
+                else None
+            ),
             "inputs": inputs_out,
             "outputs": outputs_out,
             "turretPivotM": turret_pivot,
@@ -1490,7 +1598,9 @@ def _enrich_ai_frames(
             targets = scenario.alliance_scoring_targets(r.alliance) if hasattr(scenario, "alliance_scoring_targets") else ()
             tgt = next((t for t in targets if goal in (t.resolved_id, t.opening_key)), targets[0] if targets else None)
             eg_targets = scenario.alliance_endgame_targets(r.alliance) if hasattr(scenario, "alliance_endgame_targets") else ()
-            eg_tgt = eg_targets[0] if eg_targets else None
+            eg_tgt = next((t for t in eg_targets if goal == t.key), eg_targets[0] if eg_targets else None)
+            bank_targets = tuple((getattr(scenario, "banking_targets", {}) or {}).get(r.alliance, ()))
+            bank_tgt = next((t for t in bank_targets if goal in (t.route_id, t.key)), bank_targets[0] if bank_targets else None)
 
             target_xy = None
             shot_arc_xyz = None
@@ -1513,7 +1623,9 @@ def _enrich_ai_frames(
                 ftgt = next((t for t in targets if getattr(t, "ferry_xy", None) is not None), None)
                 if ftgt is not None and ftgt.ferry_xy is not None:
                     target_xy = [round(float(ftgt.ferry_xy[0]), 4), round(float(ftgt.ferry_xy[1]), 4)]
-            elif action == "climb" and eg_tgt is not None:
+            elif action in ("bank_release", "drive_to_bank") and bank_tgt is not None:
+                target_xy = [round(float(bank_tgt.drop_xyz[0]), 4), round(float(bank_tgt.drop_xyz[1]), 4)]
+            elif action in ("climb", "drive_to_endgame", "unlatch") and eg_tgt is not None:
                 target_xy = [round(float(eg_tgt.target_xyz[0]), 4), round(float(eg_tgt.target_xyz[1]), 4)]
 
             # Turret yaw
@@ -1525,16 +1637,21 @@ def _enrich_ai_frames(
                 turret_yaw = round(rel, 4)
 
             # Lift & hook articulation
-            lift_ext = 0.0
-            hook_reach = 0.0
+            existing_lift = info.get("liftExtM")
             max_lift = max(0.0, float(spec.max_height_m) - float(spec.stowed_height_m))
+            if isinstance(existing_lift, (int, float)) and math.isfinite(float(existing_lift)):
+                lift_ext = round(max(0.0, float(existing_lift)), 4)
+            else:
+                lift_ext = 0.0
+                if (action == "climb" or info.get("latched")) and getattr(getattr(spec, "endgame", None), "enabled", False):
+                    lift_ext = round(max(0.0, min(max_lift, float(spec.endgame.reach_height_m) - float(spec.stowed_height_m))), 4)
+                elif action == "deliver" and tgt is not None and (
+                    getattr(tgt, "mode", "") == "place" or any(getattr(o, "kind", "") == "place" for o in spec.outputs)
+                ):
+                    lift_ext = round(max(0.0, min(max_lift, float(tgt.center_xyz[2]) - float(spec.stowed_height_m))), 4)
+            hook_reach = 0.0
             if (action == "climb" or info.get("latched")) and getattr(getattr(spec, "endgame", None), "enabled", False):
-                lift_ext = round(max(0.0, min(max_lift, float(spec.endgame.reach_height_m) - float(spec.stowed_height_m))), 4)
                 hook_reach = 0.18 if action == "climb" else 0.12
-            elif action == "deliver" and tgt is not None and (
-                getattr(tgt, "mode", "") == "place" or any(getattr(o, "kind", "") == "place" for o in spec.outputs)
-            ):
-                lift_ext = round(max(0.0, min(max_lift, float(tgt.center_xyz[2]) - float(spec.stowed_height_m))), 4)
 
             upright_h = round(float(spec.stowed_height_m) + lift_ext, 4)
             max_ext = round(max([0.0, *intake_exts, hook_reach]), 4)
@@ -1802,6 +1919,10 @@ def pack_replay_viewer(
     run_id: str | None = None,
     run_title: str | None = None,
     why: str | None = None,
+    role_id: str | None = None,
+    context_id: str | None = None,
+    study_id: str | None = None,
+    focal_slot: str | None = None,
     field_cad_sha256: str | None = None,
     cad_json_path: Path | None = None,
     hydrate_field: bool = True,
@@ -1832,9 +1953,21 @@ def pack_replay_viewer(
                 m for m in payload["viewerMeshes"]
                 if not (isinstance(m, dict) and isinstance(m.get("band"), list) and any(v is None for v in m["band"]))
             ]
+        summary = trace.get("summary") or {}
+        raw_solo_audit = summary.get("soloAudit")
+        updated_solo_audit: dict[str, Any] | None = None
+        if isinstance(raw_solo_audit, dict):
+            updated_solo_audit = _sanitize_json({
+                **raw_solo_audit,
+                "runId": safe_rid,
+                "studyId": study_id or raw_solo_audit.get("studyId"),
+                "contextId": context_id or raw_solo_audit.get("contextId"),
+                "candidateId": role_id or raw_solo_audit.get("candidateId"),
+            })
+            if isinstance(payload.get("summary"), dict):
+                payload["summary"] = {**payload["summary"], "soloAudit": updated_solo_audit}
         (output_dir / trace_file).write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8", newline="\n")
         (output_dir / native_file).write_text(json.dumps(_sanitize_json({"nativeOutcome": trace.get("nativeOutcome")}), indent=2, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
-        summary = trace.get("summary") or {}
         entry: dict[str, Any] = {
             "id": safe_rid,
             "title": str(run_title if (run_title and len(traces) == 1) else trace.get("title", safe_rid)),
@@ -1850,10 +1983,43 @@ def pack_replay_viewer(
             entry["candidates"] = trace["candidates"]
         if why:
             entry["why"] = str(why)
+        if role_id:
+            entry["roleId"] = str(role_id)
+        if context_id:
+            entry["contextId"] = str(context_id)
+        if study_id:
+            entry["studyId"] = str(study_id)
+        if focal_slot:
+            entry["focalSlot"] = str(focal_slot)
         if caption:
             entry["caption"] = str(caption)
         if project_score is not None:
             entry["projectScore"] = project_score
+        specs_map = trace.get("robotSpecs") or {}
+        if safe_rid.startswith("solo-") or len(specs_map) == 1:
+            entry["solo"] = True
+        qc_doc = summary.get("matchQc")
+        if isinstance(qc_doc, dict) and "passed" in qc_doc:
+            entry["qcPassed"] = bool(qc_doc["passed"])
+        raw_pitch = summary.get("peakPitchDeg")
+        if isinstance(raw_pitch, dict):
+            pitch_vals = [float(v) for v in raw_pitch.values() if isinstance(v, (int, float)) and math.isfinite(float(v))]
+            if pitch_vals:
+                entry["peakPitchDeg"] = round(max(pitch_vals), 2)
+        elif raw_pitch is not None:
+            entry["peakPitchDeg"] = raw_pitch
+        if summary.get("missedShots") is not None:
+            entry["missedShots"] = summary["missedShots"]
+        if summary.get("blueRankingPoints") is not None or summary.get("redRankingPoints") is not None:
+            entry["rankingPoints"] = {
+                "blue": summary.get("blueRankingPoints"),
+                "red": summary.get("redRankingPoints"),
+            }
+        for opt_k in ("bonusRankingPoints", "climbs", "bankedCounts", "deliveryRoutes"):
+            if summary.get(opt_k) is not None:
+                entry[opt_k] = summary[opt_k]
+        if updated_solo_audit is not None:
+            entry["soloAudit"] = updated_solo_audit
         new_runs.append(entry)
 
     merged_runs = list(existing_runs)
@@ -1953,6 +2119,10 @@ def _parse_endgame_target(alliance: str, v: dict[str, Any], EndgameTargetSpec):
     poses = tuple((float(p[0]), float(p[1])) for p in (v.get("approachPosesXY") or ()))
     approach_xy = (float(v["approachXY"][0]), float(v["approachXY"][1])) if v.get("approachXY") else (poses[0] if poses else (0.0, 0.0))
     t_xyz = v.get("targetXYZ") or v.get("centerXYZ") or [approach_xy[0], approach_xy[1], 1.0]
+    raw_pbp = v.get("pointsByPeriod") or {}
+    points_by_period = {str(k).upper(): float(val) for k, val in raw_pbp.items()} if isinstance(raw_pbp, dict) else {}
+    raw_periods = v.get("periods")
+    periods = tuple(str(p).upper() for p in raw_periods) if isinstance(raw_periods, (list, tuple)) and raw_periods else ("TELEOP",)
     return EndgameTargetSpec(
         alliance=alliance,
         key=str(v["key"]),
@@ -1960,7 +2130,231 @@ def _parse_endgame_target(alliance: str, v: dict[str, Any], EndgameTargetSpec):
         target_xyz=tuple(float(x) for x in t_xyz),
         ends_xyz=tuple(tuple(float(c) for c in pt) for pt in v["endsXYZ"]) if v.get("endsXYZ") else None,
         approach_poses_xy=poses,
+        award_ids=tuple(str(a) for a in (v.get("awardIds") or ())),
+        periods=periods,
+        points_by_period=points_by_period,
+        min_reach_height_m=float(v.get("minReachHeightM", 0.0)),
+        step_reach_m=float(v.get("stepReachM", 0.0)),
+        ladder_keys=tuple(str(k) for k in (v.get("ladderKeys") or ())),
+        required_bumper_bottom_m=float(v.get("requiredBumperBottomM", 0.07)),
+        lift_body_bottom_m=float(v.get("liftBodyBottomM", 0.12)),
+        level_rank=int(v.get("levelRank", 1)),
     )
+
+
+def _parse_banking_target(alliance: str, v: dict[str, Any], BankingTargetSpec):
+    lane_drops = tuple(tuple(float(c) for c in pt) for pt in (v.get("laneDropsXYZ") or ()))
+    return BankingTargetSpec(
+        alliance=alliance,
+        route_id=str(v.get("routeId", "")),
+        key=str(v["key"]),
+        opening_key=str(v.get("openingKey", "")),
+        opening_through=tuple(float(c) for c in (v.get("openingThrough") or (-1.0, 0.0, 0.0))),
+        approach_xy=(float(v["approachXY"][0]), float(v["approachXY"][1])),
+        drop_xyz=tuple(float(c) for c in v["dropXYZ"]),
+        capacity_pieces=int(v.get("capacityPieces", 25)),
+        during_periods=tuple(str(p) for p in (v.get("duringPeriods") or ())),
+        lane_drops_xyz=lane_drops,
+    )
+
+
+def _parse_staffed_supply(s: dict[str, Any], StaffedSupplySpec):
+    rel_xyz = s.get("releaseXYZ")
+    thru = s.get("openingThrough")
+    drop = tuple(float(c) for c in s["dropXYZ"])
+    cdir = s.get("chuteDirXYZ")
+    if cdir:
+        chute_dir = tuple(float(c) for c in cdir)
+    elif rel_xyz:
+        dx, dy = drop[0] - float(rel_xyz[0]), drop[1] - float(rel_xyz[1])
+        dn = math.hypot(dx, dy)
+        chute_dir = (dx / dn, dy / dn, 0.0) if dn > 1e-4 else (tuple(float(c) for c in thru) if thru else (0.0, 0.0, -1.0))
+    elif thru:
+        chute_dir = tuple(float(c) for c in thru)
+    else:
+        chute_dir = (0.0, 0.0, -1.0)
+    rack_xyz = tuple(float(c) for c in s["rackXYZ"]) if s.get("rackXYZ") else None
+    top_xyz = tuple(float(c) for c in s["chuteTopXYZ"]) if s.get("chuteTopXYZ") else None
+    return StaffedSupplySpec(
+        supply_id=str(s["id"]),
+        alliance=str(s["alliance"]).upper(),
+        kind=str(s["kind"]),
+        count=int(s.get("count", 24)),
+        drop_xyz=drop,
+        area=str(s.get("area", "")),
+        interval_s=float(s.get("intervalS", 2.0)),
+        max_uncollected=int(s.get("maxUncollected", 3)),
+        rack_xyz=rack_xyz,
+        chute_top_xyz=top_xyz,
+        chute_dir_xyz=chute_dir,
+        blocked_in_auto=bool(s.get("blockedInAuto", False)),
+        station_humans=int(s.get("stationHumans", 1)),
+        route_id=str(s.get("routeId", "")),
+        route_kind=str(s.get("routeKind", "chute")),
+        opening_key=str(s.get("openingKey", "")),
+        opening_through=tuple(float(c) for c in thru) if thru else (-1.0, 0.0, 0.0),
+        target_key=str(s.get("targetKey", "")),
+        throw_success=float(s.get("throwSuccess", 0.70)),
+        release_xyz=tuple(float(c) for c in rel_xyz) if rel_xyz else None,
+        buffer_key=str(s.get("bufferKey", "")),
+    )
+
+
+def _surface_diagnostics(res: dict[str, Any]) -> None:
+    """Ensure peakPitchDeg, missedShots, areaCoverage, and soloCycleReport surface cleanly in summary and summary.matchQc."""
+    summary = res.setdefault("summary", {})
+    if summary.get("peakPitchDeg") is None:
+        frames = res.get("frames") or ()
+        peak_deg = 0.0
+        saw_pose = False
+        for fr in frames:
+            if not isinstance(fr, dict):
+                continue
+            for pose in (fr.get("robotPoses") or {}).values():
+                if not isinstance(pose, (list, tuple)) or len(pose) < 7:
+                    continue
+                qw, qx, qy, qz = float(pose[3]), float(pose[4]), float(pose[5]), float(pose[6])
+                norm = math.sqrt(qw * qw + qx * qx + qy * qy + qz * qz) or 1.0
+                qx, qy = qx / norm, qy / norm
+                cos_tilt = max(-1.0, min(1.0, 1.0 - 2.0 * (qx * qx + qy * qy)))
+                tilt_deg = math.degrees(math.acos(cos_tilt))
+                if tilt_deg > peak_deg:
+                    peak_deg = tilt_deg
+                saw_pose = True
+        if saw_pose:
+            summary["peakPitchDeg"] = round(peak_deg, 2)
+    qc = summary.get("matchQc")
+    if not isinstance(qc, dict):
+        qc = {"passed": True, "status": "PASS", "failureCount": 0, "failures": []}
+        summary["matchQc"] = qc
+    for key in ("peakPitchDeg", "missedShots", "areaCoverage", "soloCycleReport"):
+        if key in summary and summary[key] is not None and key not in qc:
+            qc[key] = summary[key]
+
+
+def run_solo_cycle_isolation(
+    res_or_scenario: Any,
+    bot_id: str = "B1",
+    *,
+    mode: str = "physics3d",
+    seconds: float = 166.0,
+    seed: int = 1,
+    scenario: Any = None,
+    season: Any = None,
+    field: Any = None,
+) -> dict[str, Any]:
+    """Run kernel solo-cycle stage fault isolation on a rehearsal trace or scenario."""
+    try:
+        from frc_design_kernel.trials.cycle_isolator import isolate_solo_cycle_faults
+    except ImportError as exc:
+        raise ScenarioConfigError(
+            "Solo-cycle fault isolation requires frc_design_kernel.trials.cycle_isolator in the active game runtime."
+        ) from exc
+    kwargs: dict[str, Any] = {
+        "bot_id": bot_id,
+        "mode": mode,
+        "seconds": seconds,
+        "seed": seed,
+    }
+    params = inspect.signature(isolate_solo_cycle_faults).parameters
+    if "season" in params and season is not None:
+        kwargs["season"] = season
+    if "field" in params and field is not None:
+        kwargs["field"] = field
+    if "scenario" in params and scenario is not None:
+        kwargs["scenario"] = scenario
+    return isolate_solo_cycle_faults(res_or_scenario, **kwargs)
+
+
+def format_solo_cycle_report_text(report: dict[str, Any]) -> str:
+    """Format a soloCycleReport dict into concise student-readable diagnostic lines."""
+    lines: list[str] = []
+    audit = report.get("soloAudit") if isinstance(report, dict) else None
+    expected_solo = report.get("expectedSolo") if isinstance(report, dict) else None
+    if isinstance(audit, dict):
+        a_status = "PASS" if audit.get("allChecksPassed", True) else "FAIL"
+        exp_pts = audit.get("expectedTotalPts")
+        exp_rng = audit.get("expectedRangePts")
+        act_pts = audit.get("actualTotalPts")
+        delta = audit.get("deltaPts")
+        exp_str = f"{float(exp_pts):.1f}" if isinstance(exp_pts, (int, float)) else "?"
+        rng_str = (
+            f" [{float(exp_rng[0]):.1f}-{float(exp_rng[1]):.1f}]"
+            if isinstance(exp_rng, (list, tuple)) and len(exp_rng) >= 2
+            else ""
+        )
+        act_str = f"{float(act_pts):.1f}" if isinstance(act_pts, (int, float)) else "?"
+        delta_str = f" (delta {float(delta):+.1f})" if isinstance(delta, (int, float)) else ""
+        a_codes = ", ".join(str(c) for c in (audit.get("failureCodes") or ()))
+        a_tail = f" failures=[{a_codes}]" if a_codes else ""
+        lines.append(f"  [SOLO AUDIT {a_status}] Expected {exp_str}{rng_str} vs Actual {act_str}{delta_str}{a_tail}")
+    elif isinstance(expected_solo, dict):
+        exp_pts = expected_solo.get("expectedTotalPts")
+        exp_rng = expected_solo.get("expectedRangePts")
+        exp_str = f"{float(exp_pts):.1f}" if isinstance(exp_pts, (int, float)) else "?"
+        rng_str = (
+            f" [{float(exp_rng[0]):.1f}-{float(exp_rng[1]):.1f}]"
+            if isinstance(exp_rng, (list, tuple)) and len(exp_rng) >= 2
+            else ""
+        )
+        summary_blk = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+        act_pts = summary_blk.get("blueMatchPoints")
+        act_str = f" vs Actual {float(act_pts):.1f}" if isinstance(act_pts, (int, float)) else ""
+        lines.append(f"  [EXPECTED SOLO] Expected {exp_str}{rng_str}{act_str}")
+    stages = report.get("stages") if isinstance(report.get("stages"), list) else []
+    if not stages and isinstance(report, dict):
+        for st_name in ("acquire", "transit_out", "window_wait", "aim_solve", "deliver", "transit_back", "endgame"):
+            if isinstance(report.get(st_name), dict):
+                stages.append({"stage": st_name, **report[st_name]})
+    for st in stages:
+        status = str(st.get("status", "ok")).upper()
+        name = str(st.get("stage", "stage"))
+        cnt = st.get("count", 0)
+        t_s = float(st.get("timeS", 0.0))
+        codes = ", ".join(str(c) for c in (st.get("failureCodes") or ()))
+        hints = "; ".join(str(h) for h in (st.get("rootHints") or ()))
+        tail = f" failures=[{codes}]" if codes else ""
+        if hints:
+            tail += f" — {hints}"
+        lines.append(f"  [{status}] {name}: count={cnt}, time={t_s:.1f}s{tail}")
+    if not lines:
+        lines.append(f"  Solo report: {json.dumps(report)}")
+    return "\n".join(lines)
+
+
+def _apply_strict_solo_audit_qc(res: dict[str, Any], bot_id: str, strict_qc: bool) -> None:
+    """Enforce solo expectation audit pass on full-length solo/isolated runs when --strict-qc is active."""
+    if not strict_qc:
+        return
+    duration_s = float(res.get("durationS") or 0.0)
+    if duration_s < 45.0:
+        return
+    summary = res.setdefault("summary", {})
+    solo_audit = summary.get("soloAudit")
+    if not isinstance(solo_audit, dict):
+        iso = res.get("soloCycleReport") or summary.get("soloCycleReport")
+        if isinstance(iso, dict) and isinstance(iso.get("soloAudit"), dict):
+            solo_audit = iso["soloAudit"]
+    if not (isinstance(solo_audit, dict) and solo_audit.get("allChecksPassed") is False):
+        return
+    qc = summary.get("matchQc")
+    if not isinstance(qc, dict):
+        qc = {"passed": True, "status": "PASS", "failureCount": 0, "failures": []}
+        summary["matchQc"] = qc
+    failures = list(qc.get("failures") or ())
+    if not any(
+        isinstance(f, dict) and f.get("code") == "solo_expectation_audit_failed" and f.get("robot") == bot_id
+        for f in failures
+    ):
+        failures.append({
+            "code": "solo_expectation_audit_failed",
+            "robot": bot_id,
+            "detail": solo_audit.get("explanation") or ",".join(str(c) for c in (solo_audit.get("failureCodes") or ())),
+        })
+    qc["failures"] = failures
+    qc["failureCount"] = len(failures)
+    qc["passed"] = False
+    qc["status"] = "FAIL"
 
 
 def _load_scenario_and_run(
@@ -1986,8 +2380,12 @@ def _load_scenario_and_run(
     same_as_focal_override: bool = False,
     staffed_supply_interval_s: float | None = None,
     staffed_supply_count: int | None = None,
-) -> dict[str, Any]:
+    solo_bot_id: str | None = None,
+    return_context: bool = False,
+) -> Any:
+    from frc_design_kernel.trials.concept_endgame import discover_endgame_targets
     from frc_design_kernel.trials.concept_geometry import extract_season_supplies
+    from frc_design_kernel.trials.concept_human_routes import BankingTargetSpec, extract_season_human_routes
     from frc_design_kernel.trials.concept_kinematic import run_kinematic_concept_match
     from frc_design_kernel.trials.concept_mujoco import run_mujoco_concept_match
     from frc_design_kernel.trials.concept_spec import (
@@ -2185,14 +2583,33 @@ def _load_scenario_and_run(
                 mirrored.append(r)
         robots = mirrored
 
+    raw_route_modes = cfg.get("routeModes")
+    raw_route_supplies = cfg.get("routeSupplies")
+    route_modes: list[str] | None = None
+    if isinstance(raw_route_modes, str):
+        route_modes = [raw_route_modes]
+    elif isinstance(raw_route_modes, (list, tuple)):
+        route_modes = [str(m) for m in raw_route_modes if str(m).strip()]
+    elif isinstance(raw_route_supplies, (list, tuple)) and all(isinstance(x, str) for x in raw_route_supplies):
+        route_modes = [str(x) for x in raw_route_supplies if str(x).strip()]
+    elif raw_route_supplies == "season":
+        route_modes = ["all"]
+
     use_season_stock = use_season_stock_override or bool(cfg.get("useSeasonStock")) or cfg.get("stock") == "season"
-    use_season_staffed = cfg.get("staffedSupplies") == "season" or (use_season_stock and "staffedSupplies" not in cfg)
-    max_zone_pieces = int(cfg["maxZonePieces"]) if cfg.get("maxZonePieces") is not None else None
-    season_sup = (
-        extract_season_supplies(season, field, max_zone_pieces=max_zone_pieces)
-        if (use_season_stock or use_season_staffed or cfg.get("preload") == "season")
-        else None
+    use_season_staffed = (
+        cfg.get("staffedSupplies") == "season"
+        or raw_route_supplies == "season"
+        or (isinstance(raw_route_supplies, (list, tuple)) and all(isinstance(x, str) for x in raw_route_supplies))
+        or (use_season_stock and "staffedSupplies" not in cfg)
     )
+    max_zone_pieces = int(cfg["maxZonePieces"]) if cfg.get("maxZonePieces") is not None else None
+    if use_season_stock or use_season_staffed or cfg.get("preload") == "season":
+        if route_modes is not None:
+            season_sup = extract_season_supplies(season, field, max_zone_pieces=max_zone_pieces, route_modes=route_modes)
+        else:
+            season_sup = extract_season_supplies(season, field, max_zone_pieces=max_zone_pieces)
+    else:
+        season_sup = None
     if season_sup and season_sup.get("stock_warnings"):
         for w in season_sup["stock_warnings"]:
             print(
@@ -2235,30 +2652,55 @@ def _load_scenario_and_run(
 
     if use_season_staffed and season_sup is not None:
         staffed_supplies = tuple(season_sup["staffed_supplies"])
+    elif isinstance(raw_route_supplies, list) and any(isinstance(x, dict) for x in raw_route_supplies):
+        staffed_supplies = tuple(_parse_staffed_supply(s, StaffedSupplySpec) for s in raw_route_supplies if isinstance(s, dict))
     else:
         staffed_supplies = tuple(
-            StaffedSupplySpec(
-                supply_id=str(s["id"]),
-                alliance=str(s["alliance"]).upper(),
-                kind=str(s["kind"]),
-                count=int(s.get("count", 24)),
-                drop_xyz=tuple(float(c) for c in s["dropXYZ"]),
-                area=str(s.get("area", "")),
-                interval_s=float(s.get("intervalS", 2.0)),
-                max_uncollected=int(s.get("maxUncollected", 3)),
-            )
+            _parse_staffed_supply(s, StaffedSupplySpec)
             for s in (cfg.get("staffedSupplies") if isinstance(cfg.get("staffedSupplies"), list) else ())
         )
-    if staffed_supply_interval_s is not None or staffed_supply_count is not None:
+    throw_override: float | None = None
+    if cfg.get("throwSuccess") is not None:
+        throw_override = float(cfg["throwSuccess"])
+    elif cfg.get("humanThrows") is False:
+        throw_override = 0.0
+    elif isinstance(cfg.get("humanThrows"), (int, float)) and not isinstance(cfg.get("humanThrows"), bool):
+        throw_override = float(cfg["humanThrows"])
+    elif isinstance(cfg.get("humanThrows"), dict) and cfg["humanThrows"].get("throwSuccess") is not None:
+        throw_override = float(cfg["humanThrows"]["throwSuccess"])
+    if staffed_supply_interval_s is not None or staffed_supply_count is not None or throw_override is not None:
         from dataclasses import replace as dc_replace
         staffed_supplies = tuple(
             dc_replace(
                 sp,
                 count=int(staffed_supply_count) if staffed_supply_count is not None else sp.count,
                 interval_s=float(staffed_supply_interval_s) if staffed_supply_interval_s is not None else sp.interval_s,
+                throw_success=(
+                    throw_override
+                    if (throw_override is not None and getattr(sp, "route_kind", "chute") in ("over_wall", "over_wall_score"))
+                    else sp.throw_success
+                ),
             )
             for sp in staffed_supplies
         )
+
+    banking_targets: dict[str, tuple[BankingTargetSpec, ...]] = {}
+    raw_bt = cfg.get("bankingTargets")
+    if raw_bt == "season" or (raw_bt is None and route_modes is not None):
+        raw_bank_list = (season_sup or {}).get("banking_targets")
+        if raw_bank_list is None:
+            _, raw_bank_list = extract_season_human_routes(season, field, route_modes=route_modes or ["bank"])
+        by_al_bt: dict[str, list[BankingTargetSpec]] = {}
+        for bt in raw_bank_list:
+            by_al_bt.setdefault(bt.alliance, []).append(bt)
+        banking_targets = {al: tuple(lst) for al, lst in by_al_bt.items()}
+    elif isinstance(raw_bt, dict):
+        for k, v in raw_bt.items():
+            al = k.upper()
+            if isinstance(v, list):
+                banking_targets[al] = tuple(_parse_banking_target(al, item, BankingTargetSpec) for item in v)
+            elif isinstance(v, dict):
+                banking_targets[al] = (_parse_banking_target(al, v, BankingTargetSpec),)
 
     scoring: dict[str, Any] = {}
     for k, v in cfg.get("scoringTargets", {}).items():
@@ -2269,12 +2711,16 @@ def _load_scenario_and_run(
             scoring[al] = _parse_scoring_target(al, v, ScoringTargetSpec)
 
     endgame: dict[str, Any] = {}
-    for k, v in cfg.get("endgameTargets", {}).items():
-        al = k.upper()
-        if isinstance(v, list):
-            endgame[al] = tuple(_parse_endgame_target(al, item, EndgameTargetSpec) for item in v)
-        else:
-            endgame[al] = _parse_endgame_target(al, v, EndgameTargetSpec)
+    raw_eg = cfg.get("endgameTargets")
+    if raw_eg == "season":
+        endgame = discover_endgame_targets(season, field)
+    elif isinstance(raw_eg, dict):
+        for k, v in raw_eg.items():
+            al = k.upper()
+            if isinstance(v, list):
+                endgame[al] = tuple(_parse_endgame_target(al, item, EndgameTargetSpec) for item in v)
+            else:
+                endgame[al] = _parse_endgame_target(al, v, EndgameTargetSpec)
 
     raw_rl = rate_limits_override if rate_limits_override is not None else cfg.get("rateLimits")
     rate_limits = None
@@ -2285,6 +2731,11 @@ def _load_scenario_and_run(
             basis=str(raw_rl.get("basis", "")),
         )
     clearance_m = float(clearance_margin_override if clearance_margin_override is not None else cfg.get("clearanceMarginM", 0.02))
+    if solo_bot_id:
+        solo_robots = [r for r in robots if r.id == solo_bot_id]
+        if not solo_robots:
+            raise ScenarioConfigError(f"{scenario_path}: solo bot {solo_bot_id!r} not found in scenario robots.")
+        robots = solo_robots
     scenario = ConceptMatchScenario(
         id=str(cfg["id"]),
         title=str(cfg.get("title", cfg["id"])),
@@ -2301,24 +2752,29 @@ def _load_scenario_and_run(
         field_seed=int(seed_override if seed_override is not None else cfg.get("fieldSeed", 1)),
         accuracy_scale=float(cfg.get("accuracyScale", 1.0)),
         staffed_supplies=staffed_supplies,
+        banking_targets=banking_targets,
         clearance_margin_m=clearance_m,
         rate_limits=rate_limits,
         use_field_obstacles=bool(cfg.get("useFieldObstacles", True)),
     )
+    is_solo = len(robots) == 1
+    sim_save_frames = bool(save_frames or is_solo)
     if mode == "physics3d":
         try:
-            res = run_mujoco_concept_match(season, field, scenario, seconds=seconds, save_frames=save_frames)
+            res = run_mujoco_concept_match(season, field, scenario, seconds=seconds, save_frames=sim_save_frames)
         except (ImportError, RuntimeError) as exc:
             if "mujoco" in str(exc).lower():
                 raise ScenarioConfigError(f"physics3d unavailable: mujoco is not installed in the active game runtime ({exc})") from exc
             raise
     else:
-        res = run_kinematic_concept_match(season, field, scenario, seconds=seconds, save_frames=save_frames)
+        res = run_kinematic_concept_match(season, field, scenario, seconds=seconds, save_frames=sim_save_frames)
     output_kinds_by_robot = {
         r.id: {getattr(o, "kind", "ranged") for o in getattr(r.spec, "outputs", ())}
         for r in robots
     }
-    decline_reasons_by_robot = _infer_decline_reasons(robots, scoring, stock_list, staffed_supplies)
+    decline_reasons_by_robot = _infer_decline_reasons(
+        robots, scoring, stock_list, staffed_supplies, banking_targets=banking_targets,
+    )
     res["summary"] = attach_coaching_hints(
         res["summary"],
         output_kinds_by_robot=output_kinds_by_robot,
@@ -2360,6 +2816,29 @@ def _load_scenario_and_run(
         robot_specs, candidates = _build_robot_specs_and_candidates(season, None, scenario, (), compute_ring=False)
         res["robotSpecs"] = robot_specs
         res["candidates"] = candidates
+    _surface_diagnostics(res)
+    if is_solo:
+        solo_bot = robots[0]
+        effective_seconds = float(res.get("durationS") or seconds or 166.0)
+        cand_id = str(getattr(solo_bot.spec, "concept_id", None) or getattr(solo_bot.spec, "id", None) or solo_bot.id)
+        try:
+            from frc_design_kernel.trials.solo_audit import evaluate_solo_expectation
+
+            solo_audit = evaluate_solo_expectation(
+                scenario,
+                res,
+                bot_id=solo_bot.id,
+                seconds=effective_seconds,
+                season=season,
+                field=field,
+                candidate_id=cand_id,
+            )
+            if isinstance(solo_audit, dict):
+                res.setdefault("summary", {})["soloAudit"] = solo_audit
+        except ImportError:
+            pass
+        if not save_frames:
+            res["frames"] = []
 
     # Build a swap-aware default title when bots or ecosystems were swapped.
     title_tags: list[str] = []
@@ -2374,6 +2853,8 @@ def _load_scenario_and_run(
     if title_tags:
         base_title = str(res.get("title") or scenario.title)
         res["title"] = f"{base_title} [{', '.join(title_tags)}]"
+    if return_context:
+        return res, {"season": season, "field": field, "scenario": scenario}
     return res
 
 
@@ -2487,11 +2968,15 @@ def main(argv: list[str] | None = None) -> int:
     p_match.add_argument("--run-id", default=None, help="Explicit run ID inside manifest.json when packing a replay")
     p_match.add_argument("--run-title", default=None, help="Explicit human title for this run inside manifest.json")
     p_match.add_argument("--why", default=None, help="Why this consequential match was saved for student observation (or @path/to/file)")
+    p_match.add_argument("--role-id", default=None, help="Explicit study candidate/role ID stamped onto manifest.json")
+    p_match.add_argument("--context-id", default=None, help="Explicit study context ID stamped onto manifest.json")
+    p_match.add_argument("--study-id", default=None, help="Explicit study ID stamped onto manifest.json")
     p_match.add_argument("--season-label", default="Season rehearsal")
     p_match.add_argument("--caption", default=None, help="Optional viewer caption/caveat text (or @path/to/file)")
     p_match.add_argument("--project-score", default=None, help="Optional project-scored JSON object (or @path/to/file) shown beside native receipt")
     p_match.add_argument("--no-hydrate-field", action="store_true", help="Skip hydrating the local viewer field GLB cache when packing a replay viewer")
     p_match.add_argument("--strict-qc", action="store_true", help="Exit with code 1 if summary.matchQc reports any QA/QC failure")
+    p_match.add_argument("--isolate-solo", action="store_true", help="Run solo-cycle stage fault isolation on the focal robot and attach soloCycleReport")
     p_match.add_argument("--json-out", type=Path, default=None)
 
     p_qc = sub.add_parser("qc", help="Run a match and enforce season-neutral QA/QC checks (loops, zero scoring, alliance-wide ignored major areas).")
@@ -2503,6 +2988,24 @@ def main(argv: list[str] | None = None) -> int:
     p_qc.add_argument("--text", action="store_true", help="Print concise human-readable QA/QC status lines instead of JSON")
     p_qc.add_argument("--json-out", type=Path, default=None)
 
+    p_iso = sub.add_parser("isolate", help="Run a solo single-bot rehearsal and isolate per-stage cycle faults.")
+    p_iso.add_argument("--scenario", required=True, type=Path)
+    p_iso.add_argument("--mode", choices=("kinematic", "physics3d"), default="physics3d")
+    p_iso.add_argument("--bot", default="B1", help="Robot ID to isolate solo (default: B1)")
+    p_iso.add_argument("--seconds", type=float, default=None)
+    _add_common_swap_args(p_iso)
+    p_iso.add_argument("--seed", type=int, default=1)
+    p_iso.add_argument("--pack-viewer", type=Path, default=None)
+    p_iso.add_argument("--append", action="store_true")
+    p_iso.add_argument("--run-id", default=None)
+    p_iso.add_argument("--run-title", default=None)
+    p_iso.add_argument("--why", default=None)
+    p_iso.add_argument("--season-label", default="Season rehearsal")
+    p_iso.add_argument("--no-hydrate-field", action="store_true")
+    p_iso.add_argument("--strict-qc", action="store_true", help="Exit with code 1 if summary.matchQc fails")
+    p_iso.add_argument("--text", action="store_true", help="Print concise human-readable stage isolation lines instead of JSON")
+    p_iso.add_argument("--json-out", type=Path, default=None)
+
     p_study = sub.add_parser("study", help="Run fast Tier-1 kinematic sweeps over parameter values or partner sets.")
     p_study.add_argument("--scenario", required=True, type=Path)
     p_study.add_argument("--sweep", default=None, help="Sweep spec: <botId|*>:<dot.path>=v1,v2,...")
@@ -2511,6 +3014,7 @@ def main(argv: list[str] | None = None) -> int:
     _add_common_swap_args(p_study)
     p_study.add_argument("--seeds", type=int, default=1)
     p_study.add_argument("--seconds", type=float, default=None)
+    p_study.add_argument("--isolate-solo", action="store_true", help="Run solo-cycle stage fault isolation on the focal slot for each evaluated case")
     p_study.add_argument("--json-out", type=Path, default=None)
 
     p_insp = sub.add_parser("inspect-behavior", help="Run a fast (<2s) kinematic trace and print module switches, custom reasons and driver faults.")
@@ -2563,13 +3067,40 @@ def _dispatch(args: argparse.Namespace) -> int:
         staffed_supply_count=args.staffed_supply_count,
     )
     if args.cmd == "match":
-        res = _load_scenario_and_run(
-            args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed,
-            args.swap_behaviors, args.swap_drivers, args.ecosystem,
-            focal_robot_id=args.focal_slot,
-            same_as_focal_override=bool(args.same_as_focal),
-            **common_kw,
-        )
+        want_iso = bool(getattr(args, "isolate_solo", False))
+        if want_iso:
+            res, run_ctx = _load_scenario_and_run(
+                args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed,
+                args.swap_behaviors, args.swap_drivers, args.ecosystem,
+                focal_robot_id=args.focal_slot,
+                same_as_focal_override=bool(args.same_as_focal),
+                return_context=True,
+                **common_kw,
+            )
+            iso_report = run_solo_cycle_isolation(
+                res,
+                bot_id=args.focal_slot,
+                mode=args.mode,
+                seconds=float(res.get("durationS") or args.seconds or 166.0),
+                seed=int(args.seed or 1),
+                scenario=run_ctx["scenario"],
+                season=run_ctx["season"],
+                field=run_ctx["field"],
+            )
+            res["soloCycleReport"] = iso_report
+            res.setdefault("summary", {})["soloCycleReport"] = iso_report
+            if isinstance(iso_report.get("soloAudit"), dict):
+                res["summary"]["soloAudit"] = iso_report["soloAudit"]
+            _surface_diagnostics(res)
+            _apply_strict_solo_audit_qc(res, args.focal_slot, bool(getattr(args, "strict_qc", False)))
+        else:
+            res = _load_scenario_and_run(
+                args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed,
+                args.swap_behaviors, args.swap_drivers, args.ecosystem,
+                focal_robot_id=args.focal_slot,
+                same_as_focal_override=bool(args.same_as_focal),
+                **common_kw,
+            )
         qc = (res.get("summary") or {}).get("matchQc") or {}
         strict_failed = bool(getattr(args, "strict_qc", False) and qc and not qc.get("passed", True))
         if args.pack_viewer is not None and not strict_failed:
@@ -2584,15 +3115,80 @@ def _dispatch(args: argparse.Namespace) -> int:
                 run_id=args.run_id,
                 run_title=args.run_title,
                 why=_load_text_or_file(args.why),
+                role_id=getattr(args, "role_id", None),
+                context_id=getattr(args, "context_id", None),
+                study_id=getattr(args, "study_id", None),
+                focal_slot=getattr(args, "focal_slot", None),
                 field_cad_sha256=field_cad_sha256,
                 cad_json_path=cad_json_path,
                 hydrate_field=not bool(args.no_hydrate_field),
             )
         payload = {"scenarioId": res["scenarioId"], "summary": res["summary"]}
+        if "soloCycleReport" in res:
+            payload["soloCycleReport"] = res["soloCycleReport"]
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(payload, indent=2))
+        if strict_failed:
+            return 1
+        return 0
+
+    if args.cmd == "isolate":
+        res, run_ctx = _load_scenario_and_run(
+            args.scenario, args.mode, args.seconds, args.overrides, args.swaps, args.seed,
+            args.swap_behaviors, args.swap_drivers, args.ecosystem,
+            solo_bot_id=args.bot,
+            return_context=True,
+            **common_kw,
+        )
+        iso_report = run_solo_cycle_isolation(
+            res,
+            bot_id=args.bot,
+            mode=args.mode,
+            seconds=float(res.get("durationS") or args.seconds or 166.0),
+            seed=int(args.seed or 1),
+            scenario=run_ctx["scenario"],
+            season=run_ctx["season"],
+            field=run_ctx["field"],
+        )
+        res["soloCycleReport"] = iso_report
+        res.setdefault("summary", {})["soloCycleReport"] = iso_report
+        if isinstance(iso_report.get("soloAudit"), dict):
+            res["summary"]["soloAudit"] = iso_report["soloAudit"]
+        _surface_diagnostics(res)
+        _apply_strict_solo_audit_qc(res, args.bot, bool(getattr(args, "strict_qc", False)))
+        qc = (res.get("summary") or {}).get("matchQc") or {}
+        strict_failed = bool(getattr(args, "strict_qc", False) and qc and not qc.get("passed", True))
+        if args.pack_viewer is not None and not strict_failed:
+            cad_json_path, field_cad_sha256 = _resolve_scenario_cad_map(args.scenario)
+            pack_replay_viewer(
+                args.pack_viewer,
+                [res],
+                args.season_label,
+                append=bool(args.append),
+                run_id=args.run_id or f"solo-{args.bot.lower()}-s{args.seed or 1}",
+                run_title=args.run_title,
+                why=_load_text_or_file(args.why),
+                field_cad_sha256=field_cad_sha256,
+                cad_json_path=cad_json_path,
+                hydrate_field=not bool(args.no_hydrate_field),
+            )
+        report = {
+            "scenarioId": res["scenarioId"],
+            "bot": args.bot,
+            "mode": (res.get("summary") or {}).get("mode", args.mode),
+            "summary": res["summary"],
+            "soloCycleReport": iso_report,
+        }
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
+        if args.text:
+            print(f"Solo cycle isolation: {res['scenarioId']} ({args.bot}, {report['mode']}, BLUE={(res.get('summary') or {}).get('blueMatchPoints', 0.0)})")
+            print(format_solo_cycle_report_text(iso_report))
+        else:
+            print(json.dumps(report, indent=2))
         if strict_failed:
             return 1
         return 0
@@ -2604,19 +3200,27 @@ def _dispatch(args: argparse.Namespace) -> int:
             save_frames=False,
             **common_kw,
         )
-        qc = (res.get("summary") or {}).get("matchQc") or {"passed": True, "status": "PASS", "failureCount": 0, "failures": []}
+        summary = res.get("summary") or {}
+        qc = summary.get("matchQc") or {"passed": True, "status": "PASS", "failureCount": 0, "failures": []}
         report = {
             "scenarioId": res["scenarioId"],
-            "mode": (res.get("summary") or {}).get("mode", args.mode),
-            "blueMatchPoints": (res.get("summary") or {}).get("blueMatchPoints", 0.0),
-            "redMatchPoints": (res.get("summary") or {}).get("redMatchPoints", 0.0),
+            "mode": summary.get("mode", args.mode),
+            "blueMatchPoints": summary.get("blueMatchPoints", 0.0),
+            "redMatchPoints": summary.get("redMatchPoints", 0.0),
             "matchQc": qc,
         }
+        for key in ("peakPitchDeg", "missedShots", "areaCoverage"):
+            if key in summary:
+                report[key] = summary[key]
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         if args.text:
             print(f"[{qc.get('status', 'PASS')}] {res['scenarioId']} ({report['mode']}) BLUE={report['blueMatchPoints']} RED={report['redMatchPoints']}")
+            if "peakPitchDeg" in summary:
+                print(f"  peakPitchDeg={summary['peakPitchDeg']}")
+            if "missedShots" in summary:
+                print(f"  missedShots={json.dumps(summary['missedShots'])}")
             for fail in qc.get("failures") or ():
                 print(f"  FAIL {fail.get('code')}: {fail.get('detail')}")
         else:
@@ -2700,25 +3304,53 @@ def _dispatch(args: argparse.Namespace) -> int:
     lhs, raw_vals = args.sweep.split("=", 1)
     values = [v.strip() for v in raw_vals.split(",") if v.strip()]
     rows = []
+    isolate_solo = bool(getattr(args, "isolate_solo", False))
     for raw_v in values:
         run_scores = []
         last_summary = None
+        last_iso = None
         for seed in range(1, max(1, args.seeds) + 1):
-            r = _load_scenario_and_run(
-                args.scenario, "kinematic", args.seconds, [*args.overrides, f"{lhs}={raw_v}"],
-                args.swaps, seed, args.swap_behaviors, args.swap_drivers, args.ecosystem,
-                save_frames=False,
-                **common_kw,
-            )
+            if isolate_solo:
+                r, run_ctx = _load_scenario_and_run(
+                    args.scenario, "kinematic", args.seconds, [*args.overrides, f"{lhs}={raw_v}"],
+                    args.swaps, seed, args.swap_behaviors, args.swap_drivers, args.ecosystem,
+                    save_frames=True,
+                    solo_bot_id=args.focal_slot,
+                    return_context=True,
+                    **common_kw,
+                )
+            else:
+                r = _load_scenario_and_run(
+                    args.scenario, "kinematic", args.seconds, [*args.overrides, f"{lhs}={raw_v}"],
+                    args.swaps, seed, args.swap_behaviors, args.swap_drivers, args.ecosystem,
+                    save_frames=False,
+                    solo_bot_id=None,
+                    **common_kw,
+                )
+                run_ctx = None
             run_scores.append(r["summary"]["blueMatchPoints"])
             last_summary = r["summary"]
-        rows.append({
+            if isolate_solo and run_ctx is not None:
+                last_iso = run_solo_cycle_isolation(
+                    r,
+                    bot_id=args.focal_slot,
+                    mode="kinematic",
+                    seconds=float(r.get("durationS") or args.seconds or 166.0),
+                    seed=seed,
+                    scenario=run_ctx["scenario"],
+                    season=run_ctx["season"],
+                    field=run_ctx["field"],
+                )
+        row_entry: dict[str, Any] = {
             "axis": lhs,
             "value": parse_scalar(raw_v),
             "meanBluePoints": round(sum(run_scores) / len(run_scores), 2),
             "violationCount": last_summary["violationCount"] if last_summary else 0,
             "timeDiagnostics": last_summary.get("timeDiagnostics", {}) if last_summary else {},
-        })
+        }
+        if last_iso is not None:
+            row_entry["soloCycleReport"] = last_iso
+        rows.append(row_entry)
     report = {"scenario": str(args.scenario), "axis": lhs, "seeds": args.seeds, "results": rows}
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

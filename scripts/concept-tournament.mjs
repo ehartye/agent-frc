@@ -9,6 +9,7 @@ import {STUDY_SCHEMA,compareKernelConcepts,KERNEL_CONCEPT_SCOPE} from './concept
 import {resolveKernelCliPython} from './game-runtime.mjs';
 
 export const RESULTS_SCHEMA='agent-frc/concept-results@1';
+export const SOLO_EXPECTATION_SCHEMA='agent-frc/solo-expectation@1';
 export const DEFAULT_MAX_MATCHES=2000;
 // The merge-time guideline of docs/testing-methodology.md, and the matches timed to project the run.
 export const TIME_GUIDELINE_S=300, TIMED_MATCHES=3;
@@ -169,6 +170,55 @@ export function analyzeTournament({
   });
   // Regret against the best base candidate in each context; variants are not candidates.
   const best=activeContexts.map((_,i)=>Math.max(...base.map(b=>b.margins[i])));
+  const aggregateOppFor=id=>{
+    const roleCells=activeContexts.map(c=>cellMap.get(id+'\u0000'+c.id)).filter(Boolean);
+    const rpCells=roleCells.filter(c=>Number.isFinite(c.meanRp));
+    const meanRp=rpCells.length?round3(rpCells.reduce((s,c)=>s+c.meanRp,0)/rpCells.length):null;
+    const bonusCounts={};
+    const awardSums={};
+    const allowedSums={}, unresolvedSums={}, violationSums={};
+    let bankedFocalSum=0, humanShotsSum=0, humanScoredSum=0, climbRateSum=0;
+    const focalLevelSums={}, allLevelSums={};
+    for(const c of roleCells){
+      for(const [k,v] of Object.entries(c.bonusRpRates??{}))bonusCounts[k]=(bonusCounts[k]??0)+Number(v);
+      for(const [k,v] of Object.entries(c.awardMeans??{}))awardSums[k]=(awardSums[k]??0)+Number(v);
+      const rm=c.routeMeans??{};
+      for(const [k,v] of Object.entries(rm.ALLOWED??{}))allowedSums[k]=(allowedSums[k]??0)+Number(v);
+      for(const [k,v] of Object.entries(rm.UNRESOLVED??{}))unresolvedSums[k]=(unresolvedSums[k]??0)+Number(v);
+      for(const [k,v] of Object.entries(rm.VIOLATION??{}))violationSums[k]=(violationSums[k]??0)+Number(v);
+      bankedFocalSum+=Number(rm.bankedFocalMean??0);
+      humanShotsSum+=Number(rm.humanShotsMean??0);
+      humanScoredSum+=Number(rm.humanScoredMean??0);
+      const cm=c.climbMeans??{};
+      climbRateSum+=Number(cm.focalRate??0);
+      for(const [k,v] of Object.entries(cm.focalLevels??{}))focalLevelSums[k]=(focalLevelSums[k]??0)+Number(v);
+      for(const [k,v] of Object.entries(cm.allLevels??{}))allLevelSums[k]=(allLevelSums[k]??0)+Number(v);
+    }
+    const n=Math.max(1,roleCells.length);
+    const avgObj=m=>Object.fromEntries(Object.entries(m).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,round3(v/n)]));
+    return {
+      ...(meanRp!==null?{meanRp}:{}),
+      ...(Object.keys(bonusCounts).length?{bonusRpRates:avgObj(bonusCounts)}:{}),
+      ...(Object.keys(awardSums).length?{awardMeans:avgObj(awardSums)}:{}),
+      ...((Object.keys(allowedSums).length || Object.keys(unresolvedSums).length || Object.keys(violationSums).length || bankedFocalSum>0 || humanShotsSum>0)?{
+        routeMeans:{
+          ALLOWED:avgObj(allowedSums),
+          UNRESOLVED:avgObj(unresolvedSums),
+          VIOLATION:avgObj(violationSums),
+          bankedFocalMean:round3(bankedFocalSum/n),
+          humanShotsMean:round3(humanShotsSum/n),
+          humanScoredMean:round3(humanScoredSum/n),
+        },
+      }:{}),
+      ...((climbRateSum>0 || Object.keys(focalLevelSums).length || Object.keys(allLevelSums).length)?{
+        climbMeans:{
+          focalRate:round3(climbRateSum/n),
+          focalLevels:avgObj(focalLevelSums),
+          allLevels:avgObj(allLevelSums),
+        },
+      }:{}),
+    };
+  };
   const ranked=[...base].sort(byStanding).map((b,i)=>{
     const s=signals[b.id]??null;
     const paired=pairedMarginsFor(b.id,activeContexts,cellMap,side);
@@ -179,6 +229,7 @@ export function analyzeTournament({
       pairedSE:se,marginCI95:ci,
       maximumRegret:tidy(Math.max(...b.margins.map((m,j)=>best[j]-m))),
       margins:Object.fromEntries(activeContexts.map((c,j)=>[c.id,b.margins[j]])),
+      ...aggregateOppFor(b.id),
       costSignals:s,featureCount:s?featureCount(s):null};
   });
   // Pareto: no other candidate has a higher or equal mean margin with a lower or equal massLb.max and feature
@@ -239,8 +290,9 @@ export function analyzeTournament({
     }
   }
 
-  const competitiveRanges=axes.map(axis=>{
+  const competitiveRanges=baseForVariants.length<2?[]:axes.map(axis=>{
     const role=axis.baseRole, runnerUp=firstOf(baseForVariants.filter(b=>b.id!==role));
+    if(!runnerUp)return null;
     const runnerUpPaired=pairedMarginsFor(runnerUp.id,variantContexts,cellMap,side);
     const points=[];
     const pointPaired=[];
@@ -302,7 +354,7 @@ export function analyzeTournament({
     }
     return {...entry,margins:points,heldAtBase:true,
       statement:'Competitive where the mean margin is at least '+runnerUp.id+'’s '+runnerUp.meanMargin+' '+scoreLabel+'. '+HELD_AT_BASE};
-  });
+  }).filter(Boolean);
 
   // Scenario-level break-evens (e.g. corridor speed_factor or rate-limit sweeps).
   const scenarioBreakEvens=[];
@@ -435,9 +487,181 @@ export function betterDirection(pointer) {
   throw Error('No better direction is defined for '+pointer+' ('+field+').');
 }
 
+export function aggregateSoloExpectation(results, {packedRuns=[]}={}) {
+  const side=results?.side??'blue';
+  const opp=side==='blue'?'red':'blue';
+  const studyId=results?.comparison?.study??null;
+  const packedByKey=new Map();
+  const packedList=[];
+  for(const r of Array.isArray(packedRuns)?packedRuns:[]){
+    if(!r?.soloAudit || typeof r.soloAudit!=='object')continue;
+    const sa={
+      ...r.soloAudit,
+      runId:r.soloAudit.runId || r.id,
+      studyId:r.soloAudit.studyId ?? r.studyId ?? studyId,
+      contextId:r.soloAudit.contextId ?? r.contextId ?? null,
+      candidateId:r.soloAudit.candidateId ?? r.roleId ?? r.candidates?.[0]?.id ?? r.id,
+    };
+    const key=`${sa.candidateId}\u0000${sa.contextId??''}`;
+    packedByKey.set(key,sa);
+    packedList.push({key,sa});
+  }
+  const usedKeys=new Set();
+  const runs=[];
+  for(const cell of results?.comparison?.cells??[]){
+    const soloTrials=(cell?.trials??[]).filter(t=>t?.soloAudit && typeof t.soloAudit==='object');
+    if(!soloTrials.length)continue;
+    const exactKey=`${cell.role}\u0000${cell.context??''}`;
+    const fallbackKey=`${cell.role}\u0000`;
+    const packed=packedByKey.get(exactKey) ?? packedByKey.get(fallbackKey);
+    if(packed){
+      const usedKey=packedByKey.has(exactKey)?exactKey:fallbackKey;
+      if(!usedKeys.has(usedKey)){
+        usedKeys.add(usedKey);
+        runs.push(packed);
+      }
+      continue;
+    }
+    const sorted=[...soloTrials].sort((a,b)=>{
+      const ma=a?.score && Number.isFinite(a.score[side]) && Number.isFinite(a.score[opp])?a.score[side]-a.score[opp]:0;
+      const mb=b?.score && Number.isFinite(b.score[side]) && Number.isFinite(b.score[opp])?b.score[side]-b.score[opp]:0;
+      return ma-mb;
+    });
+    const medianTrial=sorted[Math.floor(sorted.length/2)];
+    const failingTrial=sorted.find(t=>t.soloAudit?.allChecksPassed===false);
+    const chosen=(medianTrial?.soloAudit?.allChecksPassed!==false && failingTrial)?failingTrial:medianTrial;
+    const raw=chosen.soloAudit;
+    const ctxSlug=cell.context?String(cell.context).replace(/[^a-zA-Z0-9._-]+/g,'-').replace(/^-+|-+$/g,''):'';
+    const fallbackRunId=raw.runId || `solo-${cell.role}${ctxSlug?'-'+ctxSlug:''}${chosen.seed!=null?'-s'+chosen.seed:''}`;
+    runs.push({
+      ...raw,
+      runId:fallbackRunId,
+      studyId:raw.studyId ?? studyId,
+      contextId:raw.contextId ?? cell.context ?? null,
+      candidateId:raw.candidateId ?? cell.role,
+    });
+  }
+  for(const {key,sa} of packedList){
+    if(!usedKeys.has(key)){
+      usedKeys.add(key);
+      runs.push(sa);
+    }
+  }
+  const deduped=[];
+  const seenRunIds=new Set();
+  for(const r of runs){
+    const rid=String(r.runId ?? '');
+    if(rid && seenRunIds.has(rid))continue;
+    if(rid)seenRunIds.add(rid);
+    deduped.push(r);
+  }
+  if(!deduped.length)return null;
+  const passedCount=deduped.filter(r=>r.allChecksPassed===true).length;
+  const totalCount=deduped.length;
+  return {
+    schema:SOLO_EXPECTATION_SCHEMA,
+    passedCount,
+    totalCount,
+    allPassed:passedCount===totalCount,
+    runs:deduped,
+  };
+}
+
+export function evaluateSoloFoundation({baseCandidates=[],soloFoundationFiles=[],required=false,refer=file=>posix(file)}={}) {
+  const sources=[];
+  const verdictsByCand=new Map();
+  const addVerdict=(cid,passed,source)=>{
+    if(!label(cid))return;
+    const list=verdictsByCand.get(cid)??[];
+    list.push({passed:Boolean(passed),source});
+    verdictsByCand.set(cid,list);
+  };
+  for(const rawPath of soloFoundationFiles){
+    const absPath=path.resolve(rawPath);
+    let doc;
+    try{
+      doc=decode(readFileSync(absPath));
+    }catch(e){
+      throw Error(`Cannot read solo-foundation file ${rawPath}: ${e.message}`);
+    }
+    const sourceRef=refer(absPath);
+    sources.push(sourceRef);
+    const aliases=new Map();
+    const linkAlias=(a,b)=>{
+      if(!label(a) || !label(b) || a===b)return;
+      if(!aliases.has(a))aliases.set(a,new Set());
+      if(!aliases.has(b))aliases.set(b,new Set());
+      aliases.get(a).add(b);
+      aliases.get(b).add(a);
+    };
+    for(const c of Array.isArray(doc?.concepts)?doc.concepts:[])linkAlias(c?.role,c?.id);
+    for(const row of Array.isArray(doc?.ranking)?doc.ranking:[])linkAlias(row?.id,row?.concept);
+    const record=(cid,passed)=>{
+      addVerdict(cid,passed,sourceRef);
+      for(const alt of aliases.get(cid)??[])addVerdict(alt,passed,sourceRef);
+    };
+    if(doc?.schema===SOLO_EXPECTATION_SCHEMA || (Array.isArray(doc?.runs) && !Array.isArray(doc?.ranking) && !doc?.soloExpectation)){
+      for(const r of Array.isArray(doc.runs)?doc.runs:[]){
+        if(!label(r?.candidateId))continue;
+        const ok=r.allChecksPassed!==false && r.qcPassed!==false;
+        record(r.candidateId,ok);
+      }
+    } else {
+      const cells=Array.isArray(doc?.comparison?.cells)?doc.comparison.cells:[];
+      const allowViolations=Boolean(doc?.allowViolations);
+      const expRuns=Array.isArray(doc?.soloExpectation?.runs)?doc.soloExpectation.runs:[];
+      const cellTrialFailed=t=>t?.soloAudit?.allChecksPassed===false || t?.matchQc?.passed===false || (!allowViolations && Number(t?.violationCount)>0);
+      const candidateCells=cid=>cells.filter(c=>c?.role===cid && Array.isArray(c.trials) && c.trials.length>0);
+      const candidateExpRuns=cid=>expRuns.filter(r=>r?.candidateId===cid);
+      const hasPerCandidateEvidence=cid=>candidateCells(cid).length>0 || candidateExpRuns(cid).length>0;
+      const cellHasFailure=cid=>candidateCells(cid).some(c=>c.trials.some(cellTrialFailed));
+      if(expRuns.length){
+        for(const r of expRuns){
+          if(!label(r?.candidateId))continue;
+          const ok=r.allChecksPassed!==false && r.qcPassed!==false && !cellHasFailure(r.candidateId);
+          record(r.candidateId,ok);
+        }
+      }
+      if(Array.isArray(doc?.ranking)){
+        for(const row of doc.ranking){
+          if(!label(row?.id))continue;
+          const fallbackDocQc=hasPerCandidateEvidence(row.id)?true:(doc?.qcPassed!==false);
+          const ok=fallbackDocQc && row.qcPassed!==false && row.matchQc?.passed!==false && !cellHasFailure(row.id);
+          record(row.id,ok);
+        }
+      }
+      for(const c of cells){
+        if(!label(c?.role) || !Array.isArray(c.trials) || !c.trials.length)continue;
+        if(!verdictsByCand.has(c.role)){
+          record(c.role,!c.trials.some(cellTrialFailed));
+        }
+      }
+    }
+  }
+  const coveredCandidates=[], missingCandidates=[], failedCandidates=[];
+  for(const cand of baseCandidates){
+    const roleId=cand?.roleId ?? cand?.id;
+    const conceptId=cand?.conceptId ?? cand?.concept ?? null;
+    if(!label(roleId))continue;
+    const records=[...(verdictsByCand.get(roleId)??[])];
+    if(label(conceptId) && conceptId!==roleId)records.push(...(verdictsByCand.get(conceptId)??[]));
+    if(!records.length)missingCandidates.push(roleId);
+    else if(records.some(r=>!r.passed))failedCandidates.push(roleId);
+    else coveredCandidates.push(roleId);
+  }
+  return {
+    verified:missingCandidates.length===0 && failedCandidates.length===0,
+    required:Boolean(required),
+    sources,
+    coveredCandidates,
+    missingCandidates,
+    failedCandidates,
+  };
+}
+
 // Builds and plays the tournament. options: maxMatches, allowLong, now (milliseconds), log, outDir (the folder
 // result file references are relative to). Returns {status: 'ok', results} or {status: 'stopped', reason}.
-export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,workers,budgetSeconds,outPath,now=()=>performance.now(),log=()=>{},outDir,gameRuntime,projectRoot=process.cwd()}={}) {
+export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,workers,budgetSeconds,outPath,strictQc=false,soloFoundation=[],requireSoloFoundation=false,now=()=>performance.now(),log=()=>{},outDir,gameRuntime,projectRoot=process.cwd()}={}) {
   const studyPath=path.resolve(studyFile), dir=path.dirname(studyPath), refer=file=>posix(path.relative(outDir??dir,file));
   const studyBytes=readFileSync(studyPath), study=decode(studyBytes);
   if(study?.schema!==STUDY_SCHEMA || study.profile!==undefined)
@@ -453,7 +677,39 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   }
   const expansion=expandConceptStudy(study,documents);
   if(documents.size!==expansion.baseRoles.length)throw Error('Pin a concept bot for each native candidate.');
-  const played=await compareKernelConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,workers,budgetSeconds,outPath,log});
+  const studyFoundationPaths=(Array.isArray(study.soloFoundation)?study.soloFoundation:[]).map(p=>path.resolve(dir,p));
+  const cliFoundationPaths=(Array.isArray(soloFoundation)?soloFoundation:[]).map(p=>path.resolve(p));
+  const soloFoundationFiles=[...new Set([...studyFoundationPaths,...cliFoundationPaths])];
+  const effectiveRequireSoloFoundation=Boolean(requireSoloFoundation || study.requireSoloFoundation);
+  const effectiveStrictQc=Boolean(strictQc || study.strictQc);
+  const soloFoundationVerdict=(soloFoundationFiles.length>0 || effectiveRequireSoloFoundation)
+    ? evaluateSoloFoundation({
+        baseCandidates:expansion.baseRoles.map(r=>({roleId:r.id,conceptId:documents.get(r.id)?.id??null})),
+        soloFoundationFiles,
+        required:effectiveRequireSoloFoundation,
+        refer,
+      })
+    : null;
+  if(soloFoundationVerdict && (effectiveRequireSoloFoundation || (effectiveStrictQc && soloFoundationVerdict.sources.length>0)) && !soloFoundationVerdict.verified){
+    return {
+      status:'stopped',
+      reason:'soloFoundationFailed',
+      soloFoundation:soloFoundationVerdict,
+      results:{
+        schema:RESULTS_SCHEMA,
+        status:'blocked',
+        reason:'Solo-foundation gate failed.',
+        ...(study.title?{title:study.title}:{}),
+        strictQc:effectiveStrictQc,
+        qcPassed:false,
+        study:{file:refer(studyPath),sha256:hash(studyBytes)},
+        concepts,
+        side:study.side,
+        soloFoundation:soloFoundationVerdict,
+      },
+    };
+  }
+  const played=await compareKernelConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,workers,budgetSeconds,outPath,strictQc,log});
   if(played.status!=='ok')return played;
   const {comparison,axes,variants,openAxes,partnerSets=[],referenceCandidate=null,scenarioSweeps=[],openRefereeTests=[],incompleteScoreNotes=[],rules,officialLimits}=played;
   const contexts=comparison.contexts.map(({id,basis,baseContext,partnerSet,baseOnly,scenarioAxis,scenarioValue})=>({
@@ -475,6 +731,13 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
     return {meanRange:Number((ranges.reduce((a,b)=>a+b,0)/ranges.length).toFixed(3)),maxRange:Number(Math.max(...ranges).toFixed(3))};
   };
   const results={schema:RESULTS_SCHEMA,status:comparison.status,reason:comparison.reason,
+    ...(study.title?{title:study.title}:{}),
+    strictQc:comparison.strictQc??Boolean(strictQc || study.strictQc),
+    allowViolations:comparison.allowViolations??Boolean(study.allowViolations),
+    qcPassed:comparison.qcPassed??true,
+    qcFailureCount:comparison.qcFailureCount??0,
+    totalViolations:comparison.totalViolations??0,
+    ...(comparison.summary?{summary:comparison.summary}:{}),
     study:{file:refer(studyPath),sha256:hash(studyBytes)},concepts,side:study.side,contexts,
     native:{rules,mode:study.mode??'kinematic',seeds:study.seeds??[1],workers:comparison.workers??1,openAxes,openRefereeTests,incompleteScoreNotes,
       ...(comparison.rateLimitsInEffect?{rateLimitsInEffect:comparison.rateLimitsInEffect}:{}),
@@ -484,54 +747,71 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
     axes:axes.map(a=>({...a,betterDirection:betterDirection(a.pointer)})),
     variants:variants.map(({document,...v})=>({...v,concept:document?.id??null})),
     scope:comparison.scope+' '+KERNEL_CONCEPT_SCOPE,detail:full?'full':'summary',comparison};
+  const soloExpectation=aggregateSoloExpectation(results);
+  if(soloExpectation){
+    results.soloExpectation=soloExpectation;
+    if(results.strictQc && soloExpectation.allPassed===false){
+      results.qcPassed=false;
+      results.qcFailureCount=Math.max(1,results.qcFailureCount??0);
+    }
+  }
+  if(soloFoundationVerdict)results.soloFoundation=soloFoundationVerdict;
   return {status:'ok',results};
 }
 
 // Pick consequential trials from a completed study to pack into the local 3D replay viewer:
 // each base candidate's median-margin trial on the primary context so packed replays reproduce
 // the study's exact headline trials by construction.
-export function selectConsequentialTrials(results) {
+export function selectConsequentialTrials(results, {packAllContexts = false} = {}) {
   const ranking=results?.ranking??[];
   const cells=results?.comparison?.cells??[];
   const side=results?.side??'blue';
   const opp=side==='blue'?'red':'blue';
-  const baseContexts=(results?.contexts??[]).filter(c=>!c.scenarioAxis);
-  const primaryCtx=baseContexts[0]?.id ?? results?.contexts?.[0]?.id;
+  const allContexts=(results?.contexts??[]).filter(c=>c?.id);
+  const baseContexts=allContexts.filter(c=>!c.scenarioAxis);
+  const primaryCtx=baseContexts[0]?.id ?? allContexts[0]?.id;
   if(!primaryCtx)return [];
+  const targetContexts=packAllContexts?allContexts:[allContexts.find(c=>c.id===primaryCtx)].filter(Boolean);
   const picks=[];
+  const seen=new Set();
   for(const row of ranking){
-    const cell=cells.find(c=>c.role===row.id && c.context===primaryCtx);
-    const trials=(cell?.trials??[]).filter(t=>t?.score && Number.isFinite(t.score[side]) && Number.isFinite(t.score[opp]));
-    if(!trials.length)continue;
-    const sorted=[...trials].sort((a,b)=>(a.score[side]-a.score[opp])-(b.score[side]-b.score[opp]));
-    const medianIdx=Math.floor(sorted.length/2);
-    const medianTrial=sorted[medianIdx];
-    const margin=Number((medianTrial.score[side]-medianTrial.score[opp]).toFixed(1));
-    const fallbackTrials=[];
-    for(let step=1;step<sorted.length;step++){
-      for(const sign of [1,-1]){
-        const idx=medianIdx+sign*step;
-        if(idx>=0 && idx<sorted.length){
-          const tr=sorted[idx];
-          fallbackTrials.push({
-            seed:tr.seed,
-            margin:Number((tr.score[side]-tr.score[opp]).toFixed(1)),
-            score:tr.score,
-          });
+    for(const ctx of targetContexts){
+      const key=`${row.id}\u0000${ctx.id}`;
+      if(seen.has(key))continue;
+      const cell=cells.find(c=>c.role===row.id && c.context===ctx.id);
+      const trials=(cell?.trials??[]).filter(t=>t?.score && Number.isFinite(t.score[side]) && Number.isFinite(t.score[opp]));
+      if(!trials.length)continue;
+      seen.add(key);
+      const sorted=[...trials].sort((a,b)=>(a.score[side]-a.score[opp])-(b.score[side]-b.score[opp]));
+      const medianIdx=Math.floor(sorted.length/2);
+      const medianTrial=sorted[medianIdx];
+      const margin=Number((medianTrial.score[side]-medianTrial.score[opp]).toFixed(1));
+      const fallbackTrials=[];
+      for(let step=1;step<sorted.length;step++){
+        for(const sign of [1,-1]){
+          const idx=medianIdx+sign*step;
+          if(idx>=0 && idx<sorted.length){
+            const tr=sorted[idx];
+            fallbackTrials.push({
+              seed:tr.seed,
+              margin:Number((tr.score[side]-tr.score[opp]).toFixed(1)),
+              score:tr.score,
+            });
+          }
         }
       }
+      picks.push({
+        candidateId:row.id,
+        rank:row.rank,
+        contextId:ctx.id,
+        focalSlot:cell?.focal?.robotId ?? 'B1',
+        seed:medianTrial.seed,
+        margin,
+        score:medianTrial.score,
+        fallbackTrials,
+        why:`Rank #${row.rank} (${row.id}) median-margin trial on ${ctx.id} (seed ${medianTrial.seed}, margin ${margin >= 0 ? '+' : ''}${margin} pts).`,
+      });
     }
-    picks.push({
-      candidateId:row.id,
-      rank:row.rank,
-      contextId:primaryCtx,
-      focalSlot:cell?.focal?.robotId ?? 'B1',
-      seed:medianTrial.seed,
-      margin,
-      score:medianTrial.score,
-      fallbackTrials,
-      why:`Rank #${row.rank} (${row.id}) median-margin trial on ${primaryCtx} (seed ${medianTrial.seed}, margin ${margin >= 0 ? '+' : ''}${margin} pts).`,
-    });
   }
   return picks;
 }
@@ -592,22 +872,30 @@ export function resolveDefaultReplayMode({replayMode,studyDoc,gameRuntime,probeF
   return studyDoc?.mode??'kinematic';
 }
 
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--replay-mode kinematic|physics3d] [--season-label TEXT] [--append] [--no-hydrate-field] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--pack-all-contexts] [--replay-mode kinematic|physics3d] [--run-id-prefix TEXT] [--isolate-solo] [--solo-expectation-out FILE] [--solo-foundation FILE]... [--require-solo-foundation] [--strict-qc] [--season-label TEXT] [--append] [--no-hydrate-field] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
 
 // The command line. Returns the exit code; io injects the clock and output for tests.
 export async function main(args,{now,log=console.log,error=console.error}={}) {
   if(args.some(a=>a==='--help'||a==='-h')){log(USAGE);return 0;}
-  let study,out,html,packReplays,replayMode,seasonLabel,appendReplays=false,noHydrateField=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
+  let study,out,html,packReplays,packAllContexts=false,replayMode,runIdPrefix='',isolateSolo=false,soloExpectationOut,requireSoloFoundation=false,strictQc=false,seasonLabel,appendReplays=false,noHydrateField=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
+  const soloFoundation=[];
   for(let i=0;i<args.length;i++){
     const arg=args[i], value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
     try{
       if(arg==='--out' && out===undefined)out=value();
       else if(arg==='--html' && html===undefined)html=value();
       else if(arg==='--pack-replays' && packReplays===undefined)packReplays=value();
+      else if(arg==='--pack-all-contexts')packAllContexts=true;
       else if(arg==='--replay-mode' && replayMode===undefined){
         replayMode=value();
         if(replayMode!=='kinematic' && replayMode!=='physics3d')throw Error('--replay-mode must be "kinematic" or "physics3d".');
       }
+      else if(arg==='--run-id-prefix')runIdPrefix=value();
+      else if(arg==='--isolate-solo')isolateSolo=true;
+      else if(arg==='--solo-expectation-out' && soloExpectationOut===undefined)soloExpectationOut=value();
+      else if(arg==='--solo-foundation')soloFoundation.push(value());
+      else if(arg==='--require-solo-foundation')requireSoloFoundation=true;
+      else if(arg==='--strict-qc')strictQc=true;
       else if(arg==='--season-label' && seasonLabel===undefined)seasonLabel=value();
       else if(arg==='--append')appendReplays=true;
       else if(arg==='--no-hydrate-field')noHydrateField=true;
@@ -628,9 +916,20 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
     catch(e){throw Error('Cannot create the folder for '+file+': '+e.message);}
   };
   try{
-    folder(out);if(html!==undefined)folder(html);
+    folder(out);if(html!==undefined)folder(html);if(soloExpectationOut!==undefined)folder(soloExpectationOut);
     const outPath=path.resolve(out);
-    const run=await runTournament(study,{maxMatches,allowLong,full,workers,budgetSeconds,outPath,log,gameRuntime,outDir:path.dirname(outPath),...(now?{now}:{})});
+    const run=await runTournament(study,{maxMatches,allowLong,full,workers,budgetSeconds,outPath,strictQc,soloFoundation,requireSoloFoundation,log,gameRuntime,outDir:path.dirname(outPath),...(now?{now}:{})});
+    if(run.status==='stopped' && run.reason==='soloFoundationFailed'){
+      if(run.results){
+        try{writeFileSync(out,JSON.stringify(run.results)+'\n');}catch(e){throw Error('Cannot write '+out+': '+e.message);}
+      }
+      const sf=run.soloFoundation;
+      const parts=[];
+      if(sf.missingCandidates.length)parts.push('missing: '+sf.missingCandidates.join(', '));
+      if(sf.failedCandidates.length)parts.push('failed: '+sf.failedCandidates.join(', '));
+      error(`Solo-foundation gate failed (${parts.join('; ') || 'unverified'}). Pass verified solo results via --solo-foundation or study.soloFoundation.`);
+      return 1;
+    }
     if(run.status!=='ok')return 3;
     try{writeFileSync(out,JSON.stringify(run.results)+'\n');}catch(e){throw Error('Cannot write '+out+': '+e.message);}
     log('Results: '+path.resolve(out));
@@ -642,16 +941,28 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
         log('Page: '+path.resolve(html));
       } else log('Results page not built: scripts/concept-results-page.mjs is not installed.');
     }
+    const studyDoc=decode(readFileSync(path.resolve(study)));
+    const effectivePackAll=packAllContexts || Boolean(studyDoc.packAllContexts);
+    const effectiveStrictQc=strictQc || Boolean(studyDoc.strictQc);
+    const effectiveRequireSolo=requireSoloFoundation || Boolean(studyDoc.requireSoloFoundation);
+    const effectiveIsolateSolo=isolateSolo || Boolean(studyDoc.solo) || runIdPrefix==='solo-';
+    if(run.results.soloFoundation && (effectiveRequireSolo || (effectiveStrictQc && run.results.soloFoundation.sources.length>0)) && !run.results.soloFoundation.verified){
+      const parts=[];
+      if(run.results.soloFoundation.missingCandidates.length)parts.push('missing: '+run.results.soloFoundation.missingCandidates.join(', '));
+      if(run.results.soloFoundation.failedCandidates.length)parts.push('failed: '+run.results.soloFoundation.failedCandidates.join(', '));
+      error(`Solo-foundation gate failed (${parts.join('; ') || 'unverified'}). Pass verified solo results via --solo-foundation or study.soloFoundation.`);
+      return 1;
+    }
     if(packReplays!==undefined && run.results.status==='complete'){
       const studyDir=path.dirname(path.resolve(study));
-      const studyDoc=decode(readFileSync(path.resolve(study)));
-      const picks=selectConsequentialTrials(run.results);
+      const picks=selectConsequentialTrials(run.results,{packAllContexts:effectivePackAll});
       const rehearsalScript=fileURLToPath(new URL('./concept-rehearsal.mjs',import.meta.url));
       const replayDir=path.resolve(packReplays);
       const effectiveSeasonLabel=seasonLabel ?? studyDoc.title ?? studyDoc.id ?? 'Concept study';
       const effectiveReplayMode=resolveDefaultReplayMode({replayMode,studyDoc,gameRuntime});
       const sideLower=String(studyDoc.side ?? 'blue').toLowerCase();
       let packed=0;
+      const packedRunIds=new Set();
       const hydratedScenarios=new Set();
       let hydrationWarned=false;
       for(let k=0;k<picks.length;k++){
@@ -671,7 +982,9 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
         const tagParts=[];
         if(psId)tagParts.push(psId);
         if(swId && swRawVal!==null)tagParts.push(`${swId}-${swRawVal}`);
+        const ctxSlug=String(pick.contextId).replace(/[^a-zA-Z0-9._-]+/g,'-').replace(/^-+|-+$/g,'');
         const partnerTag=psId?` [partners: ${psId}]`:'';
+        const ctxTitleTag=effectivePackAll && !psId?` [${pick.contextId}]`:'';
         const scenarioFile=path.resolve(studyDir,ctxDoc.scenario);
         const candidates=[
           {seed:pick.seed,margin:pick.margin,score:pick.score},
@@ -682,22 +995,35 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
         for(let attempt=0;attempt<candidates.length;attempt++){
           const cand=candidates[attempt];
           const sideSuffix=sideLower==='red'?'-red':'';
-          const runId=(tagParts.length?`${pick.candidateId}-${tagParts.join('-')}-s${cand.seed}`:`${pick.candidateId}-s${cand.seed}`)+sideSuffix;
-          const runTitle=`#${pick.rank} ${pick.candidateId}${partnerTag} (seed ${cand.seed}, ${cand.score.blue}-${cand.score.red})`;
+          let baseRunId;
+          if(effectivePackAll){
+            baseRunId=`${pick.candidateId}-${ctxSlug}-s${cand.seed}`+sideSuffix;
+          } else {
+            baseRunId=(tagParts.length?`${pick.candidateId}-${tagParts.join('-')}-s${cand.seed}`:`${pick.candidateId}-s${cand.seed}`)+sideSuffix;
+          }
+          const runId=`${runIdPrefix}${baseRunId}`;
+          const soloTag=runIdPrefix==='solo-'||Boolean(studyDoc.solo)?' [solo]':'';
+          const runTitle=`#${pick.rank} ${pick.candidateId}${soloTag}${partnerTag}${ctxTitleTag} (seed ${cand.seed}, ${cand.score.blue}-${cand.score.red})`;
           const whyText=attempt===0?pick.why:`Rank #${pick.rank} (${pick.candidateId}) neighboring-seed trial on ${pick.contextId} (seed ${cand.seed}, margin ${cand.margin >= 0 ? '+' : ''}${cand.margin} pts; fallback after QC failure on median seed ${pick.seed}).`;
+          const studyIdStr=String(studyDoc.id || path.basename(study,path.extname(study)));
           const cmdArgs=[
             rehearsalScript,'match',
             '--scenario',scenarioFile,
             '--mode',effectiveReplayMode,
             '--seed',String(cand.seed),
             '--swap-bot',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.concept.file)}`,
+            '--focal-slot',pick.focalSlot,
             '--pack-viewer',replayDir,
             '--season-label',effectiveSeasonLabel,
             '--run-id',runId,
             '--run-title',runTitle,
             '--why',whyText,
+            '--role-id',pick.candidateId,
+            '--context-id',pick.contextId,
+            '--study-id',studyIdStr,
           ];
-          if(effectiveReplayMode==='physics3d')cmdArgs.push('--strict-qc');
+          if(effectiveReplayMode==='physics3d' || effectiveStrictQc)cmdArgs.push('--strict-qc');
+          if(effectiveIsolateSolo)cmdArgs.push('--isolate-solo');
           if(roleDoc.behavior?.file)cmdArgs.push('--swap-behavior',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.behavior.file)}`);
           const ecoFile=psDoc?.ecosystem?.file ?? (typeof psDoc?.ecosystem==='string'?psDoc.ecosystem:null) ?? ctxDoc?.ecosystem?.file ?? (typeof ctxDoc?.ecosystem==='string'?ctxDoc.ecosystem:null);
           if(ecoFile)cmdArgs.push('--ecosystem',path.resolve(studyDir,ecoFile));
@@ -706,7 +1032,7 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
           const redAllianceFile=(sideLower==='red'?allianceFile:null) ?? ctxDoc?.redAlliance?.file ?? (typeof ctxDoc?.redAlliance==='string'?ctxDoc.redAlliance:null);
           if(blueAllianceFile)cmdArgs.push('--blue-alliance',path.resolve(studyDir,blueAllianceFile));
           if(redAllianceFile)cmdArgs.push('--red-alliance',path.resolve(studyDir,redAllianceFile));
-          if(Boolean(psDoc?.sameAsFocal || ctxDoc?.sameAsFocal))cmdArgs.push('--same-as-focal','--focal-slot',pick.focalSlot);
+          if(Boolean(psDoc?.sameAsFocal || ctxDoc?.sameAsFocal))cmdArgs.push('--same-as-focal');
           const mirrorList=[];
           if(typeof ctxDoc.mirrorSlot==='string' && ctxDoc.mirrorSlot.trim())mirrorList.push(ctxDoc.mirrorSlot.trim());
           if(Array.isArray(ctxDoc.mirrorSlots)){
@@ -733,6 +1059,7 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
           hydratedScenarios.add(scenarioFile);
           if(child.status===0){
             packed++;
+            packedRunIds.add(runId);
             packedThisPick=true;
             if(!hydrationWarned && child.stderr){
               const warnLine=String(child.stderr).split(/\r?\n/).find(line=>/warning:.*field cad|warning:.*hydrat/i.test(line));
@@ -750,7 +1077,43 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
       if(!appendReplays && packed>0){
         pruneOrphanReplayArtifacts(replayDir);
       }
+      if(packedRunIds.size>0){
+        const mfPath=path.join(replayDir,'manifest.json');
+        if(existsSync(mfPath)){
+          try{
+            const mf=JSON.parse(readFileSync(mfPath,'utf8'));
+            const packedRuns=(mf?.runs??[]).filter(r=>packedRunIds.has(r?.id) && r?.soloAudit && typeof r.soloAudit==='object');
+            if(packedRuns.length>0){
+              const updatedSoloExp=aggregateSoloExpectation(run.results,{packedRuns});
+              if(updatedSoloExp){
+                run.results.soloExpectation=updatedSoloExp;
+                if(effectiveStrictQc && updatedSoloExp.allPassed===false){
+                  run.results.qcPassed=false;
+                  run.results.qcFailureCount=Math.max(1,run.results.qcFailureCount??0);
+                }
+                writeFileSync(out,JSON.stringify(run.results)+'\n');
+              }
+            }
+          }catch{
+            // Ignore malformed manifest readback.
+          }
+        }
+      }
       log(`Packed ${packed} consequential replay(s) to ${replayDir}`);
+    }
+    if(soloExpectationOut!==undefined){
+      const payload=run.results.soloExpectation ?? {schema:SOLO_EXPECTATION_SCHEMA,passedCount:0,totalCount:0,allPassed:true,runs:[]};
+      try{writeFileSync(soloExpectationOut,JSON.stringify(payload,null,2)+'\n');}catch(e){throw Error('Cannot write '+soloExpectationOut+': '+e.message);}
+      log('Solo expectation: '+path.resolve(soloExpectationOut));
+    }
+    if(effectiveStrictQc && run.results.soloExpectation?.allPassed===false){
+      run.results.qcPassed=false;
+      run.results.qcFailureCount=Math.max(1,run.results.qcFailureCount??0);
+      try{writeFileSync(out,JSON.stringify(run.results)+'\n');}catch{ /* ignore */ }
+    }
+    if(effectiveStrictQc && run.results.qcPassed===false){
+      error(`Strict QC failed on ${run.results.qcFailureCount ?? 1} study trial(s).`);
+      return 1;
     }
     return 0;
   }catch(e){error(e.message);return 2;}

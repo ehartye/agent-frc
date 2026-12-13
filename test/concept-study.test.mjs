@@ -109,11 +109,12 @@ test('a variant the validator rejects is recorded as invalid and is not playable
   assert.deepEqual(result.roles.map(r=>r.id),[...study.roles.map(r=>r.id),'turret-shooter@/outputs/0/successFraction/value=0.9']);
 });
 
-test('a concept study needs 2 to 8 base roles',()=>{
-  assert.throws(()=>expandConceptStudy(edit(study,s=>{s.roles=s.roles.slice(0,1);}),documents),/2.8 base roles/);
+test('a concept study needs 1 to 8 base roles',()=>{
+  assert.equal(expandConceptStudy(edit(study,s=>{s.roles=s.roles.slice(0,1);}),documents).baseRoles.length,1);
+  assert.throws(()=>expandConceptStudy(edit(study,s=>{s.roles=[];}),documents),/1.8 base roles/);
   const nine=edit(study,s=>{s.roles=Array.from({length:9},(_,i)=>({...s.roles[i%3],id:'role-'+i}));delete s.conceptSweeps;});
   const docs=Object.fromEntries(nine.roles.map((r,i)=>[r.id,documents[study.roles[i%3].id]]));
-  assert.throws(()=>expandConceptStudy(nine,docs),/2.8 base roles/);
+  assert.throws(()=>expandConceptStudy(nine,docs),/1.8 base roles/);
   assert.equal(expandConceptStudy(edit(nine,s=>{s.roles=s.roles.slice(0,8);}),docs).baseRoles.length,8);
 });
 

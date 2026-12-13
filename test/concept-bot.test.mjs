@@ -112,3 +112,35 @@ test('optional endgame block validates, compiles, and rejects invalid fields',()
   assert.equal(compileConceptBot(turret).concept.endgame,undefined);
   rejects(edit(withEndgame,d=>{d.endgame.climbTime.value=0;}),/endgame\.climbTime/);
 });
+
+test('staged multi-level and auto-period endgame fields validate, normalize, and enforce maxHeight reach compliance',()=>{
+  const staged=edit(turret,d=>{
+    d.endgame={
+      targetKey:'thing.high-support blue 1',
+      climbTime:{value:4.5,unit:'s',label:'assumed',basis:'Multi-stage hoist.'},
+      reachHeight:{value:29,unit:'in',label:'assumed',basis:'Staged reach within frame ceiling.'},
+      liftHeight:{value:48,unit:'in',label:'assumed',basis:'Total elevated hoist across stages.'},
+      periods:['BOTH'],
+      unlatchAfterAuto:true,
+      multiStage:true,
+      maxStages:3,
+    };
+  });
+  assert.equal(validateConceptBot(staged),staged);
+  const compiled=compileConceptBot(staged);
+  assert.deepEqual(compiled.concept.endgame,{
+    enabled:true,
+    target:'thing.high-support blue 1',
+    climbTime:4.5,
+    reachHeight:toSI(29,'endgame.reachHeight','in'),
+    liftHeight:toSI(48,'endgame.liftHeight','in'),
+    periods:['AUTO','TELEOP'],
+    unlatchAfterAuto:true,
+    multiStage:true,
+    maxStages:3,
+  });
+  // Failing control: reachHeight exceeding body.maxHeight (30 in / 0.762 m) must be rejected.
+  rejects(edit(staged,d=>{d.endgame.reachHeight={value:36,unit:'in',label:'assumed',basis:'Over-height hook.'};}),/endgame\.reachHeight: must not exceed body\.maxHeight/);
+  rejects(edit(staged,d=>{d.endgame.periods=['INVALID'];}) ,/endgame\.periods/);
+  rejects(edit(staged,d=>{d.endgame.maxStages=0;}),/endgame\.maxStages/);
+});

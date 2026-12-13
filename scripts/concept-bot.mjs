@@ -43,7 +43,7 @@ export const VALIDITY=Object.freeze({
   'outputs[].ranged.aimTolerance':[0,180],
   'outputs[].ranged.firesWhileMoving.maxRobotSpeed':[0.0254,12.7],
   'outputs[].ranged.firesWhileMoving.successFraction':[0,1],
-  'endgame.climbTime':[0.1,60],'endgame.reachHeight':[0,7.62],
+  'endgame.climbTime':[0.1,60],'endgame.reachHeight':[0,7.62],'endgame.liftHeight':[0,7.62],
 });
 
 export const FIELD_KIND=Object.freeze({
@@ -62,7 +62,7 @@ export const FIELD_KIND=Object.freeze({
   'outputs[].ranged.aimTolerance':'angle',
   'outputs[].ranged.firesWhileMoving.maxRobotSpeed':'speed',
   'outputs[].ranged.firesWhileMoving.successFraction':'fraction',
-  'endgame.climbTime':'time','endgame.reachHeight':'length',
+  'endgame.climbTime':'time','endgame.reachHeight':'length','endgame.liftHeight':'length',
 });
 
 const INTEGER=new Set(['storage.capacity.*']);
@@ -258,12 +258,47 @@ function parse(doc) {
   const concurrency={intakeWhileScoring:flag(c.intakeWhileScoring,'concurrency.intakeWhileScoring')};
   let endgame;
   if(doc.endgame!==undefined){
-    const eg=fields(doc.endgame,'endgame',['climbTime'],['reachHeight','targetKey']);
+    const eg=fields(doc.endgame,'endgame',['climbTime'],['reachHeight','liftHeight','targetKey','periods','unlatchAfterAuto','multiStage','maxStages']);
+    if(eg.targetKey!==undefined&&!text(eg.targetKey))fail('endgame.targetKey','supply a non-empty string.');
+    const reachHeight=eg.reachHeight!==undefined?quantity(eg.reachHeight,'endgame.reachHeight'):Math.min(0.74,body.maxHeight);
+    if(eg.reachHeight!==undefined&&reachHeight>body.maxHeight+1e-9){
+      fail('endgame.reachHeight','must not exceed body.maxHeight ('+body.maxHeight+' m).');
+    }
+    let periods;
+    if(eg.periods!==undefined){
+      const rawPeriods=eg.periods==='BOTH'?['BOTH']:eg.periods;
+      if(!Array.isArray(rawPeriods)||!rawPeriods.length||!rawPeriods.every(p=>p==='AUTO'||p==='TELEOP'||p==='BOTH')){
+        fail('endgame.periods','list one or more of AUTO, TELEOP, or BOTH.');
+      }
+      if(rawPeriods.includes('BOTH')){
+        periods=['AUTO','TELEOP'];
+      }else{
+        periods=[...new Set(rawPeriods)];
+      }
+    }
+    let liftHeight;
+    if(eg.liftHeight!==undefined)liftHeight=quantity(eg.liftHeight,'endgame.liftHeight');
+    let unlatchAfterAuto;
+    if(eg.unlatchAfterAuto!==undefined)unlatchAfterAuto=flag(eg.unlatchAfterAuto,'endgame.unlatchAfterAuto');
+    let multiStage;
+    if(eg.multiStage!==undefined)multiStage=flag(eg.multiStage,'endgame.multiStage');
+    let maxStages;
+    if(eg.maxStages!==undefined){
+      if(typeof eg.maxStages!=='number'||!Number.isInteger(eg.maxStages)||eg.maxStages<1||eg.maxStages>10){
+        fail('endgame.maxStages','must be a whole number between 1 and 10.');
+      }
+      maxStages=eg.maxStages;
+    }
     endgame={
       enabled:true,
       target:eg.targetKey??'',
       climbTime:quantity(eg.climbTime,'endgame.climbTime'),
-      reachHeight:eg.reachHeight!==undefined?quantity(eg.reachHeight,'endgame.reachHeight'):0.74,
+      reachHeight,
+      ...(liftHeight===undefined?{}:{liftHeight}),
+      ...(periods===undefined?{}:{periods}),
+      ...(unlatchAfterAuto===undefined?{}:{unlatchAfterAuto}),
+      ...(multiStage===undefined?{}:{multiStage}),
+      ...(maxStages===undefined?{}:{maxStages}),
     };
   }
   return {body,frameProfile:b.frameProfile,mass,drive,inputs,storage,outputs,concurrency,...(endgame===undefined?{}:{endgame})};

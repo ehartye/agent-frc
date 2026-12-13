@@ -305,3 +305,37 @@ test('extractPackFailureReason surfaces matchQc failures from stdout and pruneOr
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('analyzeTournament supports single-role studies and selectConsequentialTrials packs all contexts with --pack-all-contexts', () => {
+  // Catches TypeError when runnerUp is undefined on 1-role capability studies and verifies multi-context packing opt-in.
+  const analysis = tournament.analyzeTournament({
+    baseRoles: [{ id: 'solo-climber', concept: 'climber-bot' }],
+    contexts: [{ id: 'level-1' }, { id: 'level-2' }],
+    cells: [
+      { role: 'solo-climber', context: 'level-1', margin: 15, meanRp: 1.0, score: { blue: 15, red: 0 }, trials: [{ seed: 1, score: { blue: 15, red: 0 } }] },
+      { role: 'solo-climber', context: 'level-2', margin: 30, meanRp: 2.0, score: { blue: 30, red: 0 }, trials: [{ seed: 1, score: { blue: 30, red: 0 } }] },
+    ],
+    axes: [{ baseRole: 'solo-climber', pointer: '/endgame/climbTime/value', label: 'assumed', base: 4, values: [2, 4, 6] }],
+    variants: [],
+    signals: { 'solo-climber': { massLbMax: 100, inputPorts: 1, outputPorts: 1, ranged: true, turret: false, adjustableElevation: false, firesWhileMoving: false, assumedShare: 0.5 } },
+  });
+  assert.equal(analysis.leader, 'solo-climber');
+  assert.equal(analysis.ranking[0].meanRp, 1.5);
+  assert.deepEqual(analysis.competitiveRanges, []);
+
+  const mockResults = {
+    side: 'blue',
+    ranking: analysis.ranking,
+    contexts: [{ id: 'level-1' }, { id: 'level-2' }],
+    comparison: {
+      cells: [
+        { role: 'solo-climber', context: 'level-1', focal: { robotId: 'B1' }, trials: [{ seed: 1, score: { blue: 15, red: 0 } }] },
+        { role: 'solo-climber', context: 'level-2', focal: { robotId: 'B1' }, trials: [{ seed: 2, score: { blue: 30, red: 0 } }] },
+      ],
+    },
+  };
+  // Failing control: default mode packs only primary context; packAllContexts packs both contexts.
+  assert.equal(tournament.selectConsequentialTrials(mockResults).length, 1);
+  const allPicks = tournament.selectConsequentialTrials(mockResults, { packAllContexts: true });
+  assert.deepEqual(allPicks.map(p => p.contextId), ['level-1', 'level-2']);
+});

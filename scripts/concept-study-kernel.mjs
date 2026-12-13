@@ -182,7 +182,7 @@ export async function compareKernelConcepts(
   study,
   expansion,
   documents,
-  {dir, projectRoot, gameRuntime, maxMatches, allowLong, workers, budgetSeconds, outPath, log = () => {}, runtimeResolver = resolveGameRuntime} = {},
+  {dir, projectRoot, gameRuntime, maxMatches, allowLong, workers, budgetSeconds, outPath, strictQc, log = () => {}, runtimeResolver = resolveGameRuntime} = {},
 ) {
   if (study?.schema !== STUDY_SCHEMA || study.profile !== undefined || !label(study.id) || !['blue', 'red'].includes(study.side)) {
     throw Error('Supply an agent-frc/concept-study@2 concept study with an ID and focal side (blue or red).');
@@ -215,9 +215,17 @@ export async function compareKernelConcepts(
   if (study.seconds !== undefined && (!Number.isFinite(study.seconds) || study.seconds <= 0)) {
     throw Error('study.seconds must be a positive number when supplied.');
   }
+  if (study.soloFoundation !== undefined) {
+    if (!Array.isArray(study.soloFoundation) || !study.soloFoundation.every(p => label(p))) {
+      throw Error('study.soloFoundation must be an array of non-empty file paths.');
+    }
+  }
+  if (study.requireSoloFoundation !== undefined && typeof study.requireSoloFoundation !== 'boolean') {
+    throw Error('study.requireSoloFoundation must be a boolean when supplied.');
+  }
 
   const behaviorByRole = new Map();
-  for (const role of studyRows(study.roles, 'candidate', 2, 8)) {
+  for (const role of studyRows(study.roles, 'candidate', 1, 8)) {
     if (
       !label(role.basis) ||
       Object.keys(role).some(k => !['id', 'basis', 'concept', 'behavior', 'claims', 'limitEvidence'].includes(k))
@@ -434,6 +442,8 @@ export async function compareKernelConcepts(
     seeds,
     workers: workers ?? study.workers ?? null,
     allowLong: Boolean(allowLong),
+    strictQc: Boolean(strictQc ?? study.strictQc ?? false),
+    allowViolations: Boolean(study.allowViolations ?? false),
     budgetSeconds: budgetSeconds ?? 300,
     rateLimits: study.rateLimits ?? null,
     checkpointPath,
@@ -472,6 +482,12 @@ export async function compareKernelConcepts(
       ...(complete ? {} : {reason: evalOut.openReason || 'At least one kernel trial has an incomplete match-point score.'}),
       plannedMatches: evalOut.plannedMatches,
       workers: evalOut.workers ?? 1,
+      strictQc: Boolean(evalOut.strictQc ?? strictQc ?? study.strictQc ?? false),
+      allowViolations: Boolean(evalOut.allowViolations ?? study.allowViolations ?? false),
+      qcPassed: evalOut.qcPassed ?? true,
+      qcFailureCount: evalOut.qcFailureCount ?? 0,
+      totalViolations: evalOut.totalViolations ?? 0,
+      ...(evalOut.summary ? {summary: evalOut.summary} : {}),
       ...(evalOut.rateLimitsInEffect ? {rateLimitsInEffect: evalOut.rateLimitsInEffect} : {}),
       ...(evalOut.rateLimitedCandidates?.length ? {rateLimitedCandidates: evalOut.rateLimitedCandidates} : {}),
       scope: 'Paired native match points across matched kernel contexts and seeds.',

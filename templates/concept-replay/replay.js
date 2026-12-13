@@ -711,6 +711,72 @@
     };
   }
 
+  function lookupRankingPointsTimeline(rpTimeline, t, fallbackSummary) {
+    if (Array.isArray(rpTimeline) && rpTimeline.length > 0) {
+      const targetT = Number(t) || 0;
+      let lo = 0, hi = rpTimeline.length - 1;
+      if (targetT < Number(rpTimeline[0]?.t ?? 0) - 1e-9) {
+        const e0 = rpTimeline[0] || {};
+        return {
+          blueRp: Number(e0.blueRp ?? 0),
+          redRp: Number(e0.redRp ?? 0),
+          blueBonusRp: Array.isArray(e0.blueBonusRp) ? e0.blueBonusRp : [],
+          redBonusRp: Array.isArray(e0.redBonusRp) ? e0.redBonusRp : [],
+        };
+      }
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (Number(rpTimeline[mid]?.t ?? 0) <= targetT + 1e-9) lo = mid;
+        else hi = mid - 1;
+      }
+      const entry = rpTimeline[lo] || {};
+      return {
+        blueRp: Number(entry.blueRp ?? 0),
+        redRp: Number(entry.redRp ?? 0),
+        blueBonusRp: Array.isArray(entry.blueBonusRp) ? entry.blueBonusRp : [],
+        redBonusRp: Array.isArray(entry.redBonusRp) ? entry.redBonusRp : [],
+      };
+    }
+    const hasRp = fallbackSummary?.blueRankingPoints != null || fallbackSummary?.redRankingPoints != null;
+    if (!hasRp) return null;
+    const bonus = fallbackSummary?.bonusRankingPoints || {};
+    return {
+      blueRp: Number(fallbackSummary?.blueRankingPoints ?? 0),
+      redRp: Number(fallbackSummary?.redRankingPoints ?? 0),
+      blueBonusRp: Array.isArray(bonus.BLUE) ? bonus.BLUE : [],
+      redBonusRp: Array.isArray(bonus.RED) ? bonus.RED : [],
+    };
+  }
+
+  function formatClimbBadges(climbsList) {
+    if (!Array.isArray(climbsList) || !climbsList.length) return [];
+    const labels = [];
+    for (const cl of climbsList) {
+      const p = String(cl?.period || 'TELEOP').toUpperCase() === 'AUTO' ? 'Auto' : 'Teleop';
+      const rank = Number(cl?.levelRank ?? 1) || 1;
+      const lbl = `${p} L${rank}`;
+      if (!labels.includes(lbl)) labels.push(lbl);
+    }
+    return labels;
+  }
+
+  function formatDeliveryRoutesSummary(summary = {}, rid = '') {
+    const s = summary || {};
+    const parts = [];
+    const routes = s.deliveryRoutes || {};
+    for (const status of ['ALLOWED', 'UNRESOLVED', 'VIOLATION']) {
+      for (const [rId, cnt] of Object.entries(routes[status] || {})) {
+        if (Number(cnt) > 0) parts.push(`${status}: ${rId} (${cnt})`);
+      }
+    }
+    const banked = rid ? Number(s.bankedCounts?.[rid] ?? 0) : Object.values(s.bankedCounts || {}).reduce((a, b) => a + Number(b || 0), 0);
+    if (banked > 0) parts.push(`banked ${banked}`);
+    const hShots = Number(s.humanShots ?? 0);
+    const hScored = Number(s.humanScored ?? 0);
+    if (hShots > 0) parts.push(`human ${hScored}/${hShots}`);
+    return parts.join(' · ');
+  }
+
   function pointInPoly2D(x, y, poly) {
     if (!Array.isArray(poly) || poly.length < 3) return false;
     let inside = false;
@@ -796,31 +862,42 @@
   }
 
   function scoringZoneLines(ring, fallbackBoundary = null) {
-    if (!ring || !Array.isArray(ring.centerXY)) return [];
-    const [cx, cy] = ring.centerXY;
-    const minR = Number(ring.minRadiusM) || 0;
-    const maxR = Number(ring.maxRadiusM) || 0;
-    if (maxR <= 0 || maxR < minR) return [];
-    const hasClip = Array.isArray(ring.clipPolys) && ring.clipPolys.length > 0;
-    const hasBoundary = Array.isArray(fallbackBoundary) && fallbackBoundary.length >= 3;
-    const inZone = (x, y) => {
-      if (hasBoundary && !pointInPoly2D(x, y, fallbackBoundary)) return false;
-      if (hasClip) return ring.clipPolys.some(poly => pointInPoly2D(x, y, poly));
-      return true;
-    };
-    const out = [
-      ...circleLines(cx, cy, minR, 0.009, 96, inZone),
-      ...circleLines(cx, cy, maxR, 0.009, 96, inZone),
-      ...circleLines(cx, cy, (minR + maxR) * 0.5, 0.008, 72, inZone),
-    ];
-    for (let i = 0; i < 24; i++) {
-      const ang = 2 * Math.PI * i / 24;
-      const ca = Math.cos(ang), sa = Math.sin(ang);
-      const x0 = cx + minR * ca, y0 = cy + minR * sa;
-      const x1 = cx + maxR * ca, y1 = cy + maxR * sa;
-      const xm = (x0 + x1) * 0.5, ym = (y0 + y1) * 0.5;
-      if (inZone(x0, y0) && inZone(xm, ym) && inZone(x1, y1)) {
-        out.push(x0, y0, 0.008, 0, 0, 1, x1, y1, 0.008, 0, 0, 1);
+    if (!ring) return [];
+    const out = [];
+    if (Array.isArray(ring.centerXY)) {
+      const [cx, cy] = ring.centerXY;
+      const minR = Number(ring.minRadiusM) || 0;
+      const maxR = Number(ring.maxRadiusM) || 0;
+      if (maxR > 0 && maxR >= minR) {
+        const hasClip = Array.isArray(ring.clipPolys) && ring.clipPolys.length > 0;
+        const hasBoundary = Array.isArray(fallbackBoundary) && fallbackBoundary.length >= 3;
+        const inZone = (x, y) => {
+          if (hasBoundary && !pointInPoly2D(x, y, fallbackBoundary)) return false;
+          if (hasClip) return ring.clipPolys.some(poly => pointInPoly2D(x, y, poly));
+          return true;
+        };
+        out.push(
+          ...circleLines(cx, cy, minR, 0.009, 96, inZone),
+          ...circleLines(cx, cy, maxR, 0.009, 96, inZone),
+          ...circleLines(cx, cy, (minR + maxR) * 0.5, 0.008, 72, inZone),
+        );
+        for (let i = 0; i < 24; i++) {
+          const ang = 2 * Math.PI * i / 24;
+          const ca = Math.cos(ang), sa = Math.sin(ang);
+          const x0 = cx + minR * ca, y0 = cy + minR * sa;
+          const x1 = cx + maxR * ca, y1 = cy + maxR * sa;
+          const xm = (x0 + x1) * 0.5, ym = (y0 + y1) * 0.5;
+          if (inZone(x0, y0) && inZone(xm, ym) && inZone(x1, y1)) {
+            out.push(x0, y0, 0.008, 0, 0, 1, x1, y1, 0.008, 0, 0, 1);
+          }
+        }
+      }
+    }
+    if (Array.isArray(ring.feasiblePolys)) {
+      for (const poly of ring.feasiblePolys) {
+        if (Array.isArray(poly) && poly.length >= 3) {
+          out.push(...polyLines(poly, 0.011, true));
+        }
       }
     }
     return out;
@@ -2147,7 +2224,7 @@
               homeM[2] + extensionAxis[2] * ext + reachAxis[2] * rch,
             ]);
           } else {
-            const lift = Number(st.liftExtM || (st.latched ? 0.35 : 0));
+            const lift = Number(st.liftExtM ?? (st.latched ? 0.35 : 0));
             m = offsetMat(model, [0, 0, lift]);
           }
         }
@@ -2160,7 +2237,7 @@
       // Rule limit wireframe strictly driven by native liveViolations (sized to actual robot height when compliant)
       const hasViol = violNow.some(v => v.robot === rid || v.actor === rid || (!v.robot && !v.actor && rids.length === 1));
       if (showRules) {
-        const curLift = Math.max(0, Number(st.liftExtM || (st.latched ? 0.20 : 0)));
+        const curLift = Math.max(0, Number(st.liftExtM ?? (st.latched ? 0.20 : 0)));
         const actualLocalH = Math.max(0.23, rm.stowedH - 0.05) + curLift;
         const capH = phaseMaxH ?? rm.maxH;
         const boxH = hasViol ? capH : Math.min(capH, actualLocalH);
@@ -2208,6 +2285,31 @@
         lbl.textContent = `${rid}${st.action ? ' · ' + st.action : ''}${heldTxt}`;
         lbl.classList.toggle('selected', rid === selectedBot);
         lbl.classList.toggle('fault', Boolean(st.fault) || hasViol);
+      }
+    }
+
+    // Human throw ballistic arcs & robot banking event markers from replayEvents
+    if (showAi && Array.isArray(trace.replayEvents)) {
+      for (const ev of trace.replayEvents) {
+        if (!ev) continue;
+        const isSel = selectedEvent && selectedEvent === ev;
+        const evAt = Number(ev.at ?? ev.t ?? -999);
+        const nearClock = Math.abs(t - evAt) <= 1.6;
+        if (!isSel && !nearClock) continue;
+        if ((ev.kind === 'human_throw' || ev.kind === 'human_delivery') && Array.isArray(ev.arc) && ev.arc.length > 1) {
+          const arcV = [];
+          for (const pt of ev.arc) arcV.push(Number(pt[0]) || 0, Number(pt[1]) || 0, Number(pt[2]) || 0, 0, 0, 1);
+          drawLinesGL(arcV, IDENTITY, isSel ? COLOR.selected : COLOR.shotArc, gl.LINE_STRIP);
+        } else if (ev.kind === 'robot_bank' && ev.robot && frame.robotPoses?.[ev.robot]) {
+          const rp = frame.robotPoses[ev.robot];
+          const bx = Number(rp[0]) || 0, by = Number(rp[1]) || 0, r = 0.26;
+          drawLinesGL([
+            bx + r, by, 0.06, 0, 0, 1, bx, by + r, 0.06, 0, 0, 1,
+            bx, by + r, 0.06, 0, 0, 1, bx - r, by, 0.06, 0, 0, 1,
+            bx - r, by, 0.06, 0, 0, 1, bx, by - r, 0.06, 0, 0, 1,
+            bx, by - r, 0.06, 0, 0, 1, bx + r, by, 0.06, 0, 0, 1,
+          ], IDENTITY, COLOR.ruleOk, gl.LINES);
+        }
       }
     }
 
@@ -2352,13 +2454,59 @@
     const violEl = $('referee-violations');
     const openEl = $('referee-open');
     const openHeading = $('referee-open-heading');
+    const routesGroup = $('referee-routes-group');
+    const routesEl = $('referee-routes');
     if (!creditsEl || !violEl || !openEl) return;
+
+    const renderRoutesAndClimbs = () => {
+      if (!routesGroup || !routesEl) return;
+      const items = [];
+      const verdicts = Array.isArray(rd?.delivery_verdicts) ? rd.delivery_verdicts : [];
+      if (verdicts.length) {
+        const grouped = new Map();
+        for (const v of verdicts) {
+          const key = `${String(v.status || 'UNRESOLVED').toUpperCase()}|${v.route || v.rule || 'route'}`;
+          grouped.set(key, (grouped.get(key) || 0) + 1);
+        }
+        for (const [k, cnt] of grouped.entries()) {
+          const [status, rId] = k.split('|');
+          const cls = status === 'VIOLATION' ? 'viol' : (status === 'UNRESOLVED' ? 'open' : '');
+          items.push(`<li class="${cls}"><strong>${status}</strong> · <code>${rId}</code> ×${cnt}</li>`);
+        }
+      } else {
+        const dr = trace?.summary?.deliveryRoutes || {};
+        for (const status of ['ALLOWED', 'UNRESOLVED', 'VIOLATION']) {
+          const cls = status === 'VIOLATION' ? 'viol' : (status === 'UNRESOLVED' ? 'open' : '');
+          for (const [rId, cnt] of Object.entries(dr[status] || {})) {
+            if (Number(cnt) > 0) items.push(`<li class="${cls}"><strong>${status}</strong> · <code>${rId}</code> ×${cnt}</li>`);
+          }
+        }
+      }
+      for (const [rid, cnt] of Object.entries(trace?.summary?.bankedCounts || {})) {
+        if (Number(cnt) > 0) items.push(`<li><strong>${rid}</strong> · banked ${cnt} piece${cnt === 1 ? '' : 's'}</li>`);
+      }
+      if (Number(trace?.summary?.humanShots || 0) > 0) {
+        items.push(`<li><strong>Human throw</strong> · ${trace.summary.humanScored || 0}/${trace.summary.humanShots} scored</li>`);
+      }
+      for (const [rid, cList] of Object.entries(trace?.summary?.climbs || {})) {
+        const badges = formatClimbBadges(cList);
+        if (badges.length) items.push(`<li><strong>${rid}</strong> · climb ${badges.join(', ')}</li>`);
+      }
+      if (items.length) {
+        routesGroup.hidden = false;
+        routesEl.innerHTML = items.join('');
+      } else {
+        routesGroup.hidden = true;
+        routesEl.replaceChildren();
+      }
+    };
 
     if (!rd) {
       if (completeEl) { completeEl.textContent = 'UNAVAILABLE'; completeEl.className = 'chip neutral'; }
       creditsEl.innerHTML = '<li class="empty">No native referee receipt loaded.</li>';
       violEl.innerHTML = '<li class="empty">No violations recorded.</li>';
       openEl.innerHTML = '<li class="empty">No open checks recorded.</li>';
+      renderRoutesAndClimbs();
       return;
     }
 
@@ -2390,7 +2538,8 @@
       const a = score.alliances?.[alliance];
       for (const line of a?.lines || []) {
         const pts = line.amount?.si ?? line.amount?.num ?? 0;
-        creditItems.push(`<li><strong>${alliance}</strong> · ${line.label || line.row}: <strong>+${pts}</strong> pts <code>${line.row || ''}</code></li>`);
+        const unitLbl = line.amount?.q === 'RankingPoints' ? 'RP' : 'pts';
+        creditItems.push(`<li><strong>${alliance}</strong> · ${line.label || line.row}: <strong>+${pts}</strong> ${unitLbl} <code>${line.row || ''}</code></li>`);
       }
     }
     if (!creditItems.length && Array.isArray(rd.credits)) {
@@ -2399,6 +2548,7 @@
       }
     }
     creditsEl.innerHTML = creditItems.length ? creditItems.join('') : '<li class="empty">No paid match credits recorded.</li>';
+    renderRoutesAndClimbs();
 
     const allViols = [...(trace?.liveViolations || []), ...(rd.violations || [])];
     const seenV = new Set();
@@ -2671,6 +2821,20 @@
     if (ev.kind === 'violation') {
       if (headingEl) headingEl.textContent = `Rule violation · ${ev.robot || ev.alliance || 'Match'}`;
       if (detailEl) detailEl.textContent = `${ev.label || ev.rule || 'Limit exceeded'} at ${Number(ev.at || 0).toFixed(3)} s.`;
+    } else if (ev.kind === 'human_throw' || ev.kind === 'human_delivery') {
+      if (headingEl) headingEl.textContent = `${ev.label || 'Human route'} · ${ev.alliance || 'ALLIANCE'}`;
+      const info = [];
+      if (ev.routeId) info.push(`Route: ${ev.routeId}`);
+      if (ev.direction) info.push(`Direction: ${ev.direction}`);
+      if (ev.scored !== undefined) info.push(ev.scored ? 'Scored on target.' : 'Delivered to field.');
+      info.push(`Recorded at ${Number(ev.at || 0).toFixed(3)} s.`);
+      if (detailEl) detailEl.textContent = info.join(' ');
+    } else if (ev.kind === 'robot_bank') {
+      if (headingEl) headingEl.textContent = `${ev.robot || 'Robot'} banked piece`;
+      if (detailEl) detailEl.textContent = `Route ${ev.routeId || 'buffer'} (${ev.targetKey || 'off-field'}) at ${Number(ev.at || 0).toFixed(3)} s.`;
+    } else if (ev.kind === 'climb_latch' || ev.kind === 'climb_unlatch') {
+      if (headingEl) headingEl.textContent = `${ev.robot || 'Robot'} · ${ev.label || ev.kind}`;
+      if (detailEl) detailEl.textContent = `${ev.targetKey || 'support'} (${ev.period || 'TELEOP'}) at ${Number(ev.at || 0).toFixed(3)} s.`;
     } else {
       if (headingEl) headingEl.textContent = `Follow ${ev.robot || 'robot'}’s piece`;
       const parts = [];
@@ -2707,7 +2871,7 @@
         tm.textContent = `${Number(ev.at || 0).toFixed(3)} s`;
         const sub = document.createElement('span');
         sub.className = 'piece';
-        sub.textContent = ev.piece || ev.rule || ev.kind || '';
+        sub.textContent = ev.piece || ev.routeId || ev.targetKey || ev.rule || ev.kind || '';
         btn.append(title, tm, sub);
         btn.addEventListener('click', () => selectEvent(ev, btn));
         li.append(btn);
@@ -2721,6 +2885,100 @@
     }
     if ($('focus-heading')) $('focus-heading').textContent = 'Inspect an event';
     if ($('detail')) $('detail').textContent = 'Select a shot, placement, or violation to follow the recorded piece.';
+  }
+
+  function formatDiagnosticTelemetry(summary = {}, traceObj = null, rid = '') {
+    const s = summary || {};
+    const qc = s.matchQc || null;
+    const rawPitch = s.peakPitchDeg ?? qc?.peakPitchDeg ?? null;
+    let pitchText = '—';
+    if (typeof rawPitch === 'number' && Number.isFinite(rawPitch)) {
+      pitchText = `${rawPitch.toFixed(1)}° peak`;
+    } else if (rawPitch && typeof rawPitch === 'object') {
+      const botPitch = rid && Number.isFinite(Number(rawPitch[rid])) ? Number(rawPitch[rid]) : null;
+      const vals = Object.values(rawPitch).map(Number).filter(Number.isFinite);
+      const maxPitch = vals.length ? Math.max(...vals) : null;
+      if (botPitch != null && maxPitch != null) {
+        pitchText = `${botPitch.toFixed(1)}° (${maxPitch.toFixed(1)}° max)`;
+      } else if (maxPitch != null) {
+        pitchText = `${maxPitch.toFixed(1)}° peak`;
+      }
+    }
+
+    const rawMiss = s.missedShots ?? qc?.missedShots ?? null;
+    const isPerBotMiss = Boolean(
+      rawMiss && typeof rawMiss === 'object' && Object.values(rawMiss).some(v => v && typeof v === 'object'),
+    );
+    const botMiss = (rawMiss && typeof rawMiss === 'object' && rid && rawMiss[rid] && typeof rawMiss[rid] === 'object')
+      ? rawMiss[rid]
+      : (!isPerBotMiss && rawMiss && typeof rawMiss === 'object' ? rawMiss : null);
+    const rollMiss = Number(botMiss?.accuracyRollMiss ?? 0);
+    const rimMiss = Number(botMiss?.rimOrWallCollision ?? 0);
+    const totalMiss = Number(
+      botMiss?.missed ?? (botMiss?.shots == null && botMiss?.total != null ? botMiss.total : (rollMiss + rimMiss)),
+    );
+    const rangedShots = rid && s.shotCounts?.[rid] != null
+      ? Math.max(0, Number(s.shotCounts[rid]) - Number(s.placedCounts?.[rid] ?? 0))
+      : 0;
+    const openingHits = rid && s.openingPassages?.[rid] != null ? Number(s.openingPassages[rid]) : null;
+    const botShots = Number(
+      botMiss?.shots ?? (rangedShots > 0 ? rangedShots : (openingHits != null ? openingHits + totalMiss : 0)),
+    );
+    const scoredShots = Number(
+      botMiss?.scored ?? (openingHits != null ? openingHits : Math.max(0, botShots - totalMiss)),
+    );
+    let shotText = '—';
+    if (botShots > 0) {
+      const missParts = [];
+      if (rollMiss > 0) missParts.push(`roll ${rollMiss}`);
+      if (rimMiss > 0) missParts.push(`rim ${rimMiss}`);
+      shotText = `${scoredShots} / ${botShots} scored${missParts.length ? ` (${missParts.join(', ')})` : ''}`;
+    } else if (Number(s.placedCounts?.[rid] || 0) > 0) {
+      shotText = `${s.placedCounts[rid]} placed`;
+    }
+
+    let qcText = '—';
+    let qcPassed = null;
+    let qcBadgeText = 'QC';
+    if (qc && typeof qc === 'object') {
+      qcPassed = Boolean(qc.passed !== false);
+      const fails = Array.isArray(qc.failures) ? qc.failures : [];
+      qcBadgeText = qcPassed ? 'QC PASS' : `QC FAIL (${fails.length || qc.failureCount || 1})`;
+      if (qcPassed) {
+        const cov = s.areaCoverage ?? qc.areaCoverage;
+        let covCount = 0;
+        if (cov && typeof cov === 'object') {
+          const vals = Object.values(cov);
+          const nestedAlliances = vals.length > 0 && vals.every(v => v && typeof v === 'object' && !('pieces' in v) && !('visited' in v));
+          if (nestedAlliances) {
+            const areaKeys = new Set();
+            for (const alCov of vals) {
+              for (const ak of Object.keys(alCov)) areaKeys.add(ak);
+            }
+            covCount = areaKeys.size;
+          } else {
+            covCount = Object.keys(cov).length;
+          }
+        }
+        qcText = covCount > 0 ? `PASS · ${covCount} area(s) tracked` : 'PASS';
+      } else {
+        const first = fails[0];
+        qcText = first ? `FAIL: ${first.code || 'qc'} — ${first.detail || ''}` : 'FAIL';
+      }
+    }
+
+    const rawSolo = s.soloCycleReport ?? qc?.soloCycleReport ?? traceObj?.soloCycleReport ?? null;
+    let soloStages = [];
+    if (rawSolo && typeof rawSolo === 'object') {
+      if (Array.isArray(rawSolo.stages)) {
+        soloStages = rawSolo.stages;
+      } else {
+        for (const k of ['acquire', 'transit_out', 'window_wait', 'aim_solve', 'deliver', 'transit_back', 'endgame']) {
+          if (rawSolo[k] && typeof rawSolo[k] === 'object') soloStages.push({ stage: k, ...rawSolo[k] });
+        }
+      }
+    }
+    return { pitchText, shotText, qcText, qcPassed, qcBadgeText, soloStages };
   }
 
   function updateHud(frame, aiFrame, frameIdx) {
@@ -2740,6 +2998,29 @@
     if ($('red')) $('red').textContent = rPts;
     if ($('max-blue')) $('max-blue').textContent = bPts;
     if ($('max-red')) $('max-red').textContent = rPts;
+    const rpInfo = lookupRankingPointsTimeline(s.rankingPointsTimeline, t, s);
+    if ($('blue-rp')) {
+      if (rpInfo) { $('blue-rp').hidden = false; $('blue-rp').textContent = `${rpInfo.blueRp} RP`; }
+      else { $('blue-rp').hidden = true; }
+    }
+    if ($('red-rp')) {
+      if (rpInfo) { $('red-rp').hidden = false; $('red-rp').textContent = `${rpInfo.redRp} RP`; }
+      else { $('red-rp').hidden = true; }
+    }
+    const bonusBar = $('bonus-rp-bar');
+    if (bonusBar) {
+      const pills = [];
+      for (const bId of rpInfo?.blueBonusRp || []) {
+        const clean = String(bId).replace(/^award\./, '').replace(/-/g, ' ').toUpperCase();
+        pills.push(`<span class="bonus-rp-pill blue">BLUE · ${clean}</span>`);
+      }
+      for (const rId of rpInfo?.redBonusRp || []) {
+        const clean = String(rId).replace(/^award\./, '').replace(/-/g, ' ').toUpperCase();
+        pills.push(`<span class="bonus-rp-pill red">RED · ${clean}</span>`);
+      }
+      if (pills.length) { bonusBar.hidden = false; bonusBar.innerHTML = pills.join(''); }
+      else { bonusBar.hidden = true; bonusBar.replaceChildren(); }
+    }
     if ($('mode-summary')) $('mode-summary').textContent = `${s.mode || 'kinematic'} (${s.elapsedSolverS ?? 0}s solver)`;
 
     const curPhase = currentPhaseAt(t);
@@ -2836,6 +3117,56 @@
       }
     }
     if ($('ai-bottleneck')) $('ai-bottleneck').textContent = s.timeDiagnostics?.[rid]?.bottleneckHint || '—';
+    const diag = formatDiagnosticTelemetry(s, trace, rid);
+    if ($('shot-telemetry')) $('shot-telemetry').textContent = diag.shotText;
+    const climbBadges = formatClimbBadges(s.climbs?.[rid]);
+    const climbChip = $('climb-badge');
+    if (climbChip) {
+      if (climbBadges.length) { climbChip.hidden = false; climbChip.textContent = climbBadges.join(' + '); }
+      else { climbChip.hidden = true; }
+    }
+    if ($('climb-row') && $('climb-telemetry')) {
+      if (climbBadges.length) { $('climb-row').hidden = false; $('climb-telemetry').textContent = climbBadges.join(', '); }
+      else { $('climb-row').hidden = true; }
+    }
+    const routeTxt = formatDeliveryRoutesSummary(s, rid);
+    if ($('routes-row') && $('routes-telemetry')) {
+      if (routeTxt) { $('routes-row').hidden = false; $('routes-telemetry').textContent = routeTxt; }
+      else { $('routes-row').hidden = true; }
+    }
+    if ($('pitch-telemetry')) $('pitch-telemetry').textContent = diag.pitchText;
+    if ($('qc-summary')) $('qc-summary').textContent = diag.qcText;
+    const qcBadge = $('qc-badge');
+    if (qcBadge) {
+      if (diag.qcPassed === null) {
+        qcBadge.hidden = true;
+      } else {
+        qcBadge.hidden = false;
+        qcBadge.textContent = diag.qcBadgeText;
+        qcBadge.className = `chip ${diag.qcPassed ? 'pass' : 'fail'}`;
+      }
+    }
+    const soloBox = $('solo-cycle-box');
+    const soloList = $('solo-cycle-stages');
+    if (soloBox && soloList) {
+      if (diag.soloStages.length) {
+        soloBox.hidden = false;
+        soloList.replaceChildren();
+        for (const st of diag.soloStages) {
+          const li = document.createElement('li');
+          const status = String(st.status || 'ok').toUpperCase();
+          if (status === 'FAILED') li.className = 'viol';
+          const codes = Array.isArray(st.failureCodes) && st.failureCodes.length ? ` · ${st.failureCodes.join(', ')}` : '';
+          const hints = Array.isArray(st.rootHints) && st.rootHints.length ? ` — ${st.rootHints[0]}` : '';
+          const tVal = Number.isFinite(Number(st.timeS)) ? `${Number(st.timeS).toFixed(1)}s` : '0.0s';
+          li.textContent = `${st.stage || 'stage'} [${status}] · ${st.count ?? 0} (${tVal})${codes}${hints}`;
+          soloList.append(li);
+        }
+      } else {
+        soloBox.hidden = true;
+        soloList.replaceChildren();
+      }
+    }
     if ($('frame-time')) {
       const stockN = (trace.orderedStock?.length ?? frame.centersM?.length ?? 0);
       $('frame-time').textContent = `Frame ${frameIdx + 1} / ${trace.frames.length} · ${stockN} pieces · ${gl ? 'WebGL2 3D' : '2D fallback'} · model v${trace.modelVersion ?? '?'}`;
@@ -2896,6 +3227,7 @@
   async function loadRun(idx, preferredBot = null) {
     const run = manifest.runs[idx];
     if (!run) return;
+    if (HAS_DOM) window.__replayReady = false;
     pause();
     if (activeLoadController) {
       try { activeLoadController.abort(); } catch {}
@@ -3101,9 +3433,13 @@
       renderRefereePanel();
       syncUrlQuery(run.id, botSel.value);
       draw();
-      if (seq === activeLoadSeq) hideLoadOverlay();
+      if (seq === activeLoadSeq) {
+        hideLoadOverlay();
+        if (HAS_DOM) window.__replayReady = true;
+      }
     } catch (err) {
       if (err?.name === 'AbortError' || seq !== activeLoadSeq) return;
+      if (HAS_DOM) window.__replayReady = false;
       hideLoadOverlay();
       const el = $('load-error');
       if (el) {
@@ -3135,8 +3471,81 @@
     draw();
   }
 
+  function escOptionText(text) {
+    return String(text ?? '').replace(/[&<>"']/g, ch => ({ '&': '&#38;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function humanizeStudyId(studyId) {
+    return String(studyId || '')
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map(w => {
+        const low = w.toLowerCase();
+        if (low === 'rp') return 'RP';
+        if (low === '3d') return '3D';
+        return w.charAt(0).toUpperCase() + w.slice(1);
+      })
+      .join(' ');
+  }
+
+  function classifyReplayGroup(run) {
+    const sid = String(run?.studyId || '').trim();
+    const isSolo = Boolean(run?.solo === true || String(run?.id || '').startsWith('solo-'));
+    if (sid === 'solo-scoring' || (!sid && isSolo)) {
+      return { key: 'solo-baseline', label: 'Solo Bot Baseline', order: 0 };
+    }
+    if (sid === 'ranking' || (!sid && !isSolo)) {
+      return { key: 'alliance-ranking', label: 'Alliance Tournament (6-Bot)', order: 1 };
+    }
+    return { key: `study:${sid}`, label: `Study: ${humanizeStudyId(sid)}`, order: 2 };
+  }
+
+  function formatRunOptionLabel(run) {
+    const titleStr = String(run?.title || run?.id || '');
+    const hasScore = run?.score && run.score.blue != null && run.score.red != null;
+    if (!hasScore) return titleStr;
+    const scorePair = `${run.score.blue}–${run.score.red}`;
+    if (/\(seed\s+\d+,\s*-?\d+(?:\.\d+)?\s*[-–]\s*-?\d+(?:\.\d+)?\)/i.test(titleStr)) {
+      return titleStr.replace(
+        /(\(seed\s+\d+,\s*)-?\d+(?:\.\d+)?\s*[-–]\s*-?\d+(?:\.\d+)?(\))/i,
+        `$1${scorePair}$2`,
+      );
+    }
+    return titleStr;
+  }
+
+  function buildRunSelectHtml(runs) {
+    const list = Array.isArray(runs) ? runs : [];
+    const groups = new Map();
+    list.forEach((r, i) => {
+      const g = classifyReplayGroup(r);
+      if (!groups.has(g.key)) groups.set(g.key, { ...g, seen: groups.size, items: [] });
+      groups.get(g.key).items.push({ run: r, idx: i });
+    });
+    const ordered = [...groups.values()].sort((a, b) => (a.order - b.order) || (a.seen - b.seen));
+    if (ordered.length <= 1) {
+      return list.map((r, i) => `<option value="${i}">${escOptionText(formatRunOptionLabel(r))}</option>`).join('');
+    }
+    return ordered
+      .map(g => `<optgroup label="${escOptionText(`${g.label} (${g.items.length})`)}">${
+        g.items.map(({ run, idx }) => `<option value="${idx}">${escOptionText(formatRunOptionLabel(run))}</option>`).join('')
+      }</optgroup>`)
+      .join('');
+  }
+
+  function pickDefaultRunIndex(runs) {
+    const list = Array.isArray(runs) ? runs : [];
+    if (!list.length) return 0;
+    const soloIdx = list.findIndex(r => classifyReplayGroup(r).order === 0);
+    if (soloIdx >= 0) return soloIdx;
+    const rankIdx = list.findIndex(r => classifyReplayGroup(r).order === 1);
+    if (rankIdx >= 0) return rankIdx;
+    return 0;
+  }
+
   async function init() {
     try {
+      if (HAS_DOM) window.__replayReady = false;
       updateLoadOverlay({
         eyebrow: 'Simulation stream',
         stage: 'Loading match manifest…',
@@ -3154,7 +3563,7 @@
 
       const sel = $('run');
       const maxSel = $('max-run');
-      const runOpts = manifest.runs.map((r, i) => `<option value="${i}">${r.title}</option>`).join('');
+      const runOpts = buildRunSelectHtml(manifest.runs);
       sel.innerHTML = runOpts;
       if (maxSel) maxSel.innerHTML = runOpts;
       sel.addEventListener('change', () => loadRun(Number(sel.value)));
@@ -3285,7 +3694,7 @@
       const params = new URLSearchParams(window.location.search);
       const reqRun = params.get('run');
       const reqBot = params.get('bot');
-      let startIdx = 0;
+      let startIdx = pickDefaultRunIndex(manifest.runs);
       if (reqRun) {
         const byId = manifest.runs.findIndex(r => r.id === reqRun);
         if (byId >= 0) startIdx = byId;
@@ -3293,6 +3702,7 @@
       }
       await loadRun(startIdx, reqBot);
     } catch (err) {
+      if (HAS_DOM) window.__replayReady = false;
       hideLoadOverlay();
       const el = $('load-error');
       if (el) {
@@ -3307,7 +3717,11 @@
     classifyWorldGroup,
     parseFieldGlb,
     lookupScoreTimeline,
+    lookupRankingPointsTimeline,
+    formatClimbBadges,
+    formatDeliveryRoutesSummary,
     scoringZoneLines,
+    formatDiagnosticTelemetry,
     interpolatePose,
     interpolatePiece,
     interpolateHumanPose,
@@ -3320,6 +3734,11 @@
     rayHitsAabb,
     expectedDecodedBytes,
     formatTransferProgress,
+    humanizeStudyId,
+    classifyReplayGroup,
+    formatRunOptionLabel,
+    buildRunSelectHtml,
+    pickDefaultRunIndex,
   };
 
   if (HAS_DOM) init();
