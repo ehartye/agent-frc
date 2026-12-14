@@ -36,6 +36,10 @@ ON_PUSH = "On push: the project's workflow publishes the page. Nothing is rerun.
 BEFORE_PUSH = "Before pushing, run the publication check: node PLUGIN/scripts/design-publication.mjs check ."
 GATE = "gate.json"
 JUDGEMENT = "judgement.json"
+VERDICT = "layout-verdict.json"
+VERDICT_SCHEMA = "agent-frc/layout-verdict@1"
+ISSUE_INDEX = "layout-issue.json"
+TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 
 
 def read(path):
@@ -46,6 +50,13 @@ def inside(root, name):
     path = (root / name).resolve()
     if not path.is_relative_to(root) or not path.is_file():
         raise ValueError("Missing release input: " + str(name))
+    return path
+
+
+def inside_dir(root, name):
+    path = (root / name).resolve()
+    if not path.is_relative_to(root) or not path.is_dir():
+        raise ValueError("Missing release folder: " + str(name))
     return path
 
 
@@ -213,75 +224,133 @@ def checked_id(release):
     return release
 
 
-def receipt_identity(receipt):
-    """What a receipt records of the physics: the digests of the files the check read, the plan it repeats and every
-    verdict. Labels, the view and measured values are left out. The plugin's scripts/physics-identity.mjs holds the
-    same form as receiptIdentity."""
-    def unlabelled(node):
-        if isinstance(node, dict):
-            return {k: unlabelled(v) for k, v in node.items() if k not in ("file", "phase")}
-        return [unlabelled(v) for v in node] if isinstance(node, list) else node
+def verdict_identity(verdict):
+    """What a layout-verdict@1 records of the physics: committed input digests, cycle, motions, weight, electrical,
+    objectives, premises, interactions, adjustments and mission cases. Labels, seconds and ephemeral folder paths are left out.
+    scripts/physics-identity.mjs holds the same form as verdictIdentity."""
+    inp = verdict.get("inputs") or {}
+    gen = inp.get("generated")
+    base_name = lambda f: Path(f).name if isinstance(f, str) else None
+    control = verdict.get("control")
+    return {
+        "the status": verdict.get("status"),
+        "the design source": (inp.get("source") or {}).get("sha256"),
+        "the requirements": (inp.get("requirements") or {}).get("sha256"),
+        "the narrative": (inp.get("narrative") or {}).get("sha256"),
+        "the kickoff game": (inp.get("game") or {}).get("sha256"),
+        "the generated solids": {
+            "manifest": (gen.get("manifest") or {}).get("sha256"),
+            "designStepSha256": gen.get("designStepSha256"),
+            "fixturesStepSha256": gen.get("fixturesStepSha256"),
+        } if isinstance(gen, dict) else None,
+        "the parts": sorted([base_name(p.get("file")), p.get("sha256")] for p in inp.get("parts") or []),
+        "the premises": sorted([base_name(p.get("file")), p.get("sha256")] for p in inp.get("premises") or []),
+        "the trial campaign": (inp.get("trials") or {}).get("sha256"),
+        "the adjustment records": (inp.get("adjustments") or {}).get("sha256"),
+        "the measurement jobs": sorted([j.get("id"), j.get("kind")] for j in (verdict.get("records") or {}).get("jobs") or []),
+        "the motions": sorted([m, (r or {}).get("status"), (r or {}).get("allowanceMm")] for m, r in (verdict.get("motions") or {}).items()),
+        "the cycle": verdict.get("cycle") or [],
+        "the displaced control": [control.get("motion"), control.get("displaced"), control.get("moving"),
+                                  control.get("offsetMm"), control.get("rejected")] if isinstance(control, dict) else None,
+        "the weight limits": sorted([l.get("rule") or l.get("name"), l.get("status")] for l in (verdict.get("weight") or {}).get("limits") or []),
+        "the electrical results": sorted([m, (r or {}).get("status")] for m, r in (verdict.get("electrical") or {}).get("motions", {}).items()),
+        "the narrative objectives": sorted([o.get("objective"), o.get("disposition")] for o in (verdict.get("narrative") or {}).get("objectives") or []),
+        "the premise verdicts": sorted([p.get("id"), p.get("status")] for p in verdict.get("premises") or []),
+        "the interactions": sorted([i.get("id"), i.get("verdict"), (i.get("trial") or {}).get("result"), (i.get("trial") or {}).get("state")]
+                                   for i in verdict.get("interactions") or []),
+        "the adjustments": sorted([a.get("name"), a.get("kind"), a.get("measured"),
+                                   sorted([f.get("kind"), f.get("status")] for f in a.get("findings") or [])]
+                                  for a in verdict.get("adjustments") or []),
+        "the mission cases": sorted([m.get("name"), m.get("trial"), m.get("accomplishes"), m.get("objective"), m.get("state"), m.get("result")]
+                                    for m in verdict.get("missionCases") or []),
+        "the groups": verdict.get("groups"),
+    }
 
-    def digest(pin):
-        return (pin or {}).get("sha256")
 
-    def verdicts(rows, name, result="status"):
-        return sorted([str((row or {}).get(name)), str((row or {}).get(result))] for row in rows or [])
-
-    budgets, control = receipt.get("budgets") or {}, receipt.get("control") or {}
-    return {"the status": receipt.get("status"), "the generated solids": digest(receipt.get("step")),
-            "the design source": digest(receipt.get("design")), "the budget ledger": digest(budgets.get("source")),
-            "the limits": digest(budgets.get("limits")),
-            "the cycle": receipt.get("cycle") or [], "the case results": verdicts(receipt.get("cases"), "case"),
-            "the displaced control": [control.get("case"), control.get("displaced"), control.get("offsetMm"), (control.get("witness") or {}).get("status")],
-            "the mass result": budgets.get("massStatus"), "the loaded-voltage results": verdicts(budgets.get("electricalCases"), "case"),
-            "the narrative objectives": verdicts((receipt.get("narrativeReview") or {}).get("objectives"), "objective", "disposition"),
-            "the stages": unlabelled(receipt.get("stages") or {}), "the groups": receipt.get("groups"), "the mounts": receipt.get("mounts"),
-            "the datum": receipt.get("datum"), "the trial campaign": digest(receipt.get("trials")),
-            "the adjustment measurements": digest(receipt.get("measurements")),
-            "the interactions": sorted([str(i.get("id")), str(i.get("verdict")), str((i.get("trial") or {}).get("result"))] for i in receipt.get("interactions") or [])}
+def validate_scene(scene_file, verdict_file):
+    """Validate review-scene.json.gz against layout-verdict.json via review-scene.mjs."""
+    script = Path(__file__).with_name("review-scene.mjs")
+    run = subprocess.run(["node", str(script), "validate", "-", "--verdict", str(verdict_file)],
+                         input=scene_file.read_bytes(), capture_output=True)
+    if run.returncode != 0:
+        try:
+            errors = json.loads(run.stdout)["errors"]
+            raise ValueError("Invalid review scene: " + "; ".join(errors[:5]))
+        except (ValueError, KeyError):
+            raise ValueError("Invalid review scene: " + run.stderr.decode(errors="replace").strip()) from None
 
 
-def stage(season, inputs, release, design=None, refresh=False):
+def ensure_site_assets(site):
+    """Ensure the catalog index and fonts sit in site/preliminary so custom --site folders work standalone."""
+    site.mkdir(parents=True, exist_ok=True)
+    if not (site / "fonts").exists():
+        shutil.copytree(TEMPLATES / "preliminary-review-fonts", site / "fonts")
+    if not (site / "index.html").exists():
+        shutil.copyfile(TEMPLATES / "preliminary-review-index.html", site / "index.html")
+
+
+def stage(season, inputs, release, design=None, refresh=False, site_folder="docs", preliminary_folder="preliminary-design"):
     """Copy one release's checked files into the site and list it in the index as in progress.
 
     An in-progress release is revised in place: staging its ID again replaces its published files and counts a
     draft in the index, under `revision`. A release stops changing when it is marked effective, and stays so afterwards.
 
-    refresh republishes the view of the effective release: a new review page, new titles or a --view-only rebuild.
-    Its receipt must record the physics the published receipt records. The status, the accepted date and the draft
+    refresh republishes the view of the effective release: a new review page or scene rebuild.
+    Its verdict must record the physics the published verdict records. The status, the accepted date and the draft
     count stay as they are."""
     checked_id(release)
-    site = season / "docs/preliminary-design"
+    season = season.resolve()
+    site = season / site_folder / preliminary_folder
     inputs = inputs.resolve()
     plan_file = inside(inputs, JUDGEMENT)
-    plan, result = read(plan_file), read(inside(inputs, "receipt.json"))
-    if result.get("planSha256") != hashlib.sha256(plan_file.read_bytes()).hexdigest():
-        raise ValueError("The receipt belongs to a different layout. Rerun the preliminary check and save its receipt")
-    if result.get("status") != "layout-checked" or result.get("partial") or result.get("physicsOnly"):
-        raise ValueError("A preliminary release needs the layout-checked receipt of a full check")
-    if not plan.get("view") or not plan.get("budgets"):
-        raise ValueError("A preliminary release needs the review view and the checked weight and loaded-voltage budgets")
-    missions = read(inputs / "missions.json").get("missionCases") if (inputs / "missions.json").exists() else None
-    if not missions:
-        raise ValueError("Declare a passing mission-task case for a represented objective in missions.json")
-    root = project_root(season, inputs, plan["view"])
-    viewer = inside(root, plan["view"])
-    if viewer.parent != inputs:
-        raise ValueError("Keep the review view in the release folder beside its layout plan")
-    scene_file = viewer.with_name(SCENE)
-    if not scene_file.is_file():
-        raise ValueError("Generate the review with --write-view: a release publishes the review page and its scene")
-    ledger = inside(root, plan["budgets"]["file"])
-    # The published folder carries what was checked: the design source.
-    files = {"index.html": viewer, SCENE: scene_file, "receipt.json": inputs / "receipt.json", "design.json": inside(root, plan["source"]["file"]), "budgets.json": ledger,
-             "limits.json": inside(root, read(ledger)["requirements"]["file"])}
+    plan = read(plan_file)
+    records_ref = plan.get("records") or {}
+    if not isinstance(records_ref, dict) or not isinstance(records_ref.get("folder"), str):
+        raise ValueError("A preliminary release names its records folder in judgement.json")
+    records_dir = inside_dir(season, records_ref["folder"])
+    issue_path = records_dir / ISSUE_INDEX
+    if not issue_path.is_file():
+        raise ValueError("No issued layout verdict at " + records_ref["folder"] + ". Run preliminary-check first")
+    issue_state = read(issue_path)
+    reviewed = issue_state.get("reviewed")
+    if not isinstance(reviewed, str) or not (records_dir / reviewed / VERDICT).is_file():
+        raise ValueError("A preliminary release needs a layout-checked verdict; run preliminary-check --require-checked")
+    verdict_file = records_dir / reviewed / VERDICT
+    result = read(verdict_file)
+    if result.get("schema") != VERDICT_SCHEMA or result.get("issue") != plan.get("issue"):
+        raise ValueError("The issued verdict does not match this judgement file")
+    if (result.get("inputs") or {}).get("planSha256") != hashlib.sha256(plan_file.read_bytes()).hexdigest():
+        raise ValueError("The verdict belongs to a different layout. Rerun preliminary-check and generate its review page")
+    if result.get("status") != "layout-checked" or result.get("reopen"):
+        raise ValueError("A preliminary release needs a layout-checked verdict; found " + str(result.get("status")))
+    missions = plan.get("missionCases")
+    if missions is None:
+        missions = [{k: m[k] for k in ("name", "trial", "accomplishes", "objective") if k in m} for m in result.get("missionCases") or []]
+    if not isinstance(missions, list):
+        raise ValueError("judgement.json missionCases must be a list")
+    viewer = inputs / "review.html"
+    scene_file = inputs / SCENE
+    if not viewer.is_file() or not scene_file.is_file():
+        raise ValueError("Generate the review with preliminary-page: a release publishes review.html and " + SCENE)
+    validate_scene(scene_file, verdict_file)
+    source_ref = (plan.get("source") or {}).get("file")
+    req_ref = (plan.get("requirements") or {}).get("file")
+    if not isinstance(source_ref, str) or not isinstance(req_ref, str):
+        raise ValueError("judgement.json must name source and requirements files")
+    files = {
+        "index.html": viewer,
+        SCENE: scene_file,
+        VERDICT: verdict_file,
+        "design.json": inside(season, source_ref),
+        JUDGEMENT: plan_file,
+        "requirements.json": inside(season, req_ref),
+    }
 
     record = dict(schema="agent-frc/preliminary-release@1", release=release, issue=result["issue"], phase="preliminary-design",
                   # Where the stage gate finds the committed inputs to rerun the layout check.
-                  check=dict(project=inputs.relative_to(season.resolve()).as_posix()),
+                  check=dict(project=inputs.relative_to(season).as_posix()),
                   missionCases=missions)
-    site.mkdir(parents=True, exist_ok=True)
+    ensure_site_assets(site)
     with update_index(site), tempfile.TemporaryDirectory(dir=site.parent, prefix=".stage-") as tmp:
         index = load_index(site)
         notes = place_version(index, release, design) if not refresh else []
@@ -292,14 +361,14 @@ def stage(season, inputs, release, design=None, refresh=False):
                                  + (status_of(index, release) if listed else "not listed")
                                  + ("" if listed and status_of(index, release) != "in-progress" else "; stage it to publish or revise it: stage_preliminary_review.py " + release))
             try:
-                before = read(site / "releases" / release / "receipt.json")
+                before = read(site / "releases" / release / VERDICT)
             except (OSError, ValueError):
-                raise ValueError("Release " + release + " has no published receipt to compare with")
-            was, now = receipt_identity(before), receipt_identity(result)
+                raise ValueError("Release " + release + " has no published verdict to compare with")
+            was, now = verdict_identity(before), verdict_identity(result)
             changed = [name for name in now if now[name] != was[name]] + (["the issue name"] if before.get("issue") != result.get("issue") else [])
             if changed:
                 following = str(version_of(release)[0]) + "." + str(version_of(release)[1] + 1)
-                raise ValueError(sentence(title_of(index, release)) + " is effective and this receipt differs from the published one in " + ", ".join(changed)
+                raise ValueError(sentence(title_of(index, release)) + " is effective and this verdict differs from the published one in " + ", ".join(changed)
                                  + ". A view refresh keeps the physics. Work that changes it belongs to " + following + ", staged as a draft")
         elif release in index["releases"] and status_of(index, release) != "in-progress":
             major, minor = version_of(release)
@@ -354,12 +423,13 @@ def sentence(text):
     return text[:1].upper() + text[1:]
 
 
-def stage_gate(season, release, budget_minutes=None, workers=None, check=None):
+def stage_gate(season, release, budget_minutes=None, workers=None, check=None, site_folder="docs", preliminary_folder="preliminary-design"):
     """Run the stage gate of a release: its readiness report must meet every criterion, then the full layout check runs.
 
     The gate is the plugin's stage-gate.mjs. It prints what it ran and how long it took, and writes its record beside
     the published release. A release that does not pass keeps its status."""
-    command = ["node", str(Path(__file__).resolve().with_name("stage-gate.mjs")), "preliminary", str(season), "--release", release]
+    command = ["node", str(Path(__file__).resolve().with_name("stage-gate.mjs")), "preliminary", str(season), "--release", release,
+               "--site", site_folder, "--preliminary", preliminary_folder]
     for flag, value in (("--budget-minutes", budget_minutes), ("--workers", workers), ("--check", check)):
         if value is not None:
             command += [flag, str(value)]
@@ -447,7 +517,15 @@ def set_status(site, release, status, reason=None):
 
 
 def step_digest(site, release):
-    """The SHA-256 of the STEP a published release was checked on, from its receipt."""
+    """The SHA-256 of the design STEP (or design source) a published release was checked on, from its verdict."""
+    verdict_path = site / "releases" / release / VERDICT
+    if verdict_path.is_file():
+        try:
+            inp = read(verdict_path).get("inputs") or {}
+            digest = (inp.get("generated") or {}).get("designStepSha256") or (inp.get("source") or {}).get("sha256")
+            return digest if isinstance(digest, str) and digest else None
+        except (OSError, ValueError, AttributeError):
+            return None
     try:
         digest = (read(site / "releases" / release / "receipt.json").get("step") or {}).get("sha256")
         return digest if isinstance(digest, str) and digest else None
@@ -455,15 +533,11 @@ def step_digest(site, release):
         return None
 
 
-
-
 def copy_inputs(season, base, old, new):
-    """Copy a release's check inputs to a new release folder and write its pins for the new paths.
+    """Copy a release's check inputs to a new release folder and rewrite path references for the new folder.
 
-    A record pins a file by path and SHA-256, and a release checked from the repository root names its own folder in
-    those paths. Each such pin is verified against the source, written with the new path and given the digest of the
-    copied file. The STEP and every other file that is not a pinning record keep their bytes. The review page, scene
-    and receipt are not copied: the layout check writes them for the new folder."""
+    The review page, scene and records folder are not copied: the layout check and page builder write them for the
+    new folder."""
     source, target = base / "releases" / checked_id(old), base / "releases" / checked_id(new)
     name = JUDGEMENT
     if not (source / name).is_file():
@@ -472,12 +546,11 @@ def copy_inputs(season, base, old, new):
         raise ValueError(target.relative_to(season).as_posix() + " already exists. Choose a new release ID, or remove that folder first")
     before, after = source.relative_to(season).as_posix() + "/", target.relative_to(season).as_posix() + "/"
     digest = lambda file: hashlib.sha256(file.read_bytes()).hexdigest()
-    view = read(source / name).get("view")
-    left = {"receipt.json", SCENE, Path(view).name if isinstance(view, str) else SCENE, "__pycache__"}
+    left = {"receipt.json", SCENE, "review.html", "records", "__pycache__"}
     done, rewritten = set(), []
 
     def repin(name):
-        """Rewrite the pins in one copied record, after the records it pins."""
+        """Rewrite path references in one copied JSON file."""
         if name in done or not name.endswith(".json"):
             return
         done.add(name)
@@ -489,16 +562,19 @@ def copy_inputs(season, base, old, new):
 
         def walk(node):
             if isinstance(node, dict):
-                file, pinned = node.get("file"), node.get("sha256")
-                if isinstance(file, str) and file.startswith(before):
-                    inner = file[len(before):]
-                    if isinstance(pinned, str) and (not (source / inner).is_file() or digest(source / inner) != pinned):
-                        raise ValueError(before + name + " pins " + file + ", which is missing or differs from its pinned SHA-256. Resolve it in release "
-                                         + old + " before copying")
-                    repin(inner)
-                    node["file"] = after + inner
-                    if isinstance(pinned, str) and (target / inner).is_file():
-                        node["sha256"] = digest(target / inner)
+                for key in ("file", "folder"):
+                    ref = node.get(key)
+                    if isinstance(ref, str) and ref.startswith(before):
+                        inner = ref[len(before):]
+                        pinned = node.get("sha256") if key == "file" else None
+                        if isinstance(pinned, str) and (not (source / inner).is_file() or digest(source / inner) != pinned):
+                            raise ValueError(before + name + " pins " + ref + ", which is missing or differs from its pinned SHA-256. Resolve it in release "
+                                             + old + " before copying")
+                        if key == "file":
+                            repin(inner)
+                        node[key] = after + inner
+                        if isinstance(pinned, str) and (target / inner).is_file():
+                            node["sha256"] = digest(target / inner)
                 for value in node.values():
                     walk(value)
             elif isinstance(node, list):
@@ -506,32 +582,36 @@ def copy_inputs(season, base, old, new):
                     walk(value)
 
         walk(data)
-        if isinstance(data, dict) and isinstance(data.get("view"), str) and data["view"].startswith(before):
-            data["view"] = after + data["view"][len(before):]
         if json.dumps(data) != was:
             (target / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
             rewritten.append(name)
 
     try:
         shutil.copytree(source, target, ignore=lambda folder, names: [n for n in names if Path(folder) == source and n in left or n == "__pycache__"])
+        if (source / "records").is_dir():
+            for rec_name in ("trials.json", "adjustments.json"):
+                if (source / "records" / rec_name).is_file():
+                    (target / "records").mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source / "records" / rec_name, target / "records" / rec_name)
         for file in sorted(target.rglob("*.json")):
             repin(file.relative_to(target).as_posix())
     except Exception:
         shutil.rmtree(target, ignore_errors=True)
         raise
     plan = after + name
-    print("Copied the inputs of release " + old + " to " + after.rstrip("/") + " and wrote " + str(len(rewritten)) + " pinning record"
-          + ("" if len(rewritten) == 1 else "s") + " for the new paths. The STEP is unchanged. Now run the layout check there, then stage " + new + ":\n"
-          "  node PLUGIN/scripts/design.mjs preliminary-check . " + plan + " --write-view --require-checked --output " + after + "receipt.json")
+    print("Copied the inputs of release " + old + " to " + after.rstrip("/") + " and wrote " + str(len(rewritten)) + " file"
+          + ("" if len(rewritten) == 1 else "s") + " for the new paths. Now run the layout check and page build there, then stage " + new + ":\n"
+          "  node PLUGIN/scripts/design.mjs preliminary-check . " + plan + " --require-checked\n"
+          "  node PLUGIN/scripts/design.mjs preliminary-page . " + plan)
 
 
-def remove(season, base, release, replaced_by=None):
+def remove(season, base, release, replaced_by=None, site_folder="docs", preliminary_folder="preliminary-design"):
     """Take a release out of the index and delete its published folder and its inputs folder. No redirect is left.
 
     This is the last step of renaming a release: the same design is first rebuilt, checked and staged under its new ID.
     A release that is or was effective is removed only when --replaced-by names the effective release of the same STEP."""
     checked_id(release)
-    site = season / "docs/preliminary-design"
+    site = season / site_folder / preliminary_folder
     with update_index(site):
         record = load_index(site)
         if release not in record["releases"]:
@@ -585,16 +665,18 @@ if __name__ == "__main__":
     mode.add_argument("release", nargs="?")
     mode.add_argument("--set-status", nargs=2, metavar=("RELEASE", "STATUS"), help="Set a release " + ", ".join(STATUSES))
     mode.add_argument("--refresh-view", metavar="RELEASE",
-                      help="Republish the view of the effective release from its folder: a new review page, new titles or a --view-only rebuild. "
-                           "Refused when its receipt records different physics than the published one")
+                      help="Republish the view of the effective release from its folder: a new review page, new titles or a preliminary-page rebuild. "
+                           "Refused when its verdict records different physics than the published one")
     mode.add_argument("--remove", metavar="RELEASE", help="Delete a release's folders and index entry after it was staged again under a new ID; no redirect is left")
     mode.add_argument("--copy-inputs", nargs=2, metavar=("FROM", "TO"),
-                      help="Copy a release's check inputs to a new release folder with their pins written for the new paths, to start the next version or rename a release")
+                      help="Copy a release's check inputs to a new release folder with their path references written for the new folder, to start the next version or rename a release")
     parser.add_argument("--design-name", help="The architecture's name in words, given the first time a major number is staged, as in 1.0")
     parser.add_argument("--replaced-by", metavar="RELEASE", help="With --remove of a release that is or was effective: the effective release of the same STEP")
     parser.add_argument("--reason", help="Why the release is withdrawn, with --set-status RELEASE withdrawn")
     parser.add_argument("--budget-minutes", type=float, help="With --set-status RELEASE effective: stop the stage gate's layout check after this many minutes (default 45)")
     parser.add_argument("--workers", type=int, help="With --set-status RELEASE effective: worker processes of the stage gate's layout check")
+    parser.add_argument("--site", default="docs", help="The site folder under the project root (default: docs)")
+    parser.add_argument("--preliminary", default="preliminary-design", help="The preliminary folder under --site (default: preliminary-design)")
     parser.add_argument("--gate-check", help=argparse.SUPPRESS)
     parser.add_argument("--base", type=Path, default=Path("cad/preliminary-design"),
                         help="The project's preliminary design folder, which holds releases/ (default: cad/preliminary-design under the current folder)")
@@ -609,23 +691,24 @@ if __name__ == "__main__":
             raise ValueError("--design-name goes with staging a version, as in stage_preliminary_review.py 1.0 --design-name \"NAME\"")
         if args.replaced_by is not None and not args.remove:
             raise ValueError("--replaced-by goes with --remove")
+        season = base.parents[1].resolve()
         if args.set_status:
-            site = base.parents[1] / "docs/preliminary-design"
+            site = season / args.site / args.preliminary
             if args.set_status[1] == "effective":
                 if args.set_status[0] not in load_index(site)["releases"]:
                     raise ValueError("Unknown release: " + args.set_status[0])
                 if args.reason:
                     raise ValueError("--reason applies to a withdrawal")
-                # The stage gate runs here, once, on the committed design. An earlier receipt is never taken for it.
-                stage_gate(base.parents[1], args.set_status[0], args.budget_minutes, args.workers, args.gate_check)
+                # The stage gate runs here, once, on the committed design. An earlier verdict is never taken for it.
+                stage_gate(season, args.set_status[0], args.budget_minutes, args.workers, args.gate_check, args.site, args.preliminary)
             set_status(site, *args.set_status, reason=args.reason)
         elif args.copy_inputs:
-            copy_inputs(base.parents[1].resolve(), base, *args.copy_inputs)
+            copy_inputs(season, base, *args.copy_inputs)
         elif args.remove:
-            remove(base.parents[1], base, args.remove, args.replaced_by)
+            remove(season, base, args.remove, args.replaced_by, args.site, args.preliminary)
         elif args.refresh_view:
-            stage(base.parents[1], base / "releases" / args.refresh_view, args.refresh_view, refresh=True)
+            stage(season, base / "releases" / args.refresh_view, args.refresh_view, refresh=True, site_folder=args.site, preliminary_folder=args.preliminary)
         else:
-            stage(base.parents[1], base / "releases" / args.release, args.release, args.design_name)
+            stage(season, base / "releases" / args.release, args.release, args.design_name, site_folder=args.site, preliminary_folder=args.preliminary)
     except (KeyError, ValueError, OSError) as error:
         sys.exit(str(error))

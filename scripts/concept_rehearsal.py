@@ -2357,6 +2357,9 @@ def _apply_strict_solo_audit_qc(res: dict[str, Any], bot_id: str, strict_qc: boo
     qc["status"] = "FAIL"
 
 
+_STATIC_SCENARIO_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+
 def _load_scenario_and_run(
     scenario_path: Path,
     mode: str,
@@ -2382,6 +2385,7 @@ def _load_scenario_and_run(
     staffed_supply_count: int | None = None,
     solo_bot_id: str | None = None,
     return_context: bool = False,
+    reuse_static: bool = False,
 ) -> Any:
     from frc_design_kernel.trials.concept_endgame import discover_endgame_targets
     from frc_design_kernel.trials.concept_geometry import extract_season_supplies
@@ -2403,39 +2407,65 @@ def _load_scenario_and_run(
     from game_model.installed import load_installed
     from game_model.snapshots import read_snapshot
 
-    try:
-        raw_cfg = json.loads(scenario_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ScenarioConfigError(f"Could not read scenario {scenario_path}: {exc}") from exc
-    cfg = validate_scenario_dict(raw_cfg, scenario_path)
-    base_dir = scenario_path.parent
-    if cfg.get("season") and not cfg.get("seasonSnapshot"):
-        season_ref = str(cfg["season"])
-        local_pack = (base_dir / season_ref).resolve()
-        if local_pack.is_dir() and (local_pack / "snapshot.json").is_file():
-            season = read_snapshot(local_pack / "snapshot.json")
-            field = read_geometry(base_dir / cfg["fieldGeometryDir"]) if cfg.get("fieldGeometryDir") else season_geometry(season)
-        else:
-            season = load_installed(season_ref)
-            field = read_geometry(base_dir / cfg["fieldGeometryDir"]) if cfg.get("fieldGeometryDir") else season_geometry(season)
-        if field is None:
-            raise ScenarioConfigError(f"{scenario_path}: season {season_ref} has no field geometry.")
+    resolved_sc = str(scenario_path.resolve())
+    speed_key = tuple(sorted((str(k), float(v)) for k, v in (corridor_speed_overrides or {}).items()))
+    cache_key = (resolved_sc, speed_key)
+    cached = _STATIC_SCENARIO_CACHE.get(cache_key) if reuse_static else None
+    if cached is not None:
+        cfg = cached["cfg"]
+        base_dir = cached["base_dir"]
+        season = cached["season"]
+        field = cached["field"]
+        graph_raw = cached["graph_raw"]
+        graph = cached["graph"]
+        native_areas = cached["native_areas"]
     else:
-        season = read_snapshot(base_dir / cfg["seasonSnapshot"])
-        field = read_geometry(base_dir / cfg["fieldGeometryDir"])
-    graph_raw = json.loads((base_dir / cfg["corridorGraph"]).read_text(encoding="utf-8"))
-    if corridor_speed_overrides:
-        for edge in graph_raw.get("edges") or ():
-            if not isinstance(edge, dict):
-                continue
-            eid = str(edge.get("id", ""))
-            etag = str(edge.get("tag", ""))
-            for target_key, factor in corridor_speed_overrides.items():
-                if target_key in ("*", eid, etag):
-                    edge["speedFactor"] = float(factor)
-                    edge["speed_factor"] = float(factor)
-    graph = load_corridor_graph(graph_raw)
-    native_areas = set(cfg.get("nativeAreas", ()))
+        try:
+            raw_cfg = json.loads(scenario_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ScenarioConfigError(f"Could not read scenario {scenario_path}: {exc}") from exc
+        cfg = validate_scenario_dict(raw_cfg, scenario_path)
+        base_dir = scenario_path.parent
+        if cfg.get("season") and not cfg.get("seasonSnapshot"):
+            season_ref = str(cfg["season"])
+            local_pack = (base_dir / season_ref).resolve()
+            if local_pack.is_dir() and (local_pack / "snapshot.json").is_file():
+                season = read_snapshot(local_pack / "snapshot.json")
+                field = read_geometry(base_dir / cfg["fieldGeometryDir"]) if cfg.get("fieldGeometryDir") else season_geometry(season)
+            else:
+                season = load_installed(season_ref)
+                field = read_geometry(base_dir / cfg["fieldGeometryDir"]) if cfg.get("fieldGeometryDir") else season_geometry(season)
+            if field is None:
+                raise ScenarioConfigError(f"{scenario_path}: season {season_ref} has no field geometry.")
+        else:
+            season = read_snapshot(base_dir / cfg["seasonSnapshot"])
+            field = read_geometry(base_dir / cfg["fieldGeometryDir"])
+        graph_raw = json.loads((base_dir / cfg["corridorGraph"]).read_text(encoding="utf-8"))
+        if corridor_speed_overrides:
+            for edge in graph_raw.get("edges") or ():
+                if not isinstance(edge, dict):
+                    continue
+                eid = str(edge.get("id", ""))
+                etag = str(edge.get("tag", ""))
+                for target_key, factor in corridor_speed_overrides.items():
+                    if target_key in ("*", eid, etag):
+                        edge["speedFactor"] = float(factor)
+                        edge["speed_factor"] = float(factor)
+        graph = load_corridor_graph(graph_raw)
+        native_areas = frozenset(cfg.get("nativeAreas", ()))
+        if reuse_static:
+            _STATIC_SCENARIO_CACHE[cache_key] = {
+                "cfg": cfg,
+                "base_dir": base_dir,
+                "season": season,
+                "field": field,
+                "graph_raw": graph_raw,
+                "graph": graph,
+                "native_areas": native_areas,
+                "supplies": {},
+                "endgame": None,
+            }
+            cached = _STATIC_SCENARIO_CACHE[cache_key]
 
     eco_slots, eco_dir, eco_meta = _load_ecosystem(ecosystem_path)
     blue_al, blue_dir = _load_alliance_doc(blue_alliance_path)
@@ -2604,10 +2634,16 @@ def _load_scenario_and_run(
     )
     max_zone_pieces = int(cfg["maxZonePieces"]) if cfg.get("maxZonePieces") is not None else None
     if use_season_stock or use_season_staffed or cfg.get("preload") == "season":
-        if route_modes is not None:
-            season_sup = extract_season_supplies(season, field, max_zone_pieces=max_zone_pieces, route_modes=route_modes)
+        sup_key = (tuple(route_modes) if route_modes is not None else None, max_zone_pieces)
+        if cached is not None and sup_key in cached["supplies"]:
+            season_sup = cached["supplies"][sup_key]
         else:
-            season_sup = extract_season_supplies(season, field, max_zone_pieces=max_zone_pieces)
+            if route_modes is not None:
+                season_sup = extract_season_supplies(season, field, max_zone_pieces=max_zone_pieces, route_modes=route_modes)
+            else:
+                season_sup = extract_season_supplies(season, field, max_zone_pieces=max_zone_pieces)
+            if cached is not None:
+                cached["supplies"][sup_key] = season_sup
     else:
         season_sup = None
     if season_sup and season_sup.get("stock_warnings"):
@@ -2713,7 +2749,12 @@ def _load_scenario_and_run(
     endgame: dict[str, Any] = {}
     raw_eg = cfg.get("endgameTargets")
     if raw_eg == "season":
-        endgame = discover_endgame_targets(season, field)
+        if cached is not None and cached["endgame"] is not None:
+            endgame = cached["endgame"]
+        else:
+            endgame = discover_endgame_targets(season, field)
+            if cached is not None:
+                cached["endgame"] = endgame
     elif isinstance(raw_eg, dict):
         for k, v in raw_eg.items():
             al = k.upper()

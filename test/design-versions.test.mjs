@@ -12,42 +12,20 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
-import { readyInteraction, readyMissions } from './fixtures/ready.mjs';
+import { verdictReleaseFixture } from './fixtures/preliminary-release.mjs';
 
-// The staging command is the plugin's: an agent runs it from the plugin and names the project's design folder.
 const stagingCommand = fileURLToPath(new URL('../scripts/stage_preliminary_review.py', import.meta.url));
-// These invented releases hold no solid, so the layout check of the stage gate is stood in for: it reproduces the receipt.
 const gateCheck = fileURLToPath(new URL('./fixtures/gate-reproduces.mjs', import.meta.url));
-// Synthetic teaching fixtures: two invented architectures, "Tilting carriage" and "Swinging arm", each a one-case layout.
+const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+
 async function season(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'design-versions-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const author = path.join(root, 'cad', 'preliminary-design'), site = path.join(root, 'docs', 'preliminary-design');
   await mkdir(author, { recursive: true });
-  /** The checked inputs of one release. `step` stands for the STEP the layout was checked on. */
-  async function fixture(id, {page = '<html>Review of ' + id + '</html>', step = 'step of ' + id} = {}) {
-    const dir = path.join(author, 'releases', id);
-    await mkdir(dir, { recursive: true });
-    const pin = async (file, content) => {
-      await writeFile(path.join(dir, file), content);
-      return { file, sha256: createHash('sha256').update(content).digest('hex') };
-    };
-    const motion = await pin('design.json', '{"cases":[]}');
-    await pin('viewer.html', page);
-    await pin('review-scene.json.gz', gzipSync(JSON.stringify({schema: 'agent-frc/preliminary-review-scene@1', issue: 'synthetic-' + id})));
-    const limits = await pin('package-limits.json', '{"inspectionLimitKg":14}');
-    const budgets = await pin('budgets.json', JSON.stringify({requirements: limits, masses: [], electricalCases: {}}));
-    const plan = await pin('judgement.json', JSON.stringify({source: motion, budgets, view: 'viewer.html'}));
-    await pin('design.step', step);
-    await pin('receipt.json', JSON.stringify({schema: 'agent-frc/preliminary-layout-result@1', missingInputs: [], reopen: [], cases: [{case: 'turn', status: 'pass'}],
-      stages: {turn: {purpose: 'operating'}}, interactions: [readyInteraction(['turn'])], control: {witness: {status: 'fail'}},
-      budgets: {massStatus: 'pass', electricalCases: [{case: 'weak', status: 'pass'}]}, planSha256: plan.sha256, issue: 'synthetic-' + id, status: 'layout-checked',
-      step: {file: 'design.step', sha256: createHash('sha256').update(step).digest('hex')}}));
-    await pin('missions.json', JSON.stringify(readyMissions([{case: 'turn', kind: 'operating-case', accomplishes: 'delivered', objective: 'Move the sample'}], 'turn')));
-    return dir;
-  }
-  const stage = (...args) => spawnSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [stagingCommand, '--base', author, ...args, ...(args.includes('effective') ? ['--gate-check', gateCheck] : [])], {encoding: 'utf8'});
+  const fixture = (id, {page = '<html>Review of ' + id + '</html>', step = 'step of ' + id} = {}) =>
+    verdictReleaseFixture(root, id, {page, stepContent: step}).dir;
+  const stage = (...args) => spawnSync(python, [stagingCommand, '--base', author, ...args, ...(args.includes('effective') ? ['--gate-check', gateCheck] : [])], {encoding: 'utf8'});
   const listing = path.join(site, 'releases.json');
   const index = async () => JSON.parse((await readFile(listing, 'utf8')).replace(/"\d{4}-\d{2}-\d{2}"/g, '"DATE"'));
   const edit = async change => writeFile(listing, JSON.stringify(change(JSON.parse(await readFile(listing, 'utf8')))));
@@ -58,7 +36,7 @@ const rev = number => ({number, date: 'DATE'});
 
 test('a version is staged under MAJOR.MINOR and its architecture is named once', async t => {
   const s = await season(t);
-  await s.fixture('1.0');
+  s.fixture('1.0');
   assert.match(s.stage('1.0').stderr, /Name design 1 with --design-name "NAME": a short name in words for the architecture/);
   assert.match(s.stage('1.0', '--design-name', ' ').stderr, /Give the design a short name in words/);
   assert.ok(!existsSync(path.join(s.site, 'releases')), 'an unnamed design publishes nothing');
@@ -68,77 +46,68 @@ test('a version is staged under MAJOR.MINOR and its architecture is named once',
   const record = JSON.parse(await readFile(path.join(s.site, 'releases', '1.0', 'release.json')));
   assert.deepEqual([record.release, record.check], ['1.0', {project: 'cad/preliminary-design/releases/1.0'}]);
 
-  // A draft is a publish of the same version: it counts in the index and takes no number. The name is not asked for again.
-  await s.fixture('1.0', {page: '<html>Second draft</html>'});
+  s.fixture('1.0', {page: '<html>Second draft</html>'});
   assert.match(s.ok(s.stage('1.0')), /Revised preliminary design Tilting carriage 1\.0 in place \(draft 2, in progress\)/);
   assert.match(s.ok(s.stage('1.0', '--design-name', 'Tilting carriage')), /Preliminary design Tilting carriage 1\.0 is unchanged \(draft 2\)/);
   assert.deepEqual((await s.index()).revision, {'1.0': rev(2)});
-  // The name stays with the architecture.
   assert.match(s.stage('1.0', '--design-name', 'Swinging arm').stderr, /Design 1 is named "Tilting carriage"\. A name stays with its architecture/);
   for (const id of ['1.0.1', '01.0', '1.00', 'One.0']) assert.match(s.stage(id).stderr, /Use a version as the release ID: MAJOR\.MINOR, such as 1\.0/, id);
   assert.match(s.stage('--set-status', '1.0', 'effective', '--design-name', 'x').stderr, /--design-name goes with staging a version/);
 });
 
-test('drafts take no number: one in-progress version per architecture, and a new effective minor supersedes the last', {skip: 'WP8 converts the gate and staging to records'}, async t => {
+test('drafts take no number: one in-progress version per architecture, and a new effective minor supersedes the last', async t => {
   const s = await season(t);
-  await s.fixture('1.0');
+  s.fixture('1.0');
   s.ok(s.stage('1.0', '--design-name', 'Tilting carriage'));
-  // A second in-progress version of the same architecture is a draft under another number.
-  await s.fixture('1.1');
+  s.fixture('1.1');
   assert.match(s.stage('1.1').stderr, /Tilting carriage 1\.0 is already in progress \(draft 1\)\. Revise it in place: stage 1\.0 again\. A draft takes no number; a new number is for a new effective baseline or a new architecture/);
   assert.ok(!existsSync(path.join(s.site, 'releases', '1.1')));
   assert.deepEqual((await s.index()).releases, ['1.0']);
 
-  // First effective baseline: 1.0. The command says which numbers come next and titles the readiness report.
   const accepted = s.ok(s.stage('--set-status', '1.0', 'effective'));
   assert.match(accepted, /Preliminary design Tilting carriage 1\.0 is effective; the site opens 1\.0/);
   assert.match(accepted, /Work toward the next baseline of Tilting carriage is 1\.1, staged as drafts until it is accepted\. A different architecture is 2\.0 with its own name\./);
   assert.match(accepted, /Effective-readiness report for Tilting carriage 1\.0 \(/);
-  assert.match(accepted, /^\[gate\] Preliminary design Tilting carriage 1\.0: the full layout check ran on the committed design and reproduced the published receipt in \d+ s \(guideline: about 15 minutes at a stage gate\)\.$/m);
+  assert.match(accepted, /^\[gate\] Preliminary design Tilting carriage 1\.0: the full layout check ran on the committed design and reproduced the published verdict in \d+ s \(guideline: about 15 minutes at a stage gate\)\.$/m);
   assert.match(accepted, /On push: the project's workflow publishes the page\. Nothing is rerun\.\r?\n$/);
-  await s.fixture('1.0', {page: '<html>Edited after acceptance</html>'});
+  s.fixture('1.0', {page: '<html>Edited after acceptance</html>'});
   assert.match(s.stage('1.0').stderr, /Tilting carriage 1\.0 is effective and no longer changes\. Work toward its next baseline is 1\.1, staged as a draft/);
 
-  // An accepted revision: 1.1 is drafted beside the effective 1.0, then supersedes it.
   assert.match(s.ok(s.stage('1.1')), /^Staged preliminary design Tilting carriage 1\.1 \(draft 1, in progress\)\r?\nBefore pushing, run the publication check: node PLUGIN\/scripts\/design-publication\.mjs check \.\r?\nOn push: the project's workflow publishes the page\. Nothing is rerun\.\r?\n$/);
-  await s.fixture('1.1', {page: '<html>Second draft of 1.1</html>'});
+  s.fixture('1.1', {page: '<html>Second draft of 1.1</html>'});
   assert.match(s.ok(s.stage('1.1')), /\(draft 2, in progress\)/);
   assert.deepEqual([(await s.index()).designStatus, (await s.index()).current], [{'1.0': 'effective', '1.1': 'in-progress'}, '1.0']);
   s.ok(s.stage('--set-status', '1.1', 'effective'));
   assert.deepEqual(await s.index(), {releases: ['1.0', '1.1'], designs: {1: {name: 'Tilting carriage'}}, revision: {'1.0': rev(1), '1.1': rev(2)},
     designStatus: {'1.0': 'superseded', '1.1': 'effective'}, accepted: {'1.0': 'DATE', '1.1': 'DATE'}, current: '1.1'});
 
-  // Guidance that does not refuse: a skipped number is staged with a note.
-  await s.fixture('1.3');
+  s.fixture('1.3');
   assert.match(s.ok(s.stage('1.3')), /Note: the version after 1\.1 is 1\.2; 1\.3 skips a number\./);
-  // A version behind one already listed is refused, and so is a second in-progress version made by a status change.
-  await s.fixture('1.2');
+  s.fixture('1.2');
   s.ok(s.stage('--set-status', '1.3', 'effective'));
   assert.match(s.stage('1.2').stderr, /Version 1\.2 comes before 1\.3, which is already listed\. The next version of Tilting carriage is 1\.4/);
-  await s.fixture('1.4');
+  s.fixture('1.4');
   s.ok(s.stage('1.4'));
   assert.match(s.stage('--set-status', '1.1', 'in-progress').stderr, /Tilting carriage 1\.4 is already in progress\. One architecture has one in-progress version/);
 
-  // A start-over: a different architecture takes the next major number and its own name.
-  await s.fixture('2.0');
+  s.fixture('2.0');
   assert.match(s.stage('2.0').stderr, /Name design 2 with --design-name/);
   const restarted = s.ok(s.stage('2.0', '--design-name', 'Swinging arm'));
   assert.match(restarted, /Staged preliminary design Swinging arm 2\.0 \(draft 1, in progress\)/);
   assert.match(restarted, /Note: Tilting carriage 1\.4 is still in progress\. If the team has left that architecture, mark it superseded or withdraw it\./);
   assert.deepEqual((await s.index()).designs, {1: {name: 'Tilting carriage'}, 2: {name: 'Swinging arm'}});
-  await s.fixture('4.1');
+  s.fixture('4.1');
   const skipped = s.ok(s.stage('4.1', '--design-name', 'Swinging arm'));
   assert.match(skipped, /Note: design 2 is also named "Swinging arm"/);
   assert.match(skipped, /Note: the first version of an architecture is 4\.0/);
   assert.match(skipped, /Note: the next architecture after design 2 is 3\.0; 4\.1 skips a number\./);
 });
 
-test('a release is removed after its design is staged under another ID, with no redirect', {skip: 'WP8 converts the gate and staging to records'}, async t => {
+test('a release is removed after its design is staged under another ID, with no redirect', async t => {
   const s = await season(t);
-  // An in-progress release: stage the same design as 2.0, then remove 1.0.
-  await s.fixture('1.0', {step: 'the carriage'});
+  s.fixture('1.0', {step: 'the carriage'});
   s.ok(s.stage('1.0', '--design-name', 'Tilting carriage'));
-  await s.fixture('2.0', {step: 'the carriage'});
+  s.fixture('2.0', {step: 'the carriage'});
   s.ok(s.stage('2.0', '--design-name', 'Swinging arm'));
   assert.match(s.stage('--remove', '9.0').stderr, /Unknown release: 9\.0/);
   assert.match(s.stage('--remove', '1.0', '--replaced-by', '1.0').stderr, /--replaced-by names a listed release other than the one removed/);
@@ -146,36 +115,33 @@ test('a release is removed after its design is staged under another ID, with no 
   const removed = s.ok(s.stage('--remove', '1.0'));
   assert.match(removed, /Removed preliminary design Tilting carriage 1\.0\. Its folders docs\/preliminary-design\/releases\/1\.0 and cad\/preliminary-design\/releases\/1\.0 are deleted and no redirect is left/);
   assert.ok(!existsSync(path.join(s.site, 'releases', '1.0')) && !existsSync(path.join(s.author, 'releases', '1.0')));
-  // Removing the last version of an architecture frees its number and name.
   assert.deepEqual(await s.index(), {releases: ['2.0'], designs: {2: {name: 'Swinging arm'}}, revision: {'2.0': rev(1)},
     designStatus: {'2.0': 'in-progress'}, current: '2.0'});
-  // An empty index names no current release.
   s.ok(s.stage('--remove', '2.0'));
   assert.deepEqual(await s.index(), {releases: []});
 
-  // An effective release is removed only once the same STEP is effective under the new ID.
-  await s.fixture('1.0', {step: 'the carriage'});
+  s.fixture('1.0', {step: 'the carriage'});
   s.ok(s.stage('1.0', '--design-name', 'Tilting carriage'));
   s.ok(s.stage('--set-status', '1.0', 'effective'));
   await s.edit(i => ({...i, accepted: {'1.0': '2001-02-03'}}));
   assert.match(s.stage('--remove', '1.0').stderr, /Preliminary design Tilting carriage 1\.0 is or was the effective design\. Remove it only to rename it/);
-  await s.fixture('2.0', {step: 'a changed carriage'});
+  s.fixture('2.0', {step: 'a changed carriage'});
   s.ok(s.stage('2.0', '--design-name', 'Swinging arm'));
   assert.match(s.stage('--remove', '1.0', '--replaced-by', '2.0').stderr, /Release 2\.0 is in-progress\. Mark it effective before it replaces 1\.0/);
   s.ok(s.stage('--set-status', '2.0', 'effective'));
   assert.equal((await s.index()).designStatus['1.0'], 'superseded');
   assert.match(s.stage('--remove', '1.0').stderr, /is or was the effective design/, 'a superseded baseline that was accepted is guarded too');
   assert.match(s.stage('--remove', '1.0', '--replaced-by', '2.0').stderr, /checked on different STEP files/);
-  assert.ok(existsSync(path.join(s.site, 'releases', '1.0', 'receipt.json')), 'a refused removal deletes nothing');
+  assert.ok(existsSync(path.join(s.site, 'releases', '1.0', 'layout-verdict.json')), 'a refused removal deletes nothing');
 });
 
-test('an effective release is removed once the same STEP is effective under its new ID', {skip: 'WP8 converts the gate and staging to records'}, async t => {
+test('an effective release is removed once the same STEP is effective under its new ID', async t => {
   const s = await season(t);
-  await s.fixture('1.0', {step: 'the carriage'});
+  s.fixture('1.0', {step: 'the carriage'});
   s.ok(s.stage('1.0', '--design-name', 'Tilting carriage'));
   s.ok(s.stage('--set-status', '1.0', 'effective'));
   await s.edit(i => ({...i, accepted: {'1.0': '2001-02-03'}}));
-  await s.fixture('2.0', {step: 'the carriage'});
+  s.fixture('2.0', {step: 'the carriage'});
   s.ok(s.stage('2.0', '--design-name', 'Swinging arm'));
   s.ok(s.stage('--set-status', '2.0', 'effective'));
   await mkdir(path.join(s.root, 'docs', 'detailed-design'), {recursive: true});
@@ -190,37 +156,37 @@ test('an effective release is removed once the same STEP is effective under its 
   assert.ok(!existsSync(path.join(s.site, 'releases', '1.0')) && !existsSync(path.join(s.author, 'releases', '1.0')));
 });
 
-test('the inputs of a release are copied to a new release folder with their pins written for the new paths', async t => {
+test('the inputs of a release are copied to a new release folder with their path references rewritten', async t => {
   const s = await season(t), sha = bytes => createHash('sha256').update(bytes).digest('hex');
-  // A release checked from the repository root: its records name their own folder in every pin.
   const old = 'cad/preliminary-design/releases/1.0/', dir = path.join(s.root, old);
   await mkdir(path.join(dir, 'notes'), {recursive: true});
+  await mkdir(path.join(dir, 'records'), {recursive: true});
   const put = async (name, content) => { await writeFile(path.join(dir, name), content); return {file: old + name, sha256: sha(content)}; };
   const step = await put('design.step', 'invented solid');
   const motion = await put('design.json', JSON.stringify({step, cases: []}));
   await put('notes/lane.md', 'Invented lane note');
-  await put('judgement.json', JSON.stringify({step, source: motion, view: old + 'viewer.html', outside: {file: 'README.md', sha256: 'f'.repeat(64)}}));
-  await put('missions.json', JSON.stringify({missionCases: [], trial: step}));
-  for (const name of ['viewer.html', 'review-scene.json.gz', 'receipt.json']) await put(name, 'written by the check for the old folder');
+  await put('requirements.json', JSON.stringify({schema: 'agent-frc/design-criteria@1', game: {file: old + 'game.json'}}));
+  await put('game.json', JSON.stringify({name: 'Invented game'}));
+  await put('judgement.json', JSON.stringify({schema: 'agent-frc/layout-judgement@2', source: {file: old + 'design.json'},
+    records: {folder: old + 'records'}, requirements: {file: old + 'requirements.json'}, outside: {file: 'README.md', sha256: 'f'.repeat(64)}}));
+  for (const name of ['review.html', 'review-scene.json.gz', 'records/layout-issue.json']) await put(name, 'written for old');
 
   const copied = s.ok(s.stage('--copy-inputs', '1.0', '1.1'));
-  assert.match(copied, /Copied the inputs of release 1.0 to cad\/preliminary-design\/releases\/1\.1 and wrote 3 pinning records for the new paths\. The STEP is unchanged\./);
-  assert.match(copied, /preliminary-check \. cad\/preliminary-design\/releases\/1\.1\/judgement\.json --write-view --require-checked --output cad\/preliminary-design\/releases\/1\.1\/receipt\.json/);
+  assert.match(copied, /Copied the inputs of release 1.0 to cad\/preliminary-design\/releases\/1\.1 and wrote \d+ files for the new paths\./);
+  assert.match(copied, /preliminary-check \. cad\/preliminary-design\/releases\/1\.1\/judgement\.json --require-checked/);
+  assert.match(copied, /preliminary-page \. cad\/preliminary-design\/releases\/1\.1\/judgement\.json/);
   const fresh = 'cad/preliminary-design/releases/1.1/', at = name => path.join(s.root, fresh, name), json = async name => JSON.parse(await readFile(at(name), 'utf8'));
-  for (const name of ['viewer.html', 'review-scene.json.gz', 'receipt.json']) assert.ok(!existsSync(at(name)), name + ' is left for the layout check to write');
+  for (const name of ['review.html', 'review-scene.json.gz', 'records']) assert.ok(!existsSync(at(name)), name + ' is left for the layout check and page build');
   assert.equal(await readFile(at('design.step'), 'utf8'), 'invented solid');
   assert.equal(await readFile(at('notes/lane.md'), 'utf8'), 'Invented lane note', 'a file in a subfolder is copied');
   const plan = await json('judgement.json'), paths = await json('design.json');
   assert.deepEqual(paths.step, {file: fresh + 'design.step', sha256: step.sha256});
-  assert.deepEqual(plan.step, paths.step);
-  assert.deepEqual(plan.source, {file: fresh + 'design.json', sha256: sha(await readFile(at('design.json')))}, 'a rewritten record is pinned by its new digest');
-  assert.notEqual(plan.source.sha256, motion.sha256);
-  assert.equal(plan.view, fresh + 'viewer.html');
-  assert.deepEqual(plan.outside, {file: 'README.md', sha256: 'f'.repeat(64)}, 'a pin outside the release folder is left as it is');
-  assert.deepEqual((await json('missions.json')).trial, paths.step);
-  assert.ok(existsSync(path.join(dir, 'receipt.json')), 'the source release is untouched');
+  assert.deepEqual(plan.source, {file: fresh + 'design.json'});
+  assert.deepEqual(plan.records, {folder: fresh + 'records'});
+  assert.deepEqual(plan.requirements, {file: fresh + 'requirements.json'});
+  assert.deepEqual(plan.outside, {file: 'README.md', sha256: 'f'.repeat(64)});
+  assert.ok(existsSync(path.join(dir, 'records/layout-issue.json')), 'the source release is untouched');
 
-  // An existing folder is not overwritten, and a pin that was already stale is not given a fresh digest.
   assert.match(s.stage('--copy-inputs', '1.0', '1.1').stderr, /cad\/preliminary-design\/releases\/1\.1 already exists/);
   await writeFile(path.join(dir, 'design.step'), 'a changed solid');
   assert.match(s.stage('--copy-inputs', '1.0', '2.0').stderr, /pins cad\/preliminary-design\/releases\/1\.0\/design\.step, which is missing or differs from its pinned SHA-256\. Resolve it in release 1.0 before copying/);
@@ -228,29 +194,25 @@ test('the inputs of a release are copied to a new release folder with their pins
   assert.match(s.stage('--copy-inputs', '9.0', '2.0').stderr, /No judgement file at cad\/preliminary-design\/releases\/9\.0/);
 });
 
-test('the view of an effective release is republished while its receipt records the same physics', {skip: 'WP8 converts the gate and staging to records'}, async t => {
+test('the view of an effective release is republished while its verdict records the same physics', async t => {
   const s = await season(t), published = name => readFile(path.join(s.site, 'releases', '1.0', name), 'utf8');
-  await s.fixture('1.0');
+  s.fixture('1.0');
   s.ok(s.stage('1.0', '--design-name', 'Tilting carriage'));
-  // A draft is revised by staging it again; the refresh is for the release that no longer changes.
   assert.match(s.stage('--refresh-view', '1.0').stderr, /--refresh-view republishes the view of the effective release\. Preliminary design Tilting carriage 1\.0 is in-progress; stage it to publish or revise it: stage_preliminary_review\.py 1\.0/);
   s.ok(s.stage('--set-status', '1.0', 'effective'));
   const before = await s.index();
-  // A rebuilt review page on the same STEP: published, and the index keeps its status, accepted date and draft count.
-  await s.fixture('1.0', {page: '<html>Rebuilt review of 1.0</html>'});
+  s.fixture('1.0', {page: '<html>Rebuilt review of 1.0</html>'});
   assert.match(s.stage('1.0').stderr, /Tilting carriage 1\.0 is effective and no longer changes/);
   assert.match(s.ok(s.stage('--refresh-view', '1.0')), /^Refreshed the view of preliminary design Tilting carriage 1\.0 \(effective\)\. Its physics, status, accepted date and draft count are unchanged\r?\nBefore pushing, run the publication check: node PLUGIN\/scripts\/design-publication\.mjs check \.\r?\nOn push: the project's workflow publishes the page\. Nothing is rerun\.\r?\n$/);
   assert.equal(await published('index.html'), '<html>Rebuilt review of 1.0</html>');
-  // The refresh is recorded as a refresh. It is no draft: the status, the accepted date and the draft count stay.
   const refreshed = {...before, refreshed: {'1.0': {date: 'DATE'}}};
   assert.ok(existsSync(path.join(s.site, 'releases', '1.0', 'gate.json')), 'the record of the stage gate stays with the effective release');
   assert.deepEqual([before.designStatus, before.accepted, before.revision], [{'1.0': 'effective'}, {'1.0': 'DATE'}, {'1.0': rev(1)}]);
   assert.deepEqual(await s.index(), refreshed);
   assert.match(s.ok(s.stage('--refresh-view', '1.0')), /Preliminary design Tilting carriage 1\.0 is unchanged \(effective\)/);
-  // A receipt of another STEP is a changed design: refused, with the version that work belongs to, and nothing is published.
-  await s.fixture('1.0', {page: '<html>Review of a changed design</html>', step: 'a changed step'});
+  s.fixture('1.0', {page: '<html>Review of a changed design</html>', step: 'a changed step'});
   assert.match(s.stage('--refresh-view', '1.0').stderr,
-    /Tilting carriage 1\.0 is effective and this receipt differs from the published one in the generated solids. A view refresh keeps the physics\. Work that changes it belongs to 1\.1, staged as a draft/);
+    /Tilting carriage 1\.0 is effective and this verdict differs from the published one in the generated solids\. A view refresh keeps the physics\. Work that changes it belongs to 1\.1, staged as a draft/);
   assert.equal(await published('index.html'), '<html>Rebuilt review of 1.0</html>');
   assert.deepEqual(await s.index(), refreshed);
   assert.match(s.stage('--refresh-view', '1.0', '--design-name', 'Another name').stderr, /a view refresh changes no name/);

@@ -34,25 +34,29 @@
  */
 import {createHash} from 'node:crypto';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {existsSync, readFileSync, readdirSync, statSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 import {architectureName, currentFor, designName, designStatuses, designTitle, detailedTitle, releaseId, stateOf, statusOf, versionOf} from './design-status.mjs';
-import {effectiveReadiness, readinessText} from './effective-readiness.mjs';
-import {compareWithReceipt, readScene} from './review-scene.mjs';
-import {contentSha, identityDifferences, physicsIdentity, receiptIdentity} from './physics-identity.mjs';
+import {effectiveReadiness, passingResults, readinessText} from './effective-readiness.mjs';
+import {compareWithReceipt, compareWithVerdict, readScene} from './review-scene.mjs';
+import {contentSha, identityDifferences, physicsIdentity, receiptIdentity, verdictIdentity} from './physics-identity.mjs';
 import {scanTree} from '../templates/project-ci/scan.mjs';
 import {unlinkedAdvice} from './published-content.mjs';
 import {benchFile, effectiveProblems, handedOver, summary as benchSummary, summaryText as benchText} from './bench-tests.mjs';
 
-const receiptSchema = 'agent-frc/preliminary-layout-result@1', judgementFile = 'judgement.json';
+const receiptSchema = 'agent-frc/preliminary-layout-result@1', verdictSchema = 'agent-frc/layout-verdict@1';
+const verdictFile = 'layout-verdict.json', judgementFile = 'judgement.json';
 const readinessSchema = 'agent-frc/mechanical-readiness-result@1';
 const accomplishments = ['acquired', 'delivered', 'scored', 'climb-held'];
+const verdictAccomplishments = ['acquired', 'delivered', 'scored', 'climbed', 'climb-held'];
 const kinds = ['operating-case'];
 const sceneFile = 'review-scene.json.gz';
 export const pluginVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
+const isVerdict = doc => doc?.schema === verdictSchema;
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const named = v => typeof v === 'string' && v.trim().length > 0;
@@ -62,8 +66,23 @@ function parse(bytes, what) {
   try { return JSON.parse(bytes.toString('utf8').replace(/^﻿/, '')); } catch { throw Error('Unreadable ' + what); }
 }
 
-/** The physics a receipt must record: layout-checked, every case, the mass and every voltage case passing, the displaced control rejected. */
-export function checkPhysics(receipt, where, {rerun = false} = {}) {
+/** The physics a verdict or receipt must record: layout-checked, every motion, weight, voltage case passing, displaced control rejected. */
+export function checkPhysics(evidence, where, {rerun = false} = {}) {
+  if (isVerdict(evidence)) {
+    check(named(evidence.issue), where + ' needs an Agent FRC preliminary-check verdict');
+    check(evidence.status === 'layout-checked', where + ' needs a layout-checked verdict; found ' + evidence.status);
+    check(list(evidence.reopen).length === 0, where + ' holds a reopened premise');
+    const motions = object(evidence.motions) ? Object.entries(evidence.motions) : [];
+    check(motions.length && motions.every(([id, m]) => named(id) && object(m) && m.status === 'pass'), where + ' needs every motion clearance to pass');
+    check(object(evidence.control) && evidence.control.rejected === true, where + ' needs the displaced control to be rejected');
+    const limits = list(evidence.weight?.limits);
+    check(limits.length && limits.every(l => ['pass', 'not applicable'].includes(l?.status)), where + ' needs every weight limit to pass');
+    const elec = object(evidence.electrical?.motions) ? Object.entries(evidence.electrical.motions) : [];
+    check(elec.every(([, r]) => r?.status === 'pass'), where + ' needs every powered-motion electrical check to pass');
+    check(!list(evidence.attachment?.floating).length, where + ' has floating robot solids');
+    return;
+  }
+  const receipt = evidence;
   check(receipt?.schema === receiptSchema && named(receipt.issue), where + ' needs an Agent FRC preliminary-check receipt');
   check(receipt.status === 'layout-checked', where + ' needs a layout-checked receipt; found ' + receipt.status);
   check(receipt.partial !== true, where + ': a partial receipt is not a checked layout');
@@ -81,8 +100,30 @@ export function checkPhysics(receipt, where, {rerun = false} = {}) {
 /** The trials a stage binds its payload paths to, by name: a contact transport, a free path or a path a field fixture supports. */
 const stageTrials = stage => [...Object.values(stage?.transportedBy ?? {}), ...Object.values(stage?.freePath ?? {}), ...Object.values(stage?.supportedBy ?? {})].map(x => x?.trial).filter(Boolean);
 
-/** What a rerun must reproduce: the inputs by digest and every verdict. Measured values are left out; a kernel on another system may round them differently. */
-export function verdict(receipt) {
+/** What a rerun must reproduce: the inputs by digest and every verdict. Measured values and ephemeral run fields are left out. */
+export function verdict(evidence) {
+  if (isVerdict(evidence)) {
+    const inp = evidence.inputs ?? {};
+    return {
+      issue: evidence.issue, status: evidence.status,
+      planSha256: inp.planSha256 ?? null,
+      source: inp.source ?? null, requirements: inp.requirements ?? null, narrative: inp.narrative ?? null, game: inp.game ?? null,
+      generated: inp.generated ?? null, parts: list(inp.parts), premises: list(inp.premises),
+      trials: inp.trials ?? null, adjustments: inp.adjustments ?? null,
+      jobs: list(evidence.records?.jobs).map(j => [j?.id ?? null, j?.kind ?? null]).sort(),
+      cycle: list(evidence.cycle),
+      motions: Object.entries(evidence.motions ?? {}).map(([m, r]) => [m, r?.status ?? null, r?.allowanceMm ?? null]).sort(),
+      control: evidence.control ? [evidence.control.motion ?? null, evidence.control.displaced ?? null, evidence.control.moving ?? null, evidence.control.offsetMm ?? null, evidence.control.rejected ?? null] : null,
+      weight: list(evidence.weight?.limits).map(l => [l?.rule ?? l?.name ?? null, l?.status ?? null]).sort(),
+      electrical: Object.entries(evidence.electrical?.motions ?? {}).map(([m, r]) => [m, r?.status ?? null]).sort(),
+      objectives: list(evidence.narrative?.objectives).map(o => [o?.objective ?? null, o?.disposition ?? null]).sort(),
+      premisesStatus: list(evidence.premises).map(p => [p?.id ?? null, p?.status ?? null]).sort(),
+      interactions: list(evidence.interactions).map(i => [i?.id ?? null, i?.verdict ?? null, i?.trial?.result ?? null, i?.trial?.state ?? null]).sort(),
+      adjustmentsFound: list(evidence.adjustments).map(a => [a?.name ?? null, a?.kind ?? null, a?.measured ?? null, list(a?.findings).map(f => [f?.kind ?? null, f?.status ?? null]).sort()]).sort(),
+      missionCases: list(evidence.missionCases).map(m => [m?.name ?? null, m?.trial ?? null, m?.accomplishes ?? null, m?.objective ?? null, m?.state ?? null, m?.result ?? null]).sort()
+    };
+  }
+  const receipt = evidence;
   return {
     issue: receipt.issue, status: receipt.status, planSha256: receipt.planSha256, stepSha256: receipt.step?.sha256, designSha256: receipt.design?.sha256,
     cycle: list(receipt.cycle), cases: list(receipt.cases).map(c => [c.case, c.status]).sort(),
@@ -95,18 +136,47 @@ export function verdict(receipt) {
     interactions: list(receipt.interactions).map(i => [i?.id, i?.verdict, i?.trial?.result ?? null, i?.trial?.state ?? null]).sort()
   };
 }
-/** The fields in which a rerun's verdict differs from the committed receipt. */
+/** The fields in which a rerun's verdict differs from the committed verdict or receipt. */
 export function compareVerdicts(committed, rerun) {
   const a = verdict(committed), b = verdict(rerun);
   return Object.keys(a).filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
 }
 
 /**
- * The evidence in one published directory, given as a map of file name to bytes: the receipt's physics, the scene's
- * numbers against the receipt, and the record's mission cases. Returns the parsed receipt.
+ * The evidence in one published directory, given as a map of file name to bytes: the verdict's (or receipt's) physics,
+ * the scene's numbers against it, and the record's mission cases. Returns the parsed verdict or receipt.
  */
 export function checkEvidence(where, files, record) {
-  check(files.has('receipt.json'), where + ' has no receipt.json');
+  if (files.has(verdictFile)) {
+    const v = parse(files.get(verdictFile), 'verdict of ' + where);
+    checkPhysics(v, where);
+    check(record.issue === undefined || record.issue === v.issue, where + ': the record and the verdict name different issues');
+    check(files.has(sceneFile), where + ' has no ' + sceneFile + '; regenerate the review with preliminary-page');
+    let read;
+    try { read = readScene(files.get(sceneFile)); } catch { throw Error(where + ': unreadable ' + sceneFile); }
+    const differ = compareWithVerdict(read.scene, v);
+    check(!differ.length, where + ': the review scene shows results that differ from the verdict: ' + differ.join('; '));
+    const represented = new Set(list(v.narrative?.objectives).filter(o => o?.disposition === 'represented').map(o => o.objective));
+    const animations = read.scene.animations;
+    check(Array.isArray(animations), where + ': the review scene lists no animations, so the page cannot play it. Regenerate the review with preliminary-page');
+    const missions = record.missionCases;
+    check(Array.isArray(missions) && missions.length, where + ' declares no mission case');
+    const judgedMissions = new Map(list(v.missionCases).map(m => [m?.name, m]));
+    for (const m of missions) {
+      check(object(m) && named(m.name) && named(m.trial) && verdictAccomplishments.includes(m.accomplishes) && named(m.objective),
+        where + ': each mission case needs a name, trial, accomplishment (' + verdictAccomplishments.join(', ') + ') and objective');
+      const mission = where + ' mission case ' + m.name;
+      check(represented.has(m.objective), mission + ' must accomplish a represented narrative objective');
+      const vm = judgedMissions.get(m.name);
+      check(vm && vm.trial === m.trial && vm.accomplishes === m.accomplishes && vm.objective === m.objective,
+        mission + ' must match a checked mission case in the verdict');
+      check(passingResults.includes(vm.result), mission + ' needs a passing trial in the verdict (found ' + vm.result + ')');
+      check(animations.some(a => a?.mission === true && list(a.cases).length),
+        mission + ' has no mission animation in the review');
+    }
+    return v;
+  }
+  check(files.has('receipt.json'), where + ' has no ' + verdictFile + ' or receipt.json');
   const receipt = parse(files.get('receipt.json'), 'receipt of ' + where);
   checkPhysics(receipt, where);
   check(record.issue === undefined || record.issue === receipt.issue, where + ': the record and the receipt name different issues');
@@ -136,11 +206,16 @@ export function checkEvidence(where, files, record) {
 }
 
 /**
- * The effective-readiness report of a preliminary release: its committed judgement file and missions.json, and the
- * receipt it publishes, which the stage gate reproduces. `inputs` and `published` are folders; `design` titles the report.
+ * The effective-readiness report of a preliminary release: its committed judgement file and published layout verdict,
+ * which the stage gate reproduces. `inputs` and `published` are folders; `design` titles the report.
  */
 export function releaseReadiness(root, inputs, published, design) {
   const rel = full => path.relative(root, full).split(path.sep).join('/');
+  const verdictPath = path.join(published, verdictFile);
+  if (existsSync(verdictPath)) {
+    const verdictObj = parse(readFileSync(verdictPath), 'verdict of ' + rel(published));
+    return effectiveReadiness(root, {plan: rel(path.join(inputs, judgementFile)), verdict: verdictObj, design});
+  }
   return effectiveReadiness(root, {plan: rel(path.join(inputs, judgementFile)), receipt: rel(path.join(published, 'receipt.json')),
     missions: rel(path.join(inputs, 'missions.json')), design});
 }
@@ -198,37 +273,71 @@ function inside(root, name, what) {
   return full;
 }
 
-/** Run the layout check on committed inputs, physics only, and return its receipt. `workers` sets its worker processes. */
+/** Run the layout check on committed inputs in an isolated temporary records folder and return its layout-verdict@1 JSON. */
 export function runLayoutCheck({project, plan, budgetMinutes = 45, workers, python = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')}) {
   const script = fileURLToPath(new URL('./layout_check.py', import.meta.url));
-  const args = ['-B', script, project, plan, '--physics-only', ...(workers === undefined ? [] : ['--workers', String(workers)])];
-  const run = spawnSync(python, args, {stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1024 * 1024 * 1024, timeout: budgetMinutes * 60000});
-  if (run.error?.code === 'ETIMEDOUT') throw Error('the layout check exceeded its ' + budgetMinutes + ' minute budget');
-  if (run.error) throw Error('the layout check could not start (' + python + '): ' + run.error.message);
-  check(run.status === 0, 'the layout check ended with an error (exit ' + run.status + '); see the log above');
-  return parse(run.stdout, 'rerun receipt');
+  const recordsDir = mkdtempSync(path.join(os.tmpdir(), 'frc-gate-records-'));
+  try {
+    const args = ['-B', script, project, plan, '--require-checked', '--json', '--records-dir', recordsDir,
+      ...(workers === undefined ? [] : ['--workers', String(workers)])];
+    const run = spawnSync(python, args, {stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1024 * 1024 * 1024, timeout: budgetMinutes * 60000});
+    if (run.error?.code === 'ETIMEDOUT') throw Error('the layout check exceeded its ' + budgetMinutes + ' minute budget');
+    if (run.error) throw Error('the layout check could not start (' + python + '): ' + run.error.message);
+    if (run.status === 0 || (run.status === 1 && run.stdout.toString('utf8').trim())) {
+      try { return parse(run.stdout, 'rerun verdict'); } catch { /* fall through to exit status error */ }
+    }
+    throw Error('the layout check ended with an error (exit ' + run.status + '); see the log above');
+  } finally {
+    rmSync(recordsDir, {recursive: true, force: true});
+  }
 }
 
 /** The files a receipt records by digest, each with the name a message gives it. */
 const receiptPins = receipt => [['generated STEP', receipt.step], ['design source', receipt.design],
   ['budget ledger', receipt.budgets?.source], ['limits', receipt.budgets?.limits], ['trial campaign', receipt.trials], ['measurements', receipt.measurements]].filter(([, pin]) => named(pin?.file) && named(pin?.sha256));
 
+/** The files a layout-verdict@1 records by digest under `inputs`, each with the name a message gives it. */
+function verdictPins(v) {
+  const inp = v.inputs ?? {}, out = [
+    ['design source', inp.source], ['requirements', inp.requirements], ['narrative', inp.narrative], ['kickoff game selection', inp.game],
+    ['generated manifest', inp.generated?.manifest], ['trial campaign', inp.trials], ['adjustments record', inp.adjustments]
+  ];
+  if (named(inp.generated?.manifest?.file) && named(inp.generated?.designStepSha256)) {
+    out.push(['generated STEP', {file: path.posix.join(path.posix.dirname(inp.generated.manifest.file), 'design.step'), sha256: inp.generated.designStepSha256}]);
+  }
+  for (const part of list(inp.parts)) out.push(['part file', part]);
+  for (const premise of list(inp.premises)) out.push(['premise', premise]);
+  return out.filter(([, pin]) => named(pin?.file) && named(pin?.sha256));
+}
+
 /**
- * Whether a design was checked from the project root. Such a plan pins its files from there. The view sits in the
- * plan's folder, so its recorded path tells the two forms apart; the STEP does for a receipt without a view.
+ * Whether a design was checked from the project root.
  */
-export function checkedFromRoot(root, project, receipt) {
-  const recorded = [receipt?.view?.file, receipt?.step?.file].find(named);
+export function checkedFromRoot(root, project, evidence) {
+  if (isVerdict(evidence)) return evidence.inputs?.checkedFromRoot !== false;
+  const recorded = [evidence?.view?.file, evidence?.step?.file].find(named);
   const pinnedFile = recorded ? path.resolve(root, recorded) : null, into = pinnedFile && path.relative(project, pinnedFile);
   return project !== root && !!into && into !== '..' && !into.startsWith('..' + path.sep) && !path.isAbsolute(into) && existsSync(pinnedFile);
 }
 
 /**
- * A receipt belongs to the committed files: it is of the layout plan in `project`, and each file it names by digest
- * is that file. Throws on a stale receipt. Returns {fromRoot, absent}: the files it names that are not there.
+ * A verdict or receipt belongs to the committed files: it is of the layout plan in `project`, and each file it names
+ * by digest is that file. Throws on a stale record. Returns {fromRoot, absent}: the files it names that are not there.
  */
-export function committedReceipt(root, project, planName, receipt, where) {
+export function committedReceipt(root, project, planName, evidence, where) {
   const rel = full => path.relative(root, full).split(path.sep).join('/'), planFile = path.join(project, planName);
+  if (isVerdict(evidence)) {
+    check(existsSync(planFile), where + ': commit its check inputs at ' + rel(project) + ' (' + planName + ' and every file it names)');
+    check(evidence.inputs?.planSha256 === sha(readFileSync(planFile)), where + ': the published verdict is of a different layout plan than ' + rel(planFile) + '; run the layout check and stage its verdict');
+    const fromRoot = evidence.inputs?.checkedFromRoot !== false, absent = [];
+    for (const [label, pin] of verdictPins(evidence)) {
+      const full = path.resolve(root, pin.file);
+      if (!statSync(full, {throwIfNoEntry: false})?.isFile()) { absent.push(pin.file); continue; }
+      check(contentSha(readFileSync(full)) === pin.sha256, where + ': the committed ' + label + ' (' + rel(full) + ') is not the file its verdict checked. Run the layout check on the committed files and publish its verdict');
+    }
+    return {fromRoot, absent};
+  }
+  const receipt = evidence;
   check(existsSync(planFile), where + ': commit its check inputs at ' + rel(project) + ' (' + planName + ' and every file it names)');
   check(receipt.planSha256 === sha(readFileSync(planFile)), where + ': the published receipt is of a different layout plan than ' + rel(planFile) + '; run the layout check and publish its receipt');
   const fromRoot = checkedFromRoot(root, project, receipt), absent = [];
@@ -239,6 +348,7 @@ export function committedReceipt(root, project, planName, receipt, where) {
   }
   return {fromRoot, absent};
 }
+export const committedVerdict = committedReceipt;
 
 /**
  * Check a project. Options: site, preliminary, detailed (site folders), inputs, detailedInputs (folders of committed
@@ -264,12 +374,16 @@ export function checkProject(root, options = {}) {
     const index = base && before(rel(indexFile));
     return {effective: Object.entries(index?.designStatus ?? {}).find(([, status]) => status === 'effective')?.[0] ?? null};
   };
-  // The physics identity of a design from its receipt, record and inputs folder, read through `read` by project-relative path.
-  const identityOf = ({receipt, record, inputs, read}) => {
-    const planName = judgementFile, recorded = [receipt?.view?.file, receipt?.step?.file].find(named);
+  // The physics identity of a design from its verdict (or receipt), record and inputs folder, read through `read` by project-relative path.
+  const identityOf = ({receipt: evidence, record, inputs, read}) => {
+    if (isVerdict(evidence)) {
+      const planName = judgementFile, fromRoot = !!inputs && evidence.inputs?.checkedFromRoot !== false, within = name => inputs ? inputs + '/' + name : name;
+      return physicsIdentity({verdict: evidence, plan: fromRoot ? within(planName) : planName, folder: fromRoot ? inputs : '', read: fromRoot ? read : name => read(within(name)), extra: ['missions.json']});
+    }
+    const planName = judgementFile, recorded = [evidence?.view?.file, evidence?.step?.file].find(named);
     // A plan checked from the project root writes its paths from there; one checked in its own folder writes bare names.
     const fromRoot = !!inputs && named(recorded) && recorded.startsWith(inputs + '/'), within = name => inputs ? inputs + '/' + name : name;
-    return physicsIdentity({receipt, plan: fromRoot ? within(planName) : planName, folder: fromRoot ? inputs : '', read: fromRoot ? read : name => read(within(name)), extra: ['missions.json']});
+    return physicsIdentity({receipt: evidence, plan: fromRoot ? within(planName) : planName, folder: fromRoot ? inputs : '', read: fromRoot ? read : name => read(within(name)), extra: ['missions.json']});
   };
   const onDisk = name => { const full = path.resolve(root, name); return statSync(full, {throwIfNoEntry: false})?.isFile() ? readFileSync(full) : null; };
   const atBase = name => { try { return base.at(name); } catch { return null; } };
@@ -279,7 +393,7 @@ export function checkProject(root, options = {}) {
   const identityBefore = (item, id) => {
     const dir = rel(path.join(item.tree, id)), record = before(dir + '/' + item.recordName);
     if (!record) return null;
-    return identityOf({receipt: before(dir + '/receipt.json') ?? standIn(record), record, inputs: record.check?.project ?? item.fallback(id), read: atBase});
+    return identityOf({receipt: before(dir + '/' + verdictFile) ?? before(dir + '/receipt.json') ?? standIn(record), record, inputs: record.check?.project ?? item.fallback(id), read: atBase});
   };
   // A withdrawn design keeps its reason in the index. Its files may be gone; Git has them at the recorded commit.
   const withdrawnNote = (where, index, id) => { if (!named(index.reason?.[id])) warnings.push(where + ' is withdrawn without a reason in the index'); };
@@ -412,8 +526,15 @@ export function checkProject(root, options = {}) {
           check(versionOf(id).major === versionOf(link)?.major,
             where + ' names preliminary design ' + link + ', a different architecture. The major number is the architecture: a detailed design keeps the major number of its preliminary design');
           if (linked === 'superseded') warnings.push(where + ' names preliminary release ' + link + ', which is now superseded. Re-link it to the effective preliminary release: detailed-design-release.mjs relink PROJECT --design ' + id + ' --preliminary RELEASE.');
+          const verdictBasisFile = path.join(prelimTree, 'releases', link, verdictFile);
           const basisFile = path.join(prelimTree, 'releases', link, 'receipt.json');
-          if (existsSync(basisFile)) {
+          if (existsSync(verdictBasisFile)) {
+            const basis = parse(readFileSync(verdictBasisFile), 'verdict of preliminary release ' + link), mine = new Set(receipt.cases.map(c => c.case));
+            const basisMotions = Object.keys(basis.motions ?? {}), basisCycle = list(basis.cycle).flatMap(c => object(c) ? list(c.motions) : [c]);
+            check(basisMotions.every(m => mine.has(m)) && JSON.stringify(basisCycle) === JSON.stringify(list(receipt.cycle)) &&
+              basis.control?.motion === receipt.control.case && basis.control?.displaced === receipt.control.displaced,
+              where + ': its layout check must run the motion cases, cycle and displaced control of preliminary release ' + link);
+          } else if (existsSync(basisFile)) {
             const basis = parse(readFileSync(basisFile), 'receipt of preliminary release ' + link), mine = new Set(receipt.cases.map(c => c.case));
             check(list(basis.cases).every(c => mine.has(c.case)) && JSON.stringify(basis.cycle) === JSON.stringify(receipt.cycle) &&
               basis.control?.case === receipt.control.case && basis.control?.displaced === receipt.control.displaced,
@@ -447,7 +568,7 @@ export function checkProject(root, options = {}) {
       // A rename keeps the design: the effective design of the base commit is gone from the index and this one carries its physics.
       const from = was.effective && !item.ids.includes(was.effective) ? was.effective : null, then = from && identityBefore(item, from);
       if (then && !identityDifferences(identityNow(item), then).length) said = 'effective, the same physics as ' + from + ' under a new ID.';
-      else { becoming = true; said = 'becoming effective. Its stage gate record matches the committed receipt.'; }
+      else { becoming = true; said = 'becoming effective. Its stage gate record matches the committed ' + (isVerdict(receipt) ? 'verdict.' : 'receipt.'); }
     }
     if (!receipt) return note(said);
     const planName = judgementFile;
@@ -464,7 +585,7 @@ export function checkProject(root, options = {}) {
     if (absent.length) warnings.push(where + ': its receipt names files that are not committed (' + absent.join(', ') + '). The stage gate cannot run without them.');
     // The command that marks a design effective runs the gate and writes its record. A status set by hand has none.
     const gatePath = path.join(item.tree, id, 'gate.json'), gate = existsSync(gatePath) ? parse(readFileSync(gatePath), 'gate record of ' + where) : null;
-    const physics = sha(JSON.stringify(receiptIdentity(receipt)));
+    const physics = sha(JSON.stringify(isVerdict(receipt) ? verdictIdentity(receipt) : receiptIdentity(receipt)));
     if (becoming) check(gate?.schema === 'agent-frc/stage-gate@1' && gate.verdict === 'pass' && gate.physics === physics, where + ' is marked effective without a stage gate of this design. ' +
       'Mark it effective with the plugin\'s command, which runs the full layout check on the committed design and writes ' + rel(gatePath) + ': ' + item.command(id));
     if (becoming && item.readiness) check(item.readiness.met === item.readiness.of, where + ' cannot be effective: its effective-readiness report meets ' +

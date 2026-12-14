@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 from time import perf_counter
 
 from . import attachment, interactions, issue, jobs as asking, judge as judging, limits, measure, official_weight, premises, scope, stages
-from .files import read
+from .files import digest, read
 from .inputs import library, load, refused
 
 REQUIRED_ROLES = ("structure", "bumper", "drive", "battery", "mechanism", "payload")
@@ -23,7 +23,8 @@ def measured(inputs, asked, workers, say):
     listed = [job for job, _ in asked]
     entries = measure.record(inputs.design, listed, inputs.records, workers=workers,
                              report=lambda entry: say(f"[records] {entry['id']}: measured"))
-    say(f"[records] {len(entries)} measured in {inputs.records.relative_to(inputs.root).as_posix()}/measurements")
+    folder = inputs.records.relative_to(inputs.root).as_posix() if inputs.records.is_relative_to(inputs.root) else inputs.records.as_posix()
+    say(f"[records] {len(entries)} measured in {folder}/measurements")
     return ({tag: e["record"]["result"] for (_, tag), e in zip(asked, entries)},
             [dict(id=e["id"], kind=e["kind"], file=e["file"], action="measured") for e in entries])
 
@@ -109,26 +110,71 @@ def issued(root, file):
     return issue.verdict_at(folder, judgement)
 
 
-def judge(root, file, *, workers=None, progress=None):
+def _input_pins(inputs, source_records):
+    """Committed input digests recorded on the verdict for stage-gate and publication verification."""
+    root = inputs.root.resolve()
+    rel = lambda path: path.resolve().relative_to(root).as_posix()
+    pin = lambda path: dict(file=rel(path), sha256=digest(path))
+    source_sha = digest(inputs.source)
+    manifest_path = inputs.source.parent / "generated" / "manifest.json"
+    generated = None
+    if manifest_path.is_file():
+        manifest = read(manifest_path)
+        if (manifest.get("design") or {}).get("sourceSha256") != source_sha:
+            raise ValueError(f"The generated solids are of an earlier design source ({rel(manifest_path)}); rebuild generated solids before judging")
+        generated = dict(manifest=pin(manifest_path))
+        gen_files = manifest.get("files") if isinstance(manifest.get("files"), dict) else {}
+        if isinstance(gen_files.get("design"), str) and (manifest_path.parent / gen_files["design"]).is_file():
+            generated["designStepSha256"] = digest(manifest_path.parent / gen_files["design"])
+        if isinstance(gen_files.get("fixtures"), str) and (manifest_path.parent / gen_files["fixtures"]).is_file():
+            generated["fixturesStepSha256"] = digest(manifest_path.parent / gen_files["fixtures"])
+    part_paths = {inputs.design.part_file(s["part"]) for s in (*inputs.design.solids(), *inputs.design.solids(fixtures=True)) if "part" in s}
+    parts = [dict(file=rel(inputs.source.parent / p.relative_to(inputs.design.folder)), sha256=digest(p))
+             for p in sorted(part_paths, key=lambda x: x.relative_to(inputs.design.folder).as_posix())]
+    premise_files = sorted({p["file"] for p in inputs.judgement.get("premises", []) if isinstance(p, dict) and isinstance(p.get("file"), str)})
+    trials_path = source_records / "trials.json" if source_records is not None else None
+    adj_path = source_records / "adjustments.json" if source_records is not None else None
+    pins = dict(
+        planSha256=digest(inputs.file),
+        checkedFromRoot=(inputs.file.resolve().parent != root),
+        source=dict(file=rel(inputs.source), sha256=source_sha),
+        requirements=pin(inputs.criteria_file),
+        narrative=pin(root / inputs.narrative["file"]),
+        game=pin(inputs.game_file),
+        parts=parts,
+        premises=[pin(root / f) for f in premise_files],
+    )
+    if generated is not None:
+        pins["generated"] = generated
+    if trials_path is not None and trials_path.is_file():
+        pins["trials"] = pin(trials_path)
+    if adj_path is not None and adj_path.is_file():
+        pins["adjustments"] = pin(adj_path)
+    return pins
+
+
+def judge(root, file, *, workers=None, progress=None, records_dir=None):
     """Judge one design and return its verdict. Raises ValueError, naming every problem, when it cannot be judged."""
     say, began = progress or (lambda line: None), perf_counter()
     with TemporaryDirectory(prefix="frc-layout-source-") as folder:
         inputs = load(Path(root), Path(file), source_folder=Path(folder))
-        return _judge(inputs, workers, say, began)
+        return _judge(inputs, workers, say, began, records_dir=records_dir)
 
 
-def _judge(inputs, workers, say, began):
+def _judge(inputs, workers, say, began, records_dir=None):
     if inputs.records is None:
         raise refused(["Name the folder of the library's records as records: {folder}"])
+    source_records = inputs.records
+    pins = _input_pins(inputs, source_records)
     native = official_weight.prepare(inputs)
-    records = inputs.records
-    records.mkdir(parents=True, exist_ok=True)
-    attempt = Path(mkdtemp(prefix="layout-", dir=records))
+    target_dir = Path(records_dir).resolve() if records_dir is not None else source_records
+    target_dir.mkdir(parents=True, exist_ok=True)
+    attempt = Path(mkdtemp(prefix="layout-", dir=target_dir))
     inputs = replace(inputs, records=attempt)
     try:
         for name in ("trials.json", "adjustments.json"):
             try:
-                data = (records / name).read_bytes()
+                data = (source_records / name).read_bytes()
             except FileNotFoundError:
                 continue
             (attempt / name).write_bytes(data)
@@ -141,17 +187,24 @@ def _judge(inputs, workers, say, began):
         results, listed = measured(inputs, asked, workers, say)
         adjustments = read(attempt / "adjustments.json") if (attempt / "adjustments.json").is_file() else None
         verdict = judged(inputs, results, campaign, adjustments, paths, path_unmet, native, say)
-        verdict["records"] = dict(folder=attempt.relative_to(inputs.root).as_posix(), jobs=listed)
+        verdict["inputs"] = pins
+        folder_text = attempt.relative_to(inputs.root).as_posix() if attempt.is_relative_to(inputs.root) else attempt.as_posix()
+        verdict["records"] = dict(folder=folder_text, jobs=listed)
         physics = perf_counter() - began
-        from package_view import capture_layout
-        playback = capture_layout(inputs, verdict)
-        elapsed = perf_counter() - began
-        verdict["seconds"] = dict(total=elapsed, layout=physics, playback=elapsed - physics)
+        if records_dir is None:
+            from package_view import capture_layout
+            playback = capture_layout(inputs, verdict)
+            elapsed = perf_counter() - began
+            verdict["seconds"] = dict(total=elapsed, layout=physics, playback=elapsed - physics)
+        else:
+            playback = None
+            verdict["seconds"] = dict(total=physics, layout=physics, playback=0.0)
     except BaseException:
         # It has not been named in the index and has no readers.
         rmtree(attempt, ignore_errors=True)
         raise
-    # From the start of publication, never remove the folder. A process can be interrupted after
-    # the index replacement and before the publication helper returns.
-    issue.publish(records, attempt, verdict, playback)
+    if records_dir is None:
+        # From the start of publication, never remove the folder. A process can be interrupted after
+        # the index replacement and before the publication helper returns.
+        issue.publish(source_records, attempt, verdict, playback)
     return verdict

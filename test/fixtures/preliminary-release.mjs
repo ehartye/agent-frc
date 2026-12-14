@@ -3,7 +3,9 @@ import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
+import {cycleStages} from '../../scripts/effective-readiness.mjs';
 import {readyInteraction,readyMissions} from './ready.mjs';
+import {reviewScene,verdictOf} from './review-scene.mjs';
 
 // Synthetic teaching fixtures: invented groups, cases and objectives with no relation to any game.
 export const plugin=fileURLToPath(new URL('../..',import.meta.url));
@@ -150,3 +152,69 @@ export function commitInputs(root,id,{basis=id,missions}={}) {
   for(const [name,from] of [['design.json','design.json'],['budgets.json','budgets.json'],['limits.json','limits.json']])write(root,folder+name,readFileSync(path.join(published,from)));
 }
 export function listing(site,current,releases,designStatus,designs){write(site,tree+'/releases.json',{current,releases,...(designs?{designs}:{}),...(designStatus?{designStatus}:{})});}
+
+/**
+ * Create WP8 preliminary-design check inputs under cad/preliminary-design/releases/<id>/ (layout-judgement@2,
+ * design-criteria@1, design.json, generated/{manifest.json,design.step}, narrative.md, game.json, review.html,
+ * review-scene.json.gz, records/layout-issue.json + records/layout-run1/layout-verdict.json).
+ */
+export function verdictReleaseFixture(root,id,{status='layout-checked',page=stockPage,stepContent,basis=id,risks=[],missions,trial='invented pull-in',editVerdict=v=>v,editJudgement=j=>j,editDesign=d=>d,editScene=s=>s}={}) {
+  const rel='cad/preliminary-design/releases/'+id,at=name=>rel+'/'+name;
+  const stepText=stepContent??('step '+basis);
+  const designObj=editDesign({schema:'frc-design-kernel/design@1',name:'Invented '+id,frame:'Invented datum',
+    groups:{frame:{role:'structure'},arm:{role:'mechanism'},battery:{role:'battery'},field:{role:'fixture'}},
+    solids:[{name:'frame',group:'frame',massKg:1.5},{name:'arm',group:'arm',massKg:1.5},{name:'battery',group:'battery',massKg:2.7}],
+    fixtures:[{name:'target',group:'field'}],mounts:[{group:'arm',on:'frame',atMm:[0,0,6],note:'Invented pivot'}],
+    motions:{raise:{moves:{arm:[{kind:'rotation',originMm:[0,0,0],axis:[0,0,1],travelDeg:90}]}}},
+    interactions:{'invented pull-in':{piece:'sample',solids:['arm']}},
+    trials:{[trial]:{piece:'sample'}}});
+  const designStr=JSON.stringify(designObj,null,2)+'\n';
+  write(root,at('design.json'),designStr);
+  const manifestObj={schema:'frc-design-kernel/manifest@1',design:{name:designObj.name,source:'design.json',sourceSha256:sha(designStr)},files:{design:'design.step',fixtures:null}};
+  const manifestStr=JSON.stringify(manifestObj,null,2)+'\n';
+  write(root,at('generated/manifest.json'),manifestStr);
+  write(root,at('generated/design.step'),stepText);
+  const gameStr=JSON.stringify({schema:'agent-frc/kickoff-game@1',name:'Invented game'},null,2)+'\n';
+  write(root,at('game.json'),gameStr);
+  const reqStr=JSON.stringify({schema:'agent-frc/design-criteria@1',basis:'Invented team criteria',minBusV:9,game:{file:at('game.json')},massAccounting:{}},null,2)+'\n';
+  write(root,at('requirements.json'),reqStr);
+  const narrativeText='Invented narrative for '+id+'.\n';
+  write(root,at('narrative.md'),narrativeText);
+  const missionRows=missions??[{name:'deliver',trial,accomplishes:'delivered',objective:'Raise the invented article'}];
+  const cycleRows=cycleStages.map(p=>p==='park'||p==='service'?{phase:p,notApplicable:'Invented: no '+p+' motion'}:{phase:p,motions:['raise']});
+  const judgementObj=editJudgement({schema:'agent-frc/layout-judgement@2',issue:'synthetic-'+id,
+    source:{file:at('design.json')},records:{folder:at('records')},requirements:{file:at('requirements.json')},
+    narrative:{file:at('narrative.md'),objectives:[{objective:'Raise the invented article',disposition:'represented',basis:'The raise motion.'}]},
+    premises:[],rules:{minGapMm:1,depth:6,allowanceBasis:'Invented reserve'},
+    purposes:{},cycle:cycleRows,
+    control:{motion:'raise',displaced:'battery',moving:'arm',offsetMm:[0,-50,0],basis:'Invented control'},
+    interactions:{'invented pull-in':{decides:'Invented: whether rollers pull sample in',trial}},
+    missionCases:missionRows,risks});
+  const judgementStr=JSON.stringify(judgementObj,null,2)+'\n';
+  write(root,at('judgement.json'),judgementStr);
+  const scene=editScene({...reviewScene(),issue:judgementObj.issue,design:designObj.name,
+    records:{folder:at('records/layout-run1'),jobs:[{id:'clearance.motion.raise',file:'measurements/clearance.motion.raise.json',sha256:sha('r')},{id:'electrical.raise',file:'measurements/electrical.raise.json',sha256:sha('e')}],trials:null},
+    narrativeReview:{source:{file:at('narrative.md')},objectives:judgementObj.narrative.objectives},
+    interactions:[readyInteraction(['raise'])]});
+  const vBase=verdictOf(scene);
+  const v=editVerdict({...vBase,status,firstUnmet:status==='layout-checked'?null:{kind:'control',text:'Simulated non-checked status'},
+    unmet:status==='layout-checked'?[]:[{kind:'control',text:'Simulated non-checked status'}],
+    cycle:judgementObj.cycle,
+    control:{motion:'raise',displaced:'battery',moving:'arm',offsetMm:[0,-50,0],rejected:scene.cases.find(c=>c.kind==='displaced control')?.status==='fail'},
+    missionCases:missionRows.map(m=>({...m,state:'current',result:'passed'})),
+    groups:{frame:{role:'structure',members:['frame']},arm:{role:'mechanism',members:['arm']},battery:{role:'battery',members:['battery']}},
+    inputs:{planSha256:sha(judgementStr),checkedFromRoot:true,
+      source:{file:at('design.json'),sha256:sha(designStr)},
+      requirements:{file:at('requirements.json'),sha256:sha(reqStr)},
+      narrative:{file:at('narrative.md'),sha256:sha(narrativeText)},
+      game:{file:at('game.json'),sha256:sha(gameStr)},
+      generated:{manifest:{file:at('generated/manifest.json'),sha256:sha(manifestStr)},designStepSha256:sha(stepText)},
+      parts:[],premises:[]},
+    seconds:{total:0.2,layout:0.1,playback:0.1}});
+  write(root,at('review.html'),page);
+  write(root,at('review-scene.json.gz'),gzipSync(JSON.stringify(scene)));
+  write(root,at('records/layout-run1/layout-verdict.json'),JSON.stringify(v,null,2)+'\n');
+  write(root,at('records/layout-run1/playback.json.gz'),gzipSync('{}'));
+  write(root,at('records/layout-issue.json'),JSON.stringify({schema:'agent-frc/layout-issue@1',latest:'layout-run1',reviewed:status==='layout-checked'?'layout-run1':null},null,2)+'\n');
+  return {dir:path.join(root,rel),rel,verdict:v,judgement:judgementObj,scene};
+}

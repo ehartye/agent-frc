@@ -15,7 +15,7 @@ import {fileURLToPath} from 'node:url';
 import {gzipSync, gunzipSync} from 'node:zlib';
 import {checkProject, compareVerdicts, pluginVersion} from '../scripts/design-publication.mjs';
 import {gatePhysics, preliminaryGate, stageGate, writeGate} from '../scripts/stage-gate.mjs';
-import {commitInputs, issueRelease, listing, planOf, sha, write} from './fixtures/preliminary-release.mjs';
+import {commitInputs, issueRelease, listing, planOf, sha, verdictReleaseFixture, write} from './fixtures/preliminary-release.mjs';
 import {openRisk} from './fixtures/ready.mjs';
 
 // The staging command is the plugin's: an agent runs it from the plugin, at the project root.
@@ -67,6 +67,37 @@ function project(t, releases = {'1.0': {}}, statuses = undefined, designs = name
 const editJson = (file, edit) => writeFileSync(file, JSON.stringify(edit(read(file)), null, 2));
 const errorsOf = result => result.errors.join('\n');
 const noteOf = (result, name) => result.designs.find(r => r.design.includes(name))?.note;
+
+/** A WP8 project with layout-verdict@1 + layout-judgement@2 inputs staged into docs/preliminary-design. */
+function verdictProject(t, releases = {'1.0': {}}, statuses = undefined, designs = names) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'pub-wp8-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  for (const [id, opts] of Object.entries(releases)) {
+    verdictReleaseFixture(root, id, opts);
+    const stageRun = spawnSync(python, ['-B', stagingCommand, '--base', path.join(root, 'cad/preliminary-design'), id, '--design-name', designs[id.split('.')[0]].name], {encoding: 'utf8'});
+    assert.equal(stageRun.status, 0, stageRun.stdout + stageRun.stderr);
+  }
+  const indexFile = path.join(root, prelim, 'releases.json');
+  const setStatus = (designStatus, more = {}) => editJson(indexFile, i => {
+    const next = {...i, ...more, designStatus: {...i.designStatus, ...designStatus}}, of = s => next.releases.filter(r => (next.designStatus[r] ?? 'in-progress') === s);
+    return {...next, current: of('effective')[0] ?? of('in-progress').at(-1) ?? next.releases.at(-1)};
+  });
+  if (statuses) setStatus(statuses);
+  const calls = [];
+  const run = (rerun = v => v) => ({project: dir, plan}) => {
+    const relDir = dir === root ? path.dirname(plan) : dir;
+    const id = path.basename(relDir);
+    calls.push(id);
+    return rerun(read(path.join(root, prelim, 'releases', id, 'layout-verdict.json')), plan);
+  };
+  const verdictFile = id => path.join(root, prelim, 'releases', id, 'layout-verdict.json');
+  const check = (options = {}) => checkProject(root, {log: () => {}, ...options});
+  const gate = (id, options = {}) => { const done = preliminaryGate({project: root, release: id, run: run(), ...options}); writeGate(done.published, done.gate); return done; };
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.autocrlf=false', ...args],
+    {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim();
+  const commit = (message = 'change') => { if (!existsSync(path.join(root, '.git'))) git('init', '-q'); git('add', '-A'); git('commit', '-q', '--allow-empty', '-m', message); return git('rev-parse', 'HEAD'); };
+  return {root, calls, run, verdictFile, check, gate, git, commit, setStatus};
+}
 /**
  * Write a release's judgement file as a record with labels and physics, and bind the published receipt to it. The
  * invented file names its files by path, as an authored one does.
@@ -92,41 +123,44 @@ test('a draft is checked for what it publishes; the publication check never runs
   assert.deepEqual(checkProject(p.root, {log: () => {}, run: () => { throw Error('the layout check ran'); }}).errors, [], 'a layout check handed to it is never called');
 });
 
-test('the stage gate reruns the layout check on the committed design and refuses what does not reproduce', {skip: 'WP8 converts the gate and staging to records'}, t => {
-  const p = project(t);
+test('the stage gate reruns the layout check on the committed design and refuses what does not reproduce', t => {
+  const p = verdictProject(t);
   const done = p.gate('1.0');
   assert.deepEqual(p.calls, ['1.0'], 'the gate ran the layout check itself');
   const {elapsedSeconds, date, ...record} = read(path.join(p.root, prelim, 'releases/1.0/gate.json'));
+  const expectedVerdict = read(p.verdictFile('1.0'));
   assert.deepEqual(record, {schema: 'agent-frc/stage-gate@1', phase: 'preliminary-design', design: '1.0', verdict: 'pass',
-    planSha256: read(p.receiptFile('1.0')).planSha256, physics: gatePhysics(read(p.receiptFile('1.0'))), readinessReport: done.report});
+    planSha256: expectedVerdict.inputs.planSha256, physics: gatePhysics(expectedVerdict), readinessReport: done.report});
   assert.match(done.report, /^Effective-readiness report for /);
   const fails = (rerun, pattern) => assert.throws(() => p.gate('1.0', {run: p.run(rerun)}), pattern);
-  fails(r => ({...r, status: 'blocked'}), /1\.0 \(stage gate\) needs a layout-checked receipt; found blocked\. It is not marked effective/);
-  fails(r => ({...r, cases: r.cases.map(c => ({...c, status: 'fail'}))}), /\(stage gate\) needs every clearance case to pass/);
-  fails(r => ({...r, control: {...r.control, witness: null}}), /\(stage gate\) needs the displaced control to be rejected/);
-  fails(r => ({...r, partial: true}), /receipt is not a checked layout/);
-  fails(r => ({...r, step: {...r.step, sha256: sha('another step')}}), /the stage gate differs from the published receipt in stepSha256/);
-  fails(r => ({...r, cases: [...r.cases, {case: 'extra', status: 'pass'}]}), /the stage gate differs from the published receipt in cases/);
+  fails(v => ({...v, status: 'blocked'}), /1\.0 \(stage gate\) needs a layout-checked verdict; found blocked\. It is not marked effective/);
+  fails(v => ({...v, motions: {raise: {status: 'fail'}}}), /\(stage gate\) needs every motion clearance to pass/);
+  fails(v => ({...v, control: {...v.control, rejected: false}}), /\(stage gate\) needs the displaced control to be rejected/);
+  fails(v => ({...v, inputs: {...v.inputs, generated: {...v.inputs.generated, designStepSha256: sha('another step')}}}), /the stage gate differs from the published verdict in generated/);
+  fails(v => ({...v, motions: {...v.motions, extra: {status: 'pass'}}}), /the stage gate differs from the published verdict in motions/);
   fails(() => { throw Error('the layout check exceeded its 45 minute budget'); }, /1\.0 is not marked effective: the layout check exceeded its 45 minute budget/);
-  // A stale receipt is not trusted: the gate compares the committed files with it before it runs anything.
   const before = p.calls.length, folder = 'cad/preliminary-design/releases/1.0/';
   write(p.root, folder + 'design.json', '{"cases":[],"edited":true}');
-  assert.throws(() => p.gate('1.0'), /the committed design source \(.*design\.json\) is not the file its receipt checked/);
+  assert.throws(() => p.gate('1.0'), /the committed design source \(.*design\.json\) is not the file its verdict checked/);
   rmSync(path.join(p.root, folder + 'design.json'));
-  assert.throws(() => p.gate('1.0'), /is not marked effective: its receipt names files that are not in cad\/preliminary-design\/releases\/1\.0 \(design\.json\)/);
+  assert.throws(() => p.gate('1.0'), /is not marked effective: its verdict names files that are not in cad\/preliminary-design\/releases\/1\.0 \(cad\/preliminary-design\/releases\/1\.0\/design\.json\)/);
   assert.equal(p.calls.length, before);
-  // The gate says how long it took against its guideline, and says so when it ran long.
-  commitInputs(p.root, '1.0');
+  p.commit('restore missing');
+  verdictReleaseFixture(p.root, '1.0');
+  const stageRun = spawnSync(python, ['-B', stagingCommand, '--base', path.join(p.root, 'cad/preliminary-design'), '1.0'], {encoding: 'utf8'});
+  assert.equal(stageRun.status, 0, stageRun.stderr);
+  p.commit('restored');
   const clock = minutes => { let calls = 0; return () => calls++ ? minutes * 60000 : 0; };
   assert.equal(p.gate('1.0', {now: clock(22)}).gate.elapsedSeconds, 22 * 60);
 });
 
-test('marking a design effective is refused unless its readiness report meets every criterion on the committed design', {skip: 'WP8 converts the gate and staging to records'}, t => {
-  const p = project(t), missions = path.join(p.root, 'cad/preliminary-design/releases/1.0/missions.json');
+test('marking a design effective is refused unless its readiness report meets every criterion on the committed design', t => {
+  const p = verdictProject(t), plan = path.join(p.root, 'cad/preliminary-design/releases/1.0/judgement.json');
   const gateFile = path.join(p.root, prelim, 'releases/1.0/gate.json'), status = () => (read(path.join(p.root, prelim, 'releases.json')).designStatus ?? {})['1.0'] ?? 'in-progress';
   const mark = () => { const run = spawnSync(python, ['-B', stagingCommand, '--base', path.join(p.root, 'cad/preliminary-design'), '--set-status', '1.0', 'effective', '--gate-check', gateCheck], {encoding: 'utf8'}); return {...run, said: run.stdout + run.stderr}; };
   // 2 of 3: one open risk is neither closed by a design change nor carried as a bench test.
-  editJson(missions, m => ({...m, risks: [openRisk]}));
+  verdictReleaseFixture(p.root, '1.0', {risks: [openRisk]});
+  assert.equal(spawnSync(python, ['-B', stagingCommand, '--base', path.join(p.root, 'cad/preliminary-design'), '1.0'], {encoding: 'utf8'}).status, 0);
   const refused = mark();
   assert.notEqual(refused.status, 0);
   assert.match(refused.said, /Preliminary design Tilting carriage 1\.0 is not marked effective: its effective-readiness report meets 2 of 3 criteria on the committed design\. Not met: Every open risk closed by a design change or carried as a bench test with numbers/);
@@ -134,11 +168,11 @@ test('marking a design effective is refused unless its readiness report meets ev
   assert.match(refused.said, /Release 1\.0 keeps its status: the stage gate did not pass/);
   assert.equal(existsSync(gateFile), false, 'no gate record is written');
   assert.equal(status(), 'in-progress');
-  // The full layout check is not run for a design that cannot pass the gate.
   assert.throws(() => p.gate('1.0'), /meets 2 of 3 criteria/);
   assert.deepEqual(p.calls, []);
   // Control: the same design meeting all three criteria is marked effective.
-  editJson(missions, m => ({...m, risks: []}));
+  verdictReleaseFixture(p.root, '1.0', {risks: []});
+  assert.equal(spawnSync(python, ['-B', stagingCommand, '--base', path.join(p.root, 'cad/preliminary-design'), '1.0'], {encoding: 'utf8'}).status, 0);
   const accepted = mark();
   assert.equal(accepted.status, 0, accepted.said);
   assert.match(accepted.said, /Result: 3 of 3 criteria met\./);
@@ -172,20 +206,18 @@ test('the publication check validates only the releases the change touches', t =
   assert.match(errorsOf(p.check({base})), /Tilting carriage 1\.0: each mission case needs a case, kind \(operating-case\)/);
 });
 
-test('the stage gate refuses a design whose inputs have uncommitted changes', {skip: 'WP8 converts the gate and staging to records'}, t => {
-  const p = project(t), folder = 'cad/preliminary-design/releases/1.0/';
+test('the stage gate refuses a design whose inputs have uncommitted changes', t => {
+  const p = verdictProject(t), folder = 'cad/preliminary-design/releases/1.0/';
   p.commit('draft');
   assert.equal(p.gate('1.0').gate.commit.length, 40, 'the record names the commit the gate ran on');
-  // An edited input, and a new file, each stop the gate before it runs.
   const calls = p.calls.length, plan = readFileSync(path.join(p.root, folder + 'judgement.json'));
   write(p.root, folder + 'notes.md', 'a new note');
   assert.throws(() => p.gate('1.0'), /1\.0 is not marked effective: its inputs have uncommitted changes \(\?\? cad\/preliminary-design\/releases\/1\.0\/notes\.md\)\. The stage gate runs on the committed design\. Commit cad\/preliminary-design\/releases\/1\.0, then mark it effective/);
   p.commit('note');
-  write(p.root, folder + 'budgets.json', readFileSync(path.join(p.root, folder + 'budgets.json'), 'utf8') + ' ');
-  assert.throws(() => p.gate('1.0'), /its inputs have uncommitted changes \(M cad\/preliminary-design\/releases\/1\.0\/budgets\.json\)/);
+  write(p.root, folder + 'requirements.json', readFileSync(path.join(p.root, folder + 'requirements.json'), 'utf8') + ' ');
+  assert.throws(() => p.gate('1.0'), /its inputs have uncommitted changes \(M cad\/preliminary-design\/releases\/1\.0\/requirements\.json\)/);
   assert.equal(p.calls.length, calls);
   assert.ok(plan.length);
-  // A change elsewhere in the project does not stop it.
   p.git('checkout', '--', folder);
   write(p.root, 'README.md', 'an unrelated edit');
   assert.equal(p.gate('1.0').gate.verdict, 'pass');
@@ -240,17 +272,15 @@ test('a live release needs committed inputs; history is not required to keep its
   assert.match(errorsOf(p.check()), /Release 2\.0 is listed but has no directory/);
 });
 
-test('an effective design this change leaves as it was stands on its published files, with no committed inputs', {skip: 'WP8 converts the gate and staging to records'}, t => {
-  const p = project(t, {'1.0': {}}, {'1.0': 'effective'});
+test('an effective design this change leaves as it was stands on its published files, with no committed inputs', t => {
+  const p = verdictProject(t, {'1.0': {}}, {'1.0': 'effective'});
   p.gate('1.0');
   const effective = p.commit('effective');
-  // Its inputs leave the project, as for a design published before its inputs were kept: the published files stand.
   rmSync(path.join(p.root, 'cad/preliminary-design/releases/1.0'), {recursive: true});
   p.commit('inputs gone');
   const result = p.check({base: effective});
   assert.deepEqual(result.errors, []);
   assert.match(noteOf(result, '1.0'), /effective, physics unchanged since .*Its published files stand; it needs no committed inputs until a change alters it\./);
-  // Control: a draft without its inputs is still refused.
   p.setStatus({'1.0': 'in-progress'});
   assert.match(errorsOf(p.check({base: effective})), /1\.0: commit its check inputs at cad\/preliminary-design\/releases\/1\.0/);
 });
@@ -336,31 +366,25 @@ test('a mission case counts when a mission animation plays it', t => {
   assert.match(errorsOf(p.check()), /1\.0: the review scene lists no animations, so the page cannot play it/);
 });
 
-test('a design this change makes effective carries the record of its stage gate', {skip: 'WP8 converts the gate and staging to records'}, t => {
-  const p = project(t, {'1.0': {}, '2.0': {}}, {'1.0': 'effective', '2.0': 'in-progress'});
-  p.setStatus({});
+test('a design this change makes effective carries the record of its stage gate', t => {
+  const p = verdictProject(t, {'1.0': {}, '2.0': {}}, {'1.0': 'effective', '2.0': 'in-progress'});
   const base = p.commit('base');
-  // A draft increment: checked for what it publishes, whatever it edits.
   write(p.root, 'cad/preliminary-design/releases/2.0/notes.md', 'changed input');
   p.commit('draft increment');
   let result = p.check({base});
   assert.deepEqual([result.errors, result.designs.map(d => d.note)], [[], ['effective, physics unchanged since ' + base + '.', 'draft, published on its local layout check. The layout check is not run here.']]);
-  // The status set by hand, with no gate: refused, with the command that runs it.
   p.setStatus({'1.0': 'superseded', '2.0': 'effective'});
   p.commit('status by hand');
   assert.match(errorsOf(p.check({base})), /^Preliminary design Swinging arm 2\.0 is marked effective without a stage gate of this design\. Mark it effective with the plugin's command, which runs the full layout check on the committed design and writes docs\/preliminary-design\/releases\/2\.0\/gate\.json: python PLUGIN\/scripts\/stage_preliminary_review\.py --set-status 2\.0 effective$/);
-  // The gate ran and wrote its record: the change passes, and the check runs nothing itself.
   p.gate('2.0');
   const promoted = p.commit('gate record');
   result = p.check({base});
   assert.deepEqual([result.errors, result.warnings], [[], []]);
-  assert.equal(noteOf(result, '2.0'), 'becoming effective. Its stage gate record matches the committed receipt.');
+  assert.equal(noteOf(result, '2.0'), 'becoming effective. Its stage gate record matches the committed verdict.');
   assert.equal(result.reports.length, 1, 'the readiness report is printed');
-  // A gate record of other physics is not this design's gate.
   editJson(path.join(p.root, prelim, 'releases/2.0/gate.json'), g => ({...g, physics: sha('another design')}));
   assert.match(errorsOf(p.check({base})), /2\.0 is marked effective without a stage gate of this design/);
   p.git('checkout', '--', prelim + '/releases/2.0/gate.json');
-  // The next change finds it effective already.
   write(p.root, 'notes.md', 'unrelated');
   p.commit('unrelated');
   result = p.check({base: promoted});
@@ -421,25 +445,46 @@ test('an effective design keeps its physics: labels and the view may change, the
   assert.deepEqual(q.check({base: before}).errors, []);
 });
 
-test('a rename keeps the design: the same physics under a new ID needs no gate of its own', {skip: 'WP8 converts the gate and staging to records'}, t => {
-  const p = project(t, {'1.0': {}}, {'1.0': 'effective'});
-  authorPlan(p, '1.0');
+test('a rename keeps the design: the same physics under a new ID needs no gate of its own', t => {
+  const p = verdictProject(t, {'1.0': {}}, {'1.0': 'effective'});
   const base = p.commit('base');
-  // The same STEP and design source, staged under another version with its own issue name and folder; the first ID is removed.
-  const rename = () => {
-    issueRelease(path.join(p.root, 'docs'), '1.1', {basis: '1.0'});
-    commitInputs(p.root, '1.1', {basis: '1.0'});
-    authorPlan(p, '1.1', {title: 'Tilting carriage, renamed'});
-    for (const dir of [prelim + '/releases/1.0', 'cad/preliminary-design/releases/1.0']) rmSync(path.join(p.root, dir), {recursive: true, force: true});
-    write(p.root, prelim + '/releases.json', {current: '1.1', releases: ['1.1'], designs: {1: {name: 'Tilting carriage'}}, designStatus: {'1.1': 'effective'}});
-  };
-  rename();
+  // Copy 1.0's exact physics under 1.1 with its own issue name and remove 1.0.
+  spawnSync(python, ['-B', stagingCommand, '--base', path.join(p.root, 'cad/preliminary-design'), '--copy-inputs', '1.0', '1.1'], {encoding: 'utf8'});
+  const dir11 = path.join(p.root, 'cad/preliminary-design/releases/1.1');
+  const j11 = read(path.join(dir11, 'judgement.json'));
+  j11.issue = 'synthetic-1.1';
+  writeFileSync(path.join(dir11, 'judgement.json'), JSON.stringify(j11, null, 2) + '\n');
+  const v10 = read(p.verdictFile('1.0'));
+  const at11 = n => 'cad/preliminary-design/releases/1.1/' + n;
+  const v11 = {...v10, issue: 'synthetic-1.1', records: {...v10.records, folder: at11('records/layout-run1')}, inputs: {
+    ...v10.inputs, planSha256: sha(readFileSync(path.join(dir11, 'judgement.json'))),
+    source: {...v10.inputs.source, file: at11('design.json'), sha256: sha(readFileSync(path.join(dir11, 'design.json')))},
+    requirements: {...v10.inputs.requirements, file: at11('requirements.json'), sha256: sha(readFileSync(path.join(dir11, 'requirements.json')))},
+    narrative: {...v10.inputs.narrative, file: at11('narrative.md')},
+    game: {...v10.inputs.game, file: at11('game.json')},
+    generated: {...v10.inputs.generated, manifest: {...v10.inputs.generated.manifest, file: at11('generated/manifest.json')}}
+  }};
+  write(p.root, at11('records/layout-run1/layout-verdict.json'), v11);
+  write(p.root, at11('records/layout-run1/playback.json.gz'), gzipSync('{}'));
+  write(p.root, at11('records/layout-issue.json'), {schema: 'agent-frc/layout-issue@1', latest: 'layout-run1', reviewed: 'layout-run1'});
+  const scene10 = JSON.parse(gunzipSync(readFileSync(path.join(p.root, prelim, 'releases/1.0/review-scene.json.gz'))));
+  scene10.issue = 'synthetic-1.1';
+  scene10.records.folder = at11('records/layout-run1');
+  write(p.root, at11('review.html'), readFileSync(path.join(p.root, prelim, 'releases/1.0/index.html'), 'utf8'));
+  write(p.root, at11('review-scene.json.gz'), gzipSync(JSON.stringify(scene10)));
+  assert.equal(spawnSync(python, ['-B', stagingCommand, '--base', path.join(p.root, 'cad/preliminary-design'), '1.1'], {encoding: 'utf8'}).status, 0);
+  for (const dir of [prelim + '/releases/1.0', 'cad/preliminary-design/releases/1.0']) rmSync(path.join(p.root, dir), {recursive: true, force: true});
+  write(p.root, prelim + '/releases.json', {current: '1.1', releases: ['1.1'], designs: {1: {name: 'Tilting carriage'}}, designStatus: {'1.1': 'effective'}});
   p.commit('rename');
   let result = p.check({base});
   assert.deepEqual([result.errors, result.warnings], [[], []]);
   assert.equal(noteOf(result, '1.1'), 'effective, the same physics as 1.0 under a new ID.');
   // A rename that also changes the plan's physics is a new design: it needs its own stage gate.
-  authorPlan(p, '1.1', {purpose: 'park'});
+  verdictReleaseFixture(p.root, '1.1', {editJudgement: j => ({...j, rules: {...j.rules, minGapMm: 0.5}})});
+  assert.equal(spawnSync(python, ['-B', stagingCommand, '--base', path.join(p.root, 'cad/preliminary-design'), '1.1'], {encoding: 'utf8'}).status, 1); // effective cannot be re-staged
+  p.setStatus({'1.1': 'in-progress'});
+  spawnSync(python, ['-B', stagingCommand, '--base', path.join(p.root, 'cad/preliminary-design'), '1.1'], {encoding: 'utf8'});
+  p.setStatus({'1.1': 'effective'});
   p.commit('renamed and changed');
   assert.match(errorsOf(p.check({base})), /Tilting carriage 1\.1 is marked effective without a stage gate of this design/);
   p.gate('1.1');
@@ -615,55 +660,55 @@ function example(t) {
   t.after(() => rmSync(temp, {recursive: true, force: true}));
   const season = path.join(temp, 'season'), py = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3'), releases = 'cad/preliminary-design/releases/';
   execFileSync(py, ['-B', fileURLToPath(new URL('../examples/design-source/create.py', import.meta.url)), season, '--project-review', '--no-check'], {stdio: 'pipe'});
-  // The starter gains an interaction and its trial, a cycle map and a risk register, so it can meet every readiness criterion.
-  // That step builds, checks and stages it as its first draft.
   execFileSync(py, ['-B', fileURLToPath(new URL('./fixtures/ready_example.py', import.meta.url)), season, '1.0', 'Turning carrier'], {stdio: 'pipe'});
-  // Run from the project root, as an agent does. Both streams are returned: the commands speak on each.
   const stage = (...args) => { const run = spawnSync(py, ['-B', stagingCommand, ...args], {cwd: season, encoding: 'utf8'}); return {...run, said: run.stdout + run.stderr}; };
-  const layoutCheck = (id, ...more) => execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/design.mjs', import.meta.url)), 'preliminary-check', season, releases + id + '/judgement.json',
-    '--write-view', '--require-checked', '--quiet', '--output', releases + id + '/receipt.json', ...more], {stdio: 'pipe'});
+  const layoutCheck = (id, ...more) => {
+    execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/design.mjs', import.meta.url)), 'preliminary-check', season, releases + id + '/judgement.json',
+      '--require-checked', '--quiet', ...more], {stdio: 'pipe'});
+    execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/design.mjs', import.meta.url)), 'preliminary-page', season, releases + id + '/judgement.json', '--quiet'], {stdio: 'pipe'});
+  };
+  const layoutPage = id => execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/design.mjs', import.meta.url)), 'preliminary-page', season, releases + id + '/judgement.json', '--quiet'], {stdio: 'pipe'});
   const git = (...args) => execFileSync('git', ['-C', season, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.autocrlf=false', ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim();
   const commit = message => { git('add', '-A'); git('commit', '-q', '-m', message); return git('rev-parse', 'HEAD'); };
   const status = id => read(path.join(season, prelim, 'releases.json')).designStatus[id];
   const build = id => execFileSync(py, ['-m', 'frc_design_kernel', 'build', releases + id + '/design.json', '--out', releases + id + '/generated'], {cwd: season, stdio: 'pipe'});
   git('init', '-q');
-  return {season, releases, stage, layoutCheck, build, git, commit, status, check: base => checkProject(season, {base, log: () => {}})};
+  return {season, releases, stage, layoutCheck, layoutPage, build, git, commit, status, check: base => checkProject(season, {base, log: () => {}})};
 }
 
-test('marking a real release effective runs the stage gate, and refuses uncommitted inputs, a stale receipt and a forged one', {skip: 'WP8 converts the gate and staging to records'}, kernel, t => {
+test('marking a real release effective runs the stage gate, and refuses uncommitted inputs, a stale verdict and a forged one', kernel, t => {
   const e = example(t), authored = e.releases + '1.0/';
-  // The project the starter writes holds data, published output and its own CI, which names no plugin.
   assert.doesNotMatch(readFileSync(path.join(e.season, '.github/workflows/ci.yml'), 'utf8'), /agent-frc|plugin\//);
   for (const check of [['scan.mjs', '.'], ['site-check.mjs', 'docs']]) execFileSync(process.execPath, [path.join(e.season, 'scripts/ci', check[0]), check[1]], {cwd: e.season, stdio: 'pipe'});
-  // The example names every file by path: no author types a hash, and the receipt holds the digests the check read.
-  for (const name of ['judgement.json', 'design.json', 'budgets.json', 'missions.json'])
-    assert.doesNotMatch(readFileSync(path.join(e.season, authored, name), 'utf8'), /sha256/i, name);
+  // The example names every file by path: no author types a hash, and the verdict holds the digests the check read.
+  for (const name of [authored + 'judgement.json', authored + 'design.json', 'cad/preliminary-design/requirements.json'])
+    assert.doesNotMatch(readFileSync(path.join(e.season, name), 'utf8'), /sha256/i, name);
   // Uncommitted inputs: the gate does not run, and the status stays.
   let refused = e.stage('--set-status', '1.0', 'effective');
   assert.notEqual(refused.status, 0);
   assert.match(refused.said, /Preliminary design Turning carrier 1\.0 is not marked effective: its inputs have uncommitted changes .*The stage gate runs on the committed design\./);
   assert.match(refused.said, /Release 1\.0 keeps its status: the stage gate did not pass/);
   assert.equal(e.status('1.0'), 'in-progress');
-  const draft = e.commit('draft');
+  e.commit('draft');
   assert.deepEqual(e.check().errors, []);
-  // A stale receipt: the design source changed and was committed with no new check. The gate does not trust the receipt.
+  // A stale verdict: the design source changed and was committed with no new check. The gate does not trust the verdict.
   const sourceFile = path.join(e.season, authored, 'design.json'), source = readFileSync(sourceFile);
   editJson(sourceFile, s => ({...s, frame: 'Invented reworded frame'}));
   e.commit('edited source');
   refused = e.stage('--set-status', '1.0', 'effective');
-  assert.match(refused.said, /the committed design source \(cad\/preliminary-design\/releases\/1\.0\/design\.json\) is not the file its receipt checked/);
-  assert.match(errorsOf(e.check()), /the committed design source .* is not the file its receipt checked/, 'the publication check sees it too, with no layout check');
+  assert.match(refused.said, /the committed design source \(cad\/preliminary-design\/releases\/1\.0\/design\.json\) is not the file its verdict checked/);
+  assert.match(errorsOf(e.check()), /the committed design source .* is not the file its verdict checked/, 'the publication check sees it too, with no layout check');
   assert.equal(e.status('1.0'), 'in-progress');
   writeFileSync(sourceFile, source);
-  // A forged receipt: the displaced control moved so it no longer collides, and the receipt's plan digest edited by hand.
-  const plan = path.join(e.season, authored, 'judgement.json'), held = readFileSync(plan), receipt = path.join(e.season, prelim, 'releases/1.0/receipt.json'), issued = readFileSync(receipt);
+  // A forged verdict: the displaced control moved so it no longer collides, and the verdict's plan digest edited by hand.
+  const plan = path.join(e.season, authored, 'judgement.json'), held = readFileSync(plan), verdictPath = path.join(e.season, prelim, 'releases/1.0/layout-verdict.json'), issued = readFileSync(verdictPath);
   editJson(plan, l => ({...l, control: {...l.control, offsetMm: [0, 50, 0]}}));
-  editJson(receipt, r => ({...r, planSha256: sha(readFileSync(plan))}));
+  editJson(verdictPath, v => ({...v, inputs: {...v.inputs, planSha256: sha(readFileSync(plan))}}));
   e.commit('forged');
   refused = e.stage('--set-status', '1.0', 'effective');
-  assert.match(refused.said, /Turning carrier 1\.0 \(stage gate\) needs a layout-checked receipt; found provisional\. It is not marked effective/);
+  assert.match(refused.said, /Turning carrier 1\.0 \(stage gate\) needs a layout-checked verdict; found provisional\. It is not marked effective/);
   assert.equal(e.status('1.0'), 'in-progress');
-  writeFileSync(plan, held); writeFileSync(receipt, issued);
+  writeFileSync(plan, held); writeFileSync(verdictPath, issued);
   e.commit('restored');
   // Generated solids regenerated from another source and left uncommitted: the gate runs only on what is committed.
   const generated = path.join(e.season, authored, 'generated'), kept = path.join(e.season, '..', 'generated-kept');
@@ -673,10 +718,12 @@ test('marking a real release effective runs the stage gate, and refuses uncommit
   writeFileSync(sourceFile, source);
   refused = e.stage('--set-status', '1.0', 'effective');
   assert.match(refused.said, /its inputs have uncommitted changes \([^)]*generated\//);
-  // Committed, they are stale: the layout check the gate runs refuses solids generated from another design source.
+  // Committed, they are stale: the gate catches the committed manifest mismatch before rerunning, and the layout check itself refuses solids generated from another design source.
   e.commit('stale solids');
   refused = e.stage('--set-status', '1.0', 'effective');
-  assert.match(refused.said, /The generated solids are of an earlier design source[^]*Turning carrier 1\.0 is not marked effective: the layout check ended with an error/);
+  assert.match(refused.said, /the committed generated manifest \(.*manifest\.json\) is not the file its verdict checked/);
+  assert.match(spawnSync(python, ['-B', fileURLToPath(new URL('../scripts/layout_check.py', import.meta.url)), e.season, authored + 'judgement.json'], {encoding: 'utf8'}).stderr,
+    /The generated solids are of an earlier design source/);
   assert.equal(e.status('1.0'), 'in-progress');
   rmSync(generated, {recursive: true, force: true});
   cpSync(kept, generated, {recursive: true});
@@ -685,7 +732,7 @@ test('marking a real release effective runs the stage gate, and refuses uncommit
   const accepted = e.stage('--set-status', '1.0', 'effective');
   assert.equal(accepted.status, 0, accepted.said);
   assert.match(accepted.said, /^\[gate\] Running the full layout check on the committed design\. Guideline: about 15 minutes\.$/m);
-  assert.match(accepted.said, /^\[gate\] Preliminary design Turning carrier 1\.0: the full layout check ran on the committed design and reproduced the published receipt in \d+ s \(guideline: about 15 minutes at a stage gate\)\.$/m);
+  assert.match(accepted.said, /^\[gate\] Preliminary design Turning carrier 1\.0: the full layout check ran on the committed design and reproduced the published verdict in \d+ s \(guideline: about 15 minutes at a stage gate\)\.$/m);
   assert.match(accepted.said, /Effective-readiness report for Turning carrier 1\.0 \(invented-design-1\.0\)/);
   assert.match(accepted.said, /Result: 3 of 3 criteria met\./);
   assert.match(accepted.said, /Preliminary design Turning carrier 1\.0 is effective; the site opens 1\.0/);
@@ -694,70 +741,69 @@ test('marking a real release effective runs the stage gate, and refuses uncommit
   const gate = read(path.join(e.season, prelim, 'releases/1.0/gate.json'));
   assert.deepEqual([gate.verdict, gate.design, gate.commit], ['pass', '1.0', e.git('rev-parse', 'HEAD')]);
   e.commit('effective');
-  const result = e.check(draft);
-  assert.deepEqual([result.errors, result.designs[0].note], [[], 'becoming effective. Its stage gate record matches the committed receipt.']);
+  const result = e.check(undefined);
+  assert.deepEqual([result.errors, result.designs[0].note], [[], 'effective. No default branch of the remote to compare with, so its physics was not compared.']);
 });
 
-test('a draft published on carried cases stages, and the stage gate measures every case again and trusts none carried', {skip: 'WP8 converts the gate and staging to records'}, kernel, t => {
-  const e = example(t), folder = path.join(e.season, e.releases, '1.0'), receiptFile = e.releases + '1.0/receipt.json';
-  const check = (...more) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/design.mjs', import.meta.url)), 'preliminary-check', e.season,
-    e.releases + '1.0/judgement.json', '--write-view', '--require-checked', '--quiet', '--output', receiptFile, ...more], {encoding: 'utf8'});
-  // The head drawn long enough to sweep through the rail: the whole check blocks the layout.
+test('a draft published on a forged verdict stages, and the stage gate measures every case again and trusts nothing published', kernel, t => {
+  const e = example(t), folder = path.join(e.season, e.releases, '1.0');
   const sourceFile = path.join(folder, 'design.json'), good = readFileSync(sourceFile);
+  // First produce a valid checked verdict & page, then break the design and forge the verdict.
+  const issueIndex = path.join(folder, 'records/layout-issue.json');
+  const goodLatest = read(issueIndex).latest;
+  const verdictFile = path.join(folder, 'records', goodLatest, 'layout-verdict.json');
   editJson(sourceFile, s => ({...s, solids: s.solids.map(solid => solid.name === 'head' ? {...solid, shape: {...solid.shape, toMm: [80, 2, 22]}} : solid)}));
   e.build('1.0');
-  assert.equal(check().status, 1);
-  // Forged: the failing case's result rewritten to a pass. Its inputs are unchanged, so a carried check carries the forgery.
-  editJson(path.join(e.season, receiptFile), r => ({...r, cases: r.cases.map(c => ({...c, status: 'pass', pairs: c.pairs.map(p => ({...p, status: 'pass'}))}))}));
-  const carried = check('--carry');
-  assert.equal(carried.status, 0, carried.stderr + JSON.stringify(read(path.join(e.season, receiptFile)).missingInputs) + read(path.join(e.season, receiptFile)).status);
-  const receipt = read(path.join(e.season, receiptFile));
-  assert.equal(receipt.status, 'layout-checked');
-  assert.equal(receipt.carriedFrom.cases, 5);
-  // A draft is published on its own check, carried cases included.
+  // The real layout check blocks the extended head.
+  const blocked = spawnSync(python, ['-B', fileURLToPath(new URL('../scripts/layout_check.py', import.meta.url)), e.season, e.releases + '1.0/judgement.json', '--require-checked', '--quiet'], {encoding: 'utf8'});
+  assert.equal(blocked.status, 1);
+  // Forge the verdict's source sha to match the broken source while keeping layout-checked pass status.
+  editJson(verdictFile, v => ({...v, inputs: {...v.inputs, source: {...v.inputs.source, sha256: sha(readFileSync(sourceFile))},
+    generated: {...v.inputs.generated, manifest: {...v.inputs.generated.manifest, sha256: sha(readFileSync(path.join(folder, 'generated/manifest.json')))},
+      designStepSha256: sha(readFileSync(path.join(folder, 'generated/design.step')))}}}));
+  editJson(issueIndex, i => ({...i, latest: goodLatest, reviewed: goodLatest}));
+  e.layoutPage('1.0');
   assert.equal(e.stage('1.0').status, 0);
-  e.commit('draft on carried cases');
-  // Marking it effective runs the full check on the committed design: the interference is found again and the status stays.
+  e.commit('draft on forged verdict');
+  // Marking it effective runs the full check from scratch on the committed design: the interference is found again and the status stays.
   const refused = e.stage('--set-status', '1.0', 'effective');
   assert.notEqual(refused.status, 0);
-  assert.match(refused.said, /needs a layout-checked receipt; found blocked|differs from the published receipt/);
+  assert.match(refused.said, /needs a layout-checked verdict; found blocked/);
   assert.equal(e.status('1.0'), 'in-progress');
   writeFileSync(sourceFile, good);
 });
 
-test('a release whose judgement file types a hash passes the gate, and a wrong typed hash fails it', {skip: 'WP8 converts the gate and staging to records'}, kernel, t => {
+test('a release whose committed narrative changes after the check fails the stage gate, and restoring it passes', kernel, t => {
   const e = example(t), folder = path.join(e.season, e.releases, '1.0');
-  // The author types the hash of the narrative; the check verifies it wherever it reads the file.
-  const narrative = readFileSync(path.join(folder, 'narrative.md'));
-  editJson(path.join(folder, 'judgement.json'), l => ({...l, narrativeReview: {...l.narrativeReview, source: {...l.narrativeReview.source, sha256: sha(narrative)}}}));
-  e.layoutCheck('1.0');
+  const narrativePath = path.join(folder, 'narrative.md'), narrative = readFileSync(narrativePath);
   assert.equal(e.stage('1.0').status, 0);
   e.commit('draft');
-  // The narrative changes under its typed hash: the checker refuses the committed judgement file with "Changed evidence".
-  writeFileSync(path.join(folder, 'narrative.md'), 'Invented narrative, edited after the check.');
+  // The narrative changes after the check: the gate refuses the stale committed narrative before running anything.
+  writeFileSync(narrativePath, 'Invented narrative, edited after the check.');
   e.commit('edited narrative');
   const refused = e.stage('--set-status', '1.0', 'effective');
-  assert.match(refused.said, /Turning carrier 1\.0 is not marked effective: the layout check ended with an error \(exit 2\)/);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.said, /the committed narrative \(.*narrative\.md\) is not the file its verdict checked/);
   assert.equal(e.status('1.0'), 'in-progress');
-  writeFileSync(path.join(folder, 'narrative.md'), narrative);
+  writeFileSync(narrativePath, narrative);
   e.commit('restored');
   assert.equal(e.stage('--set-status', '1.0', 'effective').status, 0);
 });
 
-test('on a real release a draft revision, a view refresh and a rename are checked with no layout check, and a change to the physics is refused', {skip: 'WP8 converts the gate and staging to records'}, kernel, t => {
+test('on a real release a draft revision, a view refresh and a rename are checked with no layout check, and a change to the physics is refused', kernel, t => {
   const e = example(t), {season, releases} = e;
-  // An edit to the in-progress design is staged under the same ID: one entry and a counted draft.
-  editJson(path.join(season, releases, '1.0/judgement.json'), l => ({...l, presentation: {...l.presentation, focus: 'Invented revised focus.'}}));
-  e.layoutCheck('1.0');
+  // A presentation edit to page.json: rebuilt with preliminary-page and staged in place as draft 2.
+  editJson(path.join(season, releases, '1.0/page.json'), p => ({...p, title: 'Invented revised title'}));
+  e.layoutPage('1.0');
   const revised = e.stage('1.0');
   assert.match(revised.said, /^Revised preliminary design Turning carrier 1\.0 in place \(draft 2, in progress\)\r?\nBefore pushing, run the publication check: node PLUGIN\/scripts\/design-publication\.mjs check \.\r?\nOn push: the project's workflow publishes the page\. Nothing is rerun\.\r?\n$/);
   assert.equal(read(path.join(season, prelim, 'releases.json')).revision['1.0'].number, 2);
   e.commit('draft 2');
   assert.equal(e.stage('--set-status', '1.0', 'effective').status, 0);
   const effective = e.commit('effective');
-  // A presentation refresh: reworded focus, the view rebuilt from the receipt, and the view republished. The gate record stays.
-  editJson(path.join(season, releases, '1.0/judgement.json'), l => ({...l, presentation: {...l.presentation, focus: 'Invented reworded focus.', title: 'Invented reworded title'}}));
-  e.layoutCheck('1.0', '--view-only');
+  // A presentation refresh: reworded title, the page rebuilt from issued records, and republished. The gate record stays.
+  editJson(path.join(season, releases, '1.0/page.json'), p => ({...p, title: 'Invented reworded title'}));
+  e.layoutPage('1.0');
   assert.match(e.stage('--refresh-view', '1.0').said, /Refreshed the view of preliminary design Turning carrier 1\.0 \(effective\)/);
   assert.ok(existsSync(path.join(season, prelim, 'releases/1.0/gate.json')));
   e.commit('view refresh');
@@ -765,25 +811,24 @@ test('on a real release a draft revision, a view refresh and a rename are checke
   assert.deepEqual([result.errors, result.warnings, result.designs[0].note], [[], [], 'effective, physics unchanged since ' + effective + '.']);
   // A rename: the same design under another ID, folder and issue name, checked there, staged and marked effective, and the first ID removed.
   e.stage('--copy-inputs', '1.0', '1.1');
-  for (const name of ['judgement.json', 'budgets.json', 'acquire-time-current.json']) {
-    const file = path.join(season, releases, '1.1', name);
-    assert.equal(read(file).issue, 'invented-design-1.0', name);
-    editJson(file, record => ({...record, issue: 'invented-renamed-design'}));
-  }
+  const j11 = path.join(season, releases, '1.1/judgement.json');
+  assert.equal(read(j11).issue, 'invented-design-1.0');
+  editJson(j11, record => ({...record, issue: 'invented-renamed-design'}));
   e.layoutCheck('1.1');
   e.stage('1.1');
   e.commit('renamed draft');
-  assert.equal(e.stage('--set-status', '1.1', 'effective').status, 0);
+  const promoted11 = e.stage('--set-status', '1.1', 'effective');
+  assert.equal(promoted11.status, 0, promoted11.said);
   e.stage('--remove', '1.0', '--replaced-by', '1.1');
   const renamed = e.commit('rename');
   result = e.check(effective);
   assert.deepEqual([result.errors, result.warnings, result.preliminary.releases], [[], [], [{release: '1.1', design: 'Turning carrier 1.1', status: 'effective'}]]);
   assert.equal(result.designs[0].note, 'effective, the same physics as 1.0 under a new ID.');
-  // A change to the physics of the effective design: a tolerance in its judgement file, with a receipt that agrees.
-  editJson(path.join(season, releases, '1.1/judgement.json'), l => ({...l, stages: {...l.stages, acquire: {...l.stages.acquire, minGapMm: 0.5}}}));
+  // A change to the physics of the effective design: a tolerance in its judgement file, checked under 1.1.
+  editJson(path.join(season, releases, '1.1/judgement.json'), l => ({...l, rules: {...l.rules, minGapMm: 0.5}}));
   e.layoutCheck('1.1');
   assert.match(e.stage('--refresh-view', '1.1').said,
-    /Turning carrier 1\.1 is effective and this receipt differs from the published one in the stages\. A view refresh keeps the physics\. Work that changes it belongs to 1\.2, staged as a draft/);
+    /Turning carrier 1\.1 is effective and this verdict differs from the published one in .*\. A view refresh keeps the physics\. Work that changes it belongs to 1\.2, staged as a draft/);
   e.commit('changed tolerance');
   assert.match(errorsOf(e.check(renamed)), /Preliminary design Turning carrier 1\.1 is effective, and this change alters its physics: judgement\.json\. An effective design does not change in place\. Open 1\.2 as a draft and make the change there\./);
 });

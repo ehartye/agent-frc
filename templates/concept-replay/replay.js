@@ -2965,6 +2965,23 @@
         const first = fails[0];
         qcText = first ? `FAIL: ${first.code || 'qc'} — ${first.detail || ''}` : 'FAIL';
       }
+      if (qc.humanPlayers && typeof qc.humanPlayers === 'object') {
+        const hpParts = Object.entries(qc.humanPlayers).map(([al, info]) => {
+          if (!info || typeof info !== 'object') return `${al}`;
+          const facing = info.facing ? ` (${info.facing})` : '';
+          const ok = info.passed === false ? ' FAIL' : '';
+          return `${al}${facing}${ok}`;
+        });
+        if (hpParts.length) qcText += ` · HP ${hpParts.join(', ')}`;
+      }
+    }
+
+    const soloAudit = s.soloAudit || qc?.soloAudit || traceObj?.soloAudit || null;
+    if (soloAudit && typeof soloAudit === 'object') {
+      const aOk = soloAudit.allChecksPassed !== false;
+      const act = soloAudit.actualTotalPts != null ? Number(soloAudit.actualTotalPts).toFixed(1) : '?';
+      const exp = soloAudit.expectedTotalPts != null ? Number(soloAudit.expectedTotalPts).toFixed(1) : '?';
+      qcText = `${qcText === '—' ? '' : qcText + ' · '}Solo ${aOk ? 'PASS' : 'FAIL'} (${act} vs ${exp})`;
     }
 
     const rawSolo = s.soloCycleReport ?? qc?.soloCycleReport ?? traceObj?.soloCycleReport ?? null;

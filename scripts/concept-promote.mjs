@@ -7,9 +7,10 @@
 // writes narrative.md, page.json and judgement.json referencing the immutable conceptual premises directly,
 // and binds cycle durations & interface groups in judgement.json's premiseBindings.
 import path from 'node:path';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { toSI } from './concept-bot.mjs';
 
 const PHASES = ['acquire', 'retain', 'transfer', 'deliver', 'reset', 'endgame', 'park', 'service'];
 const USAGE = 'Usage: node "' + fileURLToPath(import.meta.url) + '" SELECTION.json --release MAJOR.MINOR [--design-name NAME] [--out-dir DIR] [--requirements FILE]';
@@ -40,19 +41,95 @@ function boxCenter(solid) {
 }
 
 function computeControl(design) {
-  const byName = new Map(design.solids.map(s => [s.name, s]));
-  const moving = byName.get('intake_roller');
-  const fixed = byName.get('storage_bay');
-  if (!moving || !fixed) throw Error('Lowered design is missing intake_roller or storage_bay for displaced control.');
-  const mc = boxCenter(moving), fc = boxCenter(fixed);
-  const offsetMm = [0, 1, 2].map(i => Number((mc[i] - fc[i]).toFixed(2)));
-  return {
-    motion: 'acquire',
-    displaced: 'storage_bay',
-    moving: 'intake_roller',
-    offsetMm,
-    basis: 'Shift fixed storage_bay into intake_roller during acquire to verify clearance rejection.',
-  };
+  const solids = design.solids ?? [];
+  const drives = design.drives ?? {};
+  const motions = design.motions ?? {};
+  for (const [motionId, entry] of Object.entries(motions)) {
+    const moved = new Set(Object.keys(entry?.moves ?? {}));
+    for (const dName of Object.keys(entry?.drive ?? {})) {
+      const g = drives[dName]?.joint?.group;
+      if (g) moved.add(g);
+    }
+    if (!moved.size) continue;
+    const moving = solids.find(s => moved.has(s.group));
+    const fixed = solids.find(s => s.name === 'storage_bay' && !moved.has(s.group))
+      ?? solids.find(s => !moved.has(s.group) && design.groups?.[s.group]?.role !== 'payload');
+    if (!moving || !fixed) continue;
+    const mc = boxCenter(moving), fc = boxCenter(fixed);
+    let offsetMm = [0, 1, 2].map(i => Number((mc[i] - fc[i]).toFixed(2)));
+    if (!offsetMm.some(Boolean)) offsetMm = [50, 0, 0];
+    return {
+      motion: motionId,
+      displaced: fixed.name,
+      moving: moving.name,
+      offsetMm,
+      basis: `Shift fixed ${fixed.name} into ${moving.name} during ${motionId} to verify clearance rejection.`,
+    };
+  }
+  throw Error('Lowered design needs at least one moving and one stationary solid for displaced control.');
+}
+
+function starterMotorsAndDrives(conceptDoc, design) {
+  const hasMotors = Object.keys(design.motors ?? {}).length > 0;
+  const hasDrives = Object.keys(design.drives ?? {}).length > 0;
+  if (hasMotors && hasDrives) return;
+  const driveSolid = (design.solids ?? []).find(s => design.groups?.[s.group]?.role === 'drive');
+  if (!driveSolid) return;
+  let motorName = Object.keys(design.motors ?? {})[0];
+  if (!hasMotors) {
+    motorName = 'starter motor';
+    design.motors = {
+      [motorName]: {
+        note: 'Starter brushless motor figures aligned with promoted concept.',
+        ktNmPerA: { value: 0.018, assumed: [0.017, 0.019] },
+        ohm: { value: 0.05, assumed: [0.045, 0.06] },
+        keVsPerRad: { value: 0.018, assumed: [0.017, 0.019] },
+      },
+    };
+  }
+  if (!hasDrives) {
+    const wheelD = conceptDoc.drive?.wheelDiameter;
+    const radiusMm = wheelD ? Number((toSI(wheelD.value, 'drive.wheelDiameter', wheelD.unit) * 500).toFixed(1)) : 50.8;
+    const m = conceptDoc.mass;
+    const toKg = v => Number(toSI(v, 'mass', m?.unit ?? 'kg').toFixed(2));
+    const movingKg = m ? { value: Number(((toKg(m.min) + toKg(m.max)) / 2).toFixed(2)), assumed: [toKg(m.min), toKg(m.max)] } : { value: 45, assumed: [40, 50] };
+    design.drives = {
+      drivetrain: {
+        motor: motorName,
+        motorSolid: driveSolid.name,
+        count: conceptDoc.drive?.modules ?? 4,
+        gear: 6.75,
+        efficiency: { value: 0.85, assumed: [0.75, 0.92] },
+        supplyLimitA: 40,
+        radiusMm,
+        movingKg,
+        note: `Starter drivetrain aligned with ${conceptDoc.id}.`,
+      },
+    };
+  }
+}
+
+function scaffoldRequirements(root, reqRel, design) {
+  const reqPath = path.resolve(root, reqRel);
+  if (existsSync(reqPath)) return false;
+  mkdirSync(path.dirname(reqPath), { recursive: true });
+  const kickoffDir = path.join(root, 'kickoff');
+  let gameRel = 'kickoff/game-selection.json';
+  if (existsSync(kickoffDir) && !existsSync(path.join(kickoffDir, 'game-selection.json'))) {
+    const found = readdirSync(kickoffDir).find(f => f.endsWith('-selection.json'));
+    if (found) gameRel = 'kickoff/' + found;
+  }
+  const massAccounting = {};
+  if (design.groups?.battery) massAccounting.BATTERY = { groups: ['battery'], basis: 'Starter battery group from promoted concept.' };
+  if (design.groups?.bumper) massAccounting.BUMPERS = { groups: ['bumper'], basis: 'Starter bumper group from promoted concept.' };
+  writeFileSync(reqPath, JSON.stringify({
+    schema: 'agent-frc/design-criteria@1',
+    basis: 'Starter design criteria scaffolded from concept promotion; verify against kickoff game limits.',
+    minBusV: 9,
+    game: { file: gameRel },
+    massAccounting,
+  }, null, 2) + '\n', 'utf8');
+  return true;
 }
 
 function buildBindings(projectRoot, selection, conceptDoc, design) {
@@ -99,6 +176,7 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
   const design = lowerViaKernel(conceptPath, pythonExe);
   const title = designName ?? conceptDoc.name;
   design.name = title + ' ' + release;
+  starterMotorsAndDrives(conceptDoc, design);
 
   const baseDir = path.resolve(root, outDir);
   const releaseDir = path.join(baseDir, 'releases', release);
@@ -112,15 +190,18 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
 
   const source = write('design.json', design);
   const narrativePath = path.join(releaseDir, 'narrative.md');
-  writeFileSync(
-    narrativePath,
-    `# ${title} (${release})\n\nPromoted from conceptual candidate \`${selection.selected}\` (${conceptDoc.name}).\n\n` +
-      `Selection basis: ${selection.basis}\n`,
-    'utf8',
-  );
+  if (!existsSync(narrativePath)) {
+    writeFileSync(
+      narrativePath,
+      `# ${title} (${release})\n\nPromoted from conceptual candidate \`${selection.selected}\` (${conceptDoc.name}).\n\n` +
+        `Selection basis: ${selection.basis}\n`,
+      'utf8',
+    );
+  }
   const reqRel = requirementsFile
     ? posix(path.relative(root, path.resolve(root, requirementsFile)))
     : posix(path.relative(root, path.join(baseDir, 'requirements.json')));
+  const scaffoldedRequirements = scaffoldRequirements(root, reqRel, design);
   const pageObj = {
     schema: 'agent-frc/review-page@1',
     title: `${title} ${release}`,
@@ -157,11 +238,17 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
     purposes: { park: ['park'], service: { service_output: { extract: true } } },
     cycle,
     control: computeControl(design),
-    risks: [],
+    missionCases: Object.keys(design.trials ?? {}).length
+      ? [{ name: 'deliver', trial: Object.keys(design.trials)[0], accomplishes: 'delivered', objective: 'Acquire, transfer, deliver and park inside conceptual bounds' }]
+      : [],
+    risks: Object.keys(design.trials ?? {}).length
+      ? []
+      : [{ id: 'starter-trials-needed', risk: 'Promoted starter blockout has no physical trials authored yet.',
+           closedBy: 'Author physical trials under design.trials and declare missionCases in judgement.json before marking effective.' }],
     page,
   };
   const judgementRef = write('judgement.json', judgement);
-  return { releaseDir, designFile: source.file, judgementFile: judgementRef.file, pageFile: page.file, premiseCount: judgement.premises.length };
+  return { releaseDir, designFile: source.file, judgementFile: judgementRef.file, pageFile: page.file, requirementsFile: reqRel, scaffoldedRequirements, premiseCount: judgement.premises.length };
 }
 
 export function main(args, { cwd = process.cwd(), log = console.log, error = console.error } = {}) {

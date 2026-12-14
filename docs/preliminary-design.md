@@ -104,7 +104,7 @@ A stage holds:
 | `depth` | How many times the search may halve the stroke before it reports a pair as open. Default 9 |
 | `carriedWith`, `transportedBy`, `freePath`, `supportedBy` | [What moved each payload](#move-a-payload-by-contact-transport), by the name of the design library trial that moved it |
 
-`missions.json`, the mass and current ledger and its limits stay separate files beside the judgement file, because the readiness report and the review page read them on their own.
+Team criteria (`requirements.json` using `agent-frc/design-criteria@1`) stay beside the judgement file (or shared under `cad/preliminary-design/`) so the kickoff selection, group mass accounting and loaded bus voltage floor are read on their own.
 
 ### What the check does not do
 
@@ -115,34 +115,35 @@ A stage holds:
 
 | Stage | What you do | It settles when |
 | --- | --- | --- |
-| 1. Arrange and measure | Write the design source, generate the solids, run the layout check | The receipt reads `layout-checked` |
+| 1. Arrange and measure | Write the design source, generate the solids, run the layout check | The issued verdict reads `layout-checked` |
 | 2. Planar trials | Try each deciding interaction in its plane, with a control, brackets and a half-step repeat | Each trial passes, or its risk is listed as a bench test |
 | 3. 3D confirmation | Try the interactions a plane cannot show, on the settled layout | The same |
 
-A finding from stage 2 or 3 is fixed in the design source. Never edit a generated STEP, a manifest or a scene: the next generation would undo the edit and the receipt would describe solids nobody drew. After the fix, regenerate the solids, check the layout and rerun the deciding trial. Two round trips on one interaction is a check-in with the user.
+A finding from stage 2 or 3 is fixed in the design source. Never edit a generated STEP, a manifest or a scene: the next generation would undo the edit and the verdict would describe solids nobody drew. After the fix, regenerate the solids, check the layout and rerun the deciding trial. Two round trips on one interaction is a check-in with the user.
 
 ## What a stage and the design source must say
 
 ### Name files by path
 
-Name every file by its project-relative path, as `{"file": "..."}`, and type no hash:
+Name every file by its project-relative path, as `{"file": "..."}` (or `{"folder": "..."}` for `records`), and type no hash:
 
 ```json
 "source": {"file": "cad/preliminary-design/releases/1.0/design.json"},
-"budgets": {"file": "cad/preliminary-design/releases/1.0/budgets.json"}
+"records": {"folder": "cad/preliminary-design/releases/1.0/records"},
+"requirements": {"file": "cad/preliminary-design/requirements.json"}
 ```
 
-The same form serves every reference in the judgement file and in the records it names: the budgets and their `requirements`, each premise acceptance, observation and `source`, `narrativeReview.source`, each `presentation.replays` entry and the `evidence` a replay lists, and each trial behind `transportedBy`, `freePath` or `supportedBy`. The check reads each file and records its digest in the receipt. A `sha256` typed beside a file is verified, and a stale one stops the check with `Changed evidence: FILE`.
+The same form serves every reference in the judgement file (`source`, `requirements`, `narrative.file`, `premises`, `page`). The check reads each committed file and records its SHA-256 digest in `layout-verdict.json` under `inputs`.
 
 ### The displaced control
 
-Select a matched displaced control: one solid that stays still in a stage, shifted by a measured offset against one solid that moves there. The library measures that one pair with the solid shifted, and the check requires it to be rejected. A control that passes shows that the check could not have failed, so the receipt stays `provisional`.
+Select a matched displaced control: one solid that stays still in a motion, shifted by a measured offset against one solid that moves there. The library measures that one pair with the solid shifted, and the check requires it to be rejected. A control that passes shows that the check could not have failed, so the verdict stays `provisional`.
 
 ### Narrative list and component explanations
 
-Before drawing solids, read the project's current strategic narrative from opening through endgame, including contingencies. In the judgement file, set `narrativeReview.source` to its project-relative file, as `{"file": "..."}`.
+Before drawing solids, read the project's current strategic narrative from opening through endgame, including contingencies. In the judgement file, set `narrative.file` to its project-relative file, as `{"file": "..."}`.
 
-Under `narrativeReview.objectives`, give each objective and fallback an `objective`, a `disposition` (`represented`, `open` or `out-of-scope`) and a `basis` naming its stage, gap or explicit scope decision. The author reconciles the list with the complete narrative. The check reads the source, records its digest in the receipt and verifies the recorded coverage.
+Under `narrative.objectives`, give each objective and fallback an `objective`, a `disposition` (`represented`, `open` or `out-of-scope`) and a `basis` naming its motion, gap or explicit scope decision. The author reconciles the list with the complete narrative. The check reads the source, records its digest under `inputs.narrative` in `layout-verdict.json` and verifies the recorded coverage.
 
 For each solid and fixture, set `presentation.components[NAME].purpose` and `.rationale`. Explain the function and the reason this architecture needs the solid. These appear in the review page's inspector. The same entry takes the optional display `name`, `category`, `subsystem` and `material`, so a rename is a presentation edit.
 
@@ -562,15 +563,15 @@ Publishing a draft and being marked effective ask different things of the motion
 
 | To | The motion must be |
 | --- | --- |
-| Publish an in-progress draft | At least one mission case: a passing operating case for a represented objective. A prescribed path is enough |
-| Be marked effective | Every mission case backed by an interaction that meets the bar its screen verdict sets, as listed under Interactions below |
+| Publish an in-progress draft | A `layout-checked` verdict in `records/layout-issue.json` (`reviewed`), plus any `missionCases` declared in `judgement.json` |
+| Be marked effective | At least one `missionCase` in `judgement.json`, every mission case backed by a passing trial whose interaction meets its screen bar, whole cycle checked, and all risks closed or handed over as bench tests |
 
-Declare what the report reads:
+Declare what the report reads in `judgement.json`:
 
-- **Cycle map.** In `missions.json`, map each mission phase (the report calls it a narrative stage) to its checked cases: `"cycle": {"acquire": {"cases": ["acquire"]}, "retain": {"cases": ["loaded-turn"]}, ...}` for `acquire`, `retain`, `transfer`, `deliver`, `reset`, `endgame`, `park` and `service`. Each case must pass in a whole `layout-checked` receipt of this exact plan, with no missing inputs, a passing inspection weight and passing loaded-voltage cases, so supply the budgets.
+- **Cycle map.** Map every mission phase (`acquire`, `retain`, `transfer`, `deliver`, `reset`, `endgame`, `park`, `service`) in order as `[{phase, motions}]` or `{phase, notApplicable}`. Each motion must pass in a whole `layout-checked` verdict of this exact plan, with passing weight limits and passing electrical checks.
 
-  The `service` stage needs a case checked as `service`, `park` a case checked as `park`, and every other stage an `operating` case. When the game has no such stage, state it alone: `{"notApplicable": "reason"}`. The report shows the reason.
-- **Interactions.** Criterion 2 reads the receipt's interactions. Each one that decides the design meets its bar when:
+  The `service` phase needs a motion marked as `service` under `purposes`, `park` a motion marked `park`, and every other phase an `operating` motion. When a phase does not apply, give `{"phase": "...", "notApplicable": "reason"}`.
+- **Interactions and mission cases.** Criterion 2 reads `verdict.interactions` and `verdict.missionCases`. Each interaction that decides the design meets its bar when:
 
   | Its verdict | It needs |
   | --- | --- |
@@ -578,7 +579,7 @@ Declare what the report reads:
   | `needs 3D` | The same, from the 3D engine (`"engine": "mujoco"`) |
   | `configurable` | The same, and the trial names at least one declared adjustment |
 
-  A mechanical adjustment the trial names must be measured at both ends with no pair closer than the allowance there. An interaction with `noTrial` is listed with its reason and backs no mission case. Every mission case in `missions.json` must be listed under the `cases` of an interaction that meets its bar. Each line under the criterion names the interaction, its verdict, its trial, the result and the input it leans on most; an override is listed with its reason. Interactions count only from a whole `layout-checked` receipt of this plan.
-- **Risk register.** In `missions.json`, list every open risk under `risks`, each with an `id` and the `risk`. Give `closedBy` for a design change that closes it, or `benchTest` with a `measure`, a `pass` value, a `fail` value and optionally a `unit` and a `tag` (`before-build` or `on-robot`). Detailed design [takes each one up as a record](design-publication.md#bench-tests-handed-over-from-preliminary-design). An empty list states that no risk remains. Every `presentation.uncoveredCases` ID needs an entry, and a narrative objective still marked `open` keeps the criterion unmet.
+  A mechanical adjustment the trial names must be measured at both ends with no pair closer than the allowance there. An interaction with `noTrial` is listed with its reason and backs no mission case. Every `missionCases` entry (`{name, trial, accomplishes, objective}`) must name a passing trial defined in `design.json` that backs no interaction failing its bar, and accomplish a `represented` narrative objective.
+- **Risk register.** In `judgement.json`, list every open risk under `risks`, each with an `id` and the `risk`. Give `closedBy` for a design change (or trial/adjustment) that closes it, or `benchTest` with a `measure`, a `pass` value, a `fail` value and optionally a `unit` and a `tag` (`before-build` or `on-robot`). Detailed design [takes each one up as a record](design-publication.md#bench-tests-handed-over-from-preliminary-design). An empty list states that no risk remains, and a narrative objective still marked `open` keeps the criterion unmet.
 
-The report trusts the receipt it reads, and the receipt pins the trial and measurement records by digest. It does not rerun a trial. The command that marks a release effective prints the report after the stage gate. Attach the report to the pull request that marks the release effective. Staging ignores the `cycle` and `risks` keys.
+The report reads the committed `judgement.json` and the issued `layout-verdict.json` (`layout-verdict@1`) without re-running measurements. The command that marks a release effective runs the stage gate (`stage-gate.mjs`) first, prints the readiness report, and keeps it in `gate.json`. Attach the report to the pull request that marks the release effective.

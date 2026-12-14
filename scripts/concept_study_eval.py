@@ -130,6 +130,7 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
         same_as_focal_override=bool(task.get("sameAsFocal", False)),
         staffed_supply_interval_s=task.get("staffedSupplyIntervalS"),
         staffed_supply_count=task.get("staffedSupplyCount"),
+        reuse_static=True,
     )
     readings = res.get("nativeOutcome", {}).get("readings") or []
     wanted_reading = task["reading"]
@@ -668,8 +669,12 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("evaluate", "verify-basis", "inspect-basis"):
         p = sub.add_parser(name)
         p.add_argument("--request", type=Path, required=True)
+        if name == "evaluate":
+            p.add_argument("--workers", type=int, default=None)
     args = parser.parse_args(argv)
     req = json.loads(args.request.read_text(encoding="utf-8"))
+    if getattr(args, "workers", None) is not None:
+        req["workers"] = args.workers
     if args.cmd == "evaluate":
         out = evaluate_study(req)
     elif args.cmd == "inspect-basis":

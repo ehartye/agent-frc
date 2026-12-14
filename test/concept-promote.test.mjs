@@ -7,11 +7,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { toSI, fromSI, validateConceptBot } from '../scripts/concept-bot.mjs';
 import { deriveMeasuredConcept } from '../scripts/concept-retest.mjs';
+import { promoteConcept } from '../scripts/concept-promote.mjs';
 import { waivePremise } from '../scripts/concept-waive.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -102,4 +103,42 @@ test('waivePremise records audited student waivers in judgement.json without mut
   assert.equal(updated.premiseWaivers.length, 1);
   assert.equal(updated.premiseWaivers[0].premise, 'study.turret.envelope.maxHeight');
   assert.equal(updated.premiseWaivers[0].decidedBy, 'Lead Mechanical Student');
+});
+
+test('promoteConcept scaffolds requirements.json, starter motors/drives and risks cleanly when missing', { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Requires frc_design_kernel Python runtime' }, () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'concept-promote-scaffold-'));
+  try {
+    mkdirSync(path.join(root, 'kickoff'), { recursive: true });
+    writeFileSync(path.join(root, 'kickoff/invented-selection.json'), JSON.stringify({ snapshot: 'snap.json' }) + '\n');
+    mkdirSync(path.join(root, 'concepts'), { recursive: true });
+    writeFileSync(path.join(root, 'concepts/turret.json'), JSON.stringify(turret, null, 2) + '\n');
+    mkdirSync(path.join(root, 'sel'), { recursive: true });
+    writeFileSync(path.join(root, 'sel/concept-selection.json'), JSON.stringify({
+      schema: 'agent-frc/concept-selection@1',
+      selected: 'turret',
+      scenarioId: 'invented-study',
+      basis: 'Leads on mean margin.',
+      concept: { file: 'concepts/turret.json' },
+      premises: [],
+    }, null, 2) + '\n');
+    const res = promoteConcept({
+      projectRoot: root,
+      selectionFile: 'sel/concept-selection.json',
+      release: '1.0',
+      pythonExe: process.env.PYTHON,
+    });
+    assert.equal(res.scaffoldedRequirements, true);
+    assert.ok(existsSync(path.join(root, res.requirementsFile)));
+    const req = JSON.parse(readFileSync(path.join(root, res.requirementsFile), 'utf8'));
+    assert.equal(req.game.file, 'kickoff/invented-selection.json');
+    const design = JSON.parse(readFileSync(path.join(root, res.designFile), 'utf8'));
+    assert.ok(Object.keys(design.motors ?? {}).length > 0);
+    assert.ok(design.drives?.swerve_drive || design.drives?.drivetrain);
+    const judgement = JSON.parse(readFileSync(path.join(root, res.judgementFile), 'utf8'));
+    assert.equal(judgement.schema, 'agent-frc/layout-judgement@2');
+    assert.ok(Array.isArray(judgement.missionCases));
+    assert.ok(judgement.risks.length >= 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -94,7 +94,24 @@ test('seed writes one record for each bench test the preliminary design hands ov
   assert.match(again.report, /^Refreshed .* \(1 added\)\./);
   const by = Object.fromEntries(p.record().tests.map(x => [x.id, x]));
   assert.deepEqual([by.B1.owner, by.B1.result.value, by.B2.pass, by.B7.pass, by.B4.handedOver], ['Build team', 44, 2, 120, false]);
-  assert.throws(() => seed({project: p.root, design: '1.0', preliminary: '9.9'}), /No missions\.json for preliminary release 9\.9 in the project/);
+  assert.throws(() => seed({project: p.root, design: '1.0', preliminary: '9.9'}), /No preliminary check inputs \(judgement\.json or missions\.json\) for preliminary release 9\.9 in the project/);
+});
+
+test('handedOver reads risks from judgement.json when missions.json is absent', t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'bench-wp8-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  write(root, 'cad/preliminary-design/releases/1.0/judgement.json', {
+    schema: 'agent-frc/layout-judgement@2', issue: 'invented-1.0',
+    risks: [
+      {id: 'W1', risk: 'Invented latch slip', benchTest: {measure: 'Force', pass: 40, fail: 20, unit: 'N'}},
+      {id: 'W2', risk: 'Closed risk', closedBy: 'Changed bracket'}
+    ]
+  });
+  write(root, prelim + '/releases.json', {releases: ['1.0'], designs: {1: {name: 'Tilting carriage'}}, designStatus: {'1.0': 'effective'}, current: '1.0'});
+  write(root, prelim + '/releases/1.0/release.json', {schema: 'agent-frc/preliminary-release@1', release: '1.0', check: {project: 'cad/preliminary-design/releases/1.0'}});
+  const handed = handedOver(root, '1.0');
+  assert.equal(handed.source, 'cad/preliminary-design/releases/1.0/judgement.json');
+  assert.deepEqual(handed.tests.map(x => x.id), ['W1']);
 });
 
 test('effective refuses, naming each test, until every before-build test passed and every on-robot test has an owner and a plan', t => {
