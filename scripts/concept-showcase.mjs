@@ -392,6 +392,8 @@ export function renderConceptShowcaseHtml({
   opportunityStudies = [],
   studies = [],
   selection = null,
+  preliminaryHref = null,
+  preliminarySummary = null,
   replayHrefBase = 'replays/index.html',
 } = {}) {
   const selectedIds = new Set();
@@ -421,13 +423,20 @@ export function renderConceptShowcaseHtml({
   const topSoloCta = topSoloRun
     ? `<a class="cta secondary" href="${esc(`${replayHrefBase}?run=${encodeURIComponent(topSoloRun.id)}&bot=${encodeURIComponent(focalSlotForRun(topSoloRun, soloCandidates[0]?.id, 'blue'))}`)}">Watch #1 Solo Baseline</a>`
     : '';
-  const bannerCtas = `<div class="cta-row" style="margin-top:0">${topSoloCta}<a class="cta" href="${esc(replayHrefBase)}">Open 3D Match Simulator</a></div>`;
+  const prelimCta = preliminaryHref
+    ? `<a class="cta secondary" id="preliminary-review-cta" href="${esc(preliminaryHref)}">Preliminary Design Review</a>`
+    : '';
+  const bannerCtas = `<div class="cta-row" style="margin-top:0">${topSoloCta}<a class="cta" href="${esc(replayHrefBase)}">Open 3D Match Simulator</a>${prelimCta}</div>`;
+  const prelimNote = preliminarySummary
+    ? `<p class="muted" id="preliminary-summary" style="margin:.35rem 0 0">${esc(preliminarySummary)}</p>`
+    : '';
 
   const bannerHtml = hasSelection
     ? `<section class="status-banner selected" id="selection-status">
         <div>
           <span class="status-pill">SELECTED FOR PRELIMINARY DESIGN</span>
           <p style="margin:.4rem 0 0"><strong>Selected:</strong> ${[...selectedIds].map(esc).join(', ')}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
+          ${prelimNote}
         </div>
         ${bannerCtas}
       </section>`
@@ -435,6 +444,7 @@ export function renderConceptShowcaseHtml({
         <div>
           <span class="status-pill">CANDIDATE POOL · AWAITING TEAM SELECTION</span>
           <p style="margin:.4rem 0 0">Observe each candidate in the local 3D match simulator below, then record the team's selection with <code>npm run concept:select</code>.</p>
+          ${prelimNote}
         </div>
         ${bannerCtas}
       </section>`;
@@ -550,6 +560,10 @@ export function renderConceptShowcaseHtml({
           const badge = er.allChecksPassed
             ? '<span class="opp-pill">PASS</span>'
             : '<span class="opp-pill bad">FAIL</span>';
+          const hp = er.humanPlayerQc || er.humanPlayers;
+          const hpPill = hp && typeof hp === 'object'
+            ? `<span class="opp-pill${hp.passed === false ? ' bad' : ''}">HP ${hp.passed === false ? 'FAIL' : 'OK'}</span>`
+            : '';
           const href = `${replayHrefBase}?run=${encodeURIComponent(er.runId)}&bot=B1`;
           return `<tr>
             <td><strong>${esc(er.candidateId || er.runId)}</strong>${er.contextId ? `<br><small class="muted"><code>${esc(er.studyId ? `${er.studyId}/${er.contextId}` : er.contextId)}</code></small>` : (er.studyId ? `<br><small class="muted"><code>${esc(er.studyId)}</code></small>` : '')}</td>
@@ -557,7 +571,7 @@ export function renderConceptShowcaseHtml({
             <td class="n"><strong>${esc(num(er.actualTotalPts))}</strong> <small class="muted">(${esc(dStr)})</small></td>
             <td>${esc(periodParts.join(' / ') || '—')}</td>
             <td>${esc(lanePath)}</td>
-            <td>${badge} <small class="muted">${esc(er.explanation || '')}</small></td>
+            <td>${badge} ${hpPill} <small class="muted">${esc(er.explanation || '')}</small></td>
             <td><a href="${esc(href)}">Watch 3D</a></td>
           </tr>`;
         }).join('\n');
@@ -659,6 +673,7 @@ export function renderConceptShowcaseHtml({
   if (ordered.length) jumpLinks.push(`<a class="cta secondary" href="#candidates">Alliance Candidate Pool (${ordered.length})</a>`);
   if (oppSectionHtml) jumpLinks.push(`<a class="cta secondary" href="#scoring-opportunity-studies">Opportunity Studies (${opportunityStudies.length})</a>`);
   if (matchRuns.length) jumpLinks.push(`<a class="cta secondary" href="#match-reel">Saved Matches (${matchRuns.length})</a>`);
+  if (preliminaryHref) jumpLinks.push(`<a class="cta secondary" href="${esc(preliminaryHref)}">Preliminary Review</a>`);
   const jumpNavHtml = jumpLinks.length >= 2
     ? `<nav class="cta-row" aria-label="Showcase sections" style="margin:0 0 1.2rem">${jumpLinks.join('')}</nav>`
     : '';
@@ -746,6 +761,8 @@ export function buildConceptShowcase({
   opportunityStudyPages = [],
   soloExpectationFile = null,
   selectionFile = null,
+  preliminaryHref = null,
+  preliminarySummary = null,
   title = 'Conceptual Design Showcase',
   outDir,
 } = {}) {
@@ -1054,6 +1071,25 @@ export function buildConceptShowcase({
     selection = JSON.parse(readFileSync(path.resolve(selectionFile), 'utf8'));
   }
 
+  let resolvedPrelimHref = preliminaryHref;
+  let resolvedPrelimSummary = preliminarySummary;
+  const localPrelimIndex = path.join(outAbs, 'preliminary-design', 'releases.json');
+  if (!resolvedPrelimHref && existsSync(localPrelimIndex)) {
+    resolvedPrelimHref = 'preliminary-design/index.html';
+    if (!resolvedPrelimSummary) {
+      try {
+        const pIdx = JSON.parse(readFileSync(localPrelimIndex, 'utf8'));
+        const cur = pIdx.current;
+        if (cur) {
+          const major = String(cur).split('.')[0];
+          const arch = pIdx.designs?.[major]?.name;
+          const st = pIdx.designStatus?.[cur] ?? 'in-progress';
+          resolvedPrelimSummary = `Preliminary design staged: ${arch ? arch + ' ' : ''}${cur} (${st}).`;
+        }
+      } catch { /* ignore unreadable index */ }
+    }
+  }
+
   const html = renderConceptShowcaseHtml({
     title,
     seasonLabel: manifest.seasonLabel || 'Conceptual design',
@@ -1067,6 +1103,8 @@ export function buildConceptShowcase({
     opportunityStudies,
     studies: copiedStudies,
     selection,
+    preliminaryHref: resolvedPrelimHref,
+    preliminarySummary: resolvedPrelimSummary,
   });
   const indexPath = path.join(outAbs, 'index.html');
   writeFileSync(indexPath, html, 'utf8');
@@ -1096,6 +1134,8 @@ function parseArgs(argv) {
     else if (a === '--opportunity-study-page') opts.opportunityStudyPages.push(argv[++i]);
     else if (a === '--solo-expectation') opts.soloExpectationFile = argv[++i];
     else if (a === '--selection') opts.selectionFile = argv[++i];
+    else if (a === '--preliminary-href') opts.preliminaryHref = argv[++i];
+    else if (a === '--preliminary-summary') opts.preliminarySummary = argv[++i];
     else if (a === '--title') opts.title = argv[++i];
     else if (a === '--out') opts.outDir = argv[++i];
     else throw Error('Unknown argument: ' + a);

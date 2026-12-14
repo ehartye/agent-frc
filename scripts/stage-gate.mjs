@@ -21,19 +21,21 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 import {writeFileAtomic} from './atomic-write.mjs';
-import {checkPhysics, committedReceipt, compareVerdicts, releaseReadiness, runLayoutCheck, unmetCriteria} from './design-publication.mjs';
-import {designTitle, versionOf} from './design-status.mjs';
+import {checkPhysics, committedVerdict, compareVerdicts, releaseReadiness, runLayoutCheck, unmetCriteria} from './design-publication.mjs';
+import {designTitle} from './design-status.mjs';
 import {readinessText} from './effective-readiness.mjs';
-import {receiptIdentity} from './physics-identity.mjs';
+import {receiptIdentity, verdictIdentity} from './physics-identity.mjs';
 
 export const gateFile = 'gate.json', gateSchema = 'agent-frc/stage-gate@1';
+const verdictSchema = 'agent-frc/layout-verdict@1';
+const isVerdict = doc => doc?.schema === verdictSchema;
 /** The time guideline for a stage gate, in minutes. */
 export const gateGuidelineMinutes = 15;
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 function check(ok, message) { if (!ok) throw Error(message); }
 
-/** The physics a receipt records, as one digest: what a gate record is matched to. A rebuilt view leaves it unchanged. */
-export const gatePhysics = receipt => sha(JSON.stringify(receiptIdentity(receipt)));
+/** The physics a verdict or receipt records, as one digest: what a gate record is matched to. A rebuilt view leaves it unchanged. */
+export const gatePhysics = evidence => sha(JSON.stringify(isVerdict(evidence) ? verdictIdentity(evidence) : receiptIdentity(evidence)));
 
 /** The uncommitted changes under a folder, as Git reports them; null when the project is not in Git. */
 export function uncommitted(root, folder) {
@@ -61,11 +63,12 @@ export function stageGate({root, where, id, phase, inputs, published, record, ru
   const changes = uncommitted(root, inputs), rel = full => path.relative(root, full).split(path.sep).join('/');
   check(!changes?.length, where + ' is not marked effective: its inputs have uncommitted changes (' + (changes ?? []).slice(0, 5).map(line => line.trim()).join('; ') +
     '). The stage gate runs on the committed design. Commit ' + rel(inputs) + ', then mark it effective');
-  const receiptPath = path.join(published, 'receipt.json');
-  check(existsSync(receiptPath), where + ' is not marked effective: it has no published receipt. Publish it as a draft first');
-  const receipt = JSON.parse(readFileSync(receiptPath, 'utf8')), planName = 'judgement.json';
-  const {fromRoot, absent} = committedReceipt(root, inputs, planName, receipt, where);
-  check(!absent.length, where + ' is not marked effective: its receipt names files that are not in ' + rel(inputs) + ' (' + absent.join(', ') + ')');
+  const verdictPath = path.join(published, 'layout-verdict.json'), receiptPath = path.join(published, 'receipt.json');
+  const evidencePath = existsSync(verdictPath) ? verdictPath : existsSync(receiptPath) ? receiptPath : null;
+  check(evidencePath, where + ' is not marked effective: it has no published verdict. Publish it as a draft first');
+  const evidence = JSON.parse(readFileSync(evidencePath, 'utf8')), planName = 'judgement.json', kindLabel = isVerdict(evidence) ? 'verdict' : 'receipt';
+  const {fromRoot, absent} = committedVerdict(root, inputs, planName, evidence, where);
+  check(!absent.length, where + ' is not marked effective: its ' + kindLabel + ' names files that are not in ' + rel(inputs) + ' (' + absent.join(', ') + ')');
   ready();
   const within = name => fromRoot ? rel(path.join(inputs, name)) : name, began = now();
   let fresh;
@@ -73,18 +76,18 @@ export function stageGate({root, where, id, phase, inputs, published, record, ru
   catch (error) { throw Error(where + ' is not marked effective: ' + error.message); }
   try {
     checkPhysics(fresh, where + ' (stage gate)', {rerun: true});
-    const differ = compareVerdicts(receipt, fresh);
-    check(!differ.length, where + ': the stage gate differs from the published receipt in ' + differ.join(', ') + '. Run the layout check on the committed design and publish its receipt');
+    const differ = compareVerdicts(evidence, fresh);
+    check(!differ.length, where + ': the stage gate differs from the published ' + kindLabel + ' in ' + differ.join(', ') + '. Run the layout check on the committed design and publish its ' + kindLabel);
   } catch (error) { throw Error(error.message + '. It is not marked effective'); }
   const seconds = (now() - began) / 1000;
   let commit = null;
   try { commit = execFileSync('git', ['-C', root, 'rev-parse', '--verify', '-q', 'HEAD'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim() || null; } catch { /* not in Git */ }
   return {schema: gateSchema, phase, design: id, verdict: 'pass', date: new Date(now()).toISOString().slice(0, 10), ...(commit ? {commit} : {}),
-    elapsedSeconds: Math.round(seconds), planSha256: receipt.planSha256, physics: gatePhysics(receipt)};
+    elapsedSeconds: Math.round(seconds), planSha256: isVerdict(evidence) ? (evidence.inputs?.planSha256 ?? null) : evidence.planSha256, physics: gatePhysics(evidence)};
 }
 
 /** The line a command prints after a gate that passed. */
-export const gateLine = (where, gate) => '[gate] ' + where + ': the full layout check ran on the committed design and reproduced the published receipt in ' + gateTime(gate.elapsedSeconds) + '.';
+export const gateLine = (where, gate) => '[gate] ' + where + ': the full layout check ran on the committed design and reproduced the published ' + (gate.phase === 'preliminary-design' ? 'verdict' : 'receipt') + ' in ' + gateTime(gate.elapsedSeconds) + '.';
 
 /** Write a gate record beside the published design. */
 export function writeGate(published, gate) { writeFileAtomic(path.join(published, gateFile), JSON.stringify(gate, null, 2) + '\n'); }

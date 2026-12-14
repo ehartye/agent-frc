@@ -321,6 +321,10 @@ async function showDetailedStatus(id){
 // The release index beside the releases says this release's design status; it is display only.
 async function showDesignStatus(){
  const id=releaseId();
+ if(!(scene.links||[]).some(l=>l.href==='../../../'||l.href==='../../../index.html')){
+  fetch('../../../index.html',{method:'HEAD'}).then(async r=>{if(!r.ok)return;let label='Project index';
+   try{const s=await fetch('../../../replays/manifest.json',{method:'HEAD'});if(s.ok)label='Conceptual showcase'}catch{}
+   const a=text('a',label);a.href='../../../';a.target='_top';$('links').prepend(a)}).catch(()=>{})}
  try{const r=await fetch('../../releases.json',{cache:'no-store'});if(!r.ok)return showDetailedStatus(id);const index=await r.json();if(!index.releases?.includes(id))return;
   designStatus=index.designStatus?.[id]??'in-progress';
   // An in-progress release is revised in place; the index counts each publish as a draft, under revision. An accepted one shows no draft.

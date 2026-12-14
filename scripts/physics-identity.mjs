@@ -12,6 +12,8 @@
 import {createHash} from 'node:crypto';
 
 const receiptSchema = 'agent-frc/preliminary-layout-result@1';
+const verdictSchema = 'agent-frc/layout-verdict@1';
+const judgementV2Schema = 'agent-frc/layout-judgement@2';
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const named = v => typeof v === 'string' && v.trim().length > 0;
@@ -61,8 +63,61 @@ export function receiptIdentity(receipt) {
   });
 }
 
+/** What a layout-verdict@1 found, by verdict. Measured values and ephemeral folder/seconds are left out. */
+function verdictResults(v) {
+  const d = v ?? {};
+  return {
+    status: d.status ?? null,
+    motions: Object.entries(d.motions ?? {}).map(([m, r]) => [m, r?.status ?? null, r?.allowanceMm ?? null]).sort(),
+    cycle: list(d.cycle),
+    control: d.control ? [d.control.motion ?? null, d.control.displaced ?? null, d.control.moving ?? null, d.control.offsetMm ?? null, d.control.rejected ?? null] : null,
+    weight: list(d.weight?.limits).map(l => [l?.rule ?? l?.name ?? null, l?.status ?? null]).sort(),
+    electrical: Object.entries(d.electrical?.motions ?? {}).map(([m, r]) => [m, r?.status ?? null]).sort(),
+    objectives: list(d.narrative?.objectives).map(o => [o?.objective ?? null, o?.disposition ?? null]).sort(),
+    premises: list(d.premises).map(p => [p?.id ?? null, p?.status ?? null]).sort(),
+    interactions: list(d.interactions).map(i => [i?.id ?? null, i?.verdict ?? null, i?.trial?.result ?? null, i?.trial?.state ?? null]).sort(),
+    adjustments: list(d.adjustments).map(a => [a?.name ?? null, a?.kind ?? null, a?.measured ?? null, list(a?.findings).map(f => [f?.kind ?? null, f?.status ?? null]).sort()]).sort(),
+    missionCases: list(d.missionCases).map(m => [m?.name ?? null, m?.trial ?? null, m?.accomplishes ?? null, m?.objective ?? null, m?.state ?? null, m?.result ?? null]).sort()
+  };
+}
+
+/**
+ * The label-free physics identity carried by a layout-verdict@1 on its own (omitting issue, page, seconds,
+ * records.folder, measured values and folder prefixes). Used by stage-gate.mjs, design-publication.mjs and view refreshes.
+ */
+export function verdictIdentity(verdict) {
+  const v = verdict ?? {};
+  const inp = v.inputs ?? {};
+  const baseName = file => typeof file === 'string' ? file.split('/').pop() : null;
+  return canonical({
+    ...verdictResults(v),
+    inputs: {
+      source: inp.source?.sha256 ?? null,
+      requirements: inp.requirements?.sha256 ?? null,
+      narrative: inp.narrative?.sha256 ?? null,
+      game: inp.game?.sha256 ?? null,
+      generated: inp.generated ? {
+        manifest: inp.generated.manifest?.sha256 ?? null,
+        designStepSha256: inp.generated.designStepSha256 ?? null,
+        fixturesStepSha256: inp.generated.fixturesStepSha256 ?? null
+      } : null,
+      parts: list(inp.parts).map(p => [baseName(p?.file), p?.sha256 ?? null]).sort(),
+      premises: list(inp.premises).map(p => [baseName(p?.file), p?.sha256 ?? null]).sort(),
+      trials: inp.trials?.sha256 ?? null,
+      adjustments: inp.adjustments?.sha256 ?? null,
+      jobs: list(v.records?.jobs).map(j => [j?.id ?? null, j?.kind ?? null]).sort()
+    },
+    groups: v.groups ?? null
+  });
+}
+
 /** The plan without its labels. */
-function planPhysics({issue, presentation, view, attachment, stages, ...rest}) {
+function planPhysics(plan) {
+  if (plan?.schema === judgementV2Schema) {
+    const {issue, records, page, attachment, scopeGuidelines, ...rest} = plan;
+    return rest;
+  }
+  const {issue, presentation, view, attachment, stages, ...rest} = plan;
   return {...rest, ...(object(stages) ? {stages: Object.fromEntries(Object.entries(stages).map(([name, stage]) => {
     if (!object(stage)) return [name, stage];
     const {phase, ...physics} = stage;
@@ -72,7 +127,7 @@ function planPhysics({issue, presentation, view, attachment, stages, ...rest}) {
 
 /**
  * The identity of one design.
- *   receipt  its parsed receipt
+ *   verdict  its parsed layout-verdict@1 (or legacy receipt via `receipt`)
  *   read     path => bytes or null, for a path as the plan writes it (relative to the folder the check ran in)
  *   plan     the plan's path in that form, or undefined when the inputs are not committed
  *   folder   the design's inputs folder in that form, '' when the check ran inside it
@@ -80,14 +135,18 @@ function planPhysics({issue, presentation, view, attachment, stages, ...rest}) {
  * Returns {files, results, recorded}. `files` maps each file the plan reaches to a label-free digest and is null when
  * the plan cannot be read. A file that cannot be read is recorded as 'missing'.
  */
-export function physicsIdentity({receipt, read, plan, folder = '', extra = []}) {
-  const identity = {files: null, results: results(receipt), recorded: receiptIdentity(receipt)};
+export function physicsIdentity({verdict, receipt, read, plan, folder = '', extra = []}) {
+  const evidence = verdict ?? receipt;
+  const isVerdict = evidence?.schema === verdictSchema;
+  const identity = isVerdict
+    ? {files: null, results: verdictResults(evidence), recorded: verdictIdentity(evidence)}
+    : {files: null, results: results(evidence), recorded: receiptIdentity(evidence)};
   const planBytes = named(plan) ? read(plan) : null;
   if (!planBytes) return identity;
   const prefix = folder ? folder.replace(/\/+$/, '') + '/' : '';
   const local = text => prefix && text.startsWith(prefix) ? text.slice(prefix.length) : text;
-  // The STEP is large and has no label in it: the digest the receipt recorded stands for its content.
-  const known = new Map([receipt?.step].filter(p => named(p?.file) && named(p?.sha256) && !p.file.endsWith('.json')).map(p => [p.file, p.sha256]));
+  // The STEP is large and has no label in it: the digest recorded stands for its content when not read from bytes.
+  const known = new Map([evidence?.step].filter(p => named(p?.file) && named(p?.sha256) && !p.file.endsWith('.json')).map(p => [p.file, p.sha256]));
   const files = {};
   const visit = (file, {strip, typed, bytes} = {}) => {
     const key = local(file);
@@ -95,12 +154,12 @@ export function physicsIdentity({receipt, read, plan, folder = '', extra = []}) 
     files[key] = 'pending';
     const json = file.endsWith('.json');
     if (!json && known.has(file)) { files[key] = known.get(file); return key; }
-    bytes ??= read(file);
+    bytes ??= read(file) ?? (prefix && !file.startsWith(prefix) ? read(prefix + file) : null);
     if (!bytes) { files[key] = !json && named(typed) ? typed : 'missing'; return key; }
     let data;
     if (json) try { data = JSON.parse(bytes.toString('utf8').replace(/^﻿/, '')); } catch { /* digested as bytes */ }
-    // A receipt named as evidence is compared whole.
-    if (!object(data) && !Array.isArray(data) || data?.schema === receiptSchema) { files[key] = contentSha(bytes); return key; }
+    // A receipt or verdict named as evidence is compared whole.
+    if (!object(data) && !Array.isArray(data) || data?.schema === receiptSchema || data?.schema === verdictSchema) { files[key] = contentSha(bytes); return key; }
     files[key] = sha(JSON.stringify(canonical(walk(strip ? strip(data) : data))));
     return key;
   };
@@ -117,6 +176,12 @@ export function physicsIdentity({receipt, read, plan, folder = '', extra = []}) 
     return out;
   };
   visit(plan, {strip: data => object(data) ? planPhysics(data) : data, bytes: planBytes});
+  if (isVerdict) {
+    const inp = evidence.inputs ?? {};
+    for (const ref of [inp.generated?.manifest, inp.trials, inp.adjustments, ...list(inp.parts)]) {
+      if (named(ref?.file)) visit(ref.file, {typed: ref.sha256});
+    }
+  }
   for (const name of extra) if (read(prefix + name)) visit(prefix + name);
   identity.files = files;
   return identity;

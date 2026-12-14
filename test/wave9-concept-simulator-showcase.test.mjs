@@ -1072,6 +1072,22 @@ test('Showcase decluttering: scopes primary and solo cards 1-to-1 without prefix
     assert.match(htmlExp, /Path PASS \(1 rev\)/);
     assert.match(htmlExp, /Underpass 92%/);
     assert.match(htmlExp, /replays\/index\.html\?run=solo-drum-s1&amp;bot=B1/);
+
+    // Preliminary design co-hosting: auto-detects ./preliminary-design/releases.json and accepts --preliminary-href / --preliminary-summary
+    const coDir = path.join(dir, 'showcase-cohosted');
+    mkdirSync(path.join(coDir, 'preliminary-design'), {recursive: true});
+    writeFileSync(path.join(coDir, 'preliminary-design', 'releases.json'), JSON.stringify({
+      releases: ['1.0'], designs: {1: {name: 'Drum shooter'}}, designStatus: {'1.0': 'in-progress'}, current: '1.0',
+    }) + '\n', 'utf8');
+    const resCo = buildConceptShowcase({
+      replaysDir,
+      studyFiles: [rankStudy],
+      outDir: coDir,
+    });
+    const htmlCo = readFileSync(resCo.indexPath, 'utf8');
+    assert.match(htmlCo, /id="preliminary-review-cta"/);
+    assert.match(htmlCo, /href="preliminary-design\/index\.html"/);
+    assert.match(htmlCo, /Preliminary design staged: Drum shooter 1\.0 \(in-progress\)\./);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

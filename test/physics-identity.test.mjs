@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
-import {contentSha, identityDifferences, physicsIdentity, receiptIdentity} from '../scripts/physics-identity.mjs';
+import {contentSha, identityDifferences, physicsIdentity, receiptIdentity, verdictIdentity} from '../scripts/physics-identity.mjs';
 
 // Synthetic teaching fixture: an invented carrier that turns a sample past a rail. No relation to any game.
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -145,4 +145,56 @@ test('a Git LFS pointer stands for the file it names', () => {
   const step = Buffer.from('ISO-10303-21; invented solids');
   assert.equal(contentSha(step), sha(step));
   assert.equal(contentSha(Buffer.from('version https://git-lfs.github.com/spec/v1\noid sha256:' + sha(step) + '\nsize ' + step.length + '\n')), sha(step));
+});
+
+test('verdictIdentity and physicsIdentity ignore labels, folder moves and ephemeral fields on layout-verdict@1', () => {
+  const makeVerdict = ({folder = 'cad/preliminary-design/releases/1.0', issue = 'invented-1.0', page = {file: 'page-a.json'}, secondsTotal = 1.2, editVerdict = v => v} = {}) => {
+    const at = n => folder + '/' + n;
+    const files = new Map([
+      [at('design.json'), Buffer.from(JSON.stringify({name: 'Invented', frame: 'F', groups: {a: {role: 'structure'}}, solids: [{name: 's', group: 'a'}]}))],
+      ['cad/preliminary-design/requirements.json', Buffer.from(JSON.stringify({schema: 'agent-frc/design-criteria@1', basis: 'B', minBusV: 9, game: {file: 'kickoff/game-selection.json'}, massAccounting: {}}))],
+      ['kickoff/game-selection.json', Buffer.from(JSON.stringify({name: 'Invented game'}))],
+      [at('narrative.md'), Buffer.from('Invented narrative.\n')],
+      [at('generated/manifest.json'), Buffer.from(JSON.stringify({design: {sourceSha256: sha('s')}, files: {design: 'design.step'}}))],
+      [at('judgement.json'), Buffer.from(JSON.stringify({
+        schema: 'agent-frc/layout-judgement@2', issue,
+        source: {file: at('design.json')}, records: {folder: at('records')}, requirements: {file: 'cad/preliminary-design/requirements.json'},
+        narrative: {file: at('narrative.md'), objectives: [{objective: 'Move sample', disposition: 'represented', basis: 'B'}]},
+        premises: [], rules: {minGapMm: 1, depth: 6, allowanceBasis: 'B'}, purposes: {},
+        cycle: [{phase: 'deliver', motions: ['raise']}],
+        control: {motion: 'raise', displaced: 'frame', moving: 'arm', offsetMm: [0, 10, 0], basis: 'B'},
+        page
+      }))]
+    ]);
+    const verdict = editVerdict({
+      schema: 'agent-frc/layout-verdict@1', issue, status: 'layout-checked',
+      inputs: {
+        planSha256: sha(files.get(at('judgement.json'))), checkedFromRoot: true,
+        source: {file: at('design.json'), sha256: sha(files.get(at('design.json')))},
+        requirements: {file: 'cad/preliminary-design/requirements.json', sha256: sha(files.get('cad/preliminary-design/requirements.json'))},
+        narrative: {file: at('narrative.md'), sha256: sha(files.get(at('narrative.md')))},
+        game: {file: 'kickoff/game-selection.json', sha256: sha(files.get('kickoff/game-selection.json'))},
+        generated: {manifest: {file: at('generated/manifest.json'), sha256: sha(files.get(at('generated/manifest.json')))}, designStepSha256: sha('step')},
+        parts: [], premises: []
+      },
+      motions: {raise: {status: 'pass'}},
+      cycle: [{phase: 'deliver', motions: ['raise']}],
+      control: {motion: 'raise', displaced: 'frame', moving: 'arm', offsetMm: [0, 10, 0], rejected: true},
+      weight: {limits: [{rule: 'maxMass', status: 'pass'}]},
+      electrical: {motions: {raise: {status: 'pass'}}},
+      narrative: {objectives: [{objective: 'Move sample', disposition: 'represented'}]},
+      premises: [], interactions: [], adjustments: [], missionCases: [],
+      groups: {a: {role: 'structure', members: ['s']}},
+      records: {folder: at('records/layout-run1'), jobs: [{id: 'clearance.motion.raise', kind: 'clearance'}]},
+      seconds: {total: secondsTotal, layout: secondsTotal, playback: 0}
+    });
+    const read = name => files.get(name) ?? null;
+    return {verdict, identity: physicsIdentity({verdict, read, plan: at('judgement.json'), folder})};
+  };
+  const a = makeVerdict();
+  const renamed = makeVerdict({folder: 'cad/preliminary-design/releases/1.1', issue: 'invented-1.1', page: {file: 'page-b.json'}, secondsTotal: 9.8});
+  assert.deepEqual(verdictIdentity(a.verdict), verdictIdentity(renamed.verdict));
+  assert.deepEqual(identityDifferences(a.identity, renamed.identity), []);
+  const changed = makeVerdict({editVerdict: v => ({...v, motions: {raise: {status: 'fail'}}})});
+  assert.deepEqual(identityDifferences(changed.identity, a.identity), ['the motions result']);
 });

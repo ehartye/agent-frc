@@ -18,7 +18,7 @@ Start from the stock page and keep its regions and controls unless the project h
 - [Handoff check](#handoff-check)
 - [How the page verifies what it shows](#how-the-page-verifies-what-it-shows)
 
-The scene accepts only the fields the schema defines. Validate a scene, and compare it with its receipt, with `node PLUGIN/scripts/review-scene.mjs validate review-scene.json.gz --receipt receipt.json`. Errors make the scene unusable. Warnings name the project-authored fields the page will show as "Not supplied in this review", plus findings the page keeps visible, such as a missing required role, an overweight estimate or a low-voltage duty.
+The scene accepts only the fields the schema (`preliminary-review-scene@2`) defines. Validate a scene, and compare it with its verdict, with `node PLUGIN/scripts/review-scene.mjs validate review-scene.json.gz --verdict layout-verdict.json`. Errors make the scene unusable. Warnings name the project-authored fields the page will show as "Not supplied in this review", plus findings the page keeps visible, such as a missing required role, an overweight estimate or a low-voltage duty.
 
 ## Start a project-owned review
 
@@ -39,15 +39,13 @@ Open `http://127.0.0.1:8000/`. For a LAN review pass `--bind LAN_ADDRESS --port 
 cad/preliminary-design/
   .gitignore                     keeps the input-side compressed scene out of version control
   releases/1.0/
-    design.json                  the design source: solids, groups, mounts, poses and motions
-    judgement.json               the judgement file: stages, cycle, control and the presentation fields
+    design.json                  the design source: solids, groups, mounts, poses, motions and trials
+    judgement.json               the judgement file (layout-judgement@2): cycle, control, interactions, missionCases, risks and page ref
+    page.json                    optional review-page@1 display copy and phase titles
     generated/                   the solids and manifest the design library wrote from the source
-    limits.json                  inspection, running and electrical requirements
-    budgets.json, narrative.md   source estimates, duty cases and accepted objectives
-    role-cycle.json and others   the example's premise records: an accepted range and the current estimate
-    receipt.json                 checker decision, parked-assembly result and scene digests
-    missions.json                mission cases this design plays
-    package-motion.html          the review page: the stock page until the project changes it
+    narrative.md                 strategic narrative referenced by judgement.json
+    records/                     layout-issue.json -> issued layout-verdict.json & playback.json.gz (attempts gitignored)
+    review.html                  the review page: the stock page until the project changes it
     review-scene.json.gz         the scene the page reads (ignored; see below)
 .github/workflows/
   ci.yml                         the project's own CI: scan, site check, publish from the default branch
@@ -57,22 +55,23 @@ docs/preliminary-design/
   releases/1.0/
     index.html                   the review page as published
     review-scene.json.gz         the only committed copy of this version's scene
-    design.json, receipt.json    the design source and the check's result
+    design.json, judgement.json  the committed design source and judgement file
+    requirements.json            this version's criteria (design-criteria@1)
+    layout-verdict.json          issued layout-verdict@1 with committed input SHA-256 pins
     release.json                 phase, where the check inputs are and the mission cases
-    budgets.json, limits.json    this version's resource accounts
   releases/1.1/                  work toward the next baseline of the same architecture; same structure
   releases/2.0/                  a different architecture, with its own name; same structure
 ```
 
 Serve the review page over HTTP. A page opened from `file://` explains that it cannot load the scene. [How the page verifies what it shows](#how-the-page-verifies-what-it-shows)
 
-The repository is the project the check runs in. Each design's folder holds its design source, judgement file, generated solids, page and scene together, and the judgement file's `view` and every file reference are written from the repository root, by path and [without a typed hash](../../../docs/preliminary-design.md#name-files-by-path), as in `cad/preliminary-design/releases/1.0/package-motion.html`. `--write-view` refuses a view at the project root. [Keep the view in its release folder](../../../docs/preliminary-design.md#keep-the-view-in-its-release-folder)
+The repository is the project the check runs in. Each design's folder holds its design source, judgement file, generated solids, page and scene together, and the judgement file writes every file reference from the repository root, by path and [without a typed hash](../../../docs/preliminary-design.md#name-files-by-path). `preliminary-page` writes `review.html` and `review-scene.json.gz` beside `judgement.json`.
 
 The starter's `.gitignore` leaves the input-side scene uncommitted, so the published folder under `docs/` holds the only committed copy.
 
 Run `design preliminary-page` to generate the page and scene for an issued layout verdict. The command preserves an existing page file and writes the assembled scene as one file. Review any project-specific page content before selecting an updated stock template.
 
-A different Python or zlib build can compress the same content to different bytes. That does not matter to publishing: the publication check compares the scene's content with the receipt, not its compressed bytes.
+A different Python or zlib build can compress the same content to different bytes. That does not matter to publishing: the publication check compares the scene's content with `layout-verdict.json`, not its compressed bytes.
 
 An active iteration can keep its editable inputs under its own design root. Keep its site and launch command reachable from the repository root. Commit the inputs the check reads: the stage gate runs on the committed design. Leave out third-party material whose licence forbids redistribution.
 
@@ -85,7 +84,7 @@ python PLUGIN/scripts/stage_preliminary_review.py 1.0 --design-name "Turning car
 node PLUGIN/scripts/design-publication.mjs check .
 ```
 
-**What publishing needs.** A `layout-checked` receipt of a full check and at least one mission case in `missions.json`. Each mission case names a passing operating case, its accomplishment (`acquired`, `delivered`, `scored` or `climb-held`) and a `represented` narrative objective. The design need not be ready for detailed design.
+**What publishing needs.** A `layout-checked` verdict (`layout-verdict.json`) and a valid `review.html` + `review-scene.json.gz` built by `design preliminary-page`. Each declared `missionCases` entry names a trial in `design.json`, its accomplishment (`acquired`, `delivered`, `scored`, `climbed` or `climb-held`) and a `represented` narrative objective (at least one mission case is required before marking `effective`). The design need not be ready for detailed design.
 
 **What publishing does.** It copies the page, scene and evidence to `docs/preliminary-design/releases/VERSION/`, writes `release.json` with the location of the committed inputs, lists the version as `in-progress` in `releases.json` and sets the current pointer.
 
@@ -255,7 +254,7 @@ After each publish, use the [short form](presentation.md#look-before-you-share).
 - Play every entry in the animation list. Each plays its whole phase in one clip. Scrub a loaded phase at two speeds.
 - Open a phase in the check results. Jump from its tightest case to that pose.
 - Play the displaced control, jump to its limiting pose and inspect both bodies.
-- Open the receipt link.
+- Open the verdict link (`Review verdict` -> `layout-verdict.json`).
 
 **Budgets**
 
@@ -266,7 +265,6 @@ After each publish, use the [short form](presentation.md#look-before-you-share).
 
 This is how the stock page behaves. It needs no action from the author.
 
-- The page fetches `review-scene.json.gz` beside it, decompresses it and hashes the content. It then loads `receipt.json` and shows the receipt's decision only when that receipt records this exact scene content and `issue` name. Otherwise it shows the findings recorded when the scene was built and says so.
-- In the receipt, `view.sha256` is the stock page the check shipped, `view.scene.sha256` covers the compressed scene, and `view.scene.contentSha256` and `view.scene.bytes` cover the decompressed scene.
-- The check credits a view when the page exists and the scene decompresses to the expected content. It does not compare the page with the stock page.
+- The page fetches `review-scene.json.gz` beside it (`preliminary-review-scene@2`), decompresses it and displays the issued verdict, records and `Conceptual North Star` scorecard baked into the scene when `design preliminary-page` validated it against `layout-verdict.json`, plus live design status from `../../releases.json` (or `../../designs.json` for a detailed design) and an optional header link back to a parent conceptual showcase when hosted beside one.
+- The stage gate and `design-publication.mjs` verify that the published `review-scene.json.gz` repeats `layout-verdict.json` (`compareWithVerdict`) and that `layout-verdict.json` matches the committed input SHA-256 digests.
 - The stock page ships a Content-Security-Policy suited to what it loads. Keep it, or tighten it, if you change the page.

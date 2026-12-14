@@ -38,10 +38,10 @@ A design's folder, `cad/preliminary-design/releases/1.0/`, holds everything the 
 
 | File | Holds | Read by |
 | --- | --- | --- |
-| `design.json` | The design source: parameters, solids, groups, fixtures, mounts, contacts, poses and motions | The design library |
-| `judgement.json` | The judgement file: a stage for each motion, the cycle, the displaced control, attachment labels, premises, the narrative list and `presentation` text | The plugin |
-| Team criteria | Kickoff game reference, group accounting and the team's minimum loaded bus voltage | The plugin |
-| `missions.json` | Mission cases, the cycle map and the risk list | The plugin |
+| `design.json` | The design source: parameters, solids, groups, fixtures, mounts, contacts, motors, drives, poses, motions and trials | The design library |
+| `judgement.json` | The judgement file (`layout-judgement@2`): rules, purposes, cycle, displaced control, attachment labels, premises, narrative objectives, interactions, missionCases, open risks and `page` reference | The plugin |
+| `requirements.json` | Team criteria (`design-criteria@1`): kickoff game reference, group mass accounting and loaded bus voltage floor | The plugin |
+| `page.json` | Optional display copy (`review-page@1`): title, focus, notes, phase titles and solid descriptions | The plugin |
 | `narrative.md` | The strategic narrative the design answers | The plugin |
 | `generated/` | `design.step`, `fixtures.step` and `manifest.json`, written by the library. Never edited | Both |
 
@@ -94,7 +94,7 @@ python PLUGIN/scripts/stage_preliminary_review.py 1.0 --design-name "Tilting car
 node PLUGIN/scripts/design-publication.mjs check .
 ```
 
-`--design-name` is given once, the first time a major number is published. Publishing needs a `layout-checked` receipt of a full check and at least one mission case in `missions.json`. A mission case names a passing operating case and a narrative objective the judgement file marks `represented`.
+`--design-name` is given once, the first time a major number is published. Publishing needs a `layout-checked` verdict (`records/layout-issue.json` -> `layout-verdict.json`) and a review scene (`review-scene.json.gz`) built by `design preliminary-page`. Every declared `missionCases` entry names a trial in `design.json` and a narrative objective `judgement.json` marks `represented` (and at least one `missionCases` entry is required before marking `effective`). Pass `--site` / `--preliminary` when publishing beside a conceptual showcase directory.
 
 Commit, push the branch and open a pull request. The push runs the project's own CI: the path and secret scan and the site check. No design check runs there; the layout check and the publication check you just ran are the checks of a draft. The site deploys from the default branch, so the draft is published when the pull request merges. Then open the published URL, `/<repository>/preliminary-design/` on the project's Pages site, and play each motion.
 
@@ -144,11 +144,11 @@ Write `HANDOFF.md` in the design's folder before proposing effective. It tells d
 | Operating point and windows | The setpoints the trials passed at, with the passing and failing value on each side |
 | Motion cases | The cycle, the displaced control and the path tolerance each case was checked at |
 | Budgets | Mass by subsystem and the reserve; loaded voltage by duty and the margin |
-| Open risks and bench tests | Each risk, closed by a named design change or listed with its measure, pass value and fail value. A bench test may carry an optional `tag` in `missions.json`: `before-build` when it must pass before the build, `on-robot` when it is run on the finished robot |
+| Open risks and bench tests | Each risk in `judgement.json`, closed by a named design change or listed with its measure, pass value and fail value. A bench test may carry an optional `tag`: `before-build` when it must pass before the build, `on-robot` when it is run on the finished robot |
 | Trials and replays | Which interactions were tried on blockout geometry and must be repeated on real parts |
 | First work items | A short list for detailed design, riskiest first |
 
-Take each figure from the design source, the judgement file, the receipt, `missions.json` or a trial record, and name the file. Do not retype a number that a file already holds without saying which file.
+Take each figure from the design source, `judgement.json`, `layout-verdict.json` or a trial record, and name the file. Do not retype a number that a file already holds without saying which file.
 
 ## Mark the design effective
 

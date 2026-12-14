@@ -24,6 +24,7 @@ def arguments():
     parser.add_argument("--require-checked", action="store_true", help="Exit 1 unless the verdict is layout-checked")
     parser.add_argument("--json", action="store_true", help="Print the verdict as JSON on stdout")
     parser.add_argument("--workers", type=int, metavar="N", help="Worker processes the library shares the measuring between (default: half the cores)")
+    parser.add_argument("--records-dir", type=Path, metavar="DIR", help="Write fresh measurement records into DIR instead of the judgement's records folder")
     parser.add_argument("--quiet", action="store_true", help="Omit the progress lines on stderr")
     return parser.parse_args()
 
@@ -37,10 +38,10 @@ def main():
         root = args.project.resolve()
         file = project_path(root, args.judgement)
         require(args.workers is None or args.workers >= 1, "Give --workers as a whole number of 1 or more")
-        require(not args.issued or (not args.require_checked and args.workers is None),
-                "--issued reads review evidence. Run a fresh check for --require-checked or --workers.")
+        require(not args.issued or (not args.require_checked and args.workers is None and args.records_dir is None),
+                "--issued reads review evidence. Run a fresh check for --require-checked, --workers or --records-dir.")
         verdict = (issued(root, file) if args.issued else
-                   judge(root, file, workers=args.workers, progress=None if args.quiet else say))
+                   judge(root, file, workers=args.workers, progress=None if args.quiet else say, records_dir=args.records_dir))
         first = verdict["firstUnmet"]
         if args.json:
             sys.stdout.write(json.dumps(verdict, indent=1, allow_nan=False) + "\n")

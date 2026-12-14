@@ -49,13 +49,14 @@ export const recordPath = (project, design, folders) => path.join(places(project
  */
 export function handedOver(project, release, folders) {
   const at = places(project, folders);
+  const hasRisks = dir => existsSync(path.join(dir, 'missions.json')) || existsSync(path.join(dir, 'judgement.json'));
   let folder = path.join(at.prelimInputs, release);
   const recordFile = path.join(at.prelimTree, 'releases', release, 'release.json');
   if (existsSync(recordFile)) {
     const named_ = readJson(recordFile).check?.project;
-    if (named(named_) && !path.isAbsolute(named_) && existsSync(path.join(project, named_, 'missions.json'))) folder = path.join(project, named_);
+    if (named(named_) && !path.isAbsolute(named_) && hasRisks(path.join(project, named_))) folder = path.join(project, named_);
   }
-  const file = path.join(folder, 'missions.json');
+  const file = existsSync(path.join(folder, 'missions.json')) ? path.join(folder, 'missions.json') : path.join(folder, 'judgement.json');
   if (!existsSync(file)) return {release, source: null, tests: null};
   const risks = readJson(file).risks;
   const tests = (Array.isArray(risks) ? risks : []).filter(r => object(r) && named(r.id) && !named(r.closedBy) && object(r.benchTest) &&
@@ -159,7 +160,7 @@ export function seed({project, design, preliminary, ...folders}) {
   const link = preliminary ?? linkedPreliminary(project, design, folders) ?? effectivePreliminary(project, folders);
   check(named(link), 'Name the preliminary release that hands over the bench tests with --preliminary RELEASE');
   const handed = handedOver(project, link, folders);
-  check(handed.tests, 'No missions.json for preliminary release ' + link + ' in the project: commit its check inputs, or name another release with --preliminary');
+  check(handed.tests, 'No preliminary check inputs (judgement.json or missions.json) for preliminary release ' + link + ' in the project: commit its check inputs, or name another release with --preliminary');
   const file = recordPath(project, design, folders), before = existsSync(file) ? readJson(file) : null;
   check(!before || before.schema === benchSchema && Array.isArray(before.tests), posix(project, file) + ' is not a bench-test record');
   const kept = new Map((before?.tests ?? []).filter(object).map(t => [t.id, t])), ids = new Set(handed.tests.map(t => t.id));

@@ -172,14 +172,14 @@ Marking a new minor effective supersedes the previous one in the same edit and r
 
 ## Publish a preliminary design release
 
-Keep the release's checked inputs in the repository at `cad/preliminary-design/releases/ID/`: the design source, the judgement file, the generated solids, the budgets and limits, the review page written by `--write-view` (or rebuilt by [`--view-only`](preliminary-design.md#rebuild-the-review-without-rerunning-the-cases) after a presentation edit), the `layout-checked` `receipt.json` and a `missions.json` that names at least one mission case. The scene is written beside the page and the starter's `.gitignore` leaves that input-side copy uncommitted: the published copy under `docs/` is the committed one. Run the plugin's staging command from the project root. The project keeps no copy of it and no wrapper around it. `--base FOLDER` names another design folder than `cad/preliminary-design`.
+Keep the release's checked inputs in the repository at `cad/preliminary-design/releases/ID/`: the design source (`design.json`), the judgement file (`judgement.json` using `agent-frc/layout-judgement@2`), team criteria (`requirements.json` using `agent-frc/design-criteria@1`), `narrative.md`, the generated solids (`generated/`), and the review page and scene written by `design preliminary-page`. The `records/` folder holds issued layout attempts (`records/layout-issue.json` -> `layout-verdict.json` using `agent-frc/layout-verdict@1`); the starter's `.gitignore` leaves input-side `review-scene.json.gz` and `records/layout-*/` uncommitted so the published copy under `docs/` holds the committed scene and verdict. Run the plugin's staging command from the project root. The project keeps no copy of it and no wrapper around it. `--base FOLDER` names another design folder than `cad/preliminary-design`; `--site` (default `docs`) and `--preliminary` (default `preliminary-design`) target another published tree such as a conceptual showcase folder.
 
 ```sh
 python PLUGIN/scripts/stage_preliminary_review.py 1.0 --design-name "Tilting carriage"
 node PLUGIN/scripts/design-publication.mjs check .
 ```
 
-Staging copies the review page as it is, the scene, the receipt, the design source, the budget and limit files and each trial a mission case names into `docs/preliminary-design/releases/ID/`. One design has one review page: a recorded trial plays in its animation list as a [replay](../skills/frc-preliminary-design/references/review-layout-template.md#play-a-recorded-trial-in-the-animation-list). It writes the release record and lists the release as `in-progress`, at draft 1. The ID is the [version](#name-and-number-a-design), and the name is given once.
+Staging copies `index.html` (`review.html`), `review-scene.json.gz`, `layout-verdict.json`, `design.json`, `judgement.json` and `requirements.json` into `<site>/<preliminary>/releases/ID/` (generating `index.html` and `fonts/` in `<site>/<preliminary>/` if absent). One design has one review page: a recorded trial plays in its animation list as a [replay](../skills/frc-preliminary-design/references/review-layout-template.md#play-a-recorded-trial-in-the-animation-list). It writes the release record and lists the release as `in-progress`, at draft 1. The ID is the [version](#name-and-number-a-design), and the name is given once.
 
 ### Revise an in-progress release in place
 
@@ -187,11 +187,12 @@ One version keeps one release ID. An edit to an in-progress version is a draft o
 
 ```sh
 python -m frc_design_kernel build cad/preliminary-design/releases/1.1/design.json --out cad/preliminary-design/releases/1.1/generated
-node PLUGIN/scripts/design.mjs preliminary-check . cad/preliminary-design/releases/1.1/judgement.json --write-view --output cad/preliminary-design/releases/1.1/receipt.json
+node PLUGIN/scripts/design.mjs preliminary-check . cad/preliminary-design/releases/1.1/judgement.json --require-checked
+node PLUGIN/scripts/design.mjs preliminary-page . cad/preliminary-design/releases/1.1/judgement.json
 python PLUGIN/scripts/stage_preliminary_review.py 1.1
 ```
 
-Edit the inputs in the release's own folder, generate the solids, rerun the check there and stage the same ID. Staging replaces the published page, scene, receipt and evidence, and counts the draft in the index: `"revision": {"1.1": {"number": 4, "date": "DATE", "commit": "COMMIT"}}`, where the commit is the one the checkout was at. The picker and the review page show it as "draft 4". The picker gains no entry. A draft is published on the layout check you just ran, and the publication check confirms that the receipt is of the committed files. Staging unchanged files counts nothing. Push each draft to publish an in-progress design as it develops; Git keeps the bytes of each draft.
+Edit the inputs in the release's own folder, generate the solids, rerun the check and page build there and stage the same ID. Staging replaces the published page, scene, verdict and inputs, and counts the draft in the index: `"revision": {"1.1": {"number": 4, "date": "DATE", "commit": "COMMIT"}}`, where the commit is the one the checkout was at. The picker and the review page show it as "draft 4". The picker gains no entry. A draft is published on the layout check you just ran, and the publication check confirms that the published `layout-verdict.json` matches the committed input SHA-256 pins. Staging unchanged files counts nothing. Push each draft to publish an in-progress design as it develops; Git keeps the bytes of each draft.
 
 | Situation | What to do |
 | --- | --- |
@@ -209,24 +210,24 @@ A release stops changing when it is marked `effective`, and stays unchanged as `
   "phase": "preliminary-design",
   "check": {"project": "cad/preliminary-design/releases/1.0"},
   "missionCases": [
-    {"case": "release", "kind": "operating-case", "accomplishes": "delivered", "objective": "Acquire, turn and release"}
+    {"name": "deliver", "trial": "ball stays at the wall", "accomplishes": "delivered", "objective": "Acquire, turn and release"}
   ]
 }
 ```
 
-A mission case names a passing operating case, what it accomplishes (`acquired`, `delivered`, `scored` or `climb-held`) and a narrative objective the receipt marks `represented`. The case may be one segment of a longer motion: it counts when a mission animation of the review plays it, so a phase marked `"headline": false` cannot carry a mission case. Its `kind` is `operating-case`. What moved the piece is the case's stage, bound to a design library trial; the readiness report holds the trial to its bar.
+A mission case names a trial defined in `design.json` (`trials`), what it accomplishes (`acquired`, `delivered`, `scored`, `climbed` or `climb-held`) and a narrative objective that `judgement.json` marks `represented`. The readiness report holds the trial to its interaction screen bar, and the publication check verifies that `review-scene.json.gz` repeats `layout-verdict.json` and plays at least one mission animation.
 
 ### Refresh the view of an effective release
 
-An effective release keeps its physics. Its presentation can still improve: a newer stock review page, a reworded title or phase, a corrected explanation. Rebuild the view from the saved receipt and republish it.
+An effective release keeps its physics. Its presentation can still improve: a newer stock review page, a reworded title or phase in `page.json`, or a corrected explanation. Rebuild the scene and page from the issued records without re-running measurements and republish it:
 
 ```sh
-node PLUGIN/scripts/design.mjs preliminary-check . cad/preliminary-design/releases/1.0/judgement.json --view-only --output cad/preliminary-design/releases/1.0/receipt.json
+node PLUGIN/scripts/design.mjs preliminary-page . cad/preliminary-design/releases/1.0/judgement.json
 python PLUGIN/scripts/stage_preliminary_review.py --refresh-view 1.0
 node PLUGIN/scripts/design-publication.mjs check .
 ```
 
-`--refresh-view` replaces the published page, scene, receipt and evidence of the effective release. The status, the accepted date and the draft count stay. The index records the refresh under `refreshed`, with its date and commit; it is not a draft. There is no need to set the release back to `in-progress` to republish its view. It refuses a receipt that records another design source, generated STEP, budget, stage, group, mount, control or verdict than the published one, and names what differs. That work is the next minor version. The record of the stage gate stays with the release, and the publication check passes the refresh.
+`--refresh-view` replaces the published page, scene and verdict of the effective release. The status, the accepted date and the draft count stay. The index records the refresh under `refreshed`, with its date and commit; it is not a draft. There is no need to set the release back to `in-progress` to republish its view. It refuses an issued verdict whose input digests, motions, allowances, cycle, control, weight, electrical, interactions or mission cases differ from the published `layout-verdict.json`, and names what differs. That work is the next minor version. The record of the stage gate stays with the release, and the publication check passes the refresh.
 
 Change a status in the same way, in a pull request:
 
@@ -235,11 +236,11 @@ python PLUGIN/scripts/stage_preliminary_review.py --set-status 1.0 effective
 python PLUGIN/scripts/stage_preliminary_review.py --set-status 2.0 withdrawn --reason "The carrier moved to the other side."
 ```
 
-`--copy-inputs FROM TO` copies a release's inputs to a new release folder with their pins written for the new paths. `--remove ID` deletes a release's two folders and its index entry, and leaves no redirect. It refuses a release that is or was effective unless `--replaced-by NEW` names the effective release checked on the same STEP.
+`--copy-inputs FROM TO` copies a release's inputs (including `records/trials.json` and `records/adjustments.json` when present, omitting `review.html`, `review-scene.json.gz` and `records/layout-*`) to a new release folder and rewrites path references for the new folder. `--remove ID` deletes a release's two folders and its index entry, and leaves no redirect. It refuses a release that is or was effective unless `--replaced-by NEW` names the effective release checked on the same design STEP.
 
 ## Publish a detailed design
 
-Export the STEP from the registered Fusion design. Write a design source whose robot solids are `part` entries placed from that STEP, and a judgement file that repeats the motion cases, cycle and displaced control of the effective preliminary release. Generate the solids and run the [layout check](preliminary-design.md). Keep the design source, the judgement file, the generated solids, the receipt and `missions.json` in the repository at `cad/detailed-design/designs/ID/`.
+Export the STEP from the registered Fusion design. Write a design source whose robot solids are `part` entries placed from that STEP, and a judgement file that repeats the motion cases, cycle and displaced control of the effective preliminary release. Generate the solids and run the [layout check](preliminary-design.md). Keep the design source, the judgement file, the generated solids, `receipt.json` and `missions.json` (or `judgement.json`) in the repository at `cad/detailed-design/designs/ID/`.
 
 ```sh
 node PLUGIN/scripts/detailed-design-release.mjs stage . --design 1.1 --inputs cad/detailed-design/designs/1.1 --preliminary 1.0 --authority cad/fusion-authority.json --lineage cad/lineage.json
@@ -302,7 +303,7 @@ When the preliminary release that an in-progress detailed design names is supers
 
 ### Bench tests handed over from preliminary design
 
-A preliminary design closes each open risk with a design change or hands it over as a bench test with a measure, a pass value and a fail value, under `risks[].benchTest` in its `missions.json`. Detailed design keeps them as one plain JSON record, `cad/detailed-design/designs/ID/bench-tests.json`. It holds no hash.
+A preliminary design closes each open risk with a design change or hands it over as a bench test with a measure, a pass value and a fail value, under `risks[].benchTest` in its `judgement.json` (or legacy `missions.json`). Detailed design keeps them as one plain JSON record, `cad/detailed-design/designs/ID/bench-tests.json`. It holds no hash.
 
 ```sh
 node PLUGIN/scripts/bench-tests.mjs seed . --design 1.0
@@ -347,7 +348,7 @@ More simulation never closes a bench test. If the design removed the risk, close
 
 A design becomes effective when a reviewed pull request changes its status in the index. No signature is involved. The command that changes the status runs the [stage gate](#the-stage-gate) first and prints the evidence; the pull request carries the gate's record, and the reviewer accepts the design by merging it.
 
-- **Preliminary.** The command prints the [effective-readiness report](preliminary-design.md#judge-readiness-to-be-marked-effective) for the release's committed inputs and published receipt, titled with the design name and version. The gate refuses the release, before its layout check runs, unless the report meets every criterion: no `gate.json` is written and the status stays. The report is kept in the gate's record, and the publication check refuses a release this change makes effective whose report does not meet every criterion.
+- **Preliminary.** The command prints the [effective-readiness report](preliminary-design.md#judge-readiness-to-be-marked-effective) for the release's committed inputs and published `layout-verdict.json`, titled with the design name and version. The gate refuses the release, before its layout check runs, unless the report meets every criterion: no `gate.json` is written and the status stays. The report is kept in the gate's record, and the publication check refuses a release this change makes effective whose report does not meet every criterion.
 - **Detailed.** The design carries the result of the [mechanical-readiness review](mechanical-readiness.md) as `designs/ID/readiness.json`. Save the output of `mechanical_readiness.py review` and pass it to `effective`. It must be a review of the STEP the design record names, and it must report a showcase eligibility of `pass`. Its [bench tests](#bench-tests-handed-over-from-preliminary-design) must be resolved: results for the ones that gate the build, an owner and a plan for the ones run on the robot. A review with any other verdict fails the check, so the design stays in progress until the findings are resolved. The check prints the build readiness, the showcase eligibility and each finding that does not pass.
 
 ### A change to an effective design
@@ -356,10 +357,10 @@ An effective design keeps the physics it was accepted with. The check compares w
 
 | Part of the identity | Holds |
 | --- | --- |
-| The files the judgement file reaches | The judgement file, the design source, the generated STEP, each trial a stage is bound to, the budget ledger and its limits, each premise record and its source, the narrative, and `missions.json` with the trials it names |
-| The verdicts of the receipt | The status, each case result, the displaced control, the mass result, each loaded-voltage result, the cycle and each objective's disposition |
+| The files the judgement file reaches | The judgement file, the design source, the generated manifest and STEP, team criteria (`requirements.json`), kickoff game selection, each trial and adjustment record, each premise record and its source, and the narrative |
+| The verdicts of `layout-verdict.json` | The status, each motion clearance status and allowance, the displaced control, the weight limit verdicts, each powered motion's electrical verdict, the cycle, each interaction, adjustment, mission case and narrative objective's disposition |
 
-Labels are left out: every `issue` field, the judgement file's `presentation`, `view` and `attachment` blocks, the `phase` a stage plays in and the folder part of each path. A record that embeds the issue name is compared without it. Measured values are left out, because a kernel on another system can round them differently.
+Labels are left out: every `issue` field, `records` folder paths, `page`, `attachment`, `scopeGuidelines` and the folder part of each path. A record that embeds the issue name is compared without it. Measured values and run durations (`seconds`) are left out, because a kernel on another system can run faster or round differently.
 
 | The change | Result |
 | --- | --- |
@@ -412,15 +413,15 @@ The command runs the gate before it changes the status, and leaves the status al
 | The gate | Refuses when |
 | --- | --- |
 | Reads the committed design | The design's inputs folder has uncommitted changes. Commit it first: the reviewed pull request must hold the files that were checked. |
-| Compares the committed files with the published receipt | The receipt is of another judgement file, or a file it names by digest is not the committed file. A saved receipt is never taken as the gate's result. |
-| Reruns the full layout check, with `--physics-only` | The check does not end `layout-checked`, a case, the mass or a loaded-voltage case does not pass, or the displaced control is not rejected. |
-| Compares the rerun with the published receipt | An input digest or a verdict differs. |
+| Compares the committed files with the published verdict (`layout-verdict.json`) or receipt | The verdict/receipt is of another judgement file, or a committed file it pins by SHA-256 (`inputs`) is not the committed file. A saved verdict is never taken as the gate's result. |
+| Reruns the full layout check cleanly into an isolated `--records-dir` temporary directory (leaving `records/` and `layout-issue.json` untouched) | The check does not end `layout-checked`, a motion, weight limit or powered electrical case does not pass, or the displaced control is not rejected. |
+| Compares the rerun with the published verdict | An input digest or a verdict differs (ephemeral `records.folder` and `seconds` are ignored). |
 
-When it passes it writes `gate.json` beside the published design, with the date, the commit, the time it took and a digest of the physics the receipt records. For a preliminary design it also prints the effective-readiness report and keeps it in the record. Commit the record with the status change. The publication check refuses a design that became effective with no matching record, so a status edited by hand does not pass.
+When it passes it writes `gate.json` beside the published design, with the date, the commit, the time it took and a digest of the physics the verdict records (`verdictIdentity`). For a preliminary design it also prints the effective-readiness report and keeps it in the record. Commit the record with the status change. The publication check refuses a design that became effective with no matching record, so a status edited by hand does not pass.
 
 ```text
 [gate] Running the full layout check on the committed design. Guideline: about 15 minutes.
-[gate] Preliminary design Tilting carriage 1.0: the full layout check ran on the committed design and reproduced the published receipt in 42 s (guideline: about 15 minutes at a stage gate).
+[gate] Preliminary design Tilting carriage 1.0: the full layout check ran on the committed design and reproduced the published verdict in 42 s (guideline: about 15 minutes at a stage gate).
 ```
 
 A gate that runs past its [time guideline](testing-methodology.md#time-guidelines) says so in that line and asks for a check-in with the owner. `--budget-minutes` stops a check that runs too long; its default of 45 minutes is a backstop, not a target. `--workers N` sets the worker processes.
@@ -429,7 +430,7 @@ Every other command ends with what a push will do, and the publication check pri
 
 ```text
 [publication] Preliminary design Tilting carriage 1.1: draft, published on its local layout check. The layout check is not run here.
-[publication] Preliminary design Tilting carriage 1.0: becoming effective. Its stage gate record matches the committed receipt.
+[publication] Preliminary design Tilting carriage 1.0: becoming effective. Its stage gate record matches the committed verdict.
 [publication] Detailed design Tilting carriage 1.0: effective, physics unchanged since origin/main.
 Ready to push. On push: the project's workflow publishes the page. Nothing is rerun.
 ```
