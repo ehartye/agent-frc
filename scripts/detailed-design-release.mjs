@@ -154,9 +154,10 @@ function fusionExport({project, authority, lineage, python}) {
 }
 
 /**
- * Publish a new in-progress design from checked inputs: a folder inside the project holding judgement.json, the
- * design source it names, its layout-checked receipt.json and missions.json. The design source must place its solids
- * from the export the registered Fusion design replays to, and the named preliminary release must be effective.
+ * Publish a new in-progress design from checked inputs: a folder inside the project holding judgement.json
+ * (layout-judgement@2 with issued layout-verdict@1, review.html and review-scene.json.gz; or legacy receipt.json +
+ * missions.json). The design source must place its solids from the export the registered Fusion design replays to, and
+ * the named preliminary release must be effective.
  */
 export function stageInProgress({project, design, designName, inputs, preliminary, authority, lineage, python, replay: replayExport = fusionExport, ...folders}) {
   const at = layout(project, folders), index = loadIndex(at);
@@ -172,19 +173,65 @@ export function stageInProgress({project, design, designName, inputs, preliminar
   };
   check(!path.relative(project, source).startsWith('..'), 'Keep the check inputs inside the project so its CI can rerun the layout check');
   const replay = replayExport({project, authority, lineage, python});
-  const plan = JSON.parse(need(judgementFile)), receiptBytes = need('receipt.json'), receipt = JSON.parse(receiptBytes), missions = JSON.parse(need('missions.json'));
-  check(receipt.planSha256 === sha(need(judgementFile)), 'The receipt belongs to a different judgement file. Rerun the layout check and save its receipt');
-  check((receipt.parts ?? []).some(part => part?.sha256 === replay.stepSha256),
-    'The design source places no solid from the registered Fusion export. Take each robot solid from that STEP as a part, then generate and check again');
-  const viewName = plan.view, sceneName = path.posix.join(path.posix.dirname(viewName), 'review-scene.json.gz');
-  const out = new Map([['index.html', need(viewName)], ['review-scene.json.gz', need(sceneName)], ['receipt.json', receiptBytes],
-    ['source.json', need(plan.source.file)], ['budgets.json', need(plan.budgets.file)]]);
-  out.set('limits.json', need(JSON.parse(out.get('budgets.json')).requirements.file));
-  const record = {schema: designSchema, design, issue: receipt.issue, preliminary: {release: preliminary},
+  const planBytes = need(judgementFile), plan = JSON.parse(planBytes);
+  let out, issue, missionCases;
+  if (plan?.schema === 'agent-frc/layout-judgement@2') {
+    const insideFile = (base, rel, what) => {
+      check(named(rel) && !path.isAbsolute(rel), 'Detailed design input is missing ' + what);
+      const full = path.resolve(base, rel), relProj = path.relative(project, full);
+      check(!relProj.startsWith('..') && !path.isAbsolute(relProj), 'Keep ' + what + ' inside the project');
+      check(existsSync(full) && statSync(full).isFile(), 'Detailed design input is missing ' + rel);
+      return readFileSync(full);
+    };
+    const recordsFolder = plan.records?.folder;
+    check(named(recordsFolder), 'judgement.json must name its records folder');
+    const rootRecords = path.resolve(project, recordsFolder), srcRecords = path.resolve(source, recordsFolder);
+    const fromRoot = !path.relative(project, rootRecords).startsWith('..') &&
+      (existsSync(path.join(rootRecords, 'layout-issue.json')) || !existsSync(path.join(srcRecords, 'layout-issue.json')));
+    const checkRoot = fromRoot ? project : source;
+    const recordsDir = path.resolve(checkRoot, recordsFolder);
+    check(!path.relative(project, recordsDir).startsWith('..'), 'Keep the check records inside the project');
+    const issuePath = path.join(recordsDir, 'layout-issue.json');
+    check(existsSync(issuePath) && statSync(issuePath).isFile(), 'No issued layout verdict at ' + recordsFolder + '. Run preliminary-check first');
+    const reviewed = readJson(issuePath).reviewed;
+    const verdictPath = named(reviewed) ? path.join(recordsDir, reviewed, 'layout-verdict.json') : null;
+    check(verdictPath && existsSync(verdictPath) && statSync(verdictPath).isFile(), 'A detailed design needs a layout-checked verdict; run preliminary-check --require-checked');
+    const verdictBytes = readFileSync(verdictPath), verdict = JSON.parse(verdictBytes);
+    check(verdict?.schema === 'agent-frc/layout-verdict@1' && verdict.issue === plan.issue, 'The issued verdict does not match this judgement file');
+    check(verdict.inputs?.planSha256 === sha(planBytes), 'The verdict belongs to a different judgement file. Rerun preliminary-check and generate its review page');
+    check(verdict.status === 'layout-checked' && !(verdict.reopen?.length), 'A detailed design needs a layout-checked verdict; found ' + String(verdict.status));
+    check((verdict.inputs?.parts ?? []).some(part => part?.sha256 === replay.stepSha256),
+      'The design source places no solid from the registered Fusion export. Take each robot solid from that STEP as a part, then generate and check again');
+    issue = verdict.issue;
+    missionCases = plan.missionCases ?? (verdict.missionCases ?? []).map(m => ({
+      ...(m.name ? {name: m.name} : {}), ...(m.trial ? {trial: m.trial} : {}),
+      ...(m.accomplishes ? {accomplishes: m.accomplishes} : {}), ...(m.objective ? {objective: m.objective} : {}),
+    }));
+    out = new Map([
+      ['index.html', need('review.html')],
+      ['review-scene.json.gz', need('review-scene.json.gz')],
+      ['layout-verdict.json', verdictBytes],
+      ['source.json', insideFile(checkRoot, plan.source?.file, 'source')],
+      ['judgement.json', planBytes],
+      ['requirements.json', insideFile(checkRoot, plan.requirements?.file, 'requirements')],
+    ]);
+  } else {
+    const receiptBytes = need('receipt.json'), receipt = JSON.parse(receiptBytes), missions = JSON.parse(need('missions.json'));
+    check(receipt.planSha256 === sha(planBytes), 'The receipt belongs to a different judgement file. Rerun the layout check and save its receipt');
+    check((receipt.parts ?? []).some(part => part?.sha256 === replay.stepSha256),
+      'The design source places no solid from the registered Fusion export. Take each robot solid from that STEP as a part, then generate and check again');
+    const viewName = plan.view, sceneName = path.posix.join(path.posix.dirname(viewName), 'review-scene.json.gz');
+    out = new Map([['index.html', need(viewName)], ['review-scene.json.gz', need(sceneName)], ['receipt.json', receiptBytes],
+      ['source.json', need(plan.source.file)], ['budgets.json', need(plan.budgets.file)]]);
+    out.set('limits.json', need(JSON.parse(out.get('budgets.json')).requirements.file));
+    issue = receipt.issue;
+    missionCases = missions.missionCases ?? [];
+  }
+  const record = {schema: designSchema, design, issue, preliminary: {release: preliminary},
     fusion: {archiveSha256: replay.archiveSha256, stepSha256: replay.stepSha256, configuration: replay.configuration, ...(replay.revision ? {revision: replay.revision} : {})},
     // Where the stage gate finds the committed inputs to rerun the layout check.
     check: {project: path.relative(project, source).split(path.sep).join('/')},
-    missionCases: missions.missionCases ?? []};
+    missionCases};
   out.set('design.json', Buffer.from(JSON.stringify(record, null, 2) + '\n'));
   // The bench tests handed over by the preliminary design, published beside the review. A draft is not held to them.
   const bench = effectiveGate(project, design, {preliminary, file: path.join(source, benchFile), ...folders});
@@ -269,7 +316,8 @@ export function markEffective({project, design, designName, readiness, benchTest
   check(!bench.problems.length, sentence(described(index, design)) + ' cannot be effective until its bench tests are resolved:\n' + bench.problems.map(p => '  - ' + p).join('\n'));
   // The stage gate: the full layout check, run here on the committed design. An earlier receipt is never taken for it.
   // A design recorded from its review alone has no layout of its own to check.
-  const gate = existsSync(path.join(dir, 'receipt.json')) ? stageGate({root: at.project, where: sentence(described(index, design)), id: design, phase: 'detailed-design',
+  const hasLayoutEvidence = existsSync(path.join(dir, 'layout-verdict.json')) || existsSync(path.join(dir, 'receipt.json'));
+  const gate = hasLayoutEvidence ? stageGate({root: at.project, where: sentence(described(index, design)), id: design, phase: 'detailed-design',
     inputs: path.resolve(at.project, readJson(recordFile).check?.project ?? path.join(at.inputs, design)), published: dir, record: readJson(recordFile),
     ...(run ? {run} : {}), ...(now ? {now} : {}), budgetMinutes, workers}) : null;
   if (gate) writeGate(dir, gate);
@@ -290,7 +338,8 @@ export function markEffective({project, design, designName, readiness, benchTest
   // The date it was accepted stays with the design once it is superseded.
   index.accepted = {...index.accepted, [design]: index.accepted?.[design] ?? today()};
   const version = versionOf(design), latest = Math.max(0, ...index.designs.map(majorOf));
-  return {...saveIndex(at, index), report: (gate ? gateLine(sentence(described(index, design)), gate) + '\n' : '') + readinessSummary(review) + (bench.record ? 'Bench tests: ' + benchText(benchSummary(bench.record)) + '\n' : '') +
+  const gateKind = existsSync(path.join(dir, 'layout-verdict.json')) ? 'verdict' : 'receipt';
+  return {...saveIndex(at, index), report: (gate ? gateLine(sentence(described(index, design)), gate, gateKind) + '\n' : '') + readinessSummary(review) + (bench.record ? 'Bench tests: ' + benchText(benchSummary(bench.record)) + '\n' : '') +
     notes.map(n => 'Note: ' + n + '\n').join('') + 'Work toward the next baseline of ' +
     architectureName(index, design) + ' is ' + version.major + '.' + (version.minor + 1) + ', staged as drafts until it is accepted. A different architecture is ' +
     (latest + 1) + '.0 with its own name.\n' + onPush + '\n'};
@@ -354,8 +403,9 @@ export function copyInputs({project, from, to, ...folders}) {
   check(!existsSync(target), posix(target) + ' already exists. Choose a new design ID, or remove that folder first');
   const before = posix(source) + '/', after = posix(target) + '/', digest = file => sha(readFileSync(file));
   const isFile = file => statSync(file, {throwIfNoEntry: false})?.isFile() ?? false;
-  const plan = readJson(path.join(source, judgementFile)), view = named(plan.view) ? (plan.view.startsWith(before) ? plan.view.slice(before.length) : plan.view) : null;
-  const left = new Set(['receipt.json', ...(view ? [view, path.posix.join(path.posix.dirname(view), 'review-scene.json.gz')] : [])]);
+  const plan = readJson(path.join(source, judgementFile)), isV2 = plan?.schema === 'agent-frc/layout-judgement@2';
+  const view = !isV2 && named(plan.view) ? (plan.view.startsWith(before) ? plan.view.slice(before.length) : plan.view) : null;
+  const left = new Set(isV2 ? ['receipt.json', 'review.html', 'review-scene.json.gz'] : ['receipt.json', ...(view ? [view, path.posix.join(path.posix.dirname(view), 'review-scene.json.gz')] : [])]);
   const done = new Set(), rewritten = [], copied = [];
   const repin = name => {
     // Rewrite the pins in one copied record, after the records it pins.
@@ -367,13 +417,16 @@ export function copyInputs({project, from, to, ...folders}) {
     (function walk(node) {
       if (Array.isArray(node)) { node.forEach(walk); return; }
       if (node === null || typeof node !== 'object') return;
-      if (typeof node.file === 'string' && node.file.startsWith(before)) {
-        const inner = node.file.slice(before.length), pinned = typeof node.sha256 === 'string';
-        check(!pinned || isFile(path.join(source, inner)) && digest(path.join(source, inner)) === node.sha256,
-          before + name + ' pins ' + node.file + ', which is missing or differs from its pinned SHA-256. Resolve it in design ' + from + ' before copying');
-        repin(inner);
-        node.file = after + inner;
-        if (pinned && isFile(path.join(target, inner))) node.sha256 = digest(path.join(target, inner));
+      for (const key of ['file', 'folder']) {
+        const ref = node[key];
+        if (typeof ref === 'string' && ref.startsWith(before)) {
+          const inner = ref.slice(before.length), pinned = key === 'file' && typeof node.sha256 === 'string';
+          check(!pinned || isFile(path.join(source, inner)) && digest(path.join(source, inner)) === node.sha256,
+            before + name + ' pins ' + ref + ', which is missing or differs from its pinned SHA-256. Resolve it in design ' + from + ' before copying');
+          if (key === 'file') repin(inner);
+          node[key] = after + inner;
+          if (pinned && isFile(path.join(target, inner))) node.sha256 = digest(path.join(target, inner));
+        }
       }
       Object.values(node).forEach(walk);
     })(data);
@@ -384,17 +437,29 @@ export function copyInputs({project, from, to, ...folders}) {
     (function copy(folder, prefix) {
       for (const item of readdirSync(folder, {withFileTypes: true})) {
         const name = prefix + item.name;
-        if (item.name === '__pycache__' || left.has(name)) continue;
+        if (item.name === '__pycache__' || left.has(name) || isV2 && name === 'records') continue;
         if (item.isDirectory()) copy(path.join(folder, item.name), name + '/');
         else if (item.isFile()) { mkdirSync(path.dirname(path.join(target, name)), {recursive: true}); cpSync(path.join(folder, item.name), path.join(target, name)); copied.push(name); }
       }
     })(source, '');
+    if (isV2) {
+      for (const recName of ['trials.json', 'adjustments.json']) {
+        const srcRec = path.join(source, 'records', recName);
+        if (isFile(srcRec)) {
+          mkdirSync(path.join(target, 'records'), {recursive: true});
+          cpSync(srcRec, path.join(target, 'records', recName));
+          copied.push('records/' + recName);
+        }
+      }
+    }
     for (const name of copied.sort()) repin(name);
   } catch (error) { rmSync(target, {recursive: true, force: true}); throw error; }
   return {from, to, inputs: after.slice(0, -1), files: copied.length, rewritten: rewritten.sort(),
     report: 'Copied the inputs of design ' + from + ' to ' + after.slice(0, -1) + ' and wrote ' + rewritten.length + ' pinning record' + (rewritten.length === 1 ? '' : 's') +
       ' for the new paths. Now run the layout check there, then stage ' + to + ':\n' +
-      '  node PLUGIN/scripts/design.mjs preliminary-check . ' + after + 'judgement.json --write-view --require-checked --output ' + after + 'receipt.json\n'};
+      (isV2
+        ? '  node PLUGIN/scripts/design.mjs preliminary-check . ' + after + 'judgement.json --require-checked\n  node PLUGIN/scripts/design.mjs preliminary-page . ' + after + 'judgement.json\n'
+        : '  node PLUGIN/scripts/design.mjs preliminary-check . ' + after + 'judgement.json --write-view --require-checked --output ' + after + 'receipt.json\n')};
 }
 
 /**

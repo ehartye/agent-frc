@@ -67,6 +67,9 @@ export function stageGate({root, where, id, phase, inputs, published, record, ru
   const evidencePath = existsSync(verdictPath) ? verdictPath : existsSync(receiptPath) ? receiptPath : null;
   check(evidencePath, where + ' is not marked effective: it has no published verdict. Publish it as a draft first');
   const evidence = JSON.parse(readFileSync(evidencePath, 'utf8')), planName = 'judgement.json', kindLabel = isVerdict(evidence) ? 'verdict' : 'receipt';
+  check(isVerdict(evidence) || run !== runLayoutCheck,
+    where + ' is not marked effective: its published layout evidence uses legacy receipt.json (' + String(evidence?.schema ?? 'unknown') +
+    '), which the WP8 layout check (layout-verdict@1) cannot reproduce. Rerun preliminary-check with layout-judgement@2 and stage again');
   const {fromRoot, absent} = committedVerdict(root, inputs, planName, evidence, where);
   check(!absent.length, where + ' is not marked effective: its ' + kindLabel + ' names files that are not in ' + rel(inputs) + ' (' + absent.join(', ') + ')');
   ready();
@@ -87,7 +90,7 @@ export function stageGate({root, where, id, phase, inputs, published, record, ru
 }
 
 /** The line a command prints after a gate that passed. */
-export const gateLine = (where, gate) => '[gate] ' + where + ': the full layout check ran on the committed design and reproduced the published ' + (gate.phase === 'preliminary-design' ? 'verdict' : 'receipt') + ' in ' + gateTime(gate.elapsedSeconds) + '.';
+export const gateLine = (where, gate, kind = gate.phase === 'preliminary-design' ? 'verdict' : 'receipt') => '[gate] ' + where + ': the full layout check ran on the committed design and reproduced the published ' + kind + ' in ' + gateTime(gate.elapsedSeconds) + '.';
 
 /** Write a gate record beside the published design. */
 export function writeGate(published, gate) { writeFileAtomic(path.join(published, gateFile), JSON.stringify(gate, null, 2) + '\n'); }

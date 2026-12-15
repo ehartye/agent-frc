@@ -212,12 +212,12 @@ export function checkEvidence(where, files, record) {
 export function releaseReadiness(root, inputs, published, design) {
   const rel = full => path.relative(root, full).split(path.sep).join('/');
   const verdictPath = path.join(published, verdictFile);
-  if (existsSync(verdictPath)) {
-    const verdictObj = parse(readFileSync(verdictPath), 'verdict of ' + rel(published));
-    return effectiveReadiness(root, {plan: rel(path.join(inputs, judgementFile)), verdict: verdictObj, design});
-  }
-  return effectiveReadiness(root, {plan: rel(path.join(inputs, judgementFile)), receipt: rel(path.join(published, 'receipt.json')),
-    missions: rel(path.join(inputs, 'missions.json')), design});
+  const verdictObj = existsSync(verdictPath)
+    ? parse(readFileSync(verdictPath), 'verdict of ' + rel(published))
+    : {reason: existsSync(path.join(published, 'receipt.json'))
+      ? 'Published release at ' + rel(published) + ' uses legacy receipt.json; rerun preliminary-check with layout-judgement@2 and stage layout-verdict.json'
+      : 'Missing published ' + verdictFile + ' at ' + rel(published)};
+  return effectiveReadiness(root, {plan: rel(path.join(inputs, judgementFile)), verdict: verdictObj, design});
 }
 
 /** The criteria a readiness report does not meet, each with its reasons, in one sentence; empty when it meets them all. */
@@ -331,7 +331,7 @@ export function committedReceipt(root, project, planName, evidence, where) {
     check(evidence.inputs?.planSha256 === sha(readFileSync(planFile)), where + ': the published verdict is of a different layout plan than ' + rel(planFile) + '; run the layout check and stage its verdict');
     const fromRoot = evidence.inputs?.checkedFromRoot !== false, absent = [];
     for (const [label, pin] of verdictPins(evidence)) {
-      const full = path.resolve(root, pin.file);
+      const full = path.resolve(fromRoot ? root : project, pin.file);
       if (!statSync(full, {throwIfNoEntry: false})?.isFile()) { absent.push(pin.file); continue; }
       check(contentSha(readFileSync(full)) === pin.sha256, where + ': the committed ' + label + ' (' + rel(full) + ') is not the file its verdict checked. Run the layout check on the committed files and publish its verdict');
     }
@@ -516,28 +516,33 @@ export function checkProject(root, options = {}) {
           check(!unresolved.length, where + ' cannot be effective until its bench tests are resolved: ' + unresolved.join('; '));
           check(review.showcaseEligibility === 'pass', where + ' cannot be effective: its mechanical-readiness review reports ' + review.showcaseEligibility +
             '. Resolve the findings and commit the passing review, or keep the design in progress.');
-          if (!files.has('receipt.json')) { pending.push({...held(where, entry, id, record), receipt: null}); return; }
+          if (!files.has(verdictFile) && !files.has('receipt.json')) { pending.push({...held(where, entry, id, record), receipt: null}); return; }
         }
         const receipt = checkEvidence(where, files, record);
-        check((receipt.parts ?? []).some(part => part?.sha256 === record.fusion?.stepSha256), where + ': the checked design source places no solid from the Fusion export the record names');
+        const parts = isVerdict(receipt) ? receipt.inputs?.parts : receipt.parts;
+        check(list(parts).some(part => part?.sha256 === record.fusion?.stepSha256), where + ': the checked design source places no solid from the Fusion export the record names');
         if (entry.status === 'in-progress') {
           const link = record.preliminary?.release, linked = prelimStatus(link);
           check(named(link) && ['effective', 'superseded'].includes(linked), where + ' must name an effective preliminary release; ' + link + ' is ' + linked);
           check(versionOf(id).major === versionOf(link)?.major,
             where + ' names preliminary design ' + link + ', a different architecture. The major number is the architecture: a detailed design keeps the major number of its preliminary design');
           if (linked === 'superseded') warnings.push(where + ' names preliminary release ' + link + ', which is now superseded. Re-link it to the effective preliminary release: detailed-design-release.mjs relink PROJECT --design ' + id + ' --preliminary RELEASE.');
+          const flatCycle = doc => list(doc.cycle).flatMap(c => object(c) ? list(c.motions) : [c]);
+          const mine = new Set(isVerdict(receipt) ? Object.keys(receipt.motions ?? {}) : receipt.cases.map(c => c.case));
+          const myCycle = flatCycle(receipt);
+          const myControlMotion = isVerdict(receipt) ? receipt.control?.motion : receipt.control?.case;
+          const myControlDisplaced = receipt.control?.displaced;
           const verdictBasisFile = path.join(prelimTree, 'releases', link, verdictFile);
           const basisFile = path.join(prelimTree, 'releases', link, 'receipt.json');
           if (existsSync(verdictBasisFile)) {
-            const basis = parse(readFileSync(verdictBasisFile), 'verdict of preliminary release ' + link), mine = new Set(receipt.cases.map(c => c.case));
-            const basisMotions = Object.keys(basis.motions ?? {}), basisCycle = list(basis.cycle).flatMap(c => object(c) ? list(c.motions) : [c]);
-            check(basisMotions.every(m => mine.has(m)) && JSON.stringify(basisCycle) === JSON.stringify(list(receipt.cycle)) &&
-              basis.control?.motion === receipt.control.case && basis.control?.displaced === receipt.control.displaced,
+            const basis = parse(readFileSync(verdictBasisFile), 'verdict of preliminary release ' + link);
+            check(Object.keys(basis.motions ?? {}).every(m => mine.has(m)) && JSON.stringify(flatCycle(basis)) === JSON.stringify(myCycle) &&
+              basis.control?.motion === myControlMotion && basis.control?.displaced === myControlDisplaced,
               where + ': its layout check must run the motion cases, cycle and displaced control of preliminary release ' + link);
           } else if (existsSync(basisFile)) {
-            const basis = parse(readFileSync(basisFile), 'receipt of preliminary release ' + link), mine = new Set(receipt.cases.map(c => c.case));
-            check(list(basis.cases).every(c => mine.has(c.case)) && JSON.stringify(basis.cycle) === JSON.stringify(receipt.cycle) &&
-              basis.control?.case === receipt.control.case && basis.control?.displaced === receipt.control.displaced,
+            const basis = parse(readFileSync(basisFile), 'receipt of preliminary release ' + link);
+            check(list(basis.cases).every(c => mine.has(c.case)) && JSON.stringify(list(basis.cycle)) === JSON.stringify(myCycle) &&
+              basis.control?.case === myControlMotion && basis.control?.displaced === myControlDisplaced,
               where + ': its layout check must run the motion cases, cycle and displaced control of preliminary release ' + link);
           }
         }

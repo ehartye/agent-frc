@@ -154,7 +154,8 @@ export function effectiveReadiness(root,{release='',plan:planName,design,verdict
   planName??=within('judgement.json');
   const plan=load(root,planName),p=!plan.reason&&object(plan.json)?plan.json:null;
   const unreadable=plan.reason?'Judgement: '+plan.reason:p?null:'Judgement: '+planName+' is not a JSON object';
-  const v=unreadable?null:verdict??judgedVerdict(root,plan.file);
+  const legacy=!unreadable&&verdict===undefined&&p.schema!=='agent-frc/layout-judgement@2'?{reason:'Layout judgement '+planName+' uses schema '+String(p.schema??'unknown')+'; migrate to agent-frc/layout-judgement@2'}:null;
+  const v=unreadable?null:verdict??legacy??judgedVerdict(root,plan.file);
   const criteria=[];
   const add=(id,title,run)=>{
     let result;

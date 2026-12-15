@@ -471,7 +471,11 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                     _record_trial(_run_single_trial_task(task))
             else:
                 probe_n = min(max(workers, 3), len(remaining_tasks))
-                with ProcessPoolExecutor(max_workers=workers) as pool:
+                pool = ProcessPoolExecutor(max_workers=workers)
+                probe_futs: list[Any] = []
+                rest_futs: list[Any] = []
+                aborted = False
+                try:
                     probe_futs = [pool.submit(_run_single_trial_task, t) for t in remaining_tasks[:probe_n]]
                     for fut in as_completed(probe_futs):
                         _record_trial(fut.result())
@@ -489,6 +493,24 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                         rest_futs = [pool.submit(_run_single_trial_task, t) for t in remaining_tasks[probe_n:]]
                         for fut in as_completed(rest_futs):
                             _record_trial(fut.result())
+                except BaseException:
+                    aborted = True
+                    for fut in (*probe_futs, *rest_futs):
+                        fut.cancel()
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    for proc in list((getattr(pool, "_processes", None) or {}).values()):
+                        if proc.is_alive():
+                            proc.terminate()
+                    for proc in list((getattr(pool, "_processes", None) or {}).values()):
+                        proc.join(timeout=2.0)
+                        if proc.is_alive():
+                            proc.kill()
+                            proc.join(timeout=1.0)
+                    pool.shutdown(wait=True, cancel_futures=True)
+                    raise
+                finally:
+                    if not aborted:
+                        pool.shutdown(wait=True, cancel_futures=True)
         finally:
             if ckpt_fh is not None:
                 ckpt_fh.close()

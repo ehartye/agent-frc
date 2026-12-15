@@ -14,18 +14,18 @@ node PLUGIN/scripts/design-publication.mjs check PROJECT
 
 | Guarantee | How |
 | --- | --- |
-| The layout was checked | Each in-progress or effective design carries a `layout-checked` receipt: every clearance case, the inspection mass and every loaded-voltage case pass, and the displaced control is rejected. |
-| The receipt belongs to the committed files | The receipt is of the committed judgement file, and the design source, generated STEP, budget ledger and limits it names by digest are the committed files. |
-| An effective design passed its stage gate | A design this change makes effective carries the record of [its stage gate](#the-stage-gate), `gate.json`, for the physics its receipt records. The command that marks a design effective writes it after it has rerun the layout check on the committed design. |
+| The layout was checked | Each in-progress or effective design carries a `layout-checked` verdict (`layout-verdict.json`): every motion clearance, the inspection weight and every powered motion's bus voltage pass, and the displaced control is rejected. |
+| The verdict belongs to the committed files | The verdict is of the committed judgement file (`inputs.planSha256`), and the design source, requirements, narrative, kickoff game selection, generated solids, part STEPs, trial/adjustment records and premises it pins under `inputs` are the committed files. |
+| An effective design passed its stage gate | A design this change makes effective carries the record of [its stage gate](#the-stage-gate), `gate.json`, for the physics its verdict records. The command that marks a design effective writes it after it has rerun the layout check on the committed design. |
 | An effective design keeps its physics | A design that was already effective is compared with itself before the change, labels left out. [A rename or a view refresh passes, and a change to its physics is refused](#a-change-to-an-effective-design). |
-| The review shows the checked numbers | The cases, results, displaced control, objectives, mass and duties in the review scene equal the receipt. |
-| The design plays a mission task | The record names a mission case: a passing operating case in the checked cycle, for a narrative objective the receipt marks `represented`, played by a [mission animation](preliminary-design.md#animations-show-the-mission-the-check-list-shows-the-evidence) of the review. |
+| The review shows the checked numbers | The motions, results, displaced control, objectives, weight and electrical duties in the review scene equal the verdict. |
+| The design plays a mission task | The record names a mission case: a passing trial in the checked design, for a narrative objective the verdict marks `represented`, played by a [mission animation](preliminary-design.md#animations-show-the-mission-the-check-list-shows-the-evidence) of the review. |
 | A detailed design builds on an accepted layout | An in-progress detailed design names a preliminary release that is `effective`, its design source places solids from the STEP its record names as the Fusion export, and its receipt covers that release's motion cases, cycle and displaced control. |
 | An effective detailed design passed its review | The design carries its mechanical-readiness review result, for the STEP its record names, and the review reports `pass`. |
 | An effective detailed design resolved its bench tests | The design publishes its [bench-test record](#bench-tests-handed-over-from-preliminary-design). Every `before-build` test has a recorded passing result and every `on-robot` test has an owner and a plan. Every bench test its preliminary design hands over is in the record with the handed-over numbers. |
 | One status per design, one primary view | Each index holds `in-progress`, `effective`, `superseded` or `withdrawn` for each design, at most one `effective`, and the primary view computed from the statuses. |
 
-The stage gate compares digests and verdicts. The digests are the ones the layout check read and wrote into the receipt: the judgement file, the design source, the generated STEP, the budgets and limits, and each trial a stage names. A judgement file [names its files by path](preliminary-design.md#name-files-by-path) and needs no typed hash for this, and an input that changed since the committed receipt shows as a differing digest. The gate does not compare measured values digit for digit, because a CAD kernel on another computer can round them differently.
+The stage gate compares digests and verdicts. The digests are the ones the layout check read and wrote into `layout-verdict.json` under `inputs`: the judgement file (`planSha256`), design source, requirements, narrative, kickoff game selection, generated solids and manifest, part STEPs, trial and adjustment records, and accepted premises. A judgement file [names its files by path](preliminary-design.md#name-files-by-path) and needs no typed hash for this, and an input that changed since the committed verdict shows as a differing digest. The gate does not compare measured values digit for digit, because a CAD kernel on another computer can round them differently.
 
 The check reads data. It does not inspect page markup, compare a page with the stock page or require any wording. A project may change its copy of the review page, the release index page and the design catalog. The pull request shows every change to them.
 
@@ -57,11 +57,11 @@ The check reads these folders. Pass the option to use another.
 | `--inputs` | `cad/preliminary-design/releases` | `ID/judgement.json` and every file it names, for each preliminary release |
 | `--detailed-inputs` | `cad/detailed-design/designs` | The same, for each detailed design |
 
-A release checked from the repository root, whose receipt names its view inside the inputs folder from there, is checked at its stage gate from the repository root. One checked in its own folder is checked in that folder.
+A release checked from the repository root (`inputs.checkedFromRoot: true`) is checked at its stage gate from the repository root. One checked in its own folder is checked in that folder.
 
 A record can name its own inputs with `"check": {"project": "cad/robot"}`, relative to the repository. `project` is the folder that holds `judgement.json`. The staging commands below write this field.
 
-A preliminary release must have its inputs committed. Without them the check fails, because the stage gate runs on them. A detailed design whose inputs are not committed passes with a warning that says its receipt was not compared with them. A file the receipt names that is not committed is a warning for the same reason; a STEP kept in Git LFS is compared by the digest its pointer names.
+A preliminary release must have its inputs committed. Without them the check fails, because the stage gate runs on them. A detailed design whose inputs are not committed passes with a warning that says its evidence was not compared with them. A file the verdict (or legacy receipt) names that is not committed is a warning for the same reason; a STEP kept in Git LFS is compared by the digest its pointer names.
 
 ## Design status
 
@@ -104,7 +104,7 @@ python PLUGIN/scripts/stage_preliminary_review.py --set-status 1.1 effective
 python PLUGIN/scripts/stage_preliminary_review.py 2.0 --design-name "Swinging arm"
 ```
 
-Start the next version from the inputs of the last one with `python PLUGIN/scripts/stage_preliminary_review.py --copy-inputs 1.0 1.1`. It copies the release folder, writes each pin that names the folder with the new path and digest, and leaves the page, scene and receipt for the layout check to write. Edit the design source there, generate the solids, run the check and stage `1.1`.
+Start the next version from the inputs of the last one with `python PLUGIN/scripts/stage_preliminary_review.py --copy-inputs 1.0 1.1`. It copies the release folder, writes each pin that names the folder with the new path and digest, and leaves the page, scene and issued layout attempts (`records/layout-*`) for the layout check and page builder to write. Edit the design source there, generate the solids, run the check and stage `1.1`.
 
 Give `--design-name` the first time a major number is staged. Staging refuses a new major number without it and does not ask again. The index holds the name once for each major number, under `designs`:
 
@@ -240,7 +240,7 @@ python PLUGIN/scripts/stage_preliminary_review.py --set-status 2.0 withdrawn --r
 
 ## Publish a detailed design
 
-Export the STEP from the registered Fusion design. Write a design source whose robot solids are `part` entries placed from that STEP, and a judgement file that repeats the motion cases, cycle and displaced control of the effective preliminary release. Generate the solids and run the [layout check](preliminary-design.md). Keep the design source, the judgement file, the generated solids, `receipt.json` and `missions.json` (or `judgement.json`) in the repository at `cad/detailed-design/designs/ID/`.
+Export the STEP from the registered Fusion design. Write a design source whose robot solids are `part` entries placed from that STEP, and a `judgement.json` (`layout-judgement@2`) that repeats the motion cases, cycle and displaced control of the effective preliminary release. Generate the solids, run `preliminary-check` and `preliminary-page` to issue `layout-verdict.json`, `review.html` and `review-scene.json.gz`. Keep the design source, `judgement.json`, `requirements.json`, `narrative.md` and generated solids in the repository at `cad/detailed-design/designs/ID/`.
 
 ```sh
 node PLUGIN/scripts/detailed-design-release.mjs stage . --design 1.1 --inputs cad/detailed-design/designs/1.1 --preliminary 1.0 --authority cad/fusion-authority.json --lineage cad/lineage.json
