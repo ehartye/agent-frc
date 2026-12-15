@@ -40,7 +40,7 @@ node scripts/design.mjs preliminary-check layout-trial cad/preliminary-design/re
 
 The carrier rotates 90° with a finite article while a neighbouring slide travels 12 mm. A separate park motion returns the carrier and slide. The service motion withdraws the group 80 mm. Each stage reserves 1 mm between unrelated solids. The layout clears acquisition, the loaded turn, release, parking and service withdrawal.
 
-As a control, moving a fixed rail 50 mm into the arc leaves both operating end poses clear and puts the head through the rail at half travel. Read the pair and stroke fraction in the receipt. The example uses invented figures and simple shapes.
+As a control, moving a fixed rail 50 mm into the arc leaves both operating end poses clear and puts the head through the rail at half travel. Read the pair and stroke fraction in the verdict. The example uses invented figures and simple shapes.
 
 The invented robot weighs 11 to 13.5 kg against its 15 kg limit. Its 11.2 to 14 kg running estimate includes the article. Simultaneous demand of 32 to 50 A leaves 10.0 to 11.264 V in the weak-pack case, above the 9.2 V required. Raise the drive's upper estimate from 30 A to 80 A in the loaded turn and the low end falls to 8.5 V. That change reopens the layout decision with identical geometry.
 
@@ -147,7 +147,7 @@ Under `narrative.objectives`, give each objective and fallback an `objective`, a
 
 For each solid and fixture, set `presentation.components[NAME].purpose` and `.rationale`. Explain the function and the reason this architecture needs the solid. These appear in the review page's inspector. The same entry takes the optional display `name`, `category`, `subsystem` and `material`, so a rename is a presentation edit.
 
-A missing explanation or an open narrative objective leaves the receipt `provisional`, unless another finding already blocks it.
+A missing explanation or an open narrative objective leaves the verdict `provisional`, unless another finding already blocks it.
 
 ### Move a payload by contact transport
 
@@ -281,12 +281,12 @@ Serve the generated `review.html` and its `review-scene.json.gz` over HTTP and o
 
 The page fetches and decompresses the scene, which holds every value it shows. Use `design preliminary-page ... --check` to verify the scene against the selected issued capture and authored presentation.
 
-Select an animation, orbit and pan around its solids, then play or scrub the position on the path. The page uses the same starting poses and ordered rigid transformations as the check, including simultaneous motion. The frames illustrate the stroke. The receipt gives the numerical bound, obstruction or open interval.
+Select an animation, orbit and pan around its solids, then play or scrub the position on the path. The page uses the same starting poses and ordered rigid transformations as the check, including simultaneous motion. The frames illustrate the stroke. The verdict gives the numerical bound, obstruction or open interval.
 
 How the check counts pairs:
 
 - Stationary pairs are checked in each retained scene.
-- Pairs whose relative pose stays constant, including members carried by the same motion, are cleared without an exact query when their bounding boxes are more than `minGapMm` plus 0.001 mm apart. The receipt omits these rows and counts them in the case's `counts.constantPoseBroadPhase`.
+- Pairs whose relative pose stays constant, including members carried by the same motion, are cleared without an exact query when their bounding boxes are more than `minGapMm` plus 0.001 mm apart. The verdict omits these rows and counts them in the case's `counts.constantPoseBroadPhase`.
 - An exact constant-pose result is reused across cases only when both bodies have the same source solid and initial pose. `counts.constantPoseReused` records each reuse.
 
 The scene stores one tessellation per body in its placed STEP pose. Each case carries only its frame placements, so the scene grows with the number of bodies and frames, not with the number of cases.
@@ -376,11 +376,11 @@ Read it after every check and clear each `floating` and `off the floor` line. Ho
 - **Left out:** field fixtures, game pieces (`payload` groups), `service` groups and components whose `volumeType` is `gauge`.
 - **The floor** is Z = 0 in the robot frame. State another height as `attachment.floorZMm`.
 
-The receipt carries the same report in its `attachment` field: `floating` (each with its `group`, `nearest` attached solid and `gapMm`), `heldByMountOnly`, `unmountedAllowances`, `onUnmountedAllowance`, `fixturesOffFloor` and `suspendedFixtures`.
+The verdict carries the same report in its `attachment` field: `floating` (each with its `group`, `nearest` attached solid and `gapMm`), `heldByMountOnly`, `unmountedAllowances`, `onUnmountedAllowance`, `fixturesOffFloor` and `suspendedFixtures`.
 
 The stock review page lists every row under **Attachment: nothing floats**, below the required components. Choose a row to select that solid in the model. An unmounted allowance is drawn hatched and the inspector shows its reason.
 
-A floating solid or a field fixture off the floor that no label explains fails the layout: the receipt's status is `blocked`, its first unmet requirement names each one, and the layout is not layout-checked until each is supported, mounted or labelled with its reason.
+A floating solid or a field fixture off the floor that no label explains fails the layout: the verdict's status is `blocked`, its first unmet requirement names each one, and the layout is not layout-checked until each is supported, mounted or labelled with its reason.
 
 The library measures it at the start pose of the opening stage. `--quiet` omits the stderr lines.
 
@@ -435,11 +435,11 @@ Record the path tolerance each case was split at as `pathToleranceMm` in its ent
 [scope] note: the layout has 96 solids, past the guideline of about 80 and lift-loaded is checked to a 2 mm path tolerance, finer than the guideline of 10 mm. This is information and does not change the result. Check in with the user and agree a bounded extended budget (what detail, for which question, how much time or how many cases or solids, and when it stops) before going deeper, then record it under scopeGuidelines.extendedBudget in the judgement file.
 ```
 
-The receipt carries the same figures in its `scope` field: `solids`, `fieldFixtures`, the `guideline` figures and whether they came from the plugin default or the judgement file, `finestPathToleranceMm` with its case, the number of cases with no declared tolerance, the guidelines `passed`, and the agreed `extendedBudget` when one is recorded. The report is information. It never changes a status, a missing input or an exit code, and the publication check does not read it. A plan that sets none of these keys is checked as before; its receipt gains only the `scope` field. `--quiet` omits the stderr lines and keeps the field.
+The verdict carries the same figures in its `scope` field: `solids`, `fieldFixtures`, the `guideline` figures and whether they came from the plugin default or the judgement file, `finestPathToleranceMm` with its case, the number of cases with no declared tolerance, the guidelines `passed`, and the agreed `extendedBudget` when one is recorded. The report is information. It never changes a status, a missing input or an exit code, and the publication check does not read it. A plan that sets none of these keys is checked as before; its verdict gains only the `scope` field. `--quiet` omits the stderr lines and keeps the field.
 
 ## Interactions, trials and adjustments
 
-An **interaction** is a game piece meeting the robot or the field: a pickup, a hand-off, a hold, a launch. The design source declares each one with its piece, its section plane, the solids it meets and where the piece sits, and the trials and adjustments that go with it. The library computes plain facts about each interaction and runs each trial; the layout check judges what those facts mean and records it in the receipt. [The library's interactions, trials and adjustments](https://github.com/ehartye/frc-design-kernel/blob/main/DESIGN.md)
+An **interaction** is a game piece meeting the robot or the field: a pickup, a hand-off, a hold, a launch. The design source declares each one with its piece, its section plane, the solids it meets and where the piece sits, and the trials and adjustments that go with it. The library computes plain facts about each interaction and runs each trial; the layout check judges what those facts mean and records it in the verdict. [The library's interactions, trials and adjustments](https://github.com/ehartye/frc-design-kernel/blob/main/DESIGN.md)
 
 Say in the judgement file what each interaction decides and which trial answers it:
 
@@ -475,7 +475,7 @@ The guidelines, kept in the plugin, send an interaction to `needs 3D` when:
 - the target is off the plane;
 - the stated approach angle is beyond about 10 degrees.
 
-It goes to `configurable` when a squeeze is deeper than about a tenth of the piece's thickness or a meeting solid is compliant or flexible. These are guidelines. When the author knows better, override the verdict with the reason: `"override": {"verdict": "planar is enough", "reason": "The second ball waits behind the gate"}`. The receipt keeps the screened verdict beside the override, and the review page and the readiness report list every override.
+It goes to `configurable` when a squeeze is deeper than about a tenth of the piece's thickness or a meeting solid is compliant or flexible. These are guidelines. When the author knows better, override the verdict with the reason: `"override": {"verdict": "planar is enough", "reason": "The second ball waits behind the gate"}`. The verdict keeps the screened verdict beside the override, and the review page and the readiness report list every override.
 
 ### Trials and issued evidence
 

@@ -34,10 +34,28 @@ function lowerViaKernel(conceptPath, pythonExe) {
   return JSON.parse(stdout);
 }
 
-function boxCenter(solid) {
-  const s = solid.shape;
-  if (s.kind === 'box') return [0, 1, 2].map(i => 0.5 * (s.fromMm[i] + s.toMm[i]));
+export function shapeCenter(s) {
+  if (!s || typeof s !== 'object') return [0, 0, 0];
+  if (Array.isArray(s.fromMm) && Array.isArray(s.toMm)) return [0, 1, 2].map(i => 0.5 * (s.fromMm[i] + s.toMm[i]));
+  if (Array.isArray(s.centerMm) && s.centerMm.length >= 3) return s.centerMm.slice(0, 3);
+  if (s.kind === 'prism' && Array.isArray(s.outlineMm) && s.outlineMm.length && typeof s.fromMm === 'number' && typeof s.toMm === 'number') {
+    const u = s.outlineMm.reduce((acc, p) => acc + p[0], 0) / s.outlineMm.length;
+    const v = s.outlineMm.reduce((acc, p) => acc + p[1], 0) / s.outlineMm.length;
+    const w = 0.5 * (s.fromMm + s.toMm);
+    if (s.plane === 'xz') return [u, w, v];
+    if (s.plane === 'yz') return [w, u, v];
+    return [u, v, w];
+  }
+  if ((s.kind === 'union' || s.kind === 'intersection') && Array.isArray(s.of) && s.of.length) {
+    const centers = s.of.map(shapeCenter);
+    return [0, 1, 2].map(i => centers.reduce((a, c) => a + c[i], 0) / centers.length);
+  }
+  if (s.kind === 'difference' && s.from) return shapeCenter(s.from);
   return [0, 0, 0];
+}
+
+function boxCenter(solid) {
+  return shapeCenter(solid?.shape);
 }
 
 function computeControl(design) {

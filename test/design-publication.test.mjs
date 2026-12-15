@@ -13,7 +13,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {gzipSync, gunzipSync} from 'node:zlib';
-import {checkProject, compareVerdicts, pluginVersion} from '../scripts/design-publication.mjs';
+import {checkProject, compareVerdicts, pluginVersion, releaseReadiness} from '../scripts/design-publication.mjs';
 import {gatePhysics, preliminaryGate, stageGate, writeGate} from '../scripts/stage-gate.mjs';
 import {commitInputs, issueRelease, listing, planOf, sha, verdictReleaseFixture, write} from './fixtures/preliminary-release.mjs';
 import {openRisk} from './fixtures/ready.mjs';
@@ -831,4 +831,19 @@ test('on a real release a draft revision, a view refresh and a rename are checke
     /Turning carrier 1\.1 is effective and this verdict differs from the published one in .*\. A view refresh keeps the physics\. Work that changes it belongs to 1\.2, staged as a draft/);
   e.commit('changed tolerance');
   assert.match(errorsOf(e.check(renamed)), /Preliminary design Turning carrier 1\.1 is effective, and this change alters its physics: judgement\.json\. An effective design does not change in place\. Open 1\.2 as a draft and make the change there\./);
+});
+
+test('releaseReadiness fails cleanly without spawning layout_check when layout-verdict.json is absent', t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'release-readiness-fallback-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const inputs = path.join(root, 'cad/preliminary-design/releases/1.0'), published = path.join(root, 'docs/preliminary-design/releases/1.0');
+  write(inputs, 'judgement.json', {schema: 'agent-frc/layout-judgement@2', issue: 'synthetic', risks: []});
+  write(published, 'release.json', {schema: 'agent-frc/preliminary-release@1', release: '1.0'});
+  const missing = releaseReadiness(root, inputs, published, 'Carrier 1.0');
+  assert.equal(missing.met, 1);
+  assert.match(missing.criteria[0].reasons[0], /Missing published layout-verdict\.json/);
+  write(published, 'receipt.json', {schema: 'agent-frc/preliminary-layout-result@1'});
+  const legacy = releaseReadiness(root, inputs, published, 'Carrier 1.0');
+  assert.equal(legacy.met, 1);
+  assert.match(legacy.criteria[0].reasons[0], /uses legacy receipt\.json/);
 });

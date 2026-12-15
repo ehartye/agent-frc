@@ -72,7 +72,7 @@ The [scene data table](review-layout-template.md#scene-data-and-who-supplies-it)
 
 ## Evidence behind the picture
 
-The check builds the scene and the receipt together, so the page shows the checked numbers without any binding step from you. What you supply is honest labelling:
+The check builds the scene and the verdict together, so the page shows the checked numbers without any binding step from you. What you supply is honest labelling:
 
 1. Label imposed payload motion as prescribed. A collision-free carried path shows clearance only. [Retention and what moved the piece](trials.md#test-retention-when-a-piece-is-lifted-or-tipped)
 2. Give each clearance its method and tolerance. Sampled poses show clearance only at those samples.
@@ -89,7 +89,7 @@ After every publish, open the published page yourself. This short form takes abo
 2. The title shows the design's name, version, draft and status.
 3. Each entry in the animation list plays its whole phase, and each replay plays. The check results list every case under its phase.
 4. One picked solid shows its purpose and rationale.
-5. The weight and voltage figures match the receipt.
+5. The weight and voltage figures match the verdict.
 
 Run the [full handoff check](review-layout-template.md#handoff-check) once, before proposing the design as effective.
 

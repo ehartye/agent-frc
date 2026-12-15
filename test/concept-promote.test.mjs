@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { toSI, fromSI, validateConceptBot } from '../scripts/concept-bot.mjs';
 import { deriveMeasuredConcept } from '../scripts/concept-retest.mjs';
-import { promoteConcept } from '../scripts/concept-promote.mjs';
+import { promoteConcept, shapeCenter } from '../scripts/concept-promote.mjs';
 import { waivePremise } from '../scripts/concept-waive.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -141,4 +141,44 @@ test('promoteConcept scaffolds requirements.json, starter motors/drives and risk
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('promoteConcept computes displaced control offset for prism frame_base and non-box moving shapes', { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Requires frc_design_kernel Python runtime' }, () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'concept-promote-prism-'));
+  try {
+    const chamfered = structuredClone(turret);
+    chamfered.id = 'chamfered-turret';
+    chamfered.body.frameProfile = { kind: 'rear-chamfer', shortSideFractions: [0.1, 0.1] };
+    mkdirSync(path.join(root, 'concepts'), { recursive: true });
+    writeFileSync(path.join(root, 'concepts/chamfered.json'), JSON.stringify(chamfered, null, 2) + '\n');
+    mkdirSync(path.join(root, 'sel'), { recursive: true });
+    writeFileSync(path.join(root, 'sel/concept-selection.json'), JSON.stringify({
+      schema: 'agent-frc/concept-selection@1',
+      selected: 'chamfered-turret',
+      scenarioId: 'invented-study',
+      basis: 'Leads on mean margin.',
+      concept: { file: 'concepts/chamfered.json' },
+      premises: [],
+    }, null, 2) + '\n');
+    const res = promoteConcept({
+      projectRoot: root,
+      selectionFile: 'sel/concept-selection.json',
+      release: '1.0',
+      pythonExe: process.env.PYTHON,
+    });
+    const judgement = JSON.parse(readFileSync(path.join(root, res.judgementFile), 'utf8'));
+    assert.equal(judgement.control.moving.length > 0, true);
+    assert.equal(judgement.control.offsetMm.some(v => Math.abs(v) > 0), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('shapeCenter handles box, cylinder, sphere and prism across planes', () => {
+  assert.deepEqual(shapeCenter({ kind: 'box', fromMm: [-10, 0, 20], toMm: [30, 40, 60] }), [10, 20, 40]);
+  assert.deepEqual(shapeCenter({ kind: 'cylinder', fromMm: [0, 10, 20], toMm: [0, 30, 20], radiusMm: 15 }), [0, 20, 20]);
+  assert.deepEqual(shapeCenter({ kind: 'sphere', centerMm: [12, -8, 5], radiusMm: 20 }), [12, -8, 5]);
+  assert.deepEqual(shapeCenter({ kind: 'prism', plane: 'xy', outlineMm: [[-10, -20], [10, -20], [10, 20], [-10, 20]], fromMm: 10, toMm: 30 }), [0, 0, 20]);
+  assert.deepEqual(shapeCenter({ kind: 'prism', plane: 'xz', outlineMm: [[0, 0], [20, 0], [20, 40], [0, 40]], fromMm: 6, toMm: 14 }), [10, 10, 20]);
+  assert.deepEqual(shapeCenter({ kind: 'difference', from: { kind: 'sphere', centerMm: [5, 6, 7], radiusMm: 10 }, cut: [] }), [5, 6, 7]);
 });

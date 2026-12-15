@@ -7,13 +7,14 @@
  */
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {cpSync, existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {checkProject} from '../scripts/design-publication.mjs';
-import {markEffective as markEffectiveWithGate, refresh, stageInProgress, withdraw} from '../scripts/detailed-design-release.mjs';
+import {copyInputs, markEffective as markEffectiveWithGate, refresh, stageInProgress, withdraw} from '../scripts/detailed-design-release.mjs';
+import {gatePhysics} from '../scripts/stage-gate.mjs';
 import reproduces from './fixtures/gate-reproduces.mjs';
 
 // These invented designs hold no solid, so the layout check of the stage gate is stood in for: it reproduces the receipt.
@@ -188,3 +189,78 @@ test('the command line runs each command and reports a refusal', t => {
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /already withdrawn[\s\S]*Usage: detailed-design-release\.mjs stage PROJECT/);
 });
+
+test('markEffective refuses legacy receipt.json cleanly when run is not mocked', t => {
+  const p = project(t);
+  p.stage();
+  assert.throws(() => markEffectiveWithGate({project: p.root, design: '1.0', readiness: p.review('pass')}),
+    /uses legacy receipt\.json.*layout-verdict@1/);
+});
+
+test('WP8 detailed design stages layout-verdict@1 and passes un-mocked stageGate with --records-dir',
+  {skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Requires frc_design_kernel Python runtime'}, t => {
+    const season = mkdtempSync(path.join(os.tmpdir(), 'detailed-wp8-'));
+    t.after(() => rmSync(season, {recursive: true, force: true}));
+    const plugin = path.resolve(path.dirname(script), '..');
+    const py = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+    const git = (...args) => execFileSync('git', ['-C', season, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim();
+    const runPy = (...args) => execFileSync(py, ['-B', ...args], {cwd: season, encoding: 'utf8', stdio: 'pipe'});
+    const runNode = (...args) => execFileSync(process.execPath, args, {cwd: season, encoding: 'utf8', stdio: 'pipe'});
+
+    runPy(path.join(plugin, 'examples/design-source/create.py'), season, '--release', '1.0');
+    runPy(path.join(plugin, 'test/fixtures/ready_example.py'), season, '1.0', 'Turning carrier');
+    git('init', '-q'); git('add', '-A'); git('commit', '-q', '-m', 'draft preliminary 1.0');
+    git('branch', '-M', 'main'); git('branch', '-f', 'origin/main');
+    runPy(path.join(plugin, 'scripts/stage_preliminary_review.py'), '--set-status', '1.0', 'effective');
+    git('add', '-A'); git('commit', '-q', '-m', 'effective preliminary 1.0');
+
+    // Create detailed design inputs under cad/detailed-design/designs/1.0 placing a real part from export.step.
+    const dRel = 'cad/detailed-design/designs/1.0', dDir = path.join(season, dRel), pDir = path.join(season, 'cad/preliminary-design/releases/1.0');
+    mkdirSync(path.join(dDir, 'records'), {recursive: true});
+    copyFileSync(path.join(pDir, 'generated/design.step'), path.join(dDir, 'export.step'));
+    copyFileSync(path.join(pDir, 'narrative.md'), path.join(dDir, 'narrative.md'));
+    copyFileSync(path.join(pDir, 'page.json'), path.join(dDir, 'page.json'));
+    const src = read(path.join(pDir, 'design.json'));
+    src.solids = src.solids.map(s => (s.name === 'rail' ? {name: 'rail', group: s.group, part: {file: 'export.step', solid: 'rail'}, ...(s.massKg !== undefined ? {massKg: s.massKg} : {})} : s));
+    write(season, dRel + '/design.json', src);
+    const j = read(path.join(pDir, 'judgement.json'));
+    j.issue = 'detailed-wp8-1.0';
+    j.source = {file: dRel + '/design.json'};
+    j.records = {folder: dRel + '/records'};
+    j.narrative.file = dRel + '/narrative.md';
+    j.page = {file: dRel + '/page.json'};
+    write(season, dRel + '/judgement.json', j);
+
+    runPy('-m', 'frc_design_kernel', 'build', dRel + '/design.json', '--out', dRel + '/generated');
+    runPy('-m', 'frc_design_kernel', 'try', dRel + '/design.json', '--out', dRel + '/records');
+    runPy('-m', 'frc_design_kernel', 'measure', dRel + '/design.json', '--out', dRel + '/records', '--extremes', '--min-gap', '1');
+    runNode(path.join(plugin, 'scripts/design.mjs'), 'preliminary-check', '.', dRel + '/judgement.json', '--require-checked', '--quiet');
+    runNode(path.join(plugin, 'scripts/design.mjs'), 'preliminary-page', '.', dRel + '/judgement.json', '--quiet');
+
+    const stepSha = sha(readFileSync(path.join(dDir, 'export.step')));
+    const staged = stageInProgress({
+      project: season, design: '1.0', inputs: dRel, preliminary: '1.0',
+      authority: 'cad/fusion-authority.json', lineage: 'cad/lineage.json',
+      replay: () => ({archiveSha256: sha('fusion-archive'), stepSha256: stepSha, configuration: 'Turning carrier detailed'}),
+    });
+    assert.equal(staged.designStatus['1.0'], 'in-progress');
+    const pubDir = path.join(season, detail, 'designs/1.0');
+    assert.ok(existsSync(path.join(pubDir, 'layout-verdict.json')));
+    assert.equal(checkProject(season, {log: () => {}}).errors.length, 0);
+
+    // Readiness review result matching export.step, then commit inputs before running the un-mocked stageGate!
+    write(season, 'cad/detailed-design/readiness-result.json', {
+      schema: 'agent-frc/mechanical-readiness-result@1', configuration: 'Turning carrier detailed',
+      stepSha256: stepSha, archiveSha256: sha('fusion-archive'), buildReadiness: 'pass', showcaseEligibility: 'pass', findings: [],
+    });
+    write(season, dRel + '/.gitignore', 'review-scene.json.gz\nrecords/layout-*/\nrecords/layout-issue.json\n');
+    git('add', '-A'); git('commit', '-q', '-m', 'stage detailed 1.0 draft');
+
+    const effective = markEffectiveWithGate({project: season, design: '1.0', readiness: 'cad/detailed-design/readiness-result.json'});
+    assert.equal(effective.designStatus['1.0'], 'effective');
+    assert.match(effective.report, /\[gate\] Detailed design Turning carrier 1\.0: the full layout check ran on the committed design and reproduced the published verdict/);
+    const gate = read(path.join(pubDir, 'gate.json'));
+    const pubVerdict = read(path.join(pubDir, 'layout-verdict.json'));
+    assert.deepEqual([gate.verdict, gate.phase, gate.physics], ['pass', 'detailed-design', gatePhysics(pubVerdict)]);
+    assert.deepEqual(checkProject(season, {log: () => {}}).errors, []);
+  });
