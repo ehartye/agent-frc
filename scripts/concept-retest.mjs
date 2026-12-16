@@ -90,6 +90,17 @@ export function deriveMeasuredConcept(conceptDoc, verdict, issueName) {
       measured.storage.transferTime = setObserved(measured.storage.transferTime, 'storage.transferTime', obsVal, `Observed in ${issueName}.`);
     } else if (p.pointer === '/outputs/0/secondsPerPiece/value' && measured.outputs?.[0]?.secondsPerPiece) {
       measured.outputs[0].secondsPerPiece = setObserved(measured.outputs[0].secondsPerPiece, 'outputs[].secondsPerPiece', obsVal, `Observed in ${issueName}.`);
+    } else {
+      const capMatch = /^\/storage\/capacity\/([^/]+)\/value$/.exec(p.pointer);
+      const pieceKey = capMatch?.[1]?.replace(/~1/g, '/').replace(/~0/g, '~');
+      if (pieceKey && measured.storage?.capacity?.[pieceKey]) {
+        measured.storage.capacity[pieceKey] = setObserved(
+          measured.storage.capacity[pieceKey],
+          'storage.capacity.*',
+          Math.max(1, Math.round(obsVal)),
+          `Observed in ${issueName}.`,
+        );
+      }
     }
   }
   return measured;

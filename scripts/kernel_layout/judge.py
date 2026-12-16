@@ -10,9 +10,9 @@ unmet; otherwise it is layout-checked.
 """
 from .attachment import floating
 
-BLOCKING = ("clearance", "weight", "voltage", "floating")
+BLOCKING = ("clearance", "weight", "voltage", "floating", "cargo")
 # The order in which the first unmet requirement is named.
-ORDER = ("clearance", "weight", "voltage", "floating", "control", "premise")
+ORDER = ("clearance", "weight", "voltage", "floating", "cargo", "control", "premise")
 
 
 def gap_row(row):

@@ -77,6 +77,7 @@
       "physics-identity.test.mjs",
       "placement-witness.test.mjs",
       "planar-observation.test.mjs",
+      "preliminary-field-glb.test.mjs",
       "preliminary-release.test.mjs",
       "project-ci.test.mjs",
       "project-layout-evidence.test.mjs",
@@ -127,6 +128,7 @@
     ],
     "kernel": [
       "cad-appearance-render.test.mjs",
+      "cargo-gate.test.mjs",
       "concept-north-star-kernel.test.mjs",
       "design-audit-library.test.mjs",
       "design-publication.test.mjs",

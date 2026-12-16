@@ -285,6 +285,36 @@
       "x-supplier": "optional",
       "description": "Conceptual North Star scorecard and 3D envelope wireframe bounds derived from accepted conceptual premises and the 3D envelope job."
     },
+    "cargo": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "x-supplier": "optional",
+      "description": "Optional cargo capacity, bay clearance, passage probe and loaded mass verification summary from the kernel cargo job."
+    },
+    "fieldCadSha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$",
+      "x-supplier": "optional",
+      "description": "Deterministic SHA-256 of the season field STEP CAD asset for /__field-cache/<sha>/viewer-field.glb hydration."
+    },
+    "fieldTransformMm": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "minItems": 16,
+      "maxItems": 16,
+      "items": {
+        "type": "number"
+      },
+      "x-supplier": "optional",
+      "description": "Column-major 4x4 transform mapping field CAD metres to robot design millimetres (defaults to 1000x scale at origin)."
+    },
     "palette": {
       "type": "object",
       "x-supplier": "plugin",
@@ -1238,6 +1268,10 @@
             "type": "string"
           },
           "description": "The drives whose motor this solid is."
+        },
+        "overlayHiddenWhenFieldGlb": {
+          "type": "boolean",
+          "description": "Hide this coarse fixture overlay body when the hydrated field GLB renders."
         }
       },
       "additionalProperties": false
@@ -1352,6 +1386,18 @@
             "null"
           ],
           "description": "drive, or the cause a motion no motor drives states: hand, spring, gravity or piece."
+        },
+        "fieldXform": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 16,
+          "maxItems": 16,
+          "items": {
+            "type": "number"
+          },
+          "description": "Optional per-case column-major 4x4 transform overriding fieldTransformMm."
         }
       },
       "additionalProperties": false

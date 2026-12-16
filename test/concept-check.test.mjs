@@ -10,7 +10,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { screenConceptLimits } from '../scripts/concept-limit-screen.mjs';
+import { isConceptFeasible } from '../scripts/concept-check.mjs';
+import { screenConceptLimits, screenCapacityLimits } from '../scripts/concept-limit-screen.mjs';
+import { pinnedKernelRevision } from '../scripts/game-runtime.mjs';
 
 const read = rel => JSON.parse(readFileSync(new URL('../' + rel, import.meta.url)));
 const turret = read('examples/concept-bots/turret-shooter.json');
@@ -75,3 +77,92 @@ test('reject a legacy rule profile and keep concept validation before runtime se
   assert.equal(input.status,2);
   assert.match(input.stderr,/drive\.topSpeed/);
 });
+
+test('screenCapacityLimits rejects physically impossible volumetric claims while passing realistic counts', () => {
+  const pieceMetrics = {
+    tile: {
+      term: 'tile',
+      shape: 'SPHERE',
+      narrowMm: 150,
+      dimensionsMm: [150, 150, 150],
+      solidVolumeM3: (4 / 3) * Math.PI * (0.075 ** 3),
+      theoreticalPackingFraction: 0.7405,
+    },
+  };
+  // turret has ~0.71 * 0.71 * 0.56 = 0.28 m3 -> ~38 realistic max for 150 mm sphere (0.001767 m3).
+  const ok = screenCapacityLimits(turret, pieceMetrics);
+  assert.equal(ok.length, 1);
+  assert.equal(ok[0].status, 'pass');
+  assert.equal(isConceptFeasible({ capacityChecks: ok, designIntent: [], reply: { readings: [] } }), true);
+
+  const oversubscribed = structuredClone(turret);
+  oversubscribed.storage.capacity.tile.value = 120;
+  const bad = screenCapacityLimits(oversubscribed, pieceMetrics);
+  assert.equal(bad.length, 1);
+  assert.equal(bad[0].status, 'fail');
+  assert.match(bad[0].reason, /realistic|theoretical/);
+  assert.equal(isConceptFeasible({ capacityChecks: bad, designIntent: [], reply: { readings: [] } }), false);
+});
+
+test('concept-check CLI preserves valid:true JSON and exits 1 on infeasible limit, 0 when feasible, and robot-limit-scope emits pieceMetrics',
+  { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Requires frc_design_kernel Python runtime' }, t => {
+    const py = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+    const dir = mkdtempSync(path.join(tmpdir(), 'concept-cap-cli-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const seedPy = `
+import json, sys
+from dataclasses import replace
+from pathlib import Path
+import game_model.example_season as es
+from game_model import Band, Belonging, Blank, Choice, Count, Dimension, Exactness, Fact, Firmness, Gap, Length, Measure, NotStated, Piece, Season, Shape, Supply
+from game_model.snapshots import write_snapshot
+
+root = Path(sys.argv[1])
+facts = []
+for v in vars(es).values():
+    if isinstance(v, (Fact, NotStated, Gap)):
+        facts.append(v)
+    elif isinstance(v, tuple):
+        facts.extend(x for x in v if isinstance(x, (Fact, NotStated, Gap)))
+tile = Piece(id="piece.tile", label="tile", term="tile", sources=(es.X103,), shape=Shape.BALL, firmness=Firmness.RIGID, belongs=Belonging.EACH_ALLIANCE)
+tile_d = Dimension(id="dim.tile-d", label="tile", sources=(es.X103,), of=tile, measure=Measure.DIAMETER,
+                   value=Band(nominal=Length(150, "mm"), least=Length(148, "mm"), most=Length(152, "mm"), exactness=Exactness.NOMINAL), reference=Blank.NOT_APPLICABLE)
+tile_sup = Supply(id="supply.tiles", label="tiles", sources=(es.X103,), piece=tile, at=es.FIELD, whose=Belonging.EACH_ALLIANCE, least=Count(200), most=Count(200), chosen=Choice.FIXED, share_of=())
+write_snapshot(Season([*facts, tile, tile_d, tile_sup]), root / "snap.json")
+`;
+    const seedRun = spawnSync(py, ['-B', '-c', seedPy, dir], { encoding: 'utf8' });
+    assert.equal(seedRun.status, 0, seedRun.stderr);
+
+    // Verify robot-limit-scope.py emits pieceMetrics from snap.json with M2 Python.
+    const scopePy = fileURLToPath(new URL('../scripts/robot-limit-scope.py', import.meta.url));
+    writeFileSync(path.join(dir, 'empty.json'), '[]');
+    const selJson = JSON.stringify({ snapshot: path.join(dir, 'snap.json'), events: [] });
+    const scopeRun = spawnSync(py, ['-B', scopePy, selJson, path.join(dir, 'empty.json'), path.join(dir, 'empty.json')], { cwd: dir, encoding: 'utf8' });
+    assert.equal(scopeRun.status, 0, scopeRun.stderr);
+    const scopeOut = JSON.parse(scopeRun.stdout);
+    assert.ok(scopeOut[0]?.pieceMetrics?.tile, 'robot-limit-scope must emit pieceMetrics for tile');
+    assert.equal(Math.round(scopeOut[0].pieceMetrics.tile.narrowMm), 150);
+
+    const okBot = structuredClone(turret);
+    okBot.mass = { min: 30, max: 35, unit: 'kg', label: 'assumed', basis: 'Under 50 kg.' };
+    writeFileSync(path.join(dir, 'ok.json'), JSON.stringify(okBot, null, 2));
+    const passRes = spawnSync(process.execPath, [cli, 'ok.json', '--snapshot', 'snap.json', '--kernel-revision', pinnedKernelRevision], {
+      cwd: dir, encoding: 'utf8',
+    });
+    assert.equal(passRes.status, 0, passRes.stderr);
+    const passDoc = JSON.parse(passRes.stdout);
+    assert.equal(passDoc.valid, true);
+    assert.equal(passDoc.feasible, true);
+    assert.ok(Array.isArray(passDoc.limits.capacityChecks));
+
+    const badBot = structuredClone(okBot);
+    badBot.mass = { min: 70, max: 80, unit: 'kg', label: 'assumed', basis: 'Over 65 kg.' };
+    writeFileSync(path.join(dir, 'bad.json'), JSON.stringify(badBot, null, 2));
+    const failRes = spawnSync(process.execPath, [cli, 'bad.json', '--snapshot', 'snap.json', '--kernel-revision', pinnedKernelRevision], {
+      cwd: dir, encoding: 'utf8',
+    });
+    assert.equal(failRes.status, 1, failRes.stderr);
+    const failDoc = JSON.parse(failRes.stdout);
+    assert.equal(failDoc.valid, true);
+    assert.equal(failDoc.feasible, false);
+  });

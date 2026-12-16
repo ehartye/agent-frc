@@ -121,8 +121,79 @@ export function deriveDesignIntent(document) {
   return Object.keys(out).length ? out : null;
 }
 
+const DEFAULT_GROUND_CLEARANCE_M = 0.0508;
+const DEFAULT_MAX_USABLE_FRACTION = 0.45;
+const DEFAULT_BULK_PACKING_FRACTION = 0.55;
+
+const normPiece = token => String(token ?? '').trim().toLowerCase().replace(/^piece\./, '').replace(/_/g, ' ');
+
+function lookupMetrics(pieceMetrics, pieceKey) {
+  if (!pieceMetrics || typeof pieceMetrics !== 'object') return null;
+  const target = normPiece(pieceKey);
+  if (pieceMetrics[target]) return pieceMetrics[target];
+  for (const [k, v] of Object.entries(pieceMetrics)) {
+    if (normPiece(k) === target) return v;
+  }
+  return null;
+}
+
+export function screenCapacityLimits(document, pieceMetrics, {
+  maxUsableFraction = DEFAULT_MAX_USABLE_FRACTION,
+  bulkPackingFraction = DEFAULT_BULK_PACKING_FRACTION,
+} = {}) {
+  const capMap = document?.storage?.capacity;
+  const body = document?.body;
+  if (!capMap || typeof capMap !== 'object' || !body || !pieceMetrics || typeof pieceMetrics !== 'object') return [];
+  const len = (q, field) => (q && Number.isFinite(q.value) && typeof q.unit === 'string') ? toSI(q.value, field, q.unit) : null;
+  const fl = len(body.frameLength, 'body.frameLength');
+  const fw = len(body.frameWidth, 'body.frameWidth');
+  const sh = len(body.stowedHeight, 'body.stowedHeight');
+  if (fl === null || fw === null || sh === null) return [];
+  let areaM2 = fl * fw;
+  if (body.frameProfile?.kind === 'rear-chamfer') {
+    const [fx, fy] = body.frameProfile.shortSideFractions ?? [0.1, 0.1];
+    const hx = 0.5 * fl, hy = 0.5 * fw;
+    const cx = Math.min(hx * 0.4, 2.0 * hx * Number(fx));
+    const cy = Math.min(hy * 0.4, 2.0 * hy * Number(fy));
+    areaM2 = Math.max(0.0, areaM2 - cx * cy);
+  }
+  const gcM = body.groundClearance ? (len(body.groundClearance, 'body.groundClearance') ?? DEFAULT_GROUND_CLEARANCE_M) : DEFAULT_GROUND_CLEARANCE_M;
+  const hClearM = Math.max(0.0, sh - gcM);
+  const hClearMm = hClearM * 1000.0;
+  const volM3 = areaM2 * hClearM;
+  const checks = [];
+  for (const [pieceKey, capQ] of Object.entries(capMap)) {
+    const metrics = lookupMetrics(pieceMetrics, pieceKey);
+    const vol = Number(metrics?.solidVolumeM3 ?? metrics?.solid_volume_m3);
+    const kepler = Number(metrics?.theoreticalPackingFraction ?? metrics?.theoretical_packing_fraction);
+    const narrowMm = Number(metrics?.narrowMm ?? metrics?.narrow_mm);
+    if (!metrics || !Number.isFinite(vol) || vol <= 0 || !Number.isFinite(kepler) || !Number.isFinite(narrowMm)) continue;
+    const claimed = Math.round(Number(capQ?.value ?? capQ));
+    if (!Number.isFinite(claimed)) continue;
+    const theoreticalMax = Math.floor(volM3 * kepler / vol);
+    const realisticMax = Math.floor(volM3 * maxUsableFraction * bulkPackingFraction / vol);
+    const reasons = [];
+    if (hClearMm < narrowMm) reasons.push(`clear height ${hClearMm.toFixed(1)} mm < piece narrow dimension ${narrowMm.toFixed(1)} mm`);
+    if (claimed > theoreticalMax) reasons.push(`claimed capacity ${claimed} > theoretical packing bound ${theoreticalMax}`);
+    if (claimed > realisticMax) reasons.push(`claimed capacity ${claimed} > realistic usable envelope bound ${realisticMax}`);
+    checks.push({
+      piece: pieceKey,
+      claimed,
+      theoreticalMax,
+      realisticMax,
+      envelopeVolumeM3: Number(volM3.toFixed(6)),
+      pieceVolumeM3: Number(vol.toFixed(8)),
+      narrowMm: Number(narrowMm.toFixed(3)),
+      clearHeightMm: Number(hClearMm.toFixed(3)),
+      status: reasons.length ? 'fail' : 'pass',
+      reason: reasons.length ? reasons.join('; ') : null,
+    });
+  }
+  return checks;
+}
+
 /** Keep native claim evaluation and evidence coverage side by side. Coverage never changes a kernel finding. */
-export function screenConceptLimits(document, {runtime, selection, edition, reading, root, claimInput, limitEvidence}) {
+export function screenConceptLimits(document, {runtime, selection, edition, reading, root, claimInput, limitEvidence, pieceMetrics}) {
   const claims=input(root,claimInput), evidence=input(root,limitEvidence);
   if(!Array.isArray(claims.value) || claims.value.some(claim=>!claim || typeof claim!=='object' || Array.isArray(claim)))
     throw Error('Robot claims must be a file containing an array of native kernel Claims.');
@@ -169,6 +240,8 @@ export function screenConceptLimits(document, {runtime, selection, edition, read
       },
     };
   });
+  const scopeMetrics = pieceMetrics ?? scopes.find(row => selectedReading === undefined || row.reading === selectedReading)?.pieceMetrics ?? scopes[0]?.pieceMetrics;
+  const capacityChecks = screenCapacityLimits(document, scopeMetrics);
   return {
     basis:{kernelRevision:runtime.provenance.revision,season:selection.season??null,edition,events:selection.events,
       ...(selection.snapshot?{snapshot:{file:posix(path.relative(root,selection.snapshot)),sha256:readStudy(selection.snapshot).sha256}}:{}),
@@ -177,6 +250,7 @@ export function screenConceptLimits(document, {runtime, selection, edition, read
     reply,
     coverage,
     designIntent,
+    capacityChecks,
     massBudget:assumedMass(document,scopes,selectedReading),
   };
 }

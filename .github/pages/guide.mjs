@@ -52,7 +52,7 @@ export const stages = [
     docs: [
       ['Three design phases and their exit criteria', 'docs/design-phase-detail.md'],
       ['Run the layout check and read the issued verdict', 'docs/preliminary-design.md#run-the-check'],
-      ['Compare modeled mass with the native inspection limits', 'docs/preliminary-design.md#mass-and-voltage-budgets'],
+      ['Compare modeled mass, cargo capacity and loaded drive budgets', 'docs/preliminary-design.md#mass-and-voltage-budgets'],
       ['Keep geometry in the design source and reasons in the judgement file', 'docs/preliminary-design.md#the-design-source-and-the-judgement-file'],
       ['Work in three stages and fix a later finding in the source', 'docs/preliminary-design.md#work-in-three-stages'],
       ['Audit the design source and its escape hatches before a draft and before effective', 'docs/design-audit.md'],

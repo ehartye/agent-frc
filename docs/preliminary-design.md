@@ -249,6 +249,8 @@ For each native inspection rule, the checker submits the high end of the measure
 
 The voltage check compares the low end of the loaded bus with the team's threshold and the motor voltage needed. A current-limited drive fails its check. [Shared electrical loads](shared-power-review.md) explains the accounting.
 
+When `design.cargo` or a `storage.capacity.<piece>` premise is declared, the layout check also runs the kernel `cargo` job: clipping declared bays to the stowed robot envelope, subtracting non-`payload`/non-`fixture` solids to verify `packedCapacityEstimate >= capacity`, sweeping the piece through `passages` (allowing `ignoreSolids` only on `role: "mechanism"` rollers/guides, never `structure`/`drive`/`battery`/`bumper`), checking for full-width overhead bay blockages, verifying modeled `payload` group mass against full load (`capacity * pieceMassKg`), and confirming whole-robot drive `movingKg` includes `dryInspectionMassKg + expectedFullLoadKg`. While payload mass stays excluded from official dry weight limits (`notRobotWeight`), any failing `cargo` geometry, passage, or loaded drive mass blocks the verdict (`status: "blocked"`), and a missing `design.cargo` reopens `storage.capacity.*`.
+
 ## Run the check
 
 From the project root, use `PLUGIN` to name the selected Agent FRC installation.
@@ -277,7 +279,7 @@ For a presentation edit, run `design preliminary-page` by itself. It applies the
 
 ### Look at the result
 
-Serve the generated `review.html` and its `review-scene.json.gz` over HTTP and open the page. `python PLUGIN/scripts/serve_preliminary_review.py` serves the published site from the project root; `python -m http.server` in that folder also works. Opened from `file://` the page cannot load the scene.
+Serve the generated `review.html` and its `review-scene.json.gz` over HTTP and open the page. `npm run showcase:serve` (or `python PLUGIN/scripts/serve_preliminary_review.py`) serves the published site from the project root; `python -m http.server` in that folder also works. Opened from `file://` the page cannot load the scene. When `scene.fieldCadSha256` is present and served via `showcase:serve`, `review.html` fetches `/__field-cache/<sha256>/viewer-field.glb`, transforms it with `fieldXform` or `fieldTransformMm`, and hides coarse `fixture` overlay bodies while preserving `fixtures` solids as an automatic fallback for static hosting or offline viewing.
 
 The page fetches and decompresses the scene, which holds every value it shows. Use `design preliminary-page ... --check` to verify the scene against the selected issued capture and authored presentation.
 

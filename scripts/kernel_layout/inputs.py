@@ -27,12 +27,12 @@ from .files import named, number, read, reference
 
 SCHEMA = "agent-frc/layout-judgement@2"
 REQUIREMENTS = "agent-frc/design-criteria@1"
-INSTALL = "pip install --upgrade git+https://github.com/ehartye/frc-design-kernel@9cf882b85a3567398cd1c0418b538ad2270ea6bf"
+INSTALL = "pip install --upgrade git+https://github.com/ehartye/frc-design-kernel@5443e51ab7e3de0139ca82e448b64767a8a016c3"
 ROLES = ("structure", "bumper", "drive", "battery", "mechanism", "payload", "service", "other", "fixture")
 # Group roles that are not physical robot parts: game pieces, and service gauges or clearance envelopes.
 NOT_ROBOT = ("payload", "service")
 # What belongs to the design source. A judgement file that carries one of these is refused, naming it.
-SOURCE_KEYS = ("groups", "mounts", "contacts", "solids", "fixtures", "poses", "stages", "datum", "step", "design", "drives", "battery")
+SOURCE_KEYS = ("groups", "mounts", "contacts", "solids", "fixtures", "poses", "stages", "datum", "step", "design", "drives", "battery", "cargo")
 KEYS = ("schema", "issue", "source", "records", "requirements", "narrative", "premises", "premiseBindings", "premiseWaivers",
         "rules", "purposes", "motions", "cycle", "control",
         "attachment", "interactions", "missionCases", "risks", "scopeGuidelines", "page")

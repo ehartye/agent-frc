@@ -139,7 +139,7 @@ def _design_intent_findings(model, events, design_intent, budget):
     ]
     derived = []
     target_rule_ids: set[str] = set()
-    if isinstance(design_intent.get("perimeterM"), (int, float)) and design_intent["perimeterM"] > 0:
+    if perim_id != "NOT_APPLICABLE" and isinstance(design_intent.get("perimeterM"), (int, float)) and design_intent["perimeterM"] > 0:
         derived.append(Claim(
             subject="PERIMETER", measure=Measure.PERIMETER, basis=Basis.MEASURED,
             value=Length(Fraction(str(round(float(design_intent["perimeterM"]), 6))), "m"),
@@ -203,6 +203,16 @@ def _design_intent_findings(model, events, design_intent, budget):
     ]
 
 
+def _piece_metrics(model):
+    try:
+        from game_model.answers import answers as gm_answers
+        from frc_design_kernel.measure.piece_geometry import pieces_metrics_from_answers
+        ans = gm_answers(model)
+        return {k: v.to_dict() for k, v in pieces_metrics_from_answers(ans).items()}
+    except Exception:
+        return {}
+
+
 def query(request, claims_path, evidence_path):
     season = load_installed(request["season"]) if "season" in request else read_snapshot(request["snapshot"])
     claims = read_claims(claims_path)
@@ -229,6 +239,7 @@ def query(request, claims_path, evidence_path):
             "scopes": scopes,
             "inspectionBudget": budget,
             "designIntent": _design_intent_findings(model, events, design_intent, budget),
+            "pieceMetrics": _piece_metrics(model),
         })
     if evidence:
         reading, rule = next(iter(evidence))

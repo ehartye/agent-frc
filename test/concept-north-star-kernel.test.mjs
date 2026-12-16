@@ -43,8 +43,8 @@ from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 import sys
-from game_model import Blank, Mass, Season
-from game_model.example_season import BATTERY, BOOK, BUMPERS, MASS, ROBOT, X110
+from game_model import Band, Belonging, Blank, Choice, Count, Dimension, Exactness, Firmness, Length, Mass, Measure, Piece, Season, Shape, Supply
+from game_model.example_season import BATTERY, BOOK, BUMPERS, FIELD, MASS, ROBOT, X110
 from game_model.snapshots import write_snapshot
 
 project = Path(sys.argv[1])
@@ -58,8 +58,15 @@ robot = replace(ROBOT, sources=(s1, s2))
 battery, bumpers = (replace(p, part_of=(robot,), sources=(s1,)) for p in (BATTERY, BUMPERS))
 light = replace(MASS, label="inspection", sources=(s1,), subject=robot, most=Mass(55), excludes=(bumpers, battery))
 full = replace(MASS, id="limit.mass-equipped", label="with bumpers and battery", sources=(s2,), subject=robot, most=Mass(65), excludes=())
+tile = Piece(id="piece.tile", label="tile", term="tile", sources=(s1,), shape=Shape.BALL, firmness=Firmness.RIGID, belongs=Belonging.EACH_ALLIANCE)
+tile_side = Dimension(id="dim.tile-side", label="tile", sources=(s1,), of=tile, measure=Measure.DIAMETER,
+                      value=Band(nominal=Length(150, "mm"), least=Length(148, "mm"), most=Length(152, "mm"), exactness=Exactness.NOMINAL), reference=Blank.NOT_APPLICABLE)
+tile_mass = Dimension(id="dim.tile-mass", label="tile", sources=(s1,), of=tile, measure=Measure.MASS,
+                      value=Band(nominal=Mass(150, "g"), least=Mass(140, "g"), most=Mass(160, "g"), exactness=Exactness.NOMINAL), reference=Blank.NOT_APPLICABLE)
+tile_supply = Supply(id="supply.tiles", label="tiles", sources=(s1,), piece=tile, at=FIELD,
+                     whose=Belonging.EACH_ALLIANCE, least=Count(12), most=Count(12), chosen=Choice.FIXED, share_of=())
 folder = project / "kickoff"
-write_snapshot(Season([light, full]), folder / "game-snapshot.json")
+write_snapshot(Season([light, full, tile, tile_side, tile_mass, tile_supply]), folder / "game-snapshot.json")
 (folder / "game-selection.json").write_text(json.dumps({"snapshot": "game-snapshot.json", "events": []}, indent=2) + "\\n", encoding="utf-8")
 req_dir = project / "cad" / "preliminary-design"
 req_dir.mkdir(parents=True, exist_ok=True)
@@ -141,6 +148,7 @@ req_dir.mkdir(parents=True, exist_ok=True)
     const v1 = findLatestVerdict(recordsDir);
     assert.equal(v1.status, 'layout-checked', `expected layout-checked, got ${v1.status}: ${JSON.stringify(v1.unmet)}`);
     assert.ok(v1.envelope && v1.envelope.stowedHeightMm > 600);
+    assert.ok(v1.cargo && v1.cargo.status === 'pass', 'cargo check should pass for promoted blockout');
     assert.ok(v1.premises.every(p => p.status === 'within'), 'all promoted North Star premises should start within');
 
     // 4. Scenario 1 Breach: grow output_carriage Z by +250 mm -> exceeds stowedHeight & maxHeight -> status becomes reopen!
