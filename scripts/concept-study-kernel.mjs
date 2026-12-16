@@ -426,11 +426,34 @@ export async function compareKernelConcepts(
       }),
     ]),
   );
+  for (const variant of variants) {
+    if (variant.status !== 'ok') continue;
+    const baseRole = study.roles.find(r => r.id === variant.baseRole);
+    const vLimits = screenConceptLimits(variant.document, {
+      runtime,
+      selection: preSelection,
+      edition: preRules.documents,
+      reading: preRules.reading ?? undefined,
+      root: projectRoot,
+      claimInput: baseRole?.claims,
+      limitEvidence: baseRole?.limitEvidence,
+    });
+    officialLimits[variant.id] = vLimits;
+    const failedCap = (vLimits.capacityChecks ?? []).filter(c => c.status === 'fail');
+    if (failedCap.length) {
+      variant.status = 'invalid';
+      variant.error = failedCap.map(c => `${c.piece}: ${c.reason}`).join('; ');
+    }
+  }
+  const activeCandidates = [
+    ...expansion.baseRoles,
+    ...variants.filter(v => v.status === 'ok').map(v => expansion.roles.find(r => r.id === v.id)),
+  ];
 
   const effWorkers = workers ?? study.workers ?? 4;
   const checkpointPath = outPath ? `${outPath}.partial.jsonl` : null;
   const studyKey = createHash('sha256')
-    .update(JSON.stringify({id: study.id, revision: preRules.kernelRevision, mode, seconds: study.seconds ?? null, seeds, contexts: contexts.map(c => c.id), candidates: candidates.map(c => c.id)}))
+    .update(JSON.stringify({id: study.id, revision: preRules.kernelRevision, mode, seconds: study.seconds ?? null, seeds, contexts: contexts.map(c => c.id), candidates: activeCandidates.map(c => c.id)}))
     .digest('hex')
     .slice(0, 16);
   const timeoutMs = computeEvalTimeoutMs({planned, mode, budgetSeconds: budgetSeconds ?? 300, allowLong: Boolean(allowLong), workers: effWorkers});
@@ -449,7 +472,7 @@ export async function compareKernelConcepts(
     checkpointPath,
     studyKey,
     contexts,
-    candidates: candidates.map(role => ({
+    candidates: activeCandidates.map(role => ({
       id: role.id,
       isVariant: !baseIdSet.has(role.id),
       conceptDoc: expandedDocs.get(role.id),
@@ -470,7 +493,7 @@ export async function compareKernelConcepts(
   const profile = {game: rules.game, edition: rules.documents};
   const complete = evalOut.status === 'complete';
   const comparison = complete
-    ? summarizeComparison({profile, side: study.side, roles: candidates, contexts: evalOut.contexts}, evalOut.cells)
+    ? summarizeComparison({profile, side: study.side, roles: activeCandidates, contexts: evalOut.contexts}, evalOut.cells)
     : {schema: 'agent-frc/alliance-comparison@1', cells: evalOut.cells, contexts: evalOut.contexts, side: study.side};
 
   return {

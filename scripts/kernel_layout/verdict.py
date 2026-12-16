@@ -43,9 +43,9 @@ def structure(inputs, found):
     return unmet
 
 
-def upstream(inputs, mass, campaign, envelope=None, say=None):
+def upstream(inputs, mass, campaign, envelope=None, say=None, cargo=None):
     """(premise rows, reopen rows, unmet rows): each premise against what the records state, and the narrative's open objectives."""
-    rows = [premises.judged(p, mass, campaign, envelope=envelope, design_data=inputs.data, waivers=inputs.premise_waivers)
+    rows = [premises.judged(p, mass, campaign, envelope=envelope, design_data=inputs.data, waivers=inputs.premise_waivers, cargo=cargo)
             for p in inputs.premises]
     reopen, unmet = [], []
     for row in rows:
@@ -87,15 +87,18 @@ def judged(inputs, results, campaign, adjustments, paths, path_unmet, native, sa
         say(f"[weight] {row['rule'] or row['name']}: {row['status']}" +
             (f" ({row['marginKg']:+.2f} kg)" if row["marginKg"] is not None else f" ({row['reason']})"))
     power, extra = limits.electrical(inputs, results)
+    cargo_report, cargo_unmet = limits.cargo(inputs, results)
+    if cargo_report and say:
+        say(f"[cargo] {cargo_report.get('status')}: packed {cargo_report.get('packedCapacityEstimate')} vs claimed {cargo_report.get('capacity')}")
     cycle, gaps = stages.continuity(inputs)
-    rows, reopen, upper = upstream(inputs, results[("mass",)], campaign, envelope=results.get(("envelope",)), say=say)
+    rows, reopen, upper = upstream(inputs, results[("mass",)], campaign, envelope=results.get(("envelope",)), say=say, cargo=results.get(("cargo",)))
     screened, unexplained = interactions.judge(inputs, measure.Screened(inputs), campaign, say)
-    unmet += [*structure(inputs, found), *more, *extra, *stages.coverage(inputs, paths), *gaps, *upper, *unexplained]
+    unmet += [*structure(inputs, found), *more, *extra, *cargo_unmet, *stages.coverage(inputs, paths), *gaps, *upper, *unexplained]
     verdict = dict(schema=issue.VERDICT_SCHEMA, issue=inputs.judgement["issue"], design=inputs.data["name"], library=library().generator(), motions=motions,
                    control=control, attachment=found, weight=weight, envelope=results.get(("envelope",)), electrical=power, cycle=cycle, premises=rows, reopen=reopen,
                    narrative=inputs.narrative, interactions=screened, adjustments=interactions.extremes(inputs, adjustments, results),
                    missionCases=interactions.mission_cases(inputs, campaign), risks=inputs.judgement.get("risks", []),
-                   groups=inputs.groups)
+                   groups=inputs.groups, **({"cargo": cargo_report} if cargo_report is not None else {}))
     verdict["status"], verdict["firstUnmet"], verdict["unmet"] = judging.decide(verdict, unmet)
     verdict["scope"], lines = scope.report(inputs, len(inputs.roster - inputs.fixtures), len(inputs.fixtures))
     for line in lines:

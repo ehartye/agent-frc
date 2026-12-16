@@ -27,10 +27,62 @@ function resolvePinned(projectRoot, baseDir, ref) {
   throw Error('Referenced file not found: ' + rel);
 }
 
-function lowerViaKernel(conceptPath, pythonExe) {
+function findGameSelection(root, requirementsFile) {
+  const candidates = [];
+  if (requirementsFile) {
+    const reqPath = path.resolve(root, requirementsFile);
+    if (existsSync(reqPath)) {
+      try {
+        const req = readJson(reqPath);
+        if (req?.game?.file) candidates.push(path.resolve(root, req.game.file));
+      } catch { /* ignore */ }
+    }
+  }
+  candidates.push(path.join(root, 'kickoff/game-selection.json'));
+  const kickoffDir = path.join(root, 'kickoff');
+  if (existsSync(kickoffDir)) {
+    for (const f of readdirSync(kickoffDir)) {
+      if (f.endsWith('-selection.json')) candidates.push(path.join(kickoffDir, f));
+    }
+  }
+  return candidates.find(p => existsSync(p)) ?? null;
+}
+
+function lowerViaKernel(conceptPath, pythonExe, gameSelectionPath) {
   const py = pythonExe ?? process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
-  const code = 'import json, sys, frc_design_kernel as k; print(json.dumps(k.lower_concept_to_design(k.load_concept(sys.argv[1]))))';
-  const stdout = execFileSync(py, ['-B', '-c', code, conceptPath], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const code = `
+import json, sys
+from pathlib import Path
+import frc_design_kernel as k
+concept = k.load_concept(sys.argv[1])
+metrics = None
+sel_arg = sys.argv[2] if len(sys.argv) > 2 else ""
+if sel_arg:
+    try:
+        from game_model.answers import answers as gm_answers
+        from game_model.installed import load_installed
+        from game_model.snapshots import read_snapshot
+        from frc_design_kernel.measure.piece_geometry import pieces_metrics_from_answers
+        sel_path = Path(sel_arg)
+        sel = json.loads(sel_path.read_text(encoding="utf-8"))
+        season_obj = None
+        if sel.get("season"):
+            season_obj = load_installed(sel["season"])
+        elif sel.get("snapshot"):
+            snap = (sel_path.parent / sel["snapshot"]).resolve()
+            if snap.is_file():
+                season_obj = read_snapshot(snap)
+        elif sel.get("seasonPack"):
+            snap = (sel_path.parent / sel["seasonPack"] / "snapshot.json").resolve()
+            if snap.is_file():
+                season_obj = read_snapshot(snap)
+        if season_obj is not None:
+            metrics = pieces_metrics_from_answers(gm_answers(season_obj)) or None
+    except Exception:
+        metrics = None
+print(json.dumps(k.lower_concept_to_design(concept, piece_metrics=metrics)))
+`.trim();
+  const stdout = execFileSync(py, ['-B', '-c', code, conceptPath, gameSelectionPath ?? ''], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   return JSON.parse(stdout);
 }
 
@@ -150,6 +202,40 @@ function scaffoldRequirements(root, reqRel, design) {
   return true;
 }
 
+function syncLoadedDriveMass(design) {
+  const cargo = design?.cargo;
+  const groups = design?.groups ?? {};
+  const drives = design?.drives ?? {};
+  if (!cargo || !Object.keys(drives).length) return;
+  const excluded = new Set(['payload', 'service', 'fixture']);
+  let dryVal = 0;
+  let dryMin = 0;
+  let dryMax = 0;
+  for (const g of Object.values(groups)) {
+    if (excluded.has(g?.role)) continue;
+    const mk = g?.massKg;
+    if (typeof mk?.value !== 'number') continue;
+    dryVal += mk.value;
+    dryMin += mk.assumed?.[0] ?? mk.value;
+    dryMax += mk.assumed?.[1] ?? mk.value;
+  }
+  const pMass = groups[cargo.group ?? 'payload']?.massKg;
+  const payVal = typeof pMass?.value === 'number' ? pMass.value : 0;
+  const payMin = pMass?.assumed?.[0] ?? payVal;
+  const payMax = pMass?.assumed?.[1] ?? payVal;
+  if (dryVal <= 0 || payVal <= 0) return;
+  const totalVal = Number((dryVal + payVal).toFixed(2));
+  for (const drive of Object.values(drives)) {
+    const mk = drive?.movingKg;
+    if (!mk || typeof mk.value !== 'number') continue;
+    if (mk.value >= 0.5 * dryVal && mk.value < totalVal) {
+      const lo = Number(Math.min(mk.assumed?.[0] ?? totalVal, dryMin + payMin).toFixed(2));
+      const hi = Number(Math.max(mk.assumed?.[1] ?? totalVal, dryMax + payMax, totalVal).toFixed(2));
+      drive.movingKg = { value: totalVal, assumed: [lo, hi > lo ? hi : Number((lo + 0.01).toFixed(2))] };
+    }
+  }
+}
+
 function buildBindings(projectRoot, selection, conceptDoc, design) {
   const groupNames = new Set(Object.keys(design.groups));
   const inputIds = new Set((conceptDoc.inputs ?? []).map(p => p.id));
@@ -164,6 +250,13 @@ function buildBindings(projectRoot, selection, conceptDoc, design) {
       if (p.pointer === '/inputs/0/secondsPerPiece/value') entry.observes = 'motions.acquire.durationS';
       else if (p.pointer === '/storage/transferTime/value') entry.observes = 'motions.transfer.durationS';
       else if (p.pointer === '/outputs/0/secondsPerPiece/value') entry.observes = 'motions.deliver.durationS';
+      else {
+        const capMatch = /^\/storage\/capacity\/([^/]+)\/value$/.exec(p.pointer);
+        if (capMatch) {
+          const piece = capMatch[1].replace(/~1/g, '/').replace(/~0/g, '~');
+          entry.observes = 'storage.capacity.' + piece;
+        }
+      }
     }
     const mapped = (p.interfaces ?? ['robot']).map(name => {
       if (name === 'robot' || groupNames.has(name)) return name;
@@ -191,12 +284,17 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
   }
   const conceptPath = resolvePinned(root, selDir, selection.concept);
   const conceptDoc = readJson(conceptPath);
-  const design = lowerViaKernel(conceptPath, pythonExe);
+  const baseDir = path.resolve(root, outDir);
+  const reqRel = requirementsFile
+    ? posix(path.relative(root, path.resolve(root, requirementsFile)))
+    : posix(path.relative(root, path.join(baseDir, 'requirements.json')));
+  const gameSelectionPath = findGameSelection(root, path.resolve(root, reqRel));
+  const design = lowerViaKernel(conceptPath, pythonExe, gameSelectionPath);
   const title = designName ?? conceptDoc.name;
   design.name = title + ' ' + release;
   starterMotorsAndDrives(conceptDoc, design);
+  syncLoadedDriveMass(design);
 
-  const baseDir = path.resolve(root, outDir);
   const releaseDir = path.join(baseDir, 'releases', release);
   mkdirSync(releaseDir, { recursive: true });
   const prefix = posix(path.relative(root, releaseDir)) + '/';
@@ -216,9 +314,6 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
       'utf8',
     );
   }
-  const reqRel = requirementsFile
-    ? posix(path.relative(root, path.resolve(root, requirementsFile)))
-    : posix(path.relative(root, path.join(baseDir, 'requirements.json')));
   const scaffoldedRequirements = scaffoldRequirements(root, reqRel, design);
   const pageObj = {
     schema: 'agent-frc/review-page@1',

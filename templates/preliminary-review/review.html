@@ -90,10 +90,88 @@ aside{padding:16px;align-self:start}aside label{display:block;margin-bottom:5px}
 const MISSING='Missing from this review',NOT_SUPPLIED='Not supplied in this review';
 const fmt=(n,d=2)=>Number(n).toFixed(d),range=(r,n=2)=>r.map(v=>fmt(v,n)).join('–');
 // Whether the case shows a field fixture to fit, and the reason when it does not.
-function fieldFitState(ids,scene){
- if(ids.some(id=>scene.bodies[id].fixture))return {enabled:true,reason:''};
+function fieldFitState(ids,scene,hasFieldGlb=false){
+ if(hasFieldGlb||ids.some(id=>scene.bodies[id].fixture))return {enabled:true,reason:''};
  if(Object.values(scene.bodies).some(b=>b.fixture))return {enabled:false,reason:'This case places no field fixture, so Fit field interaction is off.'};
  return {enabled:false,reason:'No case registers a field fixture, so Fit field interaction is off.'};
+}
+const DEFAULT_FIELD_XFORM=[1000,0,0,0,0,1000,0,0,0,0,1000,0,0,0,0,1];
+function fieldMatrix4(cs,scene){
+ if(Array.isArray(cs?.fieldXform)&&cs.fieldXform.length===16)return cs.fieldXform;
+ if(Array.isArray(scene?.fieldTransformMm)&&scene.fieldTransformMm.length===16)return scene.fieldTransformMm;
+ return DEFAULT_FIELD_XFORM;
+}
+function transformPoint16(m,p){
+ return [m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12],m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13],m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]];
+}
+function fieldGlbTint(name){
+ const low=String(name||'').toLowerCase();
+ if(low.includes('blue'))return [.27,.48,.78];
+ if(low.includes('red'))return [.76,.31,.29];
+ return [.48,.54,.61];
+}
+function parseFieldGlb(buffer){
+ if(!buffer||buffer.byteLength<20)return null;
+ const view=new DataView(buffer);
+ if(view.getUint32(0,true)!==0x46546C67||view.getUint32(4,true)!==2)return null;
+ let offset=12,gltf=null,binOffset=0,binLength=0;
+ while(offset+8<=buffer.byteLength){
+  const len=view.getUint32(offset,true),type=view.getUint32(offset+4,true);
+  if(offset+8+len>buffer.byteLength)break;
+  if(type===0x4E4F534A)gltf=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset+8,len)));
+  else if(type===0x004E4942){binOffset=offset+8;binLength=len;}
+  offset+=8+len;
+ }
+ if(!gltf||!binLength||!Array.isArray(gltf.meshes))return null;
+ const buckets=new Map(),bvs=gltf.bufferViews||[],accs=gltf.accessors||[];
+ const sceneNodes=gltf.scenes?.[gltf.scene??0]?.nodes;
+ const nodeList=Array.isArray(sceneNodes)?sceneNodes.map(i=>gltf.nodes?.[i]).filter(Boolean):(gltf.nodes||[]);
+ const meshEntries=[];
+ if(nodeList.length){for(const n of nodeList)if(Number.isInteger(n.mesh))meshEntries.push({name:n.name||gltf.meshes[n.mesh]?.name||'',mesh:gltf.meshes[n.mesh]})}
+ else{for(const m of gltf.meshes)meshEntries.push({name:m.name||'',mesh:m})}
+ const lo=[1/0,1/0,1/0],hi=[-1/0,-1/0,-1/0];
+ let triTotal=0;
+ for(const entry of meshEntries){
+  if(!entry.mesh?.primitives)continue;
+  const col=fieldGlbTint(entry.name),key=col.join(',');
+  let bucket=buckets.get(key);if(!bucket){bucket={color:col,chunks:[]};buckets.set(key,bucket)}
+  const list=bucket.chunks;
+  for(const prim of entry.mesh.primitives){
+   if(prim.mode!==undefined&&prim.mode!==4)continue;
+   const pa=accs[prim.attributes?.POSITION];if(!pa||pa.type!=='VEC3'||pa.componentType!==5126)continue;
+   const pbv=bvs[pa.bufferView];if(!pbv)continue;
+   const pStride=pbv.byteStride||12,pBase=binOffset+(pbv.byteOffset||0)+(pa.byteOffset||0);
+   const getPos=(idx,out)=>{const p=pBase+idx*pStride;out[0]=view.getFloat32(p,true);out[1]=view.getFloat32(p+4,true);out[2]=view.getFloat32(p+8,true);};
+   const readIdx=prim.indices!=null?(()=>{
+    const ia=accs[prim.indices],ibv=bvs[ia?.bufferView];if(!ia||!ibv)return null;
+    const iBase=binOffset+(ibv.byteOffset||0)+(ia.byteOffset||0),ct=ia.componentType;
+    const stride=ibv.byteStride||(ct===5123?2:ct===5125?4:1);
+    return {count:ia.count,at:k=>ct===5123?view.getUint16(iBase+k*stride,true):ct===5125?view.getUint32(iBase+k*stride,true):view.getUint8(iBase+k*stride)};
+   })():{count:pa.count,at:k=>k};
+   if(!readIdx)continue;
+   const nTris=Math.floor(readIdx.count/3);if(!nTris)continue;
+   const chunk=new Float32Array(nTris*18),a=[0,0,0],b=[0,0,0],c=[0,0,0];
+   let w=0;
+   for(let t=0;t<nTris;t++){
+    getPos(readIdx.at(3*t),a);getPos(readIdx.at(3*t+1),b);getPos(readIdx.at(3*t+2),c);
+    for(const p of [a,b,c])for(let k=0;k<3;k++){if(p[k]<lo[k])lo[k]=p[k];if(p[k]>hi[k])hi[k]=p[k]}
+    const ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
+    const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx,l=Math.hypot(nx,ny,nz)||1,nxn=nx/l,nyn=ny/l,nzn=nz/l;
+    for(const p of [a,b,c]){chunk[w++]=p[0];chunk[w++]=p[1];chunk[w++]=p[2];chunk[w++]=nxn;chunk[w++]=nyn;chunk[w++]=nzn;}
+   }
+   list.push(chunk);triTotal+=nTris;
+  }
+ }
+ if(!triTotal)return null;
+ const groups=[];
+ for(const {color,chunks} of buckets.values()){
+  const total=chunks.reduce((s,a)=>s+a.length,0);if(!total)continue;
+  const merged=new Float32Array(total);let at=0;
+  for(const ch of chunks){merged.set(ch,at);at+=ch.length}
+  groups.push({color,data:merged,count:total/6});
+ }
+ const samplePoints=[[lo[0],lo[1],lo[2]],[hi[0],lo[1],lo[2]],[lo[0],hi[1],lo[2]],[hi[0],hi[1],lo[2]],[lo[0],lo[1],hi[2]],[hi[0],lo[1],hi[2]],[lo[0],hi[1],hi[2]],[hi[0],hi[1],hi[2]]];
+ return {groups,bounds:[lo,hi],samplePoints,triangleCount:triTotal};
 }
 // One row per interaction: the screen verdict and why, the trial and what it found, and what it assumed and leans on.
 function interactionRows(scene){
@@ -232,6 +310,7 @@ function carriedValues(base,param,rest,now,out){
   for(let j=0;j<3;j++)out[6*k+j]=base[6*k+j]+(a[j]-ra[j])*(1-w)+(b[j]-rb[j])*w}
  return out}
 function followable(href,base){try{const u=new URL(href,base);return u.protocol==='https:'||u.origin===new URL(base).origin?u:null}catch{return null}}
+if(typeof globalThis!=='undefined')globalThis.__preliminaryReviewHelpers={fieldFitState,parseFieldGlb,fieldMatrix4,transformPoint16,DEFAULT_FIELD_XFORM};
 </script>
 <script>
 'use strict';
@@ -243,7 +322,7 @@ const sum=(rows,key)=>rows.reduce((s,r)=>s.map((v,i)=>v+r[key][i]),[0,0]);
 const flat=(m,p)=>[0,4,8].map(k=>m[k]*p[0]+m[k+1]*p[1]+m[k+2]*p[2]+m[k+3]);
 const rgb=s=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)/255);
 const short=s=>s?s.slice(0,12):'';
-let scene,entries,motions,custom=Object.create(null),selNames=new Set(),picked=new Set(),marked=[],selected=null,isolated=null,timer,cam,gl,program,position,normal,locations={},gpu,lastProjection,paintPending=false,extent=1,locatedId=null,allowanceIds=new Set();
+let scene,entries,motions,custom=Object.create(null),selNames=new Set(),picked=new Set(),marked=[],selected=null,isolated=null,timer,cam,gl,program,position,normal,locations={},gpu,lastProjection,paintPending=false,extent=1,locatedId=null,allowanceIds=new Set(),activeFieldGlb=null;
 // The selected entry of the animation list is a clip of one or more motions, or one replay. Drawing and inspection
 // read the case the clip shows now and the frame within it.
 const entry=()=>motions[$('motion').selectedIndex];
@@ -263,7 +342,7 @@ const UNMOVED=[1,0,0,0,0,1,0,0,0,0,1,0];
 // A replay body takes its group's transform for the frame; null means the group is hidden in that frame.
 function poseAt(c,id,t){const b=c.bodies[id];if(c.replay)return b.group===null?UNMOVED:c.groups[b.group][Math.min(t,c.time.length-1)];
  return b.matrices[Math.min(t,b.matrices.length-1)]}
-function presentIds(c){const t=frameOf(),noField=$('hideField').checked;return Object.keys(c.bodies).filter(id=>!c.removed.includes(id)&&!(noField&&scene.bodies[id].fixture)&&!(scene.cutaway&&$('cutaway').checked&&scene.cutaway.hides.includes(id))&&!(c.replay&&!poseAt(c,id,t)))}
+function presentIds(c){const t=frameOf(),noField=$('hideField').checked,hideOverlay=!!(activeFieldGlb&&!noField);return Object.keys(c.bodies).filter(id=>!c.removed.includes(id)&&!(noField&&scene.bodies[id].fixture)&&!(hideOverlay&&(scene.bodies[id].fixture||scene.bodies[id].overlayHiddenWhenFieldGlb))&&!(scene.cutaway&&$('cutaway').checked&&scene.cutaway.hides.includes(id))&&!(c.replay&&!poseAt(c,id,t)))}
 // Where the followed group sits in the field at a frame; a case has no field position of this kind.
 function followPoint(c,t){if(!c.replay)return null;const m=c.groups[c.follow][Math.min(t,c.time.length-1)];return [m[3],m[7],m[11]]}
 function tubePoints(tube,t){return tube.points[Math.min(t,tube.points.length-1)]}
@@ -287,7 +366,7 @@ function header(){
  triggered([...scene.reopen,...scene.unmet.filter(r=>BLOCKING.includes(r.kind)&&(r.status||'fail')==='fail').map(r=>r.text)]);
  const jobs=scene.records.jobs;$('recordsNote').textContent=jobs.length+' record'+(jobs.length===1?'':'s')+' in '+scene.records.folder+' ('+jobs.map(j=>j.id).join(', ')+')'+(scene.records.trials?' and '+scene.records.trials.file:'')+'.';
 }
-const BLOCKING=['clearance','weight','voltage','floating'];
+const BLOCKING=['clearance','weight','voltage','floating','cargo'];
 let designStatus=null,draft=0,designTitle='',phase='Preliminary design',builtOn='',decision='';
 const releaseId=()=>decodeURIComponent(new URL('.',location.href).pathname.split('/').filter(Boolean).at(-1)||'');
 // A version reads NAME MAJOR.MINOR once the release index is read; until then the ID stands.
@@ -338,7 +417,7 @@ async function showDesignStatus(){
 function initGL(){
  const c=$('canvas');gl=c.getContext('webgl',{antialias:true,alpha:false});
  if(!gl)throw Error('Enable WebGL to view the assembly.');
- const vertex='attribute vec3 point;attribute vec3 normal;uniform mat4 pose;uniform mat4 camera;uniform vec3 tint;varying vec3 shade;void main(){gl_Position=camera*pose*vec4(point,1.0);vec3 n=mat3(pose)*normal;float light=.83+.28*dot(n,vec3(.32,-.42,.84));shade=tint*light+vec3(.035);}';
+ const vertex='attribute vec3 point;attribute vec3 normal;uniform mat4 pose;uniform mat4 camera;uniform vec3 tint;varying vec3 shade;void main(){gl_Position=camera*pose*vec4(point,1.0);vec3 rn=mat3(pose)*normal;float nl=length(rn);vec3 n=nl>0.0?rn/nl:vec3(0.,0.,1.);float light=.83+.28*dot(n,vec3(.32,-.42,.84));shade=tint*light+vec3(.035);}';
  // A hatched body is an unmounted allowance: diagonal screen-space stripes in a pale tone over its own colour.
  const fragment='precision mediump float;varying vec3 shade;uniform float hatch;void main(){float stripe=step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)/10.));gl_FragColor=vec4(mix(shade,vec3(.93,.95,.98),.6*hatch*stripe),1.0);}';
  program=gl.createProgram();for(const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(program,s)}
@@ -369,7 +448,10 @@ function fit(ids,follow=true,tubes=false){
  const cs=current(),t=frameOf();
  const grow=p=>{const x=u.reduce((s,a,i)=>s+a*p[i],0),y=v.reduce((s,a,i)=>s+a*p[i],0);b[0]=Math.min(b[0],x);b[1]=Math.max(b[1],x);b[2]=Math.min(b[2],y);b[3]=Math.max(b[3],y);p.forEach((q,i)=>{lo[i]=Math.min(lo[i],q);hi[i]=Math.max(hi[i],q)})};
  for(const id of ids){const m=poseAt(cs,id,t);if(m)for(const vertex of scene.meshes[cs.bodies[id].mesh].v)grow(flat(m,vertex))}
- if(tubes)for(const tube of cs.tubes||[])tubePoints(tube,t).forEach(grow);
+ if(tubes){
+  for(const tube of cs.tubes||[])tubePoints(tube,t).forEach(grow);
+  if(activeFieldGlb&&!$('hideField').checked){const fm=fieldMatrix4(cs,scene);for(const p of activeFieldGlb.samplePoints)grow(transformPoint16(fm,p))}
+ }
  if(lo[0]===1/0)return;
  const mid=lo.map((q,i)=>(q+hi[i])/2),depth=[ca*ce,sa*ce,se],along=depth.reduce((s,d,i)=>s+d*mid[i],0),midU=(b[0]+b[1])/2,midV=(b[2]+b[3])/2;
  // Centre the projected bounds; the depth component only orders surfaces.
@@ -418,11 +500,13 @@ function render(){
  const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0),off=[(2*cam.x+rail)/width-dot(u,center),-2*cam.y/height-dot(v,center),-dot(z,center)];
  lastProjection=p=>[dot(u,p)+off[0],dot(v,p)+off[1],dot(z,p)+off[2]];
  gl.uniformMatrix4fv(locations.camera,false,[u[0],v[0],z[0],0,u[1],v[1],z[1],0,u[2],v[2],z[2],0,...off,1]);
- const paint=(item,m,col,hatch=0)=>{gl.uniform1f(locations.hatch,hatch);gl.bindBuffer(gl.ARRAY_BUFFER,item.buffer);gl.vertexAttribPointer(position,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,24,12);gl.uniformMatrix4fv(locations.pose,false,modelMatrix(m));gl.uniform3fv(locations.tint,col);gl.drawArrays(item.mode,0,item.count)};
+ const paintMat=(item,mat16,col,hatch=0)=>{gl.uniform1f(locations.hatch,hatch);gl.bindBuffer(gl.ARRAY_BUFFER,item.buffer);gl.vertexAttribPointer(position,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,24,12);gl.uniformMatrix4fv(locations.pose,false,mat16);gl.uniform3fv(locations.tint,col);gl.drawArrays(item.mode,0,item.count)};
+ const paint=(item,m,col,hatch=0)=>paintMat(item,modelMatrix(m),col,hatch);
  const field=[1,0,0,0,0,1,0,0,0,0,1,0];
  if($('floor').checked){const g=gpu.gridStep,off=at?at.map(x=>-Math.round(x/g)*g):[0,0];paint(gpu.grid,[1,0,0,-off[0],0,1,0,-off[1],0,0,1,0],[.16,.25,.34])}
  if(gpu.outline&&$('cutaway').checked)paint(gpu.outline,field,[.36,.94,1]);
  if(gpu.conceptBox&&$('conceptBox').checked)paint(gpu.conceptBox,field,scene.northStar?.reopenCount||scene.northStar?.waivedCount?[1,.48,.18]:[.2,.88,.76]);
+ if(activeFieldGlb&&!$('hideField').checked&&!isolated){const fm=new Float32Array(fieldMatrix4(cs,scene));for(const g of activeFieldGlb.groups)paintMat(g,fm,g.color,0)}
  const labels=[];
  for(const id of visibleBodies(presentIds(cs),isolated)){
   const b=scene.bodies[id],m=poseAt(cs,id,t);let col=b.tint;
@@ -713,7 +797,7 @@ function activate(opening=false){
  const link=new URL(location.href);link.searchParams.set('case',m.id);try{history.replaceState({},'',link)}catch{}
  const match=opening?-1:scene.power.motions.findIndex(e=>m.segments.some(s=>s.id===e.motion));if(match>=0){$('duty').selectedIndex=match;budget()}
  // The cutaway hides a fixture without removing it from the case, so it does not change this control.
- const fieldFitting=c.tubes?.length?{enabled:true,reason:''}:fieldFitState([...new Set(m.segments.flatMap(s=>Object.keys(s.bodies).filter(id=>!s.removed.includes(id))))],scene);$('field').disabled=!fieldFitting.enabled;$('field').title=fieldFitting.reason;
+ const fieldFitting=c.tubes?.length?{enabled:true,reason:''}:fieldFitState([...new Set(m.segments.flatMap(s=>Object.keys(s.bodies).filter(id=>!s.removed.includes(id))))],scene,!!activeFieldGlb);$('field').disabled=!fieldFitting.enabled;$('field').title=fieldFitting.reason;
  $('fieldWhy').textContent=fieldFitting.reason;$('fieldWhy').hidden=fieldFitting.enabled;
  $('cutaway').disabled=!scene.cutaway||!scene.cutaway.hides.some(id=>m.segments.some(s=>s.bodies[id]));
  $('witness').textContent='';evidence();
@@ -721,6 +805,23 @@ function activate(opening=false){
  if(!opening&&cam&&(m.replay||inField)){isolated=null;reset()}inField=!!m.replay;draw();
 }
 
+async function loadFieldGlb(){
+ if(!scene?.fieldCadSha256||location.protocol==='file:')return null;
+ try{
+  const resp=await fetch('/__field-cache/'+encodeURIComponent(scene.fieldCadSha256)+'/viewer-field.glb',{cache:'no-store'});
+  if(!resp.ok)return null;
+  const parsed=parseFieldGlb(await resp.arrayBuffer());
+  if(!parsed||!gl)return null;
+  const uploaded=parsed.groups.map(g=>{const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,g.data,gl.STATIC_DRAW);return {buffer,count:g.count,mode:gl.TRIANGLES,color:g.color}});
+  activeFieldGlb={groups:uploaded,bounds:parsed.bounds,samplePoints:parsed.samplePoints,triangleCount:parsed.triangleCount};
+  $('hideFieldToggle').hidden=false;
+  const m=entry(),c=m.segments[0];
+  const ff=c.tubes?.length?{enabled:true,reason:''}:fieldFitState([...new Set(m.segments.flatMap(s=>Object.keys(s.bodies).filter(id=>!s.removed.includes(id))))],scene,true);
+  $('field').disabled=!ff.enabled;$('field').title=ff.reason;$('fieldWhy').textContent=ff.reason;$('fieldWhy').hidden=ff.enabled;
+  draw();
+  return activeFieldGlb;
+ }catch{return null}
+}
 async function loadScene(){
  const response=await fetch('review-scene.json.gz',{cache:'no-store'});if(!response.ok)throw Error('Review scene unavailable ('+response.status+')');
  let bytes=new Uint8Array(await response.arrayBuffer());
@@ -755,9 +856,10 @@ async function init(){
  $('notes').replaceChildren(...(scene.notes?.length?scene.notes.map(v=>text('p',v)):[notSupplied('page.json notes')]));
  allowanceIds=new Set((scene.attachment?.unmountedAllowances||[]).map(r=>r.solid));
  if(allowanceIds.size){const span=document.createElement('span'),i=document.createElement('i');i.className='swatch hatched';span.append(i,'unmounted allowance');$('legend').append(span)}
- $('hideFieldToggle').hidden=!entries.some(([,b])=>b.fixture);
+ $('hideFieldToggle').hidden=!entries.some(([,b])=>b.fixture)&&!scene.fieldCadSha256;
  validationText();northStarPanel();motionEvidence();attachmentPanel();initGL();group();
  activate(true);$('time').value=clipSeek(motions[opening[0]],opening[1]);reset();
+ loadFieldGlb();
  $('sceneStatus').textContent='Scene loaded';
  $('duty').onchange=budget;$('group').onchange=group;$('subset').onchange=()=>{if($('group').value==='Custom subsystem')picked=new Set(custom[$('subset').value]||[]);select()};
  $('save').onclick=()=>{const name=$('subname').value.trim();if(!name||!picked.size){$('inventoryScope').textContent='Enter a subsystem name and select at least one component.';return}custom[name]=[...picked];writeGroups();group();$('subset').value=name;$('subset').onchange()};

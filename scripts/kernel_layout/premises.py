@@ -65,6 +65,8 @@ def observes_ok(premise):
         return premise.get("unit") in LENGTH_UNITS
     if isinstance(fact, str) and fact.startswith("motions.") and fact.endswith(".durationS") and len(fact.split(".")) == 3:
         return premise.get("unit") == "s"
+    if isinstance(fact, str) and (fact == "storage.capacity" or (fact.startswith("storage.capacity.") and len(fact.split(".")) == 3 and bool(fact.split(".")[2]))):
+        return premise.get("unit") == "pieces"
     return isinstance(fact, str) and fact.startswith("trials.") and len(fact.split(".")) >= 3
 
 
@@ -148,7 +150,7 @@ def accepted(root, ref, groups, seen, problems, bindings=None):
     if not criterion_ok(found.get("criterion")):
         problems.append(where + ": supply one criterion, an ordered finite range or a value it equals")
     if not observes_ok(found):
-        problems.append(where + " observes " + str(found.get("observes")) + ". It names mass.*, envelope.*, motions.<m>.durationS or trials.<trial>.<field>")
+        problems.append(where + " observes " + str(found.get("observes")) + ". It names mass.*, envelope.*, motions.<m>.durationS, storage.capacity.<piece> or trials.<trial>.<field>")
     return found
 
 
@@ -176,7 +178,7 @@ def within(criterion, value):
     return value == criterion["equals"]
 
 
-def observed(premise, mass, trials, envelope=None, design_data=None):
+def observed(premise, mass, trials, envelope=None, design_data=None, cargo=None):
     """The value of the fact a premise observes, in its unit; None when the record does not state it."""
     fact = premise["observes"]
     if fact in MASS:
@@ -198,6 +200,23 @@ def observed(premise, mass, trials, envelope=None, design_data=None):
             if number(dur.get("value")):
                 return float(dur["value"])
         return None
+    if isinstance(fact, str) and (fact == "storage.capacity" or fact.startswith("storage.capacity.")):
+        if not isinstance(cargo, dict):
+            return 0
+        ok = (
+            cargo.get("bayEnvelopeOk") is True
+            and cargo.get("ignoreAuditOk") is True
+            and cargo.get("passagesOk") is True
+            and cargo.get("bayBlocked") is False
+            and cargo.get("payloadMassOk") is True
+        )
+        if not ok:
+            return 0
+        cap = cargo.get("capacity")
+        packed = cargo.get("packedCapacityEstimate")
+        if number(cap) and number(packed):
+            return min(int(cap), int(packed))
+        return 0
     _, name, *path = fact.split(".")
     value = ((trials or {}).get("trials") or {}).get(name)
     for key in path:
@@ -205,7 +224,7 @@ def observed(premise, mass, trials, envelope=None, design_data=None):
     return value
 
 
-def judged(premise, mass, trials=None, envelope=None, design_data=None, waivers=None):
+def judged(premise, mass, trials=None, envelope=None, design_data=None, waivers=None, cargo=None):
     """One premise against what the records state now: within, reopen, waived, or not observed."""
     row = {key: premise.get(key) for key in ("id", "phase", "scenario", "unit", "criterion", "observes")}
     row["interfaces"] = sorted(premise["interfaces"])
@@ -214,7 +233,7 @@ def judged(premise, mass, trials=None, envelope=None, design_data=None, waivers=
             row[key] = premise[key]
     if premise.get("observes") is None:
         return dict(row, status="not observed", value=None)
-    value = observed(premise, mass, trials, envelope=envelope, design_data=design_data)
+    value = observed(premise, mass, trials, envelope=envelope, design_data=design_data, cargo=cargo)
     if value is None:
         return dict(row, status="not observed", value=None)
     if within(premise["criterion"], value):

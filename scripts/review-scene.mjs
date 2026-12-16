@@ -151,6 +151,10 @@ export function validateScene(scene) {
       ...(a.heldByMountOnly || []), ...(a.onUnmountedAllowance || []), ...[...(a.fixturesOffFloor || []), ...(a.suspendedFixtures || [])].map(r => r.fixture)], '/attachment');
   }
   if (scene.cutaway) for (const id of scene.cutaway.hides) if (!ids.has(id) || !bodies[id].fixture) errors.push('/cutaway/hides names a body that is not a fixture: ' + id);
+  if (Array.isArray(scene.fieldTransformMm) && !scene.fieldTransformMm.every(Number.isFinite)) errors.push('/fieldTransformMm must contain only finite numbers');
+  for (const [i, c] of scene.cases.entries()) {
+    if (Array.isArray(c.fieldXform) && !c.fieldXform.every(Number.isFinite)) errors.push('/cases/' + i + '/fieldXform must contain only finite numbers');
+  }
   // Findings rather than errors: the page keeps them on screen.
   for (const r of scene.required) if (!r.ids.length) warnings.push('No ' + r.role + ' group in the design source');
   for (const l of scene.weight.limits) if (l.marginKg < 0) warnings.push('Weight limit ' + l.name + ' is exceeded by ' + (-l.marginKg).toFixed(3) + ' kg');
@@ -196,6 +200,9 @@ export function compareWithVerdict(scene, verdict) {
   if (!same(scene.narrativeReview?.objectives ?? [], verdict.narrative?.objectives ?? [])) errors.push('Scene narrative objectives differ from the verdict');
   const jobs = list => (list || []).map(j => [j.id, j.file]);
   if (scene.records?.folder !== verdict.records?.folder || !same(jobs(scene.records?.jobs), jobs(verdict.records?.jobs))) errors.push('Scene records differ from the verdict\'s');
+  const cargoSummary = c => c ? [c.status ?? null, c.capacity ?? null, c.packedCapacityEstimate ?? null, c.passagesOk ?? null, c.payloadMassOk ?? null] : null;
+  if (verdict.cargo && !same(cargoSummary(scene.cargo), cargoSummary(verdict.cargo))) errors.push('Scene cargo differs from the verdict');
+  if (!verdict.cargo && scene.cargo) errors.push('Scene cargo is present without a verdict cargo result');
   return errors;
 }
 

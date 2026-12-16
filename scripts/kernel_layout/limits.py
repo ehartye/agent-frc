@@ -71,3 +71,64 @@ def electrical(inputs, results):
         unmet += more
         statement = found.get("conservative")
     return dict(minBusV=floor, motions=rows, conservative=statement), unmet
+
+
+def _drive_moving_kg(drive):
+    mk = drive.get("movingKg") if isinstance(drive, dict) else None
+    if isinstance(mk, (int, float)) and not isinstance(mk, bool):
+        return float(mk)
+    if isinstance(mk, dict) and isinstance(mk.get("value"), (int, float)) and not isinstance(mk.get("value"), bool):
+        return float(mk["value"])
+    return None
+
+
+def cargo(inputs, results):
+    """(the verdict's cargo field or None, unmet rows) from the kernel cargo record and whole-robot drive mass."""
+    cap_premises = [
+        p for p in inputs.premises
+        if isinstance(p.get("observes"), str) and (p["observes"] == "storage.capacity" or p["observes"].startswith("storage.capacity."))
+    ]
+    found = results.get(("cargo",))
+    if found is None:
+        if not cap_premises:
+            return None, []
+        unmet = [dict(kind="cargo", status="open", text="Storage capacity premise is declared, but design.cargo is missing from design.json")]
+        return dict(status="open", capacity=None, packedCapacityEstimate=None, passagesOk=None, payloadMassOk=None), unmet
+    unmet = []
+    if not found.get("bayEnvelopeOk", True):
+        unmet.append(dict(kind="cargo", text="Cargo bay geometry extends outside the stowed robot envelope: " + ", ".join(str(v) for v in found.get("bayEnvelopeViolations", []))))
+    if not found.get("ignoreAuditOk", True):
+        unmet.append(dict(kind="cargo", text="Cargo ignoreSolids lists structural/non-payload parts: " + ", ".join(str(v) for v in found.get("invalidIgnoredSolids", []))))
+    if not found.get("passagesOk", True):
+        clr = found.get("minPassageClearanceMm")
+        narrow = found.get("pieceNarrowMm")
+        clr_s = f"{clr:.2f}" if isinstance(clr, (int, float)) else str(clr)
+        narrow_s = f"{narrow:.2f}" if isinstance(narrow, (int, float)) else str(narrow)
+        unmet.append(dict(kind="cargo", text=f"Cargo passage envelope clearance ({clr_s} mm) < 0 (piece narrow dim {narrow_s} mm)"))
+    if found.get("bayBlocked", False):
+        unmet.append(dict(kind="cargo", text="Cargo storage bay is blocked by non-ignored solids: " + ", ".join(str(v) for v in found.get("bayBlockages", []))))
+    if not found.get("payloadMassOk", True):
+        mod_raw = found.get("modeledPayloadMassKg")
+        mod_mass = mod_raw.get("value") if isinstance(mod_raw, dict) else mod_raw
+        exp_raw = found.get("expectedFullLoadKg")
+        exp_mass = exp_raw.get("value") if isinstance(exp_raw, dict) else exp_raw
+        unmet.append(dict(kind="cargo", text=f"Modeled payload group mass ({mod_mass} kg) is below expected full cargo load ({exp_mass} kg)"))
+    cap = found.get("capacity")
+    packed = found.get("packedCapacityEstimate")
+    if not found.get("capacityOk", True) or (isinstance(cap, (int, float)) and isinstance(packed, (int, float)) and packed < cap):
+        unmet.append(dict(kind="cargo", text=f"Cargo bay holds at most {packed} piece(s) conservatively vs claimed capacity {cap}"))
+    dry = (found.get("dryInspectionMassKg") or {}).get("value")
+    load = (found.get("expectedFullLoadKg") or {}).get("value")
+    drive_checks = {}
+    if isinstance(dry, (int, float)) and isinstance(load, (int, float)) and load > 0:
+        req = 0.99 * (float(dry) + float(load))
+        for name, drive in sorted((inputs.data.get("drives") or {}).items()):
+            val = _drive_moving_kg(drive)
+            if val is not None and val >= 0.5 * float(dry):
+                ok = val >= req
+                drive_checks[name] = dict(movingKg=val, requiredLoadedKg=round(float(dry) + float(load), 3), ok=ok)
+                if not ok:
+                    unmet.append(dict(kind="cargo", text=f"Drive {name} movingKg ({val:.2f} kg) is below loaded operating mass ({dry + load:.2f} kg)"))
+    status = "fail" if any(r.get("status", "fail") == "fail" for r in unmet) else "open" if unmet else "pass"
+    report = dict(found, status=status, driveMovingKgChecks=drive_checks)
+    return report, unmet

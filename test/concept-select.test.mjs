@@ -123,7 +123,10 @@ test('a selection writes its record and one-sided premises only for pointers wit
   assert.equal(selection.ratePremises,'written');
   assert.deepEqual(readdirSync(path.join(root,'sel/premises')).sort(),
     ['drive.topSpeed','envelope.frameLength','envelope.frameWidth','envelope.maxHeight','envelope.maxReach','envelope.stowedHeight',
-      'inputs.0.secondsPerPiece','massKg','outputs.0.successFraction'].map(n=>'invented-study.turret-shooter.'+n+'.json'));
+      'inputs.0.secondsPerPiece','massKg','outputs.0.successFraction','storage.capacity.tile'].map(n=>'invented-study.turret-shooter.'+n+'.json'));
+  const cap=readJson(root,'sel/premises/invented-study.turret-shooter.storage.capacity.tile.json');
+  assert.deepEqual([cap.unit,cap.category,cap.interfaces,cap.observes,cap.criterion,cap.betterDirection],
+    ['pieces','storage',['storage'],'storage.capacity.tile',{range:[3,200]},'higher']);
   const premise=name=>readJson(root,'sel/premises/invented-study.turret-shooter.'+name+'.json');
   const common={scenarioId:'invented-study',phase:'conceptual-design',source:{file:'sel/concept-selection.json'}};
   // Higher top speed is better and it breaks even below: the lower bound is the last competitive value in SI m/s,
@@ -176,7 +179,7 @@ test('a candidate that is not competitive at base hands off only its geometry an
   assert.equal(selection.ratePremises,'none — not competitive at base');
   assert.deepEqual(selection.overtakes,[{pointer:speed,low:null,high:300}]);
   assert.deepEqual(readdirSync(path.join(root,'sel/premises')).sort(),
-    ['envelope.frameLength','envelope.frameWidth','envelope.maxHeight','envelope.maxReach','envelope.stowedHeight','massKg']
+    ['envelope.frameLength','envelope.frameWidth','envelope.maxHeight','envelope.maxReach','envelope.stowedHeight','massKg','storage.capacity.tile']
       .map(n=>'invented-study.front-intake-placer.'+n+'.json'));
   assert.deepEqual(readJson(root,'sel/premises/invented-study.front-intake-placer.massKg.json').criterion,{range:[0,Number((110*0.45359237).toFixed(3))]});
 });

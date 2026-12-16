@@ -79,6 +79,7 @@ export function checkPhysics(evidence, where, {rerun = false} = {}) {
     check(limits.length && limits.every(l => ['pass', 'not applicable'].includes(l?.status)), where + ' needs every weight limit to pass');
     const elec = object(evidence.electrical?.motions) ? Object.entries(evidence.electrical.motions) : [];
     check(elec.every(([, r]) => r?.status === 'pass'), where + ' needs every powered-motion electrical check to pass');
+    if (evidence.cargo) check(evidence.cargo.status === 'pass', where + ' needs cargo storage and clearance checks to pass');
     check(!list(evidence.attachment?.floating).length, where + ' has floating robot solids');
     return;
   }
@@ -120,7 +121,8 @@ export function verdict(evidence) {
       premisesStatus: list(evidence.premises).map(p => [p?.id ?? null, p?.status ?? null]).sort(),
       interactions: list(evidence.interactions).map(i => [i?.id ?? null, i?.verdict ?? null, i?.trial?.result ?? null, i?.trial?.state ?? null]).sort(),
       adjustmentsFound: list(evidence.adjustments).map(a => [a?.name ?? null, a?.kind ?? null, a?.measured ?? null, list(a?.findings).map(f => [f?.kind ?? null, f?.status ?? null]).sort()]).sort(),
-      missionCases: list(evidence.missionCases).map(m => [m?.name ?? null, m?.trial ?? null, m?.accomplishes ?? null, m?.objective ?? null, m?.state ?? null, m?.result ?? null]).sort()
+      missionCases: list(evidence.missionCases).map(m => [m?.name ?? null, m?.trial ?? null, m?.accomplishes ?? null, m?.objective ?? null, m?.state ?? null, m?.result ?? null]).sort(),
+      cargo: evidence.cargo ? [evidence.cargo.status ?? null, evidence.cargo.capacity ?? null, evidence.cargo.packedCapacityEstimate ?? null, evidence.cargo.passagesOk ?? null, evidence.cargo.payloadMassOk ?? null] : null
     };
   }
   const receipt = evidence;

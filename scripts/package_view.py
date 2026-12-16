@@ -22,6 +22,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -43,8 +44,8 @@ PAGE_SCHEMA = "agent-frc/review-page@1"
 TEMPLATE = Path(__file__).resolve().parents[1] / "templates/preliminary-review/review.html"
 PAGE_NAME, SCENE_FILE = "review.html", "review-scene.json.gz"
 UNITS = "Millimetres in the design source frame; kg, A, V"
-PAGE_KEYS = ("schema", "title", "context", "architecture", "focus", "notes", "links", "alliance", "opening", "phases", "solids", "cutaway")
-SOLID_KEYS = ("name", "subsystem", "description", "category", "material")
+PAGE_KEYS = ("schema", "title", "context", "architecture", "focus", "notes", "links", "alliance", "opening", "phases", "solids", "cutaway", "fieldTransformMm", "fieldXform")
+SOLID_KEYS = ("name", "subsystem", "description", "category", "material", "overlayHiddenWhenFieldGlb")
 ROLE_COLOURS = {"drive": "mechanism", "payload": "game-piece", "battery": "electrical", "other": "reference", "service": "reserved-space"}
 NOT_ROBOT = ("payload", "service")
 METRIC = dict(metric="Minimum surface gap; positive overlap volume", units="mm, mm³")
@@ -82,6 +83,13 @@ def safe_href(href):
         or not parts.scheme and not parts.netloc and not href.startswith("/") and ":" not in href.split("/")[0])
 
 
+def _mat16_ok(value):
+    return (
+        isinstance(value, list) and len(value) == 16
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in value)
+    )
+
+
 def page_file(root, ref, motions, solids, fixtures):
     """(the page file, its pin) or ({}, None) when the judgement names none. Refuses a page file the page cannot use, naming it."""
     from kernel_layout.stages import PHASES
@@ -115,8 +123,15 @@ def page_file(root, ref, motions, solids, fixtures):
     for solid, entry in sorted(labels.items()):
         if solid not in solids:
             problems.append(name + ": solids names " + solid + ", which is not a solid or fixture of the design source")
-        elif not (isinstance(entry, dict) and set(entry) <= set(SOLID_KEYS) and all(named(v) for v in entry.values())):
-            problems.append(name + ": solids." + solid + " holds words for " + ", ".join(SOLID_KEYS))
+        elif not (isinstance(entry, dict) and set(entry) <= set(SOLID_KEYS)
+                  and all(isinstance(v, bool) if k == "overlayHiddenWhenFieldGlb" else named(v) for k, v in entry.items())):
+            problems.append(name + ": solids." + solid + " holds words for name, subsystem, description, category, material or boolean overlayHiddenWhenFieldGlb")
+    if "fieldTransformMm" in page and not _mat16_ok(page["fieldTransformMm"]):
+        problems.append(name + ": fieldTransformMm must be a 16-element array of finite numbers")
+    if "fieldXform" in page:
+        fx = page["fieldXform"]
+        if not (isinstance(fx, dict) and all(k in motions and _mat16_ok(v) for k, v in fx.items())):
+            problems.append(name + ": fieldXform must map motion IDs to 16-element arrays of finite numbers")
     cut = page.get("cutaway")
     if cut is not None and not (isinstance(cut, dict) and named(cut.get("label")) and isinstance(cut.get("hides"), list) and set(cut["hides"]) <= fixtures
                                 and set(cut) <= {"label", "hides", "outline"}):
@@ -429,6 +444,14 @@ def capture_layout(inputs, verdict):
     ns = north_star_of(verdict)
     if ns is not None:
         scene["northStar"] = ns
+    from kernel_layout import field_cad
+    cargo = field_cad.cargo_summary(verdict)
+    if cargo is not None:
+        scene["cargo"] = cargo
+    sha, _, _ = field_cad.resolve_field_cad(inputs)
+    if sha:
+        scene["fieldCadSha256"] = sha
+        scene["fieldTransformMm"] = list(field_cad.DEFAULT_FIELD_TRANSFORM_MM)
     return dict(scene=scene, solids=sorted(inputs.roster), fixtures=sorted(inputs.fixtures))
 
 
@@ -454,18 +477,41 @@ def presented(root, reference_, capture, verdict):
     for name, body in scene["bodies"].items():
         body.update(page.get("solids", {}).get(name, {}))
         body["color"] = _colour(palette, body["category"], body["role"], alliance, body["fixture"])
+    if "fieldTransformMm" in page:
+        scene["fieldTransformMm"] = [float(x) for x in page["fieldTransformMm"]]
+    if "fieldXform" in page:
+        fx = page["fieldXform"]
+        for case in scene["cases"]:
+            if case["id"] in fx:
+                case["fieldXform"] = [float(x) for x in fx[case["id"]]]
     return scene
 
 
-def scene_of(root, file, *, latest=False):
+def _scene_and_judgement(root, file, *, latest=False, field_cad_sha256=None):
     """Read one immutable issued capture without opening the physical source files."""
-    from kernel_layout import issue
+    from kernel_layout import field_cad, issue
     records, judgement = issue.locations(root, file)
     selected, newest = issue.select(records, review=not latest)
     verdict = issue.verdict_at(selected, judgement)
     with gzip.open(selected / issue.CAPTURE, "rt", encoding="utf-8") as stream:
         capture = json.load(stream)
-    return presented(root, judgement.get("page"), capture, verdict), verdict, selected.name, newest
+    scene = presented(root, judgement.get("page"), capture, verdict)
+    if field_cad_sha256:
+        require(field_cad.SHA256_RE.fullmatch(field_cad_sha256.lower()), "Supply a 64-character hex --field-cad-sha256.")
+        scene["fieldCadSha256"] = field_cad_sha256.lower()
+        scene.setdefault("fieldTransformMm", list(field_cad.DEFAULT_FIELD_TRANSFORM_MM))
+    elif not scene.get("fieldCadSha256"):
+        sha, _, _ = field_cad.resolve_field_cad_for_judgement(root, judgement)
+        if sha:
+            scene["fieldCadSha256"] = sha
+            scene.setdefault("fieldTransformMm", list(field_cad.DEFAULT_FIELD_TRANSFORM_MM))
+    return scene, verdict, selected.name, newest, judgement
+
+
+def scene_of(root, file, *, latest=False, field_cad_sha256=None):
+    """Read one immutable issued capture without opening the physical source files."""
+    scene, verdict, selected, newest, _ = _scene_and_judgement(root, file, latest=latest, field_cad_sha256=field_cad_sha256)
+    return scene, verdict, selected, newest
 
 
 def validate(content, verdict):
@@ -482,12 +528,13 @@ def validate(content, verdict):
     require(not errors, "The review scene is invalid: " + "; ".join(errors[:5]))
 
 
-def build(root, file, check=False, *, latest=False):
+def build(root, file, check=False, *, latest=False, field_cad_sha256=None):
     """Build the page of one design, or with check say whether the committed scene is the one its records build.
 
     Returns {file, scene, bytes, current, written, verdict}. Nothing is written with check, or when the scene is current."""
+    from kernel_layout import field_cad
     root, file = Path(root).resolve(), Path(file).resolve()
-    scene, verdict, selected, newest = scene_of(root, file, latest=latest)
+    scene, verdict, selected, newest, judgement = _scene_and_judgement(root, file, latest=latest, field_cad_sha256=field_cad_sha256)
     content = json.dumps(scene, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     validate(content, verdict)
     page, scene_file = file.with_name(PAGE_NAME), file.with_name(SCENE_FILE)
@@ -498,6 +545,8 @@ def build(root, file, check=False, *, latest=False):
         current = False
     written = []
     if not check:
+        if scene.get("fieldCadSha256") or judgement.get("requirements"):
+            field_cad.ensure_viewer_glb_for_judgement(root, judgement, explicit_sha256=scene.get("fieldCadSha256"))
         if not page.exists():
             # The page is only ever created: a project may keep its own copy, which is never replaced.
             write_atomic(page, TEMPLATE.read_bytes().replace(b"\r\n", b"\n"), exclusive=True)
@@ -515,12 +564,14 @@ def main():
     parser.add_argument("judgement", help="The project-relative judgement file; the page is written beside it")
     parser.add_argument("--check", action="store_true", help="Write nothing; exit 1 if the committed scene differs from the review")
     parser.add_argument("--latest-draft", action="store_true", help="Display the latest completed check, including an unresolved draft")
+    parser.add_argument("--field-cad-sha256", help="Override fieldCadSha256 deterministically without touching local GLB cache")
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
     try:
         from kernel_layout.files import project_path
         root = args.project.resolve()
-        found = build(root, project_path(root, args.judgement), check=args.check, latest=args.latest_draft)
+        found = build(root, project_path(root, args.judgement), check=args.check, latest=args.latest_draft,
+                      field_cad_sha256=args.field_cad_sha256)
     except (KeyError, IndexError, ValueError, TypeError, OSError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 2

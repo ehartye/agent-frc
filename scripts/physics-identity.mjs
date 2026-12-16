@@ -77,7 +77,8 @@ function verdictResults(v) {
     premises: list(d.premises).map(p => [p?.id ?? null, p?.status ?? null]).sort(),
     interactions: list(d.interactions).map(i => [i?.id ?? null, i?.verdict ?? null, i?.trial?.result ?? null, i?.trial?.state ?? null]).sort(),
     adjustments: list(d.adjustments).map(a => [a?.name ?? null, a?.kind ?? null, a?.measured ?? null, list(a?.findings).map(f => [f?.kind ?? null, f?.status ?? null]).sort()]).sort(),
-    missionCases: list(d.missionCases).map(m => [m?.name ?? null, m?.trial ?? null, m?.accomplishes ?? null, m?.objective ?? null, m?.state ?? null, m?.result ?? null]).sort()
+    missionCases: list(d.missionCases).map(m => [m?.name ?? null, m?.trial ?? null, m?.accomplishes ?? null, m?.objective ?? null, m?.state ?? null, m?.result ?? null]).sort(),
+    cargo: d.cargo ? [d.cargo.status ?? null, d.cargo.capacity ?? null, d.cargo.packedCapacityEstimate ?? null, d.cargo.passagesOk ?? null, d.cargo.payloadMassOk ?? null] : null
   };
 }
 

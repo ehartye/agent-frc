@@ -127,6 +127,23 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
       unit:'mm',interfaces:['robot'],criterion:{range:[0,mm]},observes,betterDirection:'lower',base:mm,
       authored:{value:rawQ.value,unit:rawQ.unit}});
   }
+  const escapePtr=k=>String(k).replace(/~/g,'~0').replace(/\//g,'~1');
+  for(const [piece,rawQ] of Object.entries(document.storage?.capacity??{})){
+    if(!rawQ || typeof rawQ!=='object' || !Number.isFinite(rawQ.value))continue;
+    const pointer='/storage/capacity/'+escapePtr(piece)+'/value';
+    const existing=premises.find(p=>p.pointer===pointer);
+    if(existing){
+      existing.category='storage';
+      existing.observes='storage.capacity.'+piece;
+      continue;
+    }
+    const val=Math.round(rawQ.value);
+    premises.push({id:premiseId(scenarioId+'.'+document.id,'storage.capacity.'+piece),...shared,
+      category:'storage',
+      basis:'Conceptual storage capacity '+rawQ.value+' '+(rawQ.unit??'pieces')+' of '+piece+', labelled '+rawQ.label+': '+String(rawQ.basis??'').replace(/\.$/,'')+'.',
+      unit:'pieces',interfaces:[interfaceOf(pointer,document)],criterion:{range:[val,200]},observes:'storage.capacity.'+piece,
+      pointer,betterDirection:'higher',base:val,authored:{value:rawQ.value,unit:rawQ.unit??'pieces'}});
+  }
   const mass=entry.massLb;
   if(!mass || !Number.isFinite(mass.max))throw Error('Candidate '+candidate+' has no mass range: give the concept mass.');
   const maxKg=Number((Number.isFinite(mass.maxKg)?mass.maxKg:mass.max*0.45359237).toFixed(3));

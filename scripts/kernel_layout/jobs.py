@@ -47,4 +47,6 @@ def asked(inputs, spec):
     found.append((attachment.job(inputs), ("attachment",)))
     found.append((dict(kind="mass", pose=None), ("mass",)))
     found.append((dict(kind="envelope", pose=None), ("envelope",)))
+    if inputs.data.get("cargo") is not None:
+        found.append((dict(kind="cargo", pose=None), ("cargo",)))
     return found

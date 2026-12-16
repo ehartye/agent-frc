@@ -264,6 +264,9 @@ def verdict_identity(verdict):
         "the mission cases": sorted([m.get("name"), m.get("trial"), m.get("accomplishes"), m.get("objective"), m.get("state"), m.get("result")]
                                     for m in verdict.get("missionCases") or []),
         "the groups": verdict.get("groups"),
+        "the cargo": ([verdict["cargo"].get("status"), verdict["cargo"].get("capacity"), verdict["cargo"].get("packedCapacityEstimate"),
+                       verdict["cargo"].get("passagesOk"), verdict["cargo"].get("payloadMassOk")]
+                      if isinstance(verdict.get("cargo"), dict) else None),
     }
 
 
@@ -333,6 +336,11 @@ def stage(season, inputs, release, design=None, refresh=False, site_folder="docs
     if not viewer.is_file() or not scene_file.is_file():
         raise ValueError("Generate the review with preliminary-page: a release publishes review.html and " + SCENE)
     validate_scene(scene_file, verdict_file)
+    try:
+        from kernel_layout import field_cad
+        field_cad.ensure_viewer_glb_for_judgement(season, plan)
+    except Exception:
+        pass
     source_ref = (plan.get("source") or {}).get("file")
     req_ref = (plan.get("requirements") or {}).get("file")
     if not isinstance(source_ref, str) or not isinstance(req_ref, str):

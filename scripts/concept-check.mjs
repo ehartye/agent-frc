@@ -1,5 +1,5 @@
-// concept:check validates a concept-bot document and reports official native robot-limit findings.
-// Prints a JSON report. Exits 0 when the concept is valid (even when a limit is exceeded) and 2 on invalid input.
+// concept:check validates a concept-bot document and screens official native robot limits and volumetric capacity.
+// Prints a JSON report. Exits 0 when valid & feasible, 1 when valid but physically infeasible, and 2 on invalid input.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,21 @@ import { resolveGameRuntime } from './game-runtime.mjs';
 
 const usage = 'Usage: node "' + fileURLToPath(import.meta.url) + '" concept.json '+
   '(--season ID | --snapshot FILE.json) --kernel-revision SHA '+
-  '[--game-runtime DIR] [--event ID] [--reading ID] [--claims FILE.json] [--coverage FILE.json]';
+  '[--game-runtime DIR] [--event ID] [--reading ID] [--claims FILE.json] [--coverage FILE.json] ' +
+  '(exits 0 when valid & feasible, 1 when physically infeasible, 2 on invalid input)';
+
+export function isConceptFeasible(limits) {
+  const capOk = !(limits?.capacityChecks ?? []).some(c => c.status === 'fail');
+  const selectedReading = limits?.basis?.reading;
+  const matchReading = g => selectedReading === undefined || g.reading === selectedReading;
+  const intentOk = !(limits?.designIntent ?? [])
+    .filter(matchReading)
+    .some(g => (g.summary?.fail ?? 0) > 0 || (g.findings ?? []).some(f => f.status === 'FAIL'));
+  const replyOk = !(limits?.reply?.readings ?? [])
+    .filter(matchReading)
+    .some(g => (g.findings ?? []).some(f => f.status === 'FAIL'));
+  return capOk && intentOk && replyOk;
+}
 
 function countLabels(value, counts) {
   if (Array.isArray(value)) value.forEach(v => countLabels(v, counts));
@@ -46,7 +60,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const edition=runtime.gameAnswers(selection).season.documents;
       const limits=screenConceptLimits(document,{runtime,selection,edition,reading:values.reading,
           root:process.cwd(),claimInput:values.claims,limitEvidence:values.coverage});
-      console.log(JSON.stringify({valid:true,concept,digest,labels,limits},null,2));
+      const feasible=isConceptFeasible(limits);
+      console.log(JSON.stringify({valid:true,feasible,concept,digest,labels,limits},null,2));
+      if(!feasible) process.exitCode = 1;
     }
   } catch (error) {
     console.log(JSON.stringify({valid:false, error:error.message}, null, 2));
