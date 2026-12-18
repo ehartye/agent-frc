@@ -3,7 +3,7 @@
 // Displays the top concept candidates with direct ?run=<id>&bot=<slot> links into saved consequential
 // 3D match replays, links study result pages, and highlights the team-selected candidate(s) once
 // kickoff/concept-selection.json (agent-frc/concept-selection@1) is recorded.
-import {cpSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {inlineThemeFonts} from './theme-fonts.mjs';
@@ -44,7 +44,7 @@ h3{font-size:1.3rem}
 .cand-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .rank-badge{font:700 .76rem var(--mono);padding:3px 7px;background:#e8eef3;color:var(--navy);border-radius:3px}
 .selected-badge{font:700 .74rem var(--mono);padding:3px 8px;background:var(--good);color:#ffffff;border-radius:3px}
-.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px 0;border-top:1px solid #e4ecef;border-bottom:1px solid #e4ecef;font-variant-numeric:tabular-nums}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:8px;padding:8px 0;border-top:1px solid #e4ecef;border-bottom:1px solid #e4ecef;font-variant-numeric:tabular-nums}
 .metrics div{display:flex;flex-direction:column}
 .metrics dt{font:600 .68rem var(--mono);color:var(--muted);text-transform:uppercase}
 .metrics dd{margin:2px 0 0;font:700 1.05rem var(--mono);color:var(--ink)}
@@ -72,6 +72,79 @@ h3{font-size:1.3rem}
 .opp-table th{background:#f0f5f8;font:700 .72rem var(--mono);text-transform:uppercase;color:var(--navy)}
 .opp-table td.n{text-align:right}
 `;
+
+export function extractStorageCapacity(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const pickVal = v => {
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return Math.round(v);
+    if (v && typeof v === 'object') {
+      if (typeof v.value === 'number' && Number.isFinite(v.value) && v.value >= 0) return Math.round(v.value);
+      if (typeof v.max === 'number' && Number.isFinite(v.max) && v.max >= 0) return Math.round(v.max);
+      if (typeof v.min === 'number' && Number.isFinite(v.min) && v.min >= 0) return Math.round(v.min);
+    }
+    return null;
+  };
+  const direct = pickVal(obj.storageCapacity) ?? pickVal(obj.storage?.capacity) ?? pickVal(obj.capacity);
+  if (direct != null) return direct;
+  if (obj.storage?.capacity && typeof obj.storage.capacity === 'object') {
+    for (const sub of Object.values(obj.storage.capacity)) {
+      const nested = pickVal(sub);
+      if (nested != null) return nested;
+    }
+  }
+  if (obj.storage && typeof obj.storage === 'object') {
+    for (const sub of Object.values(obj.storage)) {
+      const nested = pickVal(sub?.capacity ?? sub);
+      if (nested != null) return nested;
+    }
+  }
+  return null;
+}
+
+function discoverConceptCapacities({conceptsDir = null, searchRoots = []} = {}) {
+  const capMap = new Map();
+  const dirs = [];
+  if (conceptsDir && existsSync(path.resolve(conceptsDir))) {
+    dirs.push(path.resolve(conceptsDir));
+  }
+  const seen = new Set(dirs);
+  for (const rawRoot of searchRoots) {
+    if (!rawRoot) continue;
+    let cur = path.resolve(rawRoot);
+    for (let depth = 0; depth < 4; depth++) {
+      const cand = path.join(cur, 'kickoff', 'concepts');
+      if (!seen.has(cand) && existsSync(cand)) {
+        seen.add(cand);
+        dirs.push(cand);
+      }
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+  for (const dir of dirs) {
+    let entries = [];
+    try {
+      entries = readdirSync(dir, {withFileTypes: true});
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isFile() || !ent.name.endsWith('.json')) continue;
+      try {
+        const doc = JSON.parse(readFileSync(path.join(dir, ent.name), 'utf8'));
+        const cap = extractStorageCapacity(doc);
+        if (cap == null) continue;
+        const stem = ent.name.slice(0, -5);
+        if (!capMap.has(stem)) capMap.set(stem, cap);
+        if (typeof doc.id === 'string' && doc.id.trim() && !capMap.has(doc.id.trim())) {
+          capMap.set(doc.id.trim(), cap);
+        }
+      } catch { /* ignore unreadable concept files */ }
+    }
+  }
+  return capMap;
+}
 
 export function numericPeakPitch(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
@@ -479,6 +552,7 @@ export function renderConceptShowcaseHtml({
       <dl class="metrics">
         <div><dt>Mean margin</dt><dd>${num(c.meanMargin)}</dd></div>
         <div><dt>Worst margin</dt><dd>${num(c.worstMargin)}</dd></div>
+        <div><dt>Hopper</dt><dd>${c.storageCapacity != null ? `${esc(c.storageCapacity)} pcs` : '—'}</dd></div>
         <div><dt>Mass max</dt><dd>${c.massLbMax != null ? num(c.massLbMax) + ' lb' : '—'}</dd></div>
       </dl>
       <div>
@@ -529,6 +603,7 @@ export function renderConceptShowcaseHtml({
       <dl class="metrics">
         <div><dt>Mean solo pts</dt><dd>${num(c.meanScore)}</dd></div>
         <div><dt>Worst seed</dt><dd>${num(c.worstScore)}</dd></div>
+        <div><dt>Hopper</dt><dd>${c.storageCapacity != null ? `${esc(c.storageCapacity)} pcs` : '—'}</dd></div>
         <div><dt>${Number.isFinite(c.peakPitchDeg) ? 'Peak pitch' : 'Mass max'}</dt><dd>${Number.isFinite(c.peakPitchDeg) ? Number(c.peakPitchDeg).toFixed(1) + '°' : (c.massLbMax != null ? num(c.massLbMax) + ' lb' : '—')}</dd></div>
       </dl>
       ${expStrip}
@@ -753,6 +828,7 @@ export function synthesizeSoloExpectation({manifestRuns = [], soloStudies = [], 
 
 export function buildConceptShowcase({
   replaysDir,
+  conceptsDir = null,
   studyFiles = [],
   soloStudyFiles = [],
   opportunityStudyFiles = [],
@@ -838,6 +914,23 @@ export function buildConceptShowcase({
   const matchRuns = allMatchRuns.filter(r => !isOpportunityOnlyRun(r));
   const soloRuns = allSoloRuns.filter(r => !isOpportunityOnlyRun(r));
 
+  const capacityByConcept = discoverConceptCapacities({
+    conceptsDir,
+    searchRoots: [
+      outAbs,
+      replaysDir ? path.resolve(replaysDir) : null,
+      studyFiles[0] ? path.dirname(path.resolve(studyFiles[0])) : null,
+      soloStudyFiles[0] ? path.dirname(path.resolve(soloStudyFiles[0])) : null,
+      selectionFile ? path.dirname(path.resolve(selectionFile)) : null,
+    ],
+  });
+  const resolveCap = (row, cid, conceptId) => (
+    extractStorageCapacity(row) ??
+    capacityByConcept.get(cid) ??
+    (conceptId ? capacityByConcept.get(conceptId) : null) ??
+    null
+  );
+
   const candMap = new Map();
   const meanAccum = new Map();
   const soloFoundationRank = {fail: 3, missing: 2, pass: 1};
@@ -868,6 +961,7 @@ export function buildConceptShowcase({
             meanMargin: row.meanMargin,
             worstMargin: row.worstMargin,
             massLbMax: row.costSignals?.massLbMax ?? null,
+            storageCapacity: resolveCap(row, row.id, row.concept),
             soloFoundationStatus: sfStatus,
           });
           if (Number.isFinite(row.meanMargin)) {
@@ -892,6 +986,9 @@ export function buildConceptShowcase({
           }
           if (existing.massLbMax == null && row.costSignals?.massLbMax != null) {
             existing.massLbMax = row.costSignals.massLbMax;
+          }
+          if (existing.storageCapacity == null) {
+            existing.storageCapacity = resolveCap(row, row.id, row.concept);
           }
         }
       }
@@ -925,7 +1022,7 @@ export function buildConceptShowcase({
     for (const run of matchRuns) {
       for (const c of run.candidates || []) {
         if (!candMap.has(c.id)) {
-          candMap.set(c.id, {id: c.id, name: c.name || c.id, concept: c.id, rank: null, meanMargin: null, worstMargin: null, massLbMax: null});
+          candMap.set(c.id, {id: c.id, name: c.name || c.id, concept: c.id, rank: null, meanMargin: null, worstMargin: null, massLbMax: null, storageCapacity: resolveCap(c, c.id, c.id)});
         }
       }
     }
@@ -950,6 +1047,7 @@ export function buildConceptShowcase({
             meanScore,
             worstScore,
             massLbMax: row.costSignals?.massLbMax ?? row.massLbMax ?? null,
+            storageCapacity: resolveCap(row, cid, row.concept),
             qcPassed: row.qcPassed ?? row.matchQc?.passed ?? null,
             peakPitchDeg: numericPeakPitch(row.peakPitchDeg),
           });
@@ -984,6 +1082,7 @@ export function buildConceptShowcase({
             meanScore: pts,
             worstScore: pts,
             massLbMax: null,
+            storageCapacity: resolveCap(c, c.id, c.id),
             qcPassed: run.qcPassed ?? null,
             peakPitchDeg: runPitch,
           };
@@ -1126,6 +1225,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--help' || a === '-h') return {help: true};
     if (a === '--replays') opts.replaysDir = argv[++i];
+    else if (a === '--concepts-dir') opts.conceptsDir = argv[++i];
     else if (a === '--study') opts.studyFiles.push(argv[++i]);
     else if (a === '--solo-study') opts.soloStudyFiles.push(argv[++i]);
     else if (a === '--opportunity-study') opts.opportunityStudyFiles.push(argv[++i]);

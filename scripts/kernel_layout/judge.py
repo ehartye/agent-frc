@@ -19,10 +19,15 @@ def gap_row(row):
     return dict(pair=row["pair"], gapMm=row["gapMm"], t=row["t"], overlapMm3=row["overlapMm3"])
 
 
-def clearance(found):
+def _payload_tangent(row, payloads):
+    pair = row.get("pair") or ()
+    return len(pair) == 2 and pair[0] in payloads and pair[1] in payloads and (row.get("overlapMm3") or 0) <= 0
+
+
+def clearance(found, payloads=frozenset()):
     """(failing pairs, open pairs) of a clearance record: closer than the allowance, or not settled by the depth limit."""
     rows = found["pairs"]
-    failing = [gap_row(r) for r in rows if r["proven"] and r["closerThanMinGap"]]
+    failing = [gap_row(r) for r in rows if r["proven"] and r["closerThanMinGap"] and not _payload_tangent(r, payloads)]
     unsettled = [dict(pair=r["pair"], interval=list(r.get("unresolved") or [0, 1])) for r in rows if not r["proven"]]
     return failing, unsettled
 
@@ -46,11 +51,11 @@ def worst(statuses):
     return "fail" if "fail" in statuses else "open" if "open" in statuses else "pass"
 
 
-def motion_row(case, results):
+def motion_row(case, results, payloads=frozenset()):
     """One judged motion from its records. results is {tag: result} for this motion's jobs."""
     m = case["id"]
     found = results[("clearance", m)]
-    failing, unsettled = clearance(found)
+    failing, unsettled = clearance(found, payloads)
     contacts = [contact_row(rule, results[("reach", m, rule["id"])]) for rule in case["requiredContacts"]]
     pressed = [compression_row(rule, results[("indentation", m, rule["payload"], rule["contact"])]) for rule in case["compression"]]
     status = "fail" if failing else "open" if unsettled else worst(r["status"] for r in [*contacts, *pressed])

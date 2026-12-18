@@ -68,8 +68,9 @@ def upstream(inputs, mass, campaign, envelope=None, say=None, cargo=None):
 def judged(inputs, results, campaign, adjustments, paths, path_unmet, native, say):
     """The verdict from the records, and the stderr lines said along the way."""
     unmet, motions = list(path_unmet), {}
+    payloads = inputs.members(("payload",))
     for case in inputs.cases:
-        motions[case["id"]] = judging.motion_row(case, results)
+        motions[case["id"]] = judging.motion_row(case, results, payloads)
         row = judging.motion_unmet(case["id"], motions[case["id"]])
         if row:
             unmet.append(row)

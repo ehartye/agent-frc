@@ -1517,9 +1517,35 @@
       const bumperV = [], chassisV = [], hopperV = [];
       pushExtrudedBox(bumperV, 0, 0, 0.095, hx + bmp, hy + bmp, 0.065);
       pushExtrudedBox(chassisV, 0, 0, 0.12, hx, hy, 0.09);
-      const hopTop = Math.max(0.23, Math.min(localTopCap - 0.015, stowedH - 0.065));
-      const hopH = Math.max(0.04, (hopTop - 0.19) * 0.5);
-      pushExtrudedBox(hopperV, -0.02, 0, 0.19 + hopH, hx * 0.82, hy * 0.80, hopH);
+
+      // 5-panel open-top walled hopper bin (floor + 4 perimeter walls) so held game pieces remain visible inside.
+      const hb = spec.hopperBoundsM && Array.isArray(spec.hopperBoundsM.fromM) && Array.isArray(spec.hopperBoundsM.toM)
+        ? spec.hopperBoundsM : null;
+      const hx0 = hb ? Number(hb.fromM[0]) : -hx * 0.84;
+      const hy0 = hb ? Number(hb.fromM[1]) : -hy * 0.82;
+      const hz0 = hb ? Number(hb.fromM[2]) : 0.14;
+      const hx1 = hb ? Number(hb.toM[0]) : hx * 0.84;
+      const hy1 = hb ? Number(hb.toM[1]) : hy * 0.82;
+      const hz1 = hb ? Number(hb.toM[2]) : Math.max(0.24, stowedH - 0.012);
+      const wt = Math.max(0.008, Math.min(0.03, Number(hb?.wallThicknessM) || 0.014));
+      const wtH = wt * 0.5;
+      const hCx = (hx0 + hx1) * 0.5, hCy = (hy0 + hy1) * 0.5;
+      const hHalfX = Math.max(0.06, (hx1 - hx0) * 0.5);
+      const hHalfY = Math.max(0.06, (hy1 - hy0) * 0.5);
+      const floorHz = Math.max(0.006, wtH);
+      const wallZ0 = hz0 + floorHz * 2;
+      const wallH = Math.max(0.04, hz1 - wallZ0);
+      const wallCz = wallZ0 + wallH * 0.5;
+      const wallHz = wallH * 0.5;
+      // Floor plate
+      pushExtrudedBox(hopperV, hCx, hCy, hz0 + floorHz, hHalfX, hHalfY, floorHz);
+      // +X front wall and -X rear wall
+      pushExtrudedBox(hopperV, hx1 - wtH, hCy, wallCz, wtH, hHalfY, wallHz);
+      pushExtrudedBox(hopperV, hx0 + wtH, hCy, wallCz, wtH, hHalfY, wallHz);
+      // +Y left wall and -Y right wall
+      const innerHalfX = Math.max(0.01, hHalfX - wt);
+      pushExtrudedBox(hopperV, hCx, hy1 - wtH, wallCz, innerHalfX, wtH, wallHz);
+      pushExtrudedBox(hopperV, hCx, hy0 + wtH, wallCz, innerHalfX, wtH, wallHz);
 
       const parts = [
         { role: 'bumper', tint: alliance === 'RED' ? COLOR.red : COLOR.blue, buf: track(makeBuf(bumperV)), count: bumperV.length / 6 },
@@ -1553,20 +1579,31 @@
         });
       });
 
-      // Turret or fixed ranged launcher (stowed strictly within localTopCap)
+      // Compact turret or fixed ranged launcher (stowed strictly within localTopCap, keeping open-top hopper visible)
       if (spec.hasRanged !== false) {
         const turretV = [];
         const hasPivot = Array.isArray(spec.turretPivotM) && spec.turretPivotM.length >= 3;
-        const turretHz = 0.065;
+        const pkt = hb?.launcherPocketM && Array.isArray(hb.launcherPocketM.fromM) && Array.isArray(hb.launcherPocketM.toM)
+          ? hb.launcherPocketM : null;
+        const turretHz = 0.048;
+        const tHx = Math.min(0.11, hx * 0.28);
+        const tHy = Math.min(0.10, hy * 0.26);
+        let pivot = null;
         if (hasPivot) {
-          pushExtrudedBox(turretV, 0.04, 0, 0, hx * 0.42, hy * 0.34, turretHz);
+          pushExtrudedBox(turretV, 0.03, 0, 0, tHx, tHy, turretHz);
+          const px = pkt ? (Number(pkt.fromM[0]) + Number(pkt.toM[0])) * 0.5 : Number(spec.turretPivotM[0]) || -hx * 0.45;
+          const py = pkt ? (Number(pkt.fromM[1]) + Number(pkt.toM[1])) * 0.5 : Number(spec.turretPivotM[1]) || 0;
+          const pz = Math.max(0.20, Math.min(Number(spec.turretPivotM[2]) || (hz1 - turretHz), localTopCap - turretHz));
+          pivot = [px, py, pz];
         } else {
+          const px = pkt ? (Number(pkt.fromM[0]) + Number(pkt.toM[0])) * 0.5 : -hx * 0.48;
+          const py = pkt ? (Number(pkt.fromM[1]) + Number(pkt.toM[1])) * 0.5 : 0;
           const tz = Math.max(0.22, Math.min(localTopCap - turretHz, stowedH * 0.78));
-          pushExtrudedBox(turretV, 0.02, 0, tz, hx * 0.42, hy * 0.36, turretHz);
+          pushExtrudedBox(turretV, px, py, tz, tHx, tHy, turretHz);
         }
         parts.push({
           role: 'turret',
-          pivot: hasPivot ? [spec.turretPivotM[0], spec.turretPivotM[1], Math.max(0.20, Math.min(Number(spec.turretPivotM[2]) || 0.35, localTopCap - turretHz))] : null,
+          pivot,
           tint: COLOR.shooter,
           buf: track(makeBuf(turretV)),
           count: turretV.length / 6,

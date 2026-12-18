@@ -10,7 +10,8 @@ import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browser, probePage } from './headless-browser.mjs';
+import { browser, probePage as rawProbePage } from './headless-browser.mjs';
+const probePage = (dir, page, probe, opts = {}) => rawProbePage(dir, page, probe, {webgl: true, ...opts});
 import { reviewScene, replayScene, phasedScene } from './fixtures/review-scene.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));

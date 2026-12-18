@@ -637,3 +637,114 @@ print(json.dumps({
   // Passing control
   assert.equal(data.strictPassQc, true);
 });
+
+test('pack_replay_viewer upserts/merges runs by ID by default without clobbering prior study runs unless clean_replays=True', async t => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const tmp = mkdtempSync(path.join(tmpdir(), 'concept-rehearsal-upsert-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const scriptsDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../scripts');
+
+  const pyCode = `
+import json, sys
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(scriptsDir)})
+from concept_rehearsal import pack_replay_viewer
+
+out_dir = Path(${JSON.stringify(tmp)}) / "replays"
+sha_hex = "a" * 64
+
+match_trace = {
+    "schema": "agent-frc/concept-match@2",
+    "scenarioId": "ranking-match",
+    "title": "6-Bot Ranking Match",
+    "durationS": 160.0,
+    "frames": [],
+    "robotSpecs": {
+        "B1": {"id": "alpha", "name": "Alpha", "alliance": "BLUE"},
+        "R1": {"id": "beta", "name": "Beta", "alliance": "RED"},
+    },
+    "summary": {"mode": "physics3d", "blueMatchPoints": 120.0, "redMatchPoints": 90.0},
+}
+solo_trace = {
+    "schema": "agent-frc/concept-match@2",
+    "scenarioId": "solo-baseline",
+    "title": "Solo Alpha",
+    "durationS": 160.0,
+    "frames": [],
+    "robotSpecs": {"B1": {"id": "alpha", "name": "Alpha", "alliance": "BLUE"}},
+    "summary": {"mode": "physics3d", "blueMatchPoints": 75.0, "redMatchPoints": 0.0},
+}
+
+# 1. Pack 6-robot match run with fieldCadSha256
+pack_replay_viewer(out_dir, [match_trace], "Synthetic Season", run_id="match-alpha-s1", field_cad_sha256=sha_hex, hydrate_field=False)
+# 2. Pack solo run WITHOUT --append -> must preserve match-alpha-s1 AND fieldCadSha256!
+pack_replay_viewer(out_dir, [solo_trace], "Synthetic Season", run_id="solo-alpha-s1", hydrate_field=False)
+man_merged = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+# 3. Upsert solo-alpha-s1 with updated score -> replaces in place without duplicating
+solo_trace2 = {**solo_trace, "summary": {"mode": "physics3d", "blueMatchPoints": 88.0, "redMatchPoints": 0.0}}
+pack_replay_viewer(out_dir, [solo_trace2], "Synthetic Season", run_id="solo-alpha-s1", hydrate_field=False)
+man_upserted = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+# 4. Failing/clean control: clean_replays=True replaces existing manifest runs
+pack_replay_viewer(out_dir, [solo_trace2], "Synthetic Season", run_id="solo-clean-s1", clean_replays=True, hydrate_field=False)
+man_clean = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+
+print(json.dumps({
+    "mergedIds": [r["id"] for r in man_merged["runs"]],
+    "mergedSha": man_merged.get("fieldCadSha256"),
+    "upsertedIds": [r["id"] for r in man_upserted["runs"]],
+    "upsertedSoloPts": next(r["score"]["blue"] for r in man_upserted["runs"] if r["id"] == "solo-alpha-s1"),
+    "cleanIds": [r["id"] for r in man_clean["runs"]],
+}))
+`;
+  const { spawnSync } = await import('node:child_process');
+  const out = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
+  assert.equal(out.status, 0, out.stderr || out.stdout);
+  const data = JSON.parse(out.stdout);
+  assert.deepEqual(data.mergedIds, ['match-alpha-s1', 'solo-alpha-s1']);
+  assert.equal(data.mergedSha, 'a'.repeat(64));
+  assert.deepEqual(data.upsertedIds, ['match-alpha-s1', 'solo-alpha-s1']);
+  assert.equal(data.upsertedSoloPts, 88.0);
+  assert.deepEqual(data.cleanIds, ['solo-clean-s1']);
+});
+
+test('concept-showcase surfaces Hopper storage.capacity on candidate and solo cards', async t => {
+  const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { buildConceptShowcase } = await import('../scripts/concept-showcase.mjs');
+  const tmp = mkdtempSync(path.join(tmpdir(), 'concept-showcase-hopper-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+
+  mkdirSync(path.join(tmp, 'kickoff/concepts'), { recursive: true });
+  mkdirSync(path.join(tmp, 'replays'), { recursive: true });
+  writeFileSync(path.join(tmp, 'kickoff/concepts/alpha.json'), JSON.stringify({
+    schema: 'frc-design-kernel/concept@1',
+    id: 'alpha',
+    storage: { capacity: { orb: { value: 24, basis: 'synthetic' } } },
+  }));
+  writeFileSync(path.join(tmp, 'replays/manifest.json'), JSON.stringify({
+    schema: 'agent-frc/concept-replay-manifest@1',
+    seasonLabel: 'Synthetic Season',
+    runs: [],
+  }));
+  writeFileSync(path.join(tmp, 'ranking.json'), JSON.stringify({
+    ranking: [{ id: 'alpha', rank: 1, meanMargin: 12, worstMargin: 4, costSignals: { massLbMax: 112 } }],
+  }));
+  writeFileSync(path.join(tmp, 'solo.json'), JSON.stringify({
+    ranking: [{ id: 'alpha', rank: 1, meanScore: 60, worstScore: 55 }],
+  }));
+
+  const outDir = path.join(tmp, 'showcase');
+  buildConceptShowcase({
+    replaysDir: path.join(tmp, 'replays'),
+    studyFiles: [path.join(tmp, 'ranking.json')],
+    soloStudyFiles: [path.join(tmp, 'solo.json')],
+    outDir,
+  });
+  const html = readFileSync(path.join(outDir, 'index.html'), 'utf8');
+  assert.match(html, /<dt>Hopper<\/dt><dd>24 pcs<\/dd>/);
+  // Both candidate card and solo card should show 24 pcs
+  const matches = html.match(/<dt>Hopper<\/dt><dd>24 pcs<\/dd>/g) || [];
+  assert.equal(matches.length, 2, 'expected Hopper 24 pcs on both candidate and solo cards');
+});

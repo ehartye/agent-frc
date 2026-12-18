@@ -51,7 +51,7 @@ aside{padding:16px;align-self:start}aside label{display:block;margin-bottom:5px}
 </dl></details>
 <div class="grid">
 <section class="viewer" aria-label="Model and controls">
- <div class="bar"><b>Assembly layout</b><label><input id="labels" type="checkbox"> Labels</label><span id="labelPages" hidden><button id="labelPrev" aria-label="Previous callouts">‹</button><output id="labelPageCount"></output><button id="labelNext" aria-label="Next callouts">›</button></span><label><input id="floor" type="checkbox" checked> Floor</label><label id="hideFieldToggle" hidden><input id="hideField" type="checkbox"> Hide field parts</label><label id="cutawayToggle" hidden><input type="checkbox" id="cutaway"> <span id="cutawayLabel"></span></label><label id="conceptBoxToggle" hidden><input type="checkbox" id="conceptBox" checked> Conceptual box</label><button id="reset">Fit robot</button><button id="field" aria-describedby="fieldWhy">Fit field interaction</button><button id="expand" aria-label="Expand model viewer">Expand</button></div>
+ <div class="bar"><b>Assembly layout</b><label><input id="labels" type="checkbox"> Labels</label><span id="labelPages" hidden><button id="labelPrev" aria-label="Previous callouts">‹</button><output id="labelPageCount"></output><button id="labelNext" aria-label="Next callouts">›</button></span><label><input id="floor" type="checkbox" checked> Floor</label><label id="hideFieldToggle" hidden><input id="hideField" type="checkbox"> Hide field parts</label><label id="cutawayToggle" hidden><input type="checkbox" id="cutaway"> <span id="cutawayLabel"></span></label><label id="conceptBoxToggle" hidden><input type="checkbox" id="conceptBox" checked> Conceptual box</label><button id="reset">Fit robot</button><button id="field" aria-describedby="fieldWhy">Fit field interaction</button><button id="wholeField" hidden>Fit whole field</button><button id="expand" aria-label="Expand model viewer">Expand</button></div>
  <div id="stage"><canvas id="canvas" tabindex="0" aria-label="Solid model. Drag to orbit, Shift-drag to pan. Arrow keys rotate, Shift and arrow keys pan."></canvas><div id="names"></div><div id="sceneStatus" role="status">Loading geometry…</div></div>
  <small>Drag to orbit · Shift-drag or right-drag to pan · Scroll to zoom · Arrows rotate · Home fits robot</small>
  <div class="bar playback"><select aria-label="Mission animation" id="motion"></select><button id="play">Play</button><select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".25">¼×</option><option value="4">4×</option><option value="10">10×</option></select><input id="time" aria-label="Position on path" type="range" min="0" max="24" value="0"><output id="fraction">0%</output></div>
@@ -130,12 +130,15 @@ function parseFieldGlb(buffer){
  if(nodeList.length){for(const n of nodeList)if(Number.isInteger(n.mesh))meshEntries.push({name:n.name||gltf.meshes[n.mesh]?.name||'',mesh:gltf.meshes[n.mesh]})}
  else{for(const m of gltf.meshes)meshEntries.push({name:m.name||'',mesh:m})}
  const lo=[1/0,1/0,1/0],hi=[-1/0,-1/0,-1/0];
+ const parsedNodes=[];
  let triTotal=0;
  for(const entry of meshEntries){
   if(!entry.mesh?.primitives)continue;
   const col=fieldGlbTint(entry.name),key=col.join(',');
   let bucket=buckets.get(key);if(!bucket){bucket={color:col,chunks:[]};buckets.set(key,bucket)}
   const list=bucket.chunks;
+  const nLo=[1/0,1/0,1/0],nHi=[-1/0,-1/0,-1/0],nodeTriChunks=[];
+  let nodeTris=0;
   for(const prim of entry.mesh.primitives){
    if(prim.mode!==undefined&&prim.mode!==4)continue;
    const pa=accs[prim.attributes?.POSITION];if(!pa||pa.type!=='VEC3'||pa.componentType!==5126)continue;
@@ -150,16 +153,21 @@ function parseFieldGlb(buffer){
    })():{count:pa.count,at:k=>k};
    if(!readIdx)continue;
    const nTris=Math.floor(readIdx.count/3);if(!nTris)continue;
-   const chunk=new Float32Array(nTris*18),a=[0,0,0],b=[0,0,0],c=[0,0,0];
-   let w=0;
+   const chunk=new Float32Array(nTris*18),triPos=new Float32Array(nTris*9),a=[0,0,0],b=[0,0,0],c=[0,0,0];
+   let w=0,tw=0;
    for(let t=0;t<nTris;t++){
     getPos(readIdx.at(3*t),a);getPos(readIdx.at(3*t+1),b);getPos(readIdx.at(3*t+2),c);
-    for(const p of [a,b,c])for(let k=0;k<3;k++){if(p[k]<lo[k])lo[k]=p[k];if(p[k]>hi[k])hi[k]=p[k]}
+    for(const p of [a,b,c])for(let k=0;k<3;k++){if(p[k]<lo[k])lo[k]=p[k];if(p[k]>hi[k])hi[k]=p[k];if(p[k]<nLo[k])nLo[k]=p[k];if(p[k]>nHi[k])nHi[k]=p[k]}
     const ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
     const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx,l=Math.hypot(nx,ny,nz)||1,nxn=nx/l,nyn=ny/l,nzn=nz/l;
-    for(const p of [a,b,c]){chunk[w++]=p[0];chunk[w++]=p[1];chunk[w++]=p[2];chunk[w++]=nxn;chunk[w++]=nyn;chunk[w++]=nzn;}
+    for(const p of [a,b,c]){chunk[w++]=p[0];chunk[w++]=p[1];chunk[w++]=p[2];chunk[w++]=nxn;chunk[w++]=nyn;chunk[w++]=nzn;triPos[tw++]=p[0];triPos[tw++]=p[1];triPos[tw++]=p[2];}
    }
-   list.push(chunk);triTotal+=nTris;
+   list.push(chunk);nodeTriChunks.push(triPos);nodeTris+=nTris;triTotal+=nTris;
+  }
+  if(nodeTris){
+   const mergedTris=new Float32Array(nodeTris*9);let at=0;
+   for(const tc of nodeTriChunks){mergedTris.set(tc,at);at+=tc.length}
+   parsedNodes.push({name:entry.name||'field_node_'+(parsedNodes.length+1),bounds:[nLo,nHi],tris:mergedTris});
   }
  }
  if(!triTotal)return null;
@@ -171,7 +179,54 @@ function parseFieldGlb(buffer){
   groups.push({color,data:merged,count:total/6});
  }
  const samplePoints=[[lo[0],lo[1],lo[2]],[hi[0],lo[1],lo[2]],[lo[0],hi[1],lo[2]],[hi[0],hi[1],lo[2]],[lo[0],lo[1],hi[2]],[hi[0],lo[1],hi[2]],[lo[0],hi[1],hi[2]],[hi[0],hi[1],hi[2]]];
- return {groups,bounds:[lo,hi],samplePoints,triangleCount:triTotal};
+ return {groups,bounds:[lo,hi],samplePoints,triangleCount:triTotal,nodes:parsedNodes};
+}
+function aabbCorners(lo,hi){
+ return [[lo[0],lo[1],lo[2]],[hi[0],lo[1],lo[2]],[lo[0],hi[1],lo[2]],[hi[0],hi[1],lo[2]],[lo[0],lo[1],hi[2]],[hi[0],lo[1],hi[2]],[lo[0],hi[1],hi[2]],[hi[0],hi[1],hi[2]]];
+}
+function transformAabb16(m,bounds){
+ const nLo=[1/0,1/0,1/0],nHi=[-1/0,-1/0,-1/0];
+ for(const p of aabbCorners(bounds[0],bounds[1])){
+  const q=transformPoint16(m,p);
+  for(let k=0;k<3;k++){if(q[k]<nLo[k])nLo[k]=q[k];if(q[k]>nHi[k])nHi[k]=q[k]}
+ }
+ return [nLo,nHi];
+}
+function aabbDistance(a,b){
+ let d2=0;
+ for(let k=0;k<3;k++){
+  const gap=a[1][k]<b[0][k]?b[0][k]-a[1][k]:b[1][k]<a[0][k]?a[0][k]-b[1][k]:0;
+  d2+=gap*gap;
+ }
+ return Math.sqrt(d2);
+}
+function fieldDepthMm(cs,scene,activeFieldGlb,baseDepth=1){
+ if(!activeFieldGlb?.bounds)return baseDepth;
+ const [fLo,fHi]=transformAabb16(fieldMatrix4(cs,scene),activeFieldGlb.bounds);
+ const diag=Math.hypot(fHi[0]-fLo[0],fHi[1]-fLo[1],fHi[2]-fLo[2]);
+ return Math.max(baseDepth,2.2*diag,60000);
+}
+function localFieldSamplePoints(cs,scene,activeFieldGlb,radiusMm=2800,refPoints=null){
+ if(!activeFieldGlb)return [];
+ const fm=fieldMatrix4(cs,scene);
+ const nodes=Array.isArray(activeFieldGlb.nodes)?activeFieldGlb.nodes:[];
+ if(!nodes.length)return (activeFieldGlb.samplePoints||[]).map(p=>transformPoint16(fm,p));
+ const rLo=[1/0,1/0,1/0],rHi=[-1/0,-1/0,-1/0];
+ const addRef=p=>{for(let k=0;k<3;k++){if(p[k]<rLo[k])rLo[k]=p[k];if(p[k]>rHi[k])rHi[k]=p[k]}};
+ if(Array.isArray(refPoints)&&refPoints.length){for(const p of refPoints)addRef(p)}
+ else if(cs&&scene?.meshes){
+  for(const [id,body] of Object.entries(cs.bodies||{})){
+   const m=body.matrices?.[0];const mesh=scene.meshes[body.mesh];if(!m||!mesh)continue;
+   for(const v of mesh.v)addRef([m[0]*v[0]+m[1]*v[1]+m[2]*v[2]+m[3],m[4]*v[0]+m[5]*v[1]+m[6]*v[2]+m[7],m[8]*v[0]+m[9]*v[1]+m[10]*v[2]+m[11]]);
+  }
+ }
+ if(rLo[0]===1/0)return (activeFieldGlb.samplePoints||[]).map(p=>transformPoint16(fm,p));
+ const scored=nodes.map(n=>{const tb=transformAabb16(fm,n.bounds);return {node:n,tb,dist:aabbDistance([rLo,rHi],tb)}});
+ let picked=scored.filter(s=>s.dist<=radiusMm);
+ if(!picked.length){scored.sort((a,b)=>a.dist-b.dist);picked=scored.slice(0,Math.min(2,scored.length))}
+ const pts=[];
+ for(const s of picked)for(const c of aabbCorners(s.tb[0],s.tb[1]))pts.push(c);
+ return pts;
 }
 // One row per interaction: the screen verdict and why, the trial and what it found, and what it assumed and leans on.
 function interactionRows(scene){
@@ -310,7 +365,7 @@ function carriedValues(base,param,rest,now,out){
   for(let j=0;j<3;j++)out[6*k+j]=base[6*k+j]+(a[j]-ra[j])*(1-w)+(b[j]-rb[j])*w}
  return out}
 function followable(href,base){try{const u=new URL(href,base);return u.protocol==='https:'||u.origin===new URL(base).origin?u:null}catch{return null}}
-if(typeof globalThis!=='undefined')globalThis.__preliminaryReviewHelpers={fieldFitState,parseFieldGlb,fieldMatrix4,transformPoint16,DEFAULT_FIELD_XFORM};
+if(typeof globalThis!=='undefined')globalThis.__preliminaryReviewHelpers={fieldFitState,parseFieldGlb,fieldMatrix4,transformPoint16,transformAabb16,fieldDepthMm,localFieldSamplePoints,DEFAULT_FIELD_XFORM};
 </script>
 <script>
 'use strict';
@@ -322,7 +377,7 @@ const sum=(rows,key)=>rows.reduce((s,r)=>s.map((v,i)=>v+r[key][i]),[0,0]);
 const flat=(m,p)=>[0,4,8].map(k=>m[k]*p[0]+m[k+1]*p[1]+m[k+2]*p[2]+m[k+3]);
 const rgb=s=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)/255);
 const short=s=>s?s.slice(0,12):'';
-let scene,entries,motions,custom=Object.create(null),selNames=new Set(),picked=new Set(),marked=[],selected=null,isolated=null,timer,cam,gl,program,position,normal,locations={},gpu,lastProjection,paintPending=false,extent=1,locatedId=null,allowanceIds=new Set(),activeFieldGlb=null;
+let scene,entries,motions,custom=Object.create(null),selNames=new Set(),picked=new Set(),marked=[],selected=null,isolated=null,timer,cam,gl,program,position,normal,locations={},gpu,lastProjection,paintPending=false,extent=1,locatedId=null,allowanceIds=new Set(),activeFieldGlb=null,userInteracted=false;
 // The selected entry of the animation list is a clip of one or more motions, or one replay. Drawing and inspection
 // read the case the clip shows now and the frame within it.
 const entry=()=>motions[$('motion').selectedIndex];
@@ -442,26 +497,32 @@ function robotCenter(){const c=scene.cases.find(x=>x.id===scene.openingCase)||sc
  for(const id of Object.keys(c.bodies)){if(scene.bodies[id].fixture)continue;for(const v of scene.meshes[c.bodies[id].mesh].v){const p=flat(c.bodies[id].matrices[0],v);p.forEach((x,i)=>{lo[i]=Math.min(lo[i],x);hi[i]=Math.max(hi[i],x)})}}
  extent=Math.max(1,Math.hypot(...hi.map((v,i)=>v-lo[i])));return lo.map((v,i)=>(v+hi[i])/2)}
 const modelMatrix=m=>[m[0],m[4],m[8],0,m[1],m[5],m[9],0,m[2],m[6],m[10],0,m[3],m[7],m[11],1];
-function fit(ids,follow=true,tubes=false){
+function fit(ids,follow=true,tubes=false,wholeField=false){
  isolated=null;labelPage=0;const c=$('canvas'),w=c.clientWidth||1000,h=c.clientHeight||600,rail=$('labels').checked?labelRail(w):0;
  const az=-.88,el=.43,ca=Math.cos(az),sa=Math.sin(az),ce=Math.cos(el),se=Math.sin(el),u=[-sa,ca,0],v=[-se*ca,-se*sa,ce],b=[1/0,-1/0,1/0,-1/0],lo=[1/0,1/0,1/0],hi=[-1/0,-1/0,-1/0];
  const cs=current(),t=frameOf();
  const grow=p=>{const x=u.reduce((s,a,i)=>s+a*p[i],0),y=v.reduce((s,a,i)=>s+a*p[i],0);b[0]=Math.min(b[0],x);b[1]=Math.max(b[1],x);b[2]=Math.min(b[2],y);b[3]=Math.max(b[3],y);p.forEach((q,i)=>{lo[i]=Math.min(lo[i],q);hi[i]=Math.max(hi[i],q)})};
- for(const id of ids){const m=poseAt(cs,id,t);if(m)for(const vertex of scene.meshes[cs.bodies[id].mesh].v)grow(flat(m,vertex))}
+ const refPts=[];
+ for(const id of ids){const m=poseAt(cs,id,t);if(m)for(const vertex of scene.meshes[cs.bodies[id].mesh].v){const wp=flat(m,vertex);grow(wp);refPts.push(wp)}}
  if(tubes){
-  for(const tube of cs.tubes||[])tubePoints(tube,t).forEach(grow);
-  if(activeFieldGlb&&!$('hideField').checked){const fm=fieldMatrix4(cs,scene);for(const p of activeFieldGlb.samplePoints)grow(transformPoint16(fm,p))}
+  for(const tube of cs.tubes||[])tubePoints(tube,t).forEach(p=>{grow(p);refPts.push(p)});
+  if(activeFieldGlb&&!$('hideField').checked){
+   if(wholeField){const fm=fieldMatrix4(cs,scene);for(const p of activeFieldGlb.samplePoints)grow(transformPoint16(fm,p))}
+   else{for(const p of localFieldSamplePoints(cs,scene,activeFieldGlb,2800,refPts))grow(p)}
+  }
  }
  if(lo[0]===1/0)return;
  const mid=lo.map((q,i)=>(q+hi[i])/2),depth=[ca*ce,sa*ce,se],along=depth.reduce((s,d,i)=>s+d*mid[i],0),midU=(b[0]+b[1])/2,midV=(b[2]+b[3])/2;
  // Centre the projected bounds; the depth component only orders surfaces.
  const center=u.map((q,i)=>midU*q+midV*v[i]+along*depth[i]),scale=.8*Math.min((w-rail-24)/Math.max(1e-6,b[1]-b[0]),h/Math.max(1e-6,b[3]-b[2]));
+ const baseDepth=Math.max(12*extent,1.2*Math.hypot(...hi.map((q,i)=>q-lo[i])));
  // A replay moves the robot through the field: the robot view follows it, the field view stays put.
- cam={az,el,x:0,y:0,center,scale,follow,anchor:followPoint(cs,t),depth:Math.max(12*extent,1.2*Math.hypot(...hi.map((q,i)=>q-lo[i])))};draw()
+ cam={az,el,x:0,y:0,center,scale,follow,anchor:followPoint(cs,t),depth:fieldDepthMm(cs,scene,activeFieldGlb&&!$('hideField').checked?activeFieldGlb:null,baseDepth)};draw()
 }
 const robotIds=()=>presentIds(current()).filter(id=>!scene.bodies[id].fixture);
 function reset(){fit(robotIds())}
-function fieldFit(){fit(presentIds(current()),false,true)}
+function fieldFit(){fit(presentIds(current()),false,true,false)}
+function wholeFieldFit(){fit(presentIds(current()),false,true,true)}
 function draw(){if(!cam)return;readout();if(paintPending)return;paintPending=true;requestAnimationFrame(render)}
 let labelPage=0,followLabel=null;const calloutNodes=[];
 function labelRail(width){return Math.min(212,Math.max(92,width*.235))}
@@ -495,7 +556,8 @@ function render(){
  if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;gl.viewport(0,0,pw,ph)}
  gl.clearColor(.082,.173,.282,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  const rail=$('labels').checked?labelRail(width):0,ca=Math.cos(cam.az),sa=Math.sin(cam.az),ce=Math.cos(cam.el),se=Math.sin(cam.el),sc=cam.scale;
- const u=[-sa,ca,0].map(v=>v*2*sc/width),v=[-se*ca,-se*sa,ce].map(v=>v*2*sc/height),z=[ce*ca,ce*sa,se].map(v=>-v/(cam.depth||12*extent));
+ const effDepth=fieldDepthMm(cs,scene,activeFieldGlb&&!$('hideField').checked&&!isolated?activeFieldGlb:null,cam.depth||12*extent);
+ const u=[-sa,ca,0].map(v=>v*2*sc/width),v=[-se*ca,-se*sa,ce].map(v=>v*2*sc/height),z=[ce*ca,ce*sa,se].map(v=>-v/effDepth);
  const at=followPoint(cs,t),center=at&&cam.follow&&cam.anchor?cam.center.map((q,i)=>q+at[i]-cam.anchor[i]):cam.center;
  const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0),off=[(2*cam.x+rail)/width-dot(u,center),-2*cam.y/height-dot(v,center),-dot(z,center)];
  lastProjection=p=>[dot(u,p)+off[0],dot(v,p)+off[1],dot(z,p)+off[2]];
@@ -529,11 +591,50 @@ function readout(){
   [...$('eventJumps').children].forEach((b,i)=>b.classList.toggle('past',cs.events[i].frame<=t))}
 }
 function pick(e){
- const r=$('canvas').getBoundingClientRect(),x=2*(e.clientX-r.left)/r.width-1,y=1-2*(e.clientY-r.top)/r.height,cs=current(),t=frameOf();let best=1/0,hit=null;
+ const r=$('canvas').getBoundingClientRect(),x=2*(e.clientX-r.left)/r.width-1,y=1-2*(e.clientY-r.top)/r.height,cs=current(),t=frameOf();let best=1/0,hit=null,fieldHit=null,fieldMat=null;
  for(const id of visibleBodies(presentIds(cs),isolated)){const m=poseAt(cs,id,t),mesh=scene.meshes[cs.bodies[id].mesh],pts=mesh.v.map(p=>lastProjection(flat(m,p)));
   for(const [i,j,k] of mesh.f){const [a,b,c]=[pts[i],pts[j],pts[k]],det=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(det)<1e-14)continue;
    const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/det,v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/det,h=1-u-v;if(Math.min(u,v,h)<0)continue;const z=u*a[2]+v*b[2]+h*c[2];if(z<best){best=z;hit=id}}}
+ if(activeFieldGlb&&!$('hideField').checked&&!isolated&&Array.isArray(activeFieldGlb.nodes)){
+  const fm=fieldMatrix4(cs,scene);
+  for(const node of activeFieldGlb.nodes){
+   const corners=aabbCorners(node.bounds[0],node.bounds[1]).map(p=>lastProjection(transformPoint16(fm,p)));
+   let minX=1/0,maxX=-1/0,minY=1/0,maxY=-1/0;
+   for(const cp of corners){if(cp[0]<minX)minX=cp[0];if(cp[0]>maxX)maxX=cp[0];if(cp[1]<minY)minY=cp[1];if(cp[1]>maxY)maxY=cp[1]}
+   if(x<minX||x>maxX||y<minY||y>maxY)continue;
+   const tris=node.tris;
+   for(let ti=0;ti+8<tris.length;ti+=9){
+    const a=lastProjection(transformPoint16(fm,[tris[ti],tris[ti+1],tris[ti+2]]));
+    const b=lastProjection(transformPoint16(fm,[tris[ti+3],tris[ti+4],tris[ti+5]]));
+    const c=lastProjection(transformPoint16(fm,[tris[ti+6],tris[ti+7],tris[ti+8]]));
+    const det=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(det)<1e-14)continue;
+    const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/det,v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/det,h=1-u-v;if(Math.min(u,v,h)<0)continue;
+    const z=u*a[2]+v*b[2]+h*c[2];if(z<best){best=z;hit=null;fieldHit=node;fieldMat=fm}
+   }
+  }
+ }
  if(hit)inspect(hit);
+ else if(fieldHit)inspectFieldNode(fieldHit,fieldMat);
+}
+function inspectFieldNode(node,fm){
+ userInteracted=true;selected=null;marked=[];locatedId=null;markLedger();
+ $('inspectStatus').textContent='';
+ $('inspName').textContent=node.name||'Official field CAD component';
+ $('inspId').textContent='Official field CAD · '+(node.name||'component');
+ const [lo,hi]=transformAabb16(fm,node.bounds);
+ const sz=[hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]];
+ const list=$('inspFields');list.replaceChildren();
+ const rows=[
+  ['Category','Official field CAD (cached GLB)'],
+  ['Component ID',node.name||'—'],
+  ['Bounds X (mm)',fmt(lo[0],1)+' to '+fmt(hi[0],1)+' ('+fmt(sz[0],1)+' mm)'],
+  ['Bounds Y (mm)',fmt(lo[1],1)+' to '+fmt(hi[1],1)+' ('+fmt(sz[1],1)+' mm)'],
+  ['Bounds Z (mm)',fmt(lo[2],1)+' to '+fmt(hi[2],1)+' ('+fmt(sz[2],1)+' mm)'],
+  ['Triangles',String(Math.floor((node.tris?.length||0)/9))],
+ ];
+ for(const [label,value] of rows){const dd=document.createElement('dd');dd.append(document.createTextNode(value));list.append(text('dt',label),dd)}
+ $('inspActions').hidden=true;
+ draw();
 }
 
 // Inspector (region 2, right)
@@ -807,20 +908,23 @@ function activate(opening=false){
 
 async function loadFieldGlb(){
  if(!scene?.fieldCadSha256||location.protocol==='file:')return null;
+ $('sceneStatus').textContent='Loading official field CAD…';
  try{
   const resp=await fetch('/__field-cache/'+encodeURIComponent(scene.fieldCadSha256)+'/viewer-field.glb',{cache:'no-store'});
-  if(!resp.ok)return null;
+  if(!resp.ok){$('sceneStatus').textContent='Scene loaded (official field CAD unavailable; using fallback)';return null}
   const parsed=parseFieldGlb(await resp.arrayBuffer());
-  if(!parsed||!gl)return null;
+  if(!parsed||!gl){$('sceneStatus').textContent='Scene loaded (official field CAD unavailable; using fallback)';return null}
   const uploaded=parsed.groups.map(g=>{const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,g.data,gl.STATIC_DRAW);return {buffer,count:g.count,mode:gl.TRIANGLES,color:g.color}});
-  activeFieldGlb={groups:uploaded,bounds:parsed.bounds,samplePoints:parsed.samplePoints,triangleCount:parsed.triangleCount};
-  $('hideFieldToggle').hidden=false;
+  activeFieldGlb={groups:uploaded,bounds:parsed.bounds,samplePoints:parsed.samplePoints,triangleCount:parsed.triangleCount,nodes:parsed.nodes||[]};
+  $('hideFieldToggle').hidden=false;$('wholeField').hidden=false;
   const m=entry(),c=m.segments[0];
   const ff=c.tubes?.length?{enabled:true,reason:''}:fieldFitState([...new Set(m.segments.flatMap(s=>Object.keys(s.bodies).filter(id=>!s.removed.includes(id))))],scene,true);
   $('field').disabled=!ff.enabled;$('field').title=ff.reason;$('fieldWhy').textContent=ff.reason;$('fieldWhy').hidden=ff.enabled;
-  draw();
+  $('sceneStatus').textContent='Scene loaded · official field CAD ready';
+  if(!userInteracted&&!isolated&&!$('hideField').checked)fieldFit();
+  else draw();
   return activeFieldGlb;
- }catch{return null}
+ }catch{$('sceneStatus').textContent='Scene loaded (official field CAD unavailable; using fallback)';return null}
 }
 async function loadScene(){
  const response=await fetch('review-scene.json.gz',{cache:'no-store'});if(!response.ok)throw Error('Review scene unavailable ('+response.status+')');
@@ -859,8 +963,8 @@ async function init(){
  $('hideFieldToggle').hidden=!entries.some(([,b])=>b.fixture)&&!scene.fieldCadSha256;
  validationText();northStarPanel();motionEvidence();attachmentPanel();initGL();group();
  activate(true);$('time').value=clipSeek(motions[opening[0]],opening[1]);reset();
- loadFieldGlb();
  $('sceneStatus').textContent='Scene loaded';
+ loadFieldGlb();
  $('duty').onchange=budget;$('group').onchange=group;$('subset').onchange=()=>{if($('group').value==='Custom subsystem')picked=new Set(custom[$('subset').value]||[]);select()};
  $('save').onclick=()=>{const name=$('subname').value.trim();if(!name||!picked.size){$('inventoryScope').textContent='Enter a subsystem name and select at least one component.';return}custom[name]=[...picked];writeGroups();group();$('subset').value=name;$('subset').onchange()};
  $('motion').onchange=()=>activate();$('time').oninput=()=>{stop();draw()};$('play').onclick=()=>timer?stop():start();$('speed').onchange=stop;
@@ -868,16 +972,16 @@ async function init(){
  for(const id of ['labels','floor','cutaway','conceptBox','hideField'])$(id).onchange=draw;
  $('expand').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.querySelector('.viewer').requestFullscreen()}catch{}};
  document.addEventListener('fullscreenchange',()=>{$('expand').textContent=document.fullscreenElement?'Restore':'Expand';draw()});
- $('set').onchange=$('filter').onchange=evidence;$('reset').onclick=reset;$('field').onclick=fieldFit;
+ $('set').onchange=$('filter').onchange=evidence;$('reset').onclick=()=>{userInteracted=true;reset()};$('field').onclick=()=>{userInteracted=true;fieldFit()};$('wholeField').onclick=()=>{userInteracted=true;wholeFieldFit()};
  $('focusPart').onclick=focusPart;$('showAssembly').onclick=showAssembly;$('locate').onclick=locate;
  const search=$('componentSearch');search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const id=findComponent(search.value,scene.bodies);if(id){inspect(id);search.value=''}else $('inspectStatus').textContent='No component matches “'+search.value+'”.'}};
  search.onchange=()=>{const id=findComponent(search.value,scene.bodies,true);if(id){inspect(id);search.value=''}};
  const c=$('canvas');let drag=null;c.oncontextmenu=e=>e.preventDefault();
- c.onpointerdown=e=>{try{c.setPointerCapture(e.pointerId)}catch{}drag=[e.clientX,e.clientY,e.shiftKey||e.button===2||e.button===1,e.clientX,e.clientY];c.focus()};
+ c.onpointerdown=e=>{userInteracted=true;try{c.setPointerCapture(e.pointerId)}catch{}drag=[e.clientX,e.clientY,e.shiftKey||e.button===2||e.button===1,e.clientX,e.clientY];c.focus()};
  c.onpointermove=e=>{if(!drag)return;const dx=e.clientX-drag[0],dy=e.clientY-drag[1];if(drag[2]){cam.x+=dx;cam.y+=dy}else{cam.az-=dx*.009;cam.el+=dy*.009}drag[0]=e.clientX;drag[1]=e.clientY;draw()};
  c.onpointerup=e=>{if(drag&&!drag[2]&&Math.hypot(e.clientX-drag[3],e.clientY-drag[4])<5)pick(e);drag=null};c.onpointercancel=()=>drag=null;
- c.addEventListener('wheel',e=>{e.preventDefault();cam.scale=Math.max(1e-6,cam.scale*Math.exp(-e.deltaY*.0015));draw()},{passive:false});
- c.onkeydown=e=>{const v={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(e.key==='Home')reset();else if(v){if(e.shiftKey){cam.x+=20*v[0];cam.y+=20*v[1]}else{cam.az+=.15*v[0];cam.el-=.15*v[1]}}else if(e.key==='+'||e.key==='-'){cam.scale*=e.key==='+'?1.2:1/1.2}else return;e.preventDefault();draw()};
+ c.addEventListener('wheel',e=>{userInteracted=true;e.preventDefault();cam.scale=Math.max(1e-6,cam.scale*Math.exp(-e.deltaY*.0015));draw()},{passive:false});
+ c.onkeydown=e=>{const v={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(e.key==='Home'){userInteracted=true;reset()}else if(v){userInteracted=true;if(e.shiftKey){cam.x+=20*v[0];cam.y+=20*v[1]}else{cam.az+=.15*v[0];cam.el-=.15*v[1]}}else if(e.key==='+'||e.key==='-'){userInteracted=true;cam.scale*=e.key==='+'?1.2:1/1.2}else return;e.preventDefault();draw()};
  new ResizeObserver(draw).observe(c);
 }
 init().catch(e=>{$('state').textContent=e.message;$('sceneStatus').textContent=e.message+(location.protocol==='file:'?' Serve this directory over HTTP to load the scene.':'');console.error(e)});

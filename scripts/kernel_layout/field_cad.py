@@ -129,8 +129,9 @@ def cargo_summary(verdict):
     if not isinstance(cargo, dict):
         return None
     keys = (
-        "status", "capacity", "packedCapacityEstimate", "clearVolumeM3",
+        "status", "capacity", "packedCapacityEstimate", "packedGridCount", "clearVolumeM3",
         "minPassageClearanceMm", "passagesOk", "bayEnvelopeOk",
+        "bayContainmentOk", "bayContainmentFailures",
         "ignoreAuditOk", "bayBlocked", "payloadMassOk",
         "modeledPayloadMassKg", "expectedFullLoadKg",
         "dryInspectionMassKg", "loadedOperatingMassKg",
