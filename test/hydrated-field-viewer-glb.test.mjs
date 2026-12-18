@@ -17,6 +17,7 @@ const REPLAY_JS_PATH = path.join(ROOT, 'templates', 'concept-replay', 'replay.js
 function buildSyntheticGlb(meshSpecs) {
   const bufferViews = [];
   const accessors = [];
+  const materials = [];
   const meshes = [];
   const nodes = [];
   const chunks = [];
@@ -87,9 +88,18 @@ function buildSyntheticGlb(meshSpecs) {
     });
 
     const meshIdx = meshes.length;
+    const prim = { attributes: { POSITION: posAccIdx }, indices: idxAccIdx, mode: 4 };
+    if (Array.isArray(spec.color)) {
+      prim.material = materials.length;
+      materials.push({
+        pbrMetallicRoughness: {
+          baseColorFactor: spec.color.length === 4 ? spec.color : [...spec.color, 1.0],
+        },
+      });
+    }
     meshes.push({
       name: spec.name,
-      primitives: [{ attributes: { POSITION: posAccIdx }, indices: idxAccIdx, mode: 4 }],
+      primitives: [prim],
     });
     nodes.push({ name: spec.name, mesh: meshIdx });
   }
@@ -100,6 +110,7 @@ function buildSyntheticGlb(meshSpecs) {
     scenes: [{ nodes: nodes.map((_, i) => i) }],
     nodes,
     meshes,
+    ...(materials.length ? { materials } : {}),
     accessors,
     bufferViews,
     buffers: [{ byteLength: binOffset }],
@@ -139,7 +150,7 @@ function buildSyntheticGlb(meshSpecs) {
   return out;
 }
 
-test('WP4 parseFieldGlb merges indexed tint groups, inherits viewerMeshes metadata, skips carpet/flat tape, and preserves non-GLB items', async () => {
+test('WP4 parseFieldGlb merges indexed tint groups, keeps carpet/flat markings with glTF material colors, skips generic flat decals, and preserves non-GLB items', async () => {
   await import('../templates/concept-replay/replay.js');
   const { parseFieldGlb } = globalThis.__conceptReplayHelpers || {};
   assert.equal(typeof parseFieldGlb, 'function', 'parseFieldGlb must be exposed on globalThis.__conceptReplayHelpers');
@@ -168,6 +179,7 @@ test('WP4 parseFieldGlb merges indexed tint groups, inherits viewerMeshes metada
       positions: [-8, -4, 0, 8, -4, 0, 8, 4, 0],
       indices: [0, 1, 2],
       indexType: 5123,
+      color: [0.502, 0.502, 0.502, 1.0],
     },
     {
       name: 'thing.carpet-mat_none_1',
@@ -186,6 +198,7 @@ test('WP4 parseFieldGlb merges indexed tint groups, inherits viewerMeshes metada
       positions: [-3, -4, 0.002, -3, 4, 0.002, -2.9, 4, 0.002],
       indices: [0, 1, 2],
       indexType: 5123,
+      color: [1.0, 1.0, 1.0, 1.0],
     },
     {
       name: 'thing.flat-decal_none_1',
@@ -204,6 +217,8 @@ test('WP4 parseFieldGlb merges indexed tint groups, inherits viewerMeshes metada
   const result = parseFieldGlb(glb, viewerMeshes);
   assert.ok(result && typeof result === 'object', 'parseFieldGlb must return an object');
   assert.ok(result.coveredKeys instanceof Set, 'coveredKeys must be a Set');
+  assert.equal(result.hasCarpet, true, 'carpet nodes must set hasCarpet=true');
+  assert.equal(result.hasFlatMarkings, true, 'starting-line nodes must set hasFlatMarkings=true');
 
   // targetAlliance: 'BLUE' -> targetBlue, merged from both Uint16 and Uint32 primitives with baseVertex offset
   const tb = result.groups.targetBlue;
@@ -223,9 +238,19 @@ test('WP4 parseFieldGlb merges indexed tint groups, inherits viewerMeshes metada
   assert.equal(rr.count, 3);
   assert.deepEqual(Array.from(rr.indices), [0, 1, 2]);
 
-  // Carpet, floor, starting-line, and flat Z<=0.025 decal must be skipped from groups, yet tracked in coveredKeys
-  assert.equal(result.groups.steel, undefined, 'carpet, floor, and flat-decal nodes must not produce geometry groups');
-  assert.equal(result.groups.structBlue, undefined, 'starting-line tape node must not produce geometry groups');
+  // Carpet and starting-line primitives with glTF baseColorFactor preserve their actual CAD material colors
+  const carpetGroups = Object.values(result.groups).filter(g => g.isCarpet);
+  assert.ok(carpetGroups.length >= 1, 'carpet nodes must produce carpet geometry group(s)');
+  const styledCarpet = carpetGroups.find(g => g.hasMaterialColor && Array.isArray(g.tint) && Math.abs(g.tint[0] - 0.502) < 0.005);
+  assert.ok(styledCarpet, 'carpet with glTF baseColorFactor must preserve its actual STEP color');
+
+  const whiteTape = Object.values(result.groups).find(
+    g => !g.isCarpet && g.hasMaterialColor && Array.isArray(g.tint) && g.tint[0] > 0.99 && g.tint[1] > 0.99 && g.tint[2] > 0.99,
+  );
+  assert.ok(whiteTape, 'starting-line tape with glTF baseColorFactor must preserve its actual white color');
+
+  // Generic flat Z<=0.025 decal must still be skipped from geometry groups, yet tracked in coveredKeys
+  assert.equal(result.groups.steel, undefined, 'flat-decal node must not produce a steel geometry group');
   assert.ok(result.coveredKeys.has('thing.goal-structure blue 1'));
   assert.ok(result.coveredKeys.has('thing.crossing red 1'));
   assert.ok(result.coveredKeys.has('thing.arena.carpet none 1'));
@@ -239,7 +264,9 @@ test('WP4 parseFieldGlb merges indexed tint groups, inherits viewerMeshes metada
 
   // Per-component parts table coalesces _trim sub-nodes under the same itemKey with unioned bbox & draw spans
   assert.ok(Array.isArray(result.parts), 'parseFieldGlb must emit parts array for field component picking');
-  assert.equal(result.parts.length, 2, 'two visible field components should coalesce into 2 pickable parts');
+  assert.equal(result.parts.find(p => p.itemKey === 'thing.flat-decal none 1'), undefined, 'skipped flat-decal must not appear in parts');
+  const carpetPart = result.parts.find(p => p.itemKey === 'thing.arena.carpet none 1');
+  assert.ok(carpetPart && carpetPart.isCarpet === true, 'carpet part must be flagged isCarpet=true so floor zone picking stays unobstructed');
   const goalPart = result.parts.find(p => p.itemKey === 'thing.goal-structure blue 1');
   assert.ok(goalPart, 'coalesced goal-structure part must exist');
   assert.equal(goalPart.name, 'thing.goal-structure blue 1');
@@ -288,7 +315,7 @@ test('WP4 replay.js wires indexed WebGL2 dFdx/dFdy shader, fieldGlbCache, and /_
   assert.match(src, /fieldCadSha256/, 'replay.js must read fieldCadSha256 from run or manifest');
   assert.match(src, /fieldGlbCache/, 'replay.js must cache uploaded GPU buffers across run switches');
   assert.match(src, /coveredKeys/, 'replay.js must preserve non-covered authored world items in 2.5D fallback');
-  assert.match(src, /return\s*\{\s*gpuGroups,\s*groupByKey,\s*coveredKeys:\s*parsed\.coveredKeys,\s*coveredThingSides:\s*parsed\.coveredThingSides,\s*parts:\s*parsed\.parts\s*\|\|\s*\[\],?\s*\};/, 'uploadFieldGlb must return GPU groups + lightweight pick metadata without retaining CPU typed arrays');
+  assert.match(src, /return\s*\{\s*gpuGroups,\s*groupByKey,\s*coveredKeys:\s*parsed\.coveredKeys,\s*coveredThingSides:\s*parsed\.coveredThingSides,\s*parts:\s*parsed\.parts\s*\|\|\s*\[\],\s*hasCarpet:\s*Boolean\(parsed\.hasCarpet\),\s*hasFlatMarkings:\s*Boolean\(parsed\.hasFlatMarkings\),?\s*\};/, 'uploadFieldGlb must return GPU groups + lightweight pick/carpet metadata without retaining CPU typed arrays');
   assert.doesNotMatch(src, /return\s*\{[^}]*groups:\s*parsed\.groups/, 'uploadFieldGlb must not retain CPU parsed.groups typed arrays after GPU upload');
 });
 

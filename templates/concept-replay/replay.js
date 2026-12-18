@@ -494,8 +494,11 @@
 
     const primJobs = [];
     const groupTotals = new Map();
+    const materials = Array.isArray(gltf.materials) ? gltf.materials : [];
+    let hasCarpet = false;
+    let hasFlatMarkings = false;
 
-    // Pass 1: classify nodes, record coveredKeys, skip carpet/flat markings, sum vertex & index counts
+    // Pass 1: classify nodes, record coveredKeys, resolve glTF material colors, sum vertex & index counts
     for (const node of nodes) {
       if (node?.mesh == null) continue;
       const mesh = meshes[node.mesh];
@@ -514,10 +517,18 @@
         coveredThingSides.add(`${ofName.toLowerCase()} ${al}`);
       }
       const ofLower = ofName.toLowerCase();
-      if (ofLower.includes('carpet') || ofLower.endsWith('.floor') || FLAT_NAME_RE.test(ofName)) continue;
+      const isCarpet = ofLower.includes('carpet') || ofLower.endsWith('.floor');
+      const isFlatMarking = !isCarpet && FLAT_NAME_RE.test(ofName);
 
       const meta = itemKey ? metaByKey.get(itemKey) : null;
-      const groupKey = classifyWorldGroup(meta || { thing: ofName, alliance: al.toUpperCase() });
+      const roleKey = isCarpet
+        ? 'carpet'
+        : isFlatMarking
+          ? (al === 'blue' ? 'blueTape' : al === 'red' ? 'redTape' : 'marking')
+          : classifyWorldGroup(meta || { thing: ofName, alliance: al.toUpperCase() });
+      const fallbackTint = isCarpet
+        ? [0.502, 0.502, 0.502]
+        : (COLOR[roleKey] || COLOR.steel);
 
       for (const prim of mesh.primitives) {
         if (prim?.mode != null && prim.mode !== 4) continue;
@@ -530,7 +541,7 @@
         if (posAcc.componentType !== 5126 || posAcc.type !== 'VEC3') continue;
         if ((idxAcc.componentType !== 5125 && idxAcc.componentType !== 5123) || idxAcc.type !== 'SCALAR') continue;
 
-        if (Array.isArray(posAcc.min) && posAcc.min.length >= 3 && Array.isArray(posAcc.max) && posAcc.max.length >= 3) {
+        if (!isCarpet && !isFlatMarking && Array.isArray(posAcc.min) && posAcc.min.length >= 3 && Array.isArray(posAcc.max) && posAcc.max.length >= 3) {
           const minZ = Number(posAcc.min[2]);
           const maxZ = Number(posAcc.max[2]);
           if (Number.isFinite(minZ) && Number.isFinite(maxZ) && maxZ <= 0.025 && (maxZ - minZ) <= 0.02) {
@@ -553,8 +564,24 @@
         if (posOff + (vertCount - 1) * posStride + 12 > binByteOffset + binByteLength) continue;
         if (idxOff + idxCount * idxElemBytes > binByteOffset + binByteLength) continue;
 
+        const matObj = Number.isInteger(prim.material) ? materials[prim.material] : null;
+        const bcf = matObj?.pbrMetallicRoughness?.baseColorFactor;
+        const hasMaterialColor = Array.isArray(bcf) && bcf.length >= 3 && bcf.slice(0, 3).every(Number.isFinite);
+        const tint = hasMaterialColor ? [Number(bcf[0]), Number(bcf[1]), Number(bcf[2])] : fallbackTint;
+        const colorSig = hasMaterialColor
+          ? `${Math.round(tint[0] * 1000)}_${Math.round(tint[1] * 1000)}_${Math.round(tint[2] * 1000)}`
+          : 'fallback';
+        const groupKey = hasMaterialColor ? `${roleKey}@${colorSig}` : roleKey;
+        if (isCarpet) hasCarpet = true;
+        if (isFlatMarking) hasFlatMarkings = true;
+
         primJobs.push({
           groupKey,
+          roleKey,
+          tint,
+          hasMaterialColor,
+          isCarpet,
+          isFlatMarking,
           partKey: itemKey || rawName || 'field_part',
           itemKey,
           rawName,
@@ -571,7 +598,15 @@
           idxType: idxAcc.componentType,
         });
 
-        const tot = groupTotals.get(groupKey) || { vertCount: 0, idxCount: 0 };
+        const tot = groupTotals.get(groupKey) || {
+          vertCount: 0,
+          idxCount: 0,
+          roleKey,
+          tint,
+          hasMaterialColor,
+          isCarpet,
+          isFlatMarking,
+        };
         tot.vertCount += vertCount;
         tot.idxCount += idxCount;
         groupTotals.set(groupKey, tot);
@@ -586,6 +621,11 @@
         positions: new Float32Array(tot.vertCount * 3),
         indices: new Uint32Array(tot.idxCount),
         count: tot.idxCount,
+        roleKey: tot.roleKey,
+        tint: tot.tint,
+        hasMaterialColor: tot.hasMaterialColor,
+        isCarpet: tot.isCarpet,
+        isFlatMarking: tot.isFlatMarking,
       };
       cursors.set(groupKey, { baseVertex: 0, idxCursor: 0 });
     }
@@ -654,7 +694,8 @@
           name: job.meta?.name || job.itemKey || job.rawName || job.ofName,
           thing: job.meta?.thing || job.ofName || null,
           glbNodes: job.rawName ? [job.rawName] : [],
-          kind: job.meta?.traversable ? 'ramp' : 'fixture',
+          kind: job.isCarpet ? 'carpet' : (job.meta?.traversable ? 'ramp' : 'fixture'),
+          isCarpet: Boolean(job.isCarpet),
           alliance: job.meta?.alliance || (job.al && job.al !== 'none' ? job.al.toUpperCase() : null),
           targetAlliance: job.meta?.targetAlliance || null,
           band: Array.isArray(job.meta?.band) ? job.meta.band : null,
@@ -687,7 +728,7 @@
       ],
     }));
 
-    return { groups, coveredKeys, coveredThingSides, parts };
+    return { groups, coveredKeys, coveredThingSides, parts, hasCarpet, hasFlatMarkings };
   }
 
   function lookupScoreTimeline(scoreTimeline, t, fallbackSummary) {
@@ -1123,7 +1164,11 @@
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.indices, gl.STATIC_DRAW);
         const entry = {
           key,
-          tint: COLOR[key] || COLOR.steel,
+          roleKey: g.roleKey || key,
+          tint: g.tint || COLOR[g.roleKey || key] || COLOR.steel,
+          hasMaterialColor: Boolean(g.hasMaterialColor),
+          isCarpet: Boolean(g.isCarpet),
+          isFlatMarking: Boolean(g.isFlatMarking),
           vbo,
           ibo,
           count: g.count,
@@ -1139,6 +1184,8 @@
       coveredKeys: parsed.coveredKeys,
       coveredThingSides: parsed.coveredThingSides,
       parts: parsed.parts || [],
+      hasCarpet: Boolean(parsed.hasCarpet),
+      hasFlatMarkings: Boolean(parsed.hasFlatMarkings),
     };
   }
 
@@ -1983,10 +2030,12 @@
     const blueOpen = sideOpen('BLUE', aiFrame, t);
     const redOpen = sideOpen('RED', aiFrame, t);
 
-    // Floor & tape lines
-    bindSurface(sceneGL.floor.buf);
-    setMat(IDENTITY, COLOR.floor);
-    gl.drawArrays(gl.TRIANGLES, 0, sceneGL.floor.count);
+    // Floor & tape lines (use official GLB carpet when present; keep synthetic floor as fallback)
+    if (!activeFieldGlb?.hasCarpet) {
+      bindSurface(sceneGL.floor.buf);
+      setMat(IDENTITY, COLOR.floor);
+      gl.drawArrays(gl.TRIANGLES, 0, sceneGL.floor.count);
+    }
     for (const [layer, tint] of [
       [sceneGL.white, COLOR.marking],
       [sceneGL.blue, COLOR.blueTape],
@@ -2005,17 +2054,27 @@
       gl.disableVertexAttribArray(1);
       gl.disableVertexAttribArray(2);
       gl.enableVertexAttribArray(0);
-      for (const grp of activeFieldGlb.gpuGroups) {
-        if (!grp.count) continue;
+      const drawFieldGroup = grp => {
+        if (!grp.count) return;
         let tint = grp.tint;
-        if (grp.key === 'targetBlue' && !blueOpen) tint = COLOR.targetBlueDim;
-        if (grp.key === 'targetRed' && !redOpen) tint = COLOR.targetRedDim;
+        const rk = grp.roleKey || grp.key;
+        if (rk === 'targetBlue' && !blueOpen) {
+          tint = grp.hasMaterialColor ? [tint[0] * 0.55, tint[1] * 0.55, tint[2] * 0.55] : COLOR.targetBlueDim;
+        }
+        if (rk === 'targetRed' && !redOpen) {
+          tint = grp.hasMaterialColor ? [tint[0] * 0.55, tint[1] * 0.55, tint[2] * 0.55] : COLOR.targetRedDim;
+        }
         gl.uniform3fv(glState.fieldColor, tint);
         gl.bindBuffer(gl.ARRAY_BUFFER, grp.vbo);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, grp.ibo);
         gl.drawElements(gl.TRIANGLES, grp.count, gl.UNSIGNED_INT, 0);
-      }
+      };
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(1.5, 1.5);
+      for (const grp of activeFieldGlb.gpuGroups) if (grp.isCarpet) drawFieldGroup(grp);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      for (const grp of activeFieldGlb.gpuGroups) if (!grp.isCarpet) drawFieldGroup(grp);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
       gl.useProgram(glState.prog);
       gl.uniformMatrix4fv(glState.view, false, view);
@@ -2727,7 +2786,7 @@
         const mm = sceneGL.mannequinMeshes;
         for (let id = 1; id < sceneGL.pickTable.length; id++) {
           const item = sceneGL.pickTable[id];
-          if (!item) continue;
+          if (!item || item.isCarpet) continue;
           gl.uniform4fv(glState.pickColor, encodePickId(id));
           if (item.source === 'glb' && activeFieldGlb?.groupByKey) {
             for (const d of item.draws || []) {

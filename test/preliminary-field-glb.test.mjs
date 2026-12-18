@@ -31,7 +31,7 @@ function loadReviewLogic() {
 }
 
 function buildSyntheticGlb(meshSpecs) {
-  const bufferViews = [], accessors = [], meshes = [], nodes = [], chunks = [];
+  const bufferViews = [], accessors = [], meshes = [], nodes = [], chunks = [], materials = [];
   let binOffset = 0;
   const pad4 = n => (4 - (n % 4)) % 4;
   for (const spec of meshSpecs) {
@@ -58,11 +58,16 @@ function buildSyntheticGlb(meshSpecs) {
     const idxAccIdx = accessors.length;
     accessors.push({ bufferView: idxViewIdx, componentType: idxType, count: idxArr.length, type: 'SCALAR' });
 
+    const prim = { attributes: { POSITION: posAccIdx }, indices: idxAccIdx, mode: 4 };
+    if (Array.isArray(spec.color) && spec.color.length >= 3) {
+      prim.material = materials.length;
+      materials.push({ pbrMetallicRoughness: { baseColorFactor: [spec.color[0], spec.color[1], spec.color[2], 1] } });
+    }
     const meshIdx = meshes.length;
-    meshes.push({ name: spec.name, primitives: [{ attributes: { POSITION: posAccIdx }, indices: idxAccIdx, mode: 4 }] });
+    meshes.push({ name: spec.name, primitives: [prim] });
     nodes.push({ name: spec.name, mesh: meshIdx });
   }
-  const gltf = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, accessors, bufferViews, buffers: [{ byteLength: binOffset }] };
+  const gltf = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, accessors, bufferViews, buffers: [{ byteLength: binOffset }], ...(materials.length ? { materials } : {}) };
   const jsonRaw = new TextEncoder().encode(JSON.stringify(gltf));
   const jsonPad = pad4(jsonRaw.byteLength);
   const jsonChunkLen = jsonRaw.byteLength + jsonPad;
@@ -312,4 +317,26 @@ test('review.html #review-logic preserves per-node metadata, frames local field 
   assert.match(html, /id="wholeField"/);
   assert.match(html, /Loading official field CAD…/);
   assert.match(html, /function inspectFieldNode/);
+});
+
+test('review.html #review-logic preserves glTF baseColorFactor material colors and excludes carpet from local interaction framing', () => {
+  const helpers = loadReviewLogic();
+  const glb = buildSyntheticGlb([
+    { name: 'thing.carpet_none_1', positions: [-10, -4, 0, 10, -4, 0, 10, 4, 0], indices: [0, 1, 2], indexType: 5123, color: [0.502, 0.502, 0.502] },
+    { name: 'thing.center-line_none_1', positions: [0, -4, 0.001, 0.05, -4, 0.001, 0, 4, 0.001], indices: [0, 1, 2], indexType: 5123, color: [1, 1, 1] },
+    { name: 'thing.station_blue_1', positions: [0.5, 0, 0, 1.0, 0, 0, 0.5, 1.0, 1.0], indices: [0, 1, 2], indexType: 5123, color: [0.9804, 0.7137, 0.0039] },
+  ]);
+  const parsed = helpers.parseFieldGlb(glb);
+  assert.ok(parsed);
+  assert.equal(parsed.hasCarpet, true);
+  const carpetGroup = parsed.groups.find(g => g.isCarpet);
+  assert.ok(carpetGroup, 'carpet group must be tagged isCarpet');
+  assert.deepEqual(Array.from(carpetGroup.color), [0.502, 0.502, 0.502]);
+  const goldGroup = parsed.groups.find(g => !g.isCarpet && Math.abs(g.color[0] - 0.9804) < 1e-4);
+  assert.ok(goldGroup, 'non-carpet primitive must use its glTF material baseColorFactor');
+
+  // Local framing around robot (0..500 mm) must ignore the 20 m carpet slab.
+  const cs = { fieldXform: helpers.DEFAULT_FIELD_XFORM };
+  const localPts = helpers.localFieldSamplePoints(cs, {}, parsed, 2800, [[0, 0, 0], [500, 500, 400]]);
+  assert.ok(localPts.every(p => p[0] >= -100 && p[0] <= 1100), 'carpet spanning -10000..10000 mm must not widen local interaction framing');
 });
