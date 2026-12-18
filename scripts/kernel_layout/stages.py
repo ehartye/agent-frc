@@ -225,7 +225,9 @@ def coverage(inputs, paths):
     for purpose in sorted({"operating", "park", "service"} - {c["purpose"] for c in inputs.cases}):
         unmet.append(dict(kind="coverage", text="Unexamined purpose: no " + purpose + " motion"))
     transported = {m for m, rows in paths.get("transportedBy", {}).items() if any(rows.values())}
-    if not any(c["loaded"] or (c["purpose"] == "operating" and c["id"] in transported) for c in inputs.cases):
+    cargo_cfg = inputs.data.get("cargo") if isinstance(inputs.data, dict) else None
+    has_cargo_passages = isinstance(cargo_cfg, dict) and bool(cargo_cfg.get("passages"))
+    if not has_cargo_passages and not any(c["loaded"] or (c["purpose"] == "operating" and c["id"] in transported) for c in inputs.cases):
         unmet.append(dict(kind="coverage", text="No operating motion moves the payload with a mechanism"))
     if not any(c["extract"] for c in inputs.cases if c["purpose"] == "service"):
         unmet.append(dict(kind="coverage", text="No full service withdrawal commissioned"))

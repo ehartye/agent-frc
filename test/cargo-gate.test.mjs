@@ -227,3 +227,53 @@ test('cargo layout gate passes clean design, blocks physical/mass defects, prese
     ], { input: JSON.stringify([vPass, vOverCap]), encoding: 'utf8' }));
     assert.notDeepEqual(stageMod[0], stageMod[1]);
   });
+
+test('kernel_layout.limits.cargo blocks bayContainmentOk=False and discrete packedGridCount < capacity',
+  { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Requires frc_design_kernel Python runtime' }, () => {
+  const py = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+  const script = `
+import json, sys
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv[1])
+from kernel_layout import limits, field_cad
+
+inputs = SimpleNamespace(premises=[], data={"drives": {}})
+base_cargo = {
+    "capacity": 24,
+    "packedCapacityEstimate": 24,
+    "packedGridCount": 24,
+    "bayEnvelopeOk": True,
+    "bayContainmentOk": True,
+    "bayContainmentFailures": [],
+    "ignoreAuditOk": True,
+    "passagesOk": True,
+    "bayBlocked": False,
+    "payloadMassOk": True,
+    "capacityOk": True,
+}
+rep_ok, unmet_ok = limits.cargo(inputs, {("cargo",): base_cargo})
+rep_wall, unmet_wall = limits.cargo(inputs, {("cargo",): {**base_cargo, "bayContainmentOk": False, "bayContainmentFailures": ["bay[0] upper +X wall coverage 0.0% < 60%"]}})
+rep_grid, unmet_grid = limits.cargo(inputs, {("cargo",): {**base_cargo, "packedGridCount": 18}})
+summary = field_cad.cargo_summary({"cargo": rep_wall})
+print(json.dumps({
+    "okStatus": rep_ok["status"],
+    "okUnmet": unmet_ok,
+    "wallStatus": rep_wall["status"],
+    "wallUnmet": unmet_wall,
+    "gridStatus": rep_grid["status"],
+    "gridUnmet": unmet_grid,
+    "summaryKeys": sorted(summary.keys()),
+}))
+`;
+  const out = JSON.parse(execFileSync(py, ['-B', '-c', script, path.join(PLUGIN, 'scripts')], { encoding: 'utf8' }));
+  assert.equal(out.okStatus, 'pass');
+  assert.equal(out.okUnmet.length, 0);
+  // Failing control 1: half-height walls (bayContainmentOk=False) -> blocking cargo failure
+  assert.equal(out.wallStatus, 'fail');
+  assert.ok(out.wallUnmet.some(u => u.kind === 'cargo' && /containment/i.test(u.text)));
+  // Failing control 2: discrete packedGridCount < capacity -> blocking cargo failure
+  assert.equal(out.gridStatus, 'fail');
+  assert.ok(out.gridUnmet.some(u => u.kind === 'cargo' && /discrete packing/i.test(u.text)));
+  assert.ok(out.summaryKeys.includes('bayContainmentOk'));
+  assert.ok(out.summaryKeys.includes('packedGridCount'));
+});

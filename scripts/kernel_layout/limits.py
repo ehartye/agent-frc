@@ -107,6 +107,10 @@ def cargo(inputs, results):
         unmet.append(dict(kind="cargo", text=f"Cargo passage envelope clearance ({clr_s} mm) < 0 (piece narrow dim {narrow_s} mm)"))
     if found.get("bayBlocked", False):
         unmet.append(dict(kind="cargo", text="Cargo storage bay is blocked by non-ignored solids: " + ", ".join(str(v) for v in found.get("bayBlockages", []))))
+    if not found.get("bayContainmentOk", True):
+        details = found.get("bayContainmentFailures") or []
+        suffix = ": " + "; ".join(str(v) for v in details) if details else ""
+        unmet.append(dict(kind="cargo", text="Cargo storage bay lacks physical floor or perimeter containment walls" + suffix))
     if not found.get("payloadMassOk", True):
         mod_raw = found.get("modeledPayloadMassKg")
         mod_mass = mod_raw.get("value") if isinstance(mod_raw, dict) else mod_raw
@@ -115,6 +119,9 @@ def cargo(inputs, results):
         unmet.append(dict(kind="cargo", text=f"Modeled payload group mass ({mod_mass} kg) is below expected full cargo load ({exp_mass} kg)"))
     cap = found.get("capacity")
     packed = found.get("packedCapacityEstimate")
+    packed_grid = found.get("packedGridCount")
+    if isinstance(cap, (int, float)) and isinstance(packed_grid, (int, float)) and packed_grid < cap:
+        unmet.append(dict(kind="cargo", text=f"Cargo bay discrete packing fits at most {int(packed_grid)} piece(s) vs claimed capacity {int(cap)}"))
     if not found.get("capacityOk", True) or (isinstance(cap, (int, float)) and isinstance(packed, (int, float)) and packed < cap):
         unmet.append(dict(kind="cargo", text=f"Cargo bay holds at most {packed} piece(s) conservatively vs claimed capacity {cap}"))
     dry = (found.get("dryInspectionMassKg") or {}).get("value")

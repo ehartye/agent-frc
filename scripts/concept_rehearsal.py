@@ -1352,6 +1352,40 @@ def _build_score_timeline(
     return timeline_pts
 
 
+def _compute_hopper_bounds_for_spec(
+    spec: Any,
+    fx: float,
+    fy: float,
+    stowed_h: float,
+    has_ranged: bool,
+) -> dict[str, Any]:
+    """Return robot-local open-top hopper bounds (delegating to kernel helper with safe fallback)."""
+    try:
+        from frc_design_kernel.trials.concept_mujoco_ports import compute_concept_hopper_bounds
+
+        bounds = compute_concept_hopper_bounds(spec)
+        if isinstance(bounds, dict) and bounds.get("fromM") and bounds.get("toM"):
+            return bounds
+    except (ImportError, AttributeError):
+        pass
+    hx = max(0.24, fx * 0.5)
+    hy = max(0.24, fy * 0.5)
+    gc = float(getattr(spec, "ground_clearance_m", 0.065) or 0.065)
+    z0 = round(max(0.12, gc + 0.055), 4)
+    z1 = round(max(z0 + 0.06, stowed_h - 0.008), 4)
+    out: dict[str, Any] = {
+        "fromM": [round(-hx * 0.84, 4), round(-hy * 0.82, 4), z0],
+        "toM": [round(hx * 0.84, 4), round(hy * 0.82, 4), z1],
+        "wallThicknessM": 0.014,
+    }
+    if has_ranged:
+        out["launcherPocketM"] = {
+            "fromM": [round(-hx * 0.84, 4), round(-min(0.16, hy * 0.45), 4), round(max(z0, z1 - 0.14), 4)],
+            "toM": [round(-hx * 0.20, 4), round(min(0.16, hy * 0.45), 4), z1],
+        }
+    return out
+
+
 def _build_robot_specs_and_candidates(
     season: Any,
     field: Any,
@@ -1493,6 +1527,7 @@ def _build_robot_specs_and_candidates(
             "stowedHeightM": stowed_h,
             "maxHeightM": round(float(getattr(spec, "max_height_m", 0.76)), 4),
             "capacity": int(getattr(spec, "capacity", 1)),
+            "hopperBoundsM": _compute_hopper_bounds_for_spec(spec, fx, fy, stowed_h, ranged_out is not None),
             "hasRanged": ranged_out is not None,
             "hasEndgame": has_endgame,
             "endgame": (
@@ -1916,6 +1951,7 @@ def pack_replay_viewer(
     caption: str | None = None,
     project_score: dict[str, Any] | None = None,
     append: bool = False,
+    clean_replays: bool = False,
     run_id: str | None = None,
     run_title: str | None = None,
     why: str | None = None,
@@ -1931,13 +1967,19 @@ def pack_replay_viewer(
     _copy_viewer_assets(output_dir)
 
     manifest_path = output_dir / "manifest.json"
+    preserve_existing = not clean_replays
     existing_runs: list[dict[str, Any]] = []
     existing_manifest: dict[str, Any] = {}
-    if append and manifest_path.is_file():
+    if preserve_existing and manifest_path.is_file():
         try:
             existing_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             if isinstance(existing_manifest.get("runs"), list):
-                existing_runs = list(existing_manifest["runs"])
+                existing_runs = [
+                    r for r in existing_manifest["runs"]
+                    if isinstance(r, dict)
+                    and r.get("id")
+                    and (not r.get("trace") or (output_dir / str(r["trace"])).is_file())
+                ]
         except (OSError, json.JSONDecodeError):
             existing_runs = []
 
@@ -2030,23 +2072,27 @@ def pack_replay_viewer(
         else:
             merged_runs.append(nr)
 
-    resolved_sha = field_cad_sha256 or (_read_cad_sha256(cad_json_path) if cad_json_path is not None else None)
+    trace_sha = next(
+        (str(t["fieldCadSha256"]).strip().lower() for t in traces if isinstance(t.get("fieldCadSha256"), str) and _HEX64_RE.fullmatch(t["fieldCadSha256"].strip())),
+        None,
+    )
+    resolved_sha = field_cad_sha256 or (_read_cad_sha256(cad_json_path) if cad_json_path is not None else None) or trace_sha
     manifest: dict[str, Any] = {
         "schema": "agent-frc/concept-replay-manifest@1",
-        "seasonLabel": existing_manifest.get("seasonLabel") if (append and existing_manifest.get("seasonLabel") and season_label == "Season rehearsal") else season_label,
+        "seasonLabel": existing_manifest.get("seasonLabel") if (preserve_existing and existing_manifest.get("seasonLabel") and season_label == "Season rehearsal") else season_label,
         "runs": merged_runs,
     }
     if resolved_sha:
         manifest["fieldCadSha256"] = resolved_sha
-    elif append and existing_manifest.get("fieldCadSha256"):
+    elif preserve_existing and existing_manifest.get("fieldCadSha256"):
         manifest["fieldCadSha256"] = existing_manifest["fieldCadSha256"]
     if caption and not append:
         manifest["caption"] = str(caption)
-    elif existing_manifest.get("caption"):
+    elif preserve_existing and existing_manifest.get("caption"):
         manifest["caption"] = existing_manifest["caption"]
     if project_score is not None and not append:
         manifest["projectScore"] = project_score
-    elif existing_manifest.get("projectScore") is not None:
+    elif preserve_existing and existing_manifest.get("projectScore") is not None:
         manifest["projectScore"] = existing_manifest["projectScore"]
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
 
@@ -3005,7 +3051,8 @@ def main(argv: list[str] | None = None) -> int:
     p_match.add_argument("--focal-slot", default="B1", help="Focal robot ID for --same-as-focal (default: B1)")
     p_match.add_argument("--seed", type=int, default=None)
     p_match.add_argument("--pack-viewer", type=Path, default=None)
-    p_match.add_argument("--append", action="store_true", help="Append this run into an existing packed viewer directory instead of overwriting manifest.json")
+    p_match.add_argument("--append", action="store_true", help="Upsert this run into an existing packed viewer directory (default behavior; kept for compatibility)")
+    p_match.add_argument("--clean-replays", action="store_true", help="Replace existing manifest.json runs instead of upserting/merging by run ID")
     p_match.add_argument("--run-id", default=None, help="Explicit run ID inside manifest.json when packing a replay")
     p_match.add_argument("--run-title", default=None, help="Explicit human title for this run inside manifest.json")
     p_match.add_argument("--why", default=None, help="Why this consequential match was saved for student observation (or @path/to/file)")
@@ -3038,6 +3085,7 @@ def main(argv: list[str] | None = None) -> int:
     p_iso.add_argument("--seed", type=int, default=1)
     p_iso.add_argument("--pack-viewer", type=Path, default=None)
     p_iso.add_argument("--append", action="store_true")
+    p_iso.add_argument("--clean-replays", action="store_true", help="Replace existing manifest.json runs instead of upserting/merging by run ID")
     p_iso.add_argument("--run-id", default=None)
     p_iso.add_argument("--run-title", default=None)
     p_iso.add_argument("--why", default=None)
@@ -3153,6 +3201,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 caption=_load_text_or_file(args.caption),
                 project_score=_load_json_or_file(args.project_score),
                 append=bool(args.append),
+                clean_replays=bool(getattr(args, "clean_replays", False)),
                 run_id=args.run_id,
                 run_title=args.run_title,
                 why=_load_text_or_file(args.why),
@@ -3208,6 +3257,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 [res],
                 args.season_label,
                 append=bool(args.append),
+                clean_replays=bool(getattr(args, "clean_replays", False)),
                 run_id=args.run_id or f"solo-{args.bot.lower()}-s{args.seed or 1}",
                 run_title=args.run_title,
                 why=_load_text_or_file(args.why),

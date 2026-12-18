@@ -86,6 +86,37 @@ function streamFile(target, res) {
   stream.pipe(res);
 }
 
+function streamGzipFile(target, stat, contentType, cacheControl, res) {
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Encoding': 'gzip',
+    'Vary': 'Accept-Encoding',
+    'X-Raw-Content-Length': String(stat.size),
+    'Cache-Control': cacheControl,
+  });
+  const raw = createReadStream(target);
+  const gz = createGzip({level: zlibConstants.Z_BEST_SPEED});
+  const abort = () => {
+    if (!raw.destroyed) raw.destroy();
+    if (!gz.destroyed) gz.destroy();
+  };
+  raw.on('error', () => {
+    abort();
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  });
+  gz.on('error', () => {
+    abort();
+    res.end();
+  });
+  res.on('close', abort);
+  raw.pipe(gz).pipe(res);
+}
+
+function acceptsGzip(req) {
+  return /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+}
+
 export function createShowcaseServer(rootDir, {fieldCacheDir, log = console.log} = {}) {
   const root = path.resolve(rootDir);
   const cacheRoot = resolveFieldCacheDir(fieldCacheDir);
@@ -129,6 +160,10 @@ export function createShowcaseServer(rootDir, {fieldCacheDir, log = console.log}
         res.end(isHead ? undefined : 'Not found');
         return;
       }
+      if (!isHead && stat.size >= 4096 && acceptsGzip(req)) {
+        streamGzipFile(target, stat, 'model/gltf-binary', 'public, max-age=3600', res);
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': 'model/gltf-binary',
         'Content-Length': stat.size,
@@ -160,31 +195,8 @@ export function createShowcaseServer(rootDir, {fieldCacheDir, log = console.log}
       return;
     }
     const ext = path.extname(target).toLowerCase();
-    if (!isHead && ext === '.json' && stat.size >= 4096 && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
-      res.writeHead(200, {
-        'Content-Type': MIME[ext],
-        'Content-Encoding': 'gzip',
-        'Vary': 'Accept-Encoding',
-        'X-Raw-Content-Length': String(stat.size),
-        'Cache-Control': 'no-cache',
-      });
-      const raw = createReadStream(target);
-      const gz = createGzip({level: zlibConstants.Z_BEST_SPEED});
-      const abort = () => {
-        if (!raw.destroyed) raw.destroy();
-        if (!gz.destroyed) gz.destroy();
-      };
-      raw.on('error', () => {
-        abort();
-        if (!res.headersSent) res.writeHead(500);
-        res.end();
-      });
-      gz.on('error', () => {
-        abort();
-        res.end();
-      });
-      res.on('close', abort);
-      raw.pipe(gz).pipe(res);
+    if (!isHead && (ext === '.json' || ext === '.glb') && stat.size >= 4096 && acceptsGzip(req)) {
+      streamGzipFile(target, stat, MIME[ext], 'no-cache', res);
       return;
     }
     res.writeHead(200, {

@@ -278,3 +278,38 @@ test('package_view.py applies page.json fieldTransformMm, fieldXform, and overla
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('review.html #review-logic preserves per-node metadata, frames local field nodes within 2800 mm, and prevents Z-clipping via fieldDepthMm', () => {
+  const helpers = loadReviewLogic();
+  assert.equal(typeof helpers?.localFieldSamplePoints, 'function');
+  assert.equal(typeof helpers?.fieldDepthMm, 'function');
+
+  // Node 1 is right beside the robot (0..1 m -> 0..1000 mm); Node 2 is across the arena (15..16 m -> 15000..16000 mm).
+  const glb = buildSyntheticGlb([
+    { name: 'thing.station_blue_1', positions: [0.5, 0, 0, 1.0, 0, 0, 0.5, 1.0, 1.0], indices: [0, 1, 2], indexType: 5123 },
+    { name: 'thing.station_red_1', positions: [15.0, 0, 0, 16.0, 0, 0, 15.0, 1.0, 1.0], indices: [0, 1, 2], indexType: 5125 },
+  ]);
+  const parsed = helpers.parseFieldGlb(glb);
+  assert.ok(parsed);
+  assert.equal(parsed.nodes.length, 2);
+  assert.equal(parsed.nodes[0].name, 'thing.station_blue_1');
+  assert.equal(parsed.nodes[0].tris.length, 9);
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.nodes[0].bounds)), [[0.5, 0, 0], [1, 1, 1]]);
+
+  const cs = { fieldXform: helpers.DEFAULT_FIELD_XFORM };
+  const localPts = helpers.localFieldSamplePoints(cs, {}, parsed, 2800, [[0, 0, 0], [500, 500, 400]]);
+  assert.equal(localPts.length, 8, 'only the single nearby node (8 AABB corners) should be selected');
+  assert.ok(localPts.every(p => p[0] <= 1000.1), 'far opposite-end node at 15000 mm must be excluded from local interaction framing');
+
+  // Depth check: activeFieldGlb guarantees >= 2.2 * fieldDiagMm and >= 60000 mm
+  const depthActive = helpers.fieldDepthMm(cs, {}, parsed, 8000);
+  assert.ok(depthActive >= 60000, `expected >= 60000 mm, got ${depthActive}`);
+  // Failing control: without activeFieldGlb, fieldDepthMm returns baseDepth untouched
+  assert.equal(helpers.fieldDepthMm(cs, {}, null, 8000), 8000);
+
+  // Verify review.html exposes Fit whole field button, loading status text, and field node inspector
+  const html = readFileSync(REVIEW_HTML, 'utf8');
+  assert.match(html, /id="wholeField"/);
+  assert.match(html, /Loading official field CAD…/);
+  assert.match(html, /function inspectFieldNode/);
+});
