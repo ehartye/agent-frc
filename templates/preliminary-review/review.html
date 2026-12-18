@@ -106,9 +106,15 @@ function transformPoint16(m,p){
 }
 function fieldGlbTint(name){
  const low=String(name||'').toLowerCase();
+ if(low.includes('carpet')||low.endsWith('.floor'))return [.502,.502,.502];
  if(low.includes('blue'))return [.27,.48,.78];
  if(low.includes('red'))return [.76,.31,.29];
+ if(low.includes('tape')||low.includes('line'))return [.92,.94,.96];
  return [.48,.54,.61];
+}
+function isCarpetFieldNode(name){
+ const low=String(name||'').toLowerCase();
+ return low.includes('carpet')||low.endsWith('.floor');
 }
 function parseFieldGlb(buffer){
  if(!buffer||buffer.byteLength<20)return null;
@@ -123,7 +129,7 @@ function parseFieldGlb(buffer){
   offset+=8+len;
  }
  if(!gltf||!binLength||!Array.isArray(gltf.meshes))return null;
- const buckets=new Map(),bvs=gltf.bufferViews||[],accs=gltf.accessors||[];
+ const buckets=new Map(),bvs=gltf.bufferViews||[],accs=gltf.accessors||[],mats=Array.isArray(gltf.materials)?gltf.materials:[];
  const sceneNodes=gltf.scenes?.[gltf.scene??0]?.nodes;
  const nodeList=Array.isArray(sceneNodes)?sceneNodes.map(i=>gltf.nodes?.[i]).filter(Boolean):(gltf.nodes||[]);
  const meshEntries=[];
@@ -134,9 +140,7 @@ function parseFieldGlb(buffer){
  let triTotal=0;
  for(const entry of meshEntries){
   if(!entry.mesh?.primitives)continue;
-  const col=fieldGlbTint(entry.name),key=col.join(',');
-  let bucket=buckets.get(key);if(!bucket){bucket={color:col,chunks:[]};buckets.set(key,bucket)}
-  const list=bucket.chunks;
+  const fallbackCol=fieldGlbTint(entry.name),isCarpet=isCarpetFieldNode(entry.name);
   const nLo=[1/0,1/0,1/0],nHi=[-1/0,-1/0,-1/0],nodeTriChunks=[];
   let nodeTris=0;
   for(const prim of entry.mesh.primitives){
@@ -153,6 +157,10 @@ function parseFieldGlb(buffer){
    })():{count:pa.count,at:k=>k};
    if(!readIdx)continue;
    const nTris=Math.floor(readIdx.count/3);if(!nTris)continue;
+   const bcf=Number.isInteger(prim.material)?mats[prim.material]?.pbrMetallicRoughness?.baseColorFactor:null;
+   const col=Array.isArray(bcf)&&bcf.length>=3&&bcf.slice(0,3).every(Number.isFinite)?[Number(bcf[0]),Number(bcf[1]),Number(bcf[2])]:fallbackCol;
+   const key=(isCarpet?'carpet:':'part:')+col.map(v=>Math.round(v*1000)).join(',');
+   let bucket=buckets.get(key);if(!bucket){bucket={color:col,isCarpet,chunks:[]};buckets.set(key,bucket)}
    const chunk=new Float32Array(nTris*18),triPos=new Float32Array(nTris*9),a=[0,0,0],b=[0,0,0],c=[0,0,0];
    let w=0,tw=0;
    for(let t=0;t<nTris;t++){
@@ -162,24 +170,24 @@ function parseFieldGlb(buffer){
     const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx,l=Math.hypot(nx,ny,nz)||1,nxn=nx/l,nyn=ny/l,nzn=nz/l;
     for(const p of [a,b,c]){chunk[w++]=p[0];chunk[w++]=p[1];chunk[w++]=p[2];chunk[w++]=nxn;chunk[w++]=nyn;chunk[w++]=nzn;triPos[tw++]=p[0];triPos[tw++]=p[1];triPos[tw++]=p[2];}
    }
-   list.push(chunk);nodeTriChunks.push(triPos);nodeTris+=nTris;triTotal+=nTris;
+   bucket.chunks.push(chunk);nodeTriChunks.push(triPos);nodeTris+=nTris;triTotal+=nTris;
   }
   if(nodeTris){
    const mergedTris=new Float32Array(nodeTris*9);let at=0;
    for(const tc of nodeTriChunks){mergedTris.set(tc,at);at+=tc.length}
-   parsedNodes.push({name:entry.name||'field_node_'+(parsedNodes.length+1),bounds:[nLo,nHi],tris:mergedTris});
+   parsedNodes.push({name:entry.name||'field_node_'+(parsedNodes.length+1),isCarpet,bounds:[nLo,nHi],tris:mergedTris});
   }
  }
  if(!triTotal)return null;
  const groups=[];
- for(const {color,chunks} of buckets.values()){
+ for(const {color,isCarpet,chunks} of buckets.values()){
   const total=chunks.reduce((s,a)=>s+a.length,0);if(!total)continue;
   const merged=new Float32Array(total);let at=0;
   for(const ch of chunks){merged.set(ch,at);at+=ch.length}
-  groups.push({color,data:merged,count:total/6});
+  groups.push({color,isCarpet,data:merged,count:total/6});
  }
  const samplePoints=[[lo[0],lo[1],lo[2]],[hi[0],lo[1],lo[2]],[lo[0],hi[1],lo[2]],[hi[0],hi[1],lo[2]],[lo[0],lo[1],hi[2]],[hi[0],lo[1],hi[2]],[lo[0],hi[1],hi[2]],[hi[0],hi[1],hi[2]]];
- return {groups,bounds:[lo,hi],samplePoints,triangleCount:triTotal,nodes:parsedNodes};
+ return {groups,bounds:[lo,hi],samplePoints,triangleCount:triTotal,nodes:parsedNodes,hasCarpet:groups.some(g=>g.isCarpet)};
 }
 function aabbCorners(lo,hi){
  return [[lo[0],lo[1],lo[2]],[hi[0],lo[1],lo[2]],[lo[0],hi[1],lo[2]],[hi[0],hi[1],lo[2]],[lo[0],lo[1],hi[2]],[hi[0],lo[1],hi[2]],[lo[0],hi[1],hi[2]],[hi[0],hi[1],hi[2]]];
@@ -209,7 +217,7 @@ function fieldDepthMm(cs,scene,activeFieldGlb,baseDepth=1){
 function localFieldSamplePoints(cs,scene,activeFieldGlb,radiusMm=2800,refPoints=null){
  if(!activeFieldGlb)return [];
  const fm=fieldMatrix4(cs,scene);
- const nodes=Array.isArray(activeFieldGlb.nodes)?activeFieldGlb.nodes:[];
+ const nodes=(Array.isArray(activeFieldGlb.nodes)?activeFieldGlb.nodes:[]).filter(n=>!n.isCarpet&&!isCarpetFieldNode(n.name));
  if(!nodes.length)return (activeFieldGlb.samplePoints||[]).map(p=>transformPoint16(fm,p));
  const rLo=[1/0,1/0,1/0],rHi=[-1/0,-1/0,-1/0];
  const addRef=p=>{for(let k=0;k<3;k++){if(p[k]<rLo[k])rLo[k]=p[k];if(p[k]>rHi[k])rHi[k]=p[k]}};
@@ -568,7 +576,15 @@ function render(){
  if($('floor').checked){const g=gpu.gridStep,off=at?at.map(x=>-Math.round(x/g)*g):[0,0];paint(gpu.grid,[1,0,0,-off[0],0,1,0,-off[1],0,0,1,0],[.16,.25,.34])}
  if(gpu.outline&&$('cutaway').checked)paint(gpu.outline,field,[.36,.94,1]);
  if(gpu.conceptBox&&$('conceptBox').checked)paint(gpu.conceptBox,field,scene.northStar?.reopenCount||scene.northStar?.waivedCount?[1,.48,.18]:[.2,.88,.76]);
- if(activeFieldGlb&&!$('hideField').checked&&!isolated){const fm=new Float32Array(fieldMatrix4(cs,scene));for(const g of activeFieldGlb.groups)paintMat(g,fm,g.color,0)}
+ if(activeFieldGlb&&!$('hideField').checked&&!isolated){
+  const fm=new Float32Array(fieldMatrix4(cs,scene));
+  if($('floor').checked){
+   gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1.5,1.5);
+   for(const g of activeFieldGlb.groups)if(g.isCarpet)paintMat(g,fm,g.color,0);
+   gl.disable(gl.POLYGON_OFFSET_FILL);
+  }
+  for(const g of activeFieldGlb.groups)if(!g.isCarpet)paintMat(g,fm,g.color,0);
+ }
  const labels=[];
  for(const id of visibleBodies(presentIds(cs),isolated)){
   const b=scene.bodies[id],m=poseAt(cs,id,t);let col=b.tint;
@@ -914,8 +930,8 @@ async function loadFieldGlb(){
   if(!resp.ok){$('sceneStatus').textContent='Scene loaded (official field CAD unavailable; using fallback)';return null}
   const parsed=parseFieldGlb(await resp.arrayBuffer());
   if(!parsed||!gl){$('sceneStatus').textContent='Scene loaded (official field CAD unavailable; using fallback)';return null}
-  const uploaded=parsed.groups.map(g=>{const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,g.data,gl.STATIC_DRAW);return {buffer,count:g.count,mode:gl.TRIANGLES,color:g.color}});
-  activeFieldGlb={groups:uploaded,bounds:parsed.bounds,samplePoints:parsed.samplePoints,triangleCount:parsed.triangleCount,nodes:parsed.nodes||[]};
+  const uploaded=parsed.groups.map(g=>{const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,g.data,gl.STATIC_DRAW);return {buffer,count:g.count,mode:gl.TRIANGLES,color:g.color,isCarpet:Boolean(g.isCarpet)}});
+  activeFieldGlb={groups:uploaded,bounds:parsed.bounds,samplePoints:parsed.samplePoints,triangleCount:parsed.triangleCount,nodes:parsed.nodes||[],hasCarpet:Boolean(parsed.hasCarpet)};
   $('hideFieldToggle').hidden=false;$('wholeField').hidden=false;
   const m=entry(),c=m.segments[0];
   const ff=c.tubes?.length?{enabled:true,reason:''}:fieldFitState([...new Set(m.segments.flatMap(s=>Object.keys(s.bodies).filter(id=>!s.removed.includes(id))))],scene,true);
