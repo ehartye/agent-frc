@@ -102,6 +102,8 @@ test('screenCapacityLimits rejects physically impossible volumetric claims while
   assert.equal(bad[0].status, 'fail');
   assert.match(bad[0].reason, /realistic|theoretical/);
   assert.equal(isConceptFeasible({ capacityChecks: bad, designIntent: [], reply: { readings: [] } }), false);
+  assert.equal(isConceptFeasible({ capacityChecks: ok, designIntent: [], reply: { readings: [] }, launcherClearance: { ok: true } }), true);
+  assert.equal(isConceptFeasible({ capacityChecks: ok, designIntent: [], reply: { readings: [] }, launcherClearance: { ok: false, failures: [{ code: 'launch_obstructed' }] } }), false);
 });
 
 test('concept-check CLI preserves valid:true JSON and exits 1 on infeasible limit, 0 when feasible, and robot-limit-scope emits pieceMetrics',
@@ -154,6 +156,35 @@ write_snapshot(Season([*facts, tile, tile_d, tile_sup]), root / "snap.json")
     assert.equal(passDoc.valid, true);
     assert.equal(passDoc.feasible, true);
     assert.ok(Array.isArray(passDoc.limits.capacityChecks));
+    assert.equal(passDoc.limits.launcherClearance?.ok, true);
+    assert.ok(Array.isArray(passDoc.limits.launcherClearance?.hopperPanelsM));
+    assert.ok(passDoc.limits.launcherClearance?.hopperPanelsM.length >= 5);
+    assert.ok(Array.isArray(passDoc.limits.launcherClearance?.turretMountM?.pivotM));
+
+    // Failing control: launcher releaseHeight buried below hopper walls with low elevation fails self-clearance.
+    const obstructedBot = structuredClone(okBot);
+    obstructedBot.body.stowedHeight.value = 0.65;
+    obstructedBot.body.stowedHeight.unit = 'm';
+    obstructedBot.outputs[0].ranged.releaseHeight.value = 0.22;
+    obstructedBot.outputs[0].ranged.releaseHeight.unit = 'm';
+    obstructedBot.outputs[0].ranged.elevation.min = 10;
+    obstructedBot.outputs[0].ranged.elevation.max = 25;
+    writeFileSync(path.join(dir, 'obstructed.json'), JSON.stringify(obstructedBot, null, 2));
+    const obsRes = spawnSync(process.execPath, [cli, 'obstructed.json', '--snapshot', 'snap.json', '--kernel-revision', pinnedKernelRevision], {
+      cwd: dir, encoding: 'utf8',
+    });
+    assert.equal(obsRes.status, 1, obsRes.stderr);
+    const obsDoc = JSON.parse(obsRes.stdout);
+    assert.equal(obsDoc.valid, true);
+    assert.equal(obsDoc.feasible, false);
+    assert.equal(obsDoc.limits.launcherClearance?.ok, false);
+    assert.ok((obsDoc.limits.launcherClearance?.failures?.length ?? 0) > 0);
+    assert.ok(
+      obsDoc.limits.launcherClearance?.launchClearanceOk === false ||
+      obsDoc.limits.launcherClearance?.turretRotationClearOk === false ||
+      obsDoc.limits.launcherClearance?.unobstructedCapacityOk === false,
+      'obstructed concept must report a specific launcher clearance failure flag',
+    );
 
     const badBot = structuredClone(okBot);
     badBot.mass = { min: 70, max: 80, unit: 'kg', label: 'assumed', basis: 'Over 65 kg.' };

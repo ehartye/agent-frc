@@ -29,6 +29,7 @@
       "concept-bot.test.mjs",
       "concept-check.test.mjs",
       "concept-collision-parity.test.mjs",
+      "concept-launcher-clearance.test.mjs",
       "concept-promote.test.mjs",
       "concept-rehearsal-score-timeline.test.mjs",
       "concept-rehearsal.test.mjs",

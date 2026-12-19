@@ -217,6 +217,106 @@
     out.push(a[0], a[1], a[2], nx, ny, nz, b[0], b[1], b[2], nx, ny, nz, c[0], c[1], c[2], nx, ny, nz);
   }
 
+  function buildHopperPanelGeometry(spec = {}, hx = 0.34, hy = 0.34, stowedH = 0.50) {
+    const hopperV = [];
+    const hb = spec.hopperBoundsM && Array.isArray(spec.hopperBoundsM.fromM) && Array.isArray(spec.hopperBoundsM.toM)
+      ? spec.hopperBoundsM : null;
+    const rawPanels = Array.isArray(spec.hopperPanelsM) && spec.hopperPanelsM.length
+      ? spec.hopperPanelsM
+      : (Array.isArray(hb?.hopperPanelsM) && hb.hopperPanelsM.length ? hb.hopperPanelsM : null);
+    const hz1 = hb ? Number(hb.toM[2]) : Math.max(0.24, stowedH - 0.012);
+    if (rawPanels) {
+      let panelCount = 0;
+      for (const p of rawPanels) {
+        if (!p || !Array.isArray(p.centerM) || p.centerM.length < 3 || !Array.isArray(p.halfSizeM) || p.halfSizeM.length < 3) continue;
+        const cx = Number(p.centerM[0]), cy = Number(p.centerM[1]), cz = Number(p.centerM[2]);
+        const px = Number(p.halfSizeM[0]), py = Number(p.halfSizeM[1]), pz = Number(p.halfSizeM[2]);
+        if (![cx, cy, cz, px, py, pz].every(Number.isFinite) || px <= 0 || py <= 0 || pz <= 0) continue;
+        pushExtrudedBox(hopperV, cx, cy, cz, px, py, pz);
+        panelCount++;
+      }
+      if (panelCount > 0) return { verts: hopperV, panelCount, mode: 'panels', hz1 };
+    }
+    const hx0 = hb ? Number(hb.fromM[0]) : -hx * 0.84;
+    const hy0 = hb ? Number(hb.fromM[1]) : -hy * 0.82;
+    const hz0 = hb ? Number(hb.fromM[2]) : 0.14;
+    const hx1 = hb ? Number(hb.toM[0]) : hx * 0.84;
+    const hy1 = hb ? Number(hb.toM[1]) : hy * 0.82;
+    const wt = Math.max(0.008, Math.min(0.03, Number(hb?.wallThicknessM) || 0.014));
+    const wtH = wt * 0.5;
+    const hCx = (hx0 + hx1) * 0.5, hCy = (hy0 + hy1) * 0.5;
+    const hHalfX = Math.max(0.06, (hx1 - hx0) * 0.5);
+    const hHalfY = Math.max(0.06, (hy1 - hy0) * 0.5);
+    const floorHz = Math.max(0.006, wtH);
+    const wallZ0 = hz0 + floorHz * 2;
+    const wallH = Math.max(0.04, hz1 - wallZ0);
+    const wallCz = wallZ0 + wallH * 0.5;
+    const wallHz = wallH * 0.5;
+    // Floor plate
+    pushExtrudedBox(hopperV, hCx, hCy, hz0 + floorHz, hHalfX, hHalfY, floorHz);
+    // +X front wall and -X rear wall
+    pushExtrudedBox(hopperV, hx1 - wtH, hCy, wallCz, wtH, hHalfY, wallHz);
+    pushExtrudedBox(hopperV, hx0 + wtH, hCy, wallCz, wtH, hHalfY, wallHz);
+    // +Y left wall and -Y right wall
+    const innerHalfX = Math.max(0.01, hHalfX - wt);
+    pushExtrudedBox(hopperV, hCx, hy1 - wtH, wallCz, innerHalfX, wtH, wallHz);
+    pushExtrudedBox(hopperV, hCx, hy0 + wtH, wallCz, innerHalfX, wtH, wallHz);
+    return { verts: hopperV, panelCount: 5, mode: 'legacy', hz1 };
+  }
+
+  function buildTurretMountGeometry(spec = {}, hx = 0.34, hy = 0.34, stowedH = 0.50, localTopCap = 0.445, hz1 = 0.488) {
+    const turretV = [];
+    const hb = spec.hopperBoundsM && Array.isArray(spec.hopperBoundsM.fromM) && Array.isArray(spec.hopperBoundsM.toM)
+      ? spec.hopperBoundsM : null;
+    const tm = (spec.turretMountM && Array.isArray(spec.turretMountM.pivotM) && spec.turretMountM.pivotM.length >= 3)
+      ? spec.turretMountM
+      : ((hb?.turretMountM && Array.isArray(hb.turretMountM.pivotM) && hb.turretMountM.pivotM.length >= 3) ? hb.turretMountM : null);
+    const hasPivot = Array.isArray(spec.turretPivotM) && spec.turretPivotM.length >= 3;
+    const pkt = hb?.launcherPocketM && Array.isArray(hb.launcherPocketM.fromM) && Array.isArray(hb.launcherPocketM.toM)
+      ? hb.launcherPocketM : null;
+    const rangedOut = Array.isArray(spec.outputs)
+      ? (spec.outputs.find(o => o && (o.hasTurret || o.kind === 'ranged')) || spec.outputs[0] || null)
+      : null;
+    const releaseH = Number(tm?.releaseHeightM ?? rangedOut?.releaseHeightM);
+    let pivot = null;
+    if (tm) {
+      const px = Number(tm.pivotM[0]) || 0;
+      const py = Number(tm.pivotM[1]) || 0;
+      const pz = Number(tm.pivotM[2]) || (Number.isFinite(releaseH) ? releaseH - 0.05 : localTopCap - 0.048);
+      const ox = Array.isArray(tm.bodyOffsetM) ? (Number(tm.bodyOffsetM[0]) || 0) : 0.03;
+      const oy = Array.isArray(tm.bodyOffsetM) ? (Number(tm.bodyOffsetM[1]) || 0) : 0;
+      const oz = Array.isArray(tm.bodyOffsetM) ? (Number(tm.bodyOffsetM[2]) || 0) : 0;
+      const tHx = Array.isArray(tm.bodyHalfSizeM) ? Math.max(0.02, Number(tm.bodyHalfSizeM[0]) || 0.11) : Math.min(0.11, hx * 0.28);
+      const tHy = Array.isArray(tm.bodyHalfSizeM) ? Math.max(0.02, Number(tm.bodyHalfSizeM[1]) || 0.10) : Math.min(0.10, hy * 0.26);
+      const tHz = Array.isArray(tm.bodyHalfSizeM) ? Math.max(0.02, Number(tm.bodyHalfSizeM[2]) || 0.048) : 0.048;
+      if (tm.kind === 'turret' || hasPivot) {
+        pushExtrudedBox(turretV, ox, oy, oz, tHx, tHy, tHz);
+        pivot = [px, py, pz];
+      } else {
+        pushExtrudedBox(turretV, px + ox, py + oy, pz + oz, tHx, tHy, tHz);
+      }
+      return { verts: turretV, pivot, mode: 'turretMount' };
+    }
+    const turretHz = 0.048;
+    const tHx = Math.min(0.11, hx * 0.28);
+    const tHy = Math.min(0.10, hy * 0.26);
+    if (hasPivot) {
+      pushExtrudedBox(turretV, 0.03, 0, 0, tHx, tHy, turretHz);
+      const px = pkt ? (Number(pkt.fromM[0]) + Number(pkt.toM[0])) * 0.5 : Number(spec.turretPivotM[0]) || -hx * 0.45;
+      const py = pkt ? (Number(pkt.fromM[1]) + Number(pkt.toM[1])) * 0.5 : Number(spec.turretPivotM[1]) || 0;
+      const rawPz = Number(spec.turretPivotM[2]) || (Number.isFinite(releaseH) ? releaseH - turretHz : (hz1 - turretHz));
+      const pz = Math.max(0.20, Math.min(rawPz, Math.max(localTopCap, Number.isFinite(releaseH) ? releaseH : localTopCap) - turretHz));
+      pivot = [px, py, pz];
+    } else {
+      const px = pkt ? (Number(pkt.fromM[0]) + Number(pkt.toM[0])) * 0.5 : -hx * 0.48;
+      const py = pkt ? (Number(pkt.fromM[1]) + Number(pkt.toM[1])) * 0.5 : 0;
+      const fallbackZ = Number.isFinite(releaseH) ? releaseH - turretHz : stowedH * 0.78;
+      const tz = Math.max(0.22, Math.min(Math.max(localTopCap, Number.isFinite(releaseH) ? releaseH : localTopCap) - turretHz, fallbackZ));
+      pushExtrudedBox(turretV, px, py, tz, tHx, tHy, turretHz);
+    }
+    return { verts: turretV, pivot, mode: 'legacy' };
+  }
+
   function pushExtrudedBox(out, cx, cy, cz, hx, hy, hz) {
     const x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
     const v = [
@@ -1619,38 +1719,14 @@
       const alliance = String(spec.alliance || (rid.startsWith('R') ? 'RED' : 'BLUE')).toUpperCase();
 
       const localTopCap = Math.max(0.23, stowedH - 0.055);
-      const bumperV = [], chassisV = [], hopperV = [];
+      const bumperV = [], chassisV = [];
       pushExtrudedBox(bumperV, 0, 0, 0.095, hx + bmp, hy + bmp, 0.065);
       pushExtrudedBox(chassisV, 0, 0, 0.12, hx, hy, 0.09);
 
-      // 5-panel open-top walled hopper bin (floor + 4 perimeter walls) so held game pieces remain visible inside.
-      const hb = spec.hopperBoundsM && Array.isArray(spec.hopperBoundsM.fromM) && Array.isArray(spec.hopperBoundsM.toM)
-        ? spec.hopperBoundsM : null;
-      const hx0 = hb ? Number(hb.fromM[0]) : -hx * 0.84;
-      const hy0 = hb ? Number(hb.fromM[1]) : -hy * 0.82;
-      const hz0 = hb ? Number(hb.fromM[2]) : 0.14;
-      const hx1 = hb ? Number(hb.toM[0]) : hx * 0.84;
-      const hy1 = hb ? Number(hb.toM[1]) : hy * 0.82;
-      const hz1 = hb ? Number(hb.toM[2]) : Math.max(0.24, stowedH - 0.012);
-      const wt = Math.max(0.008, Math.min(0.03, Number(hb?.wallThicknessM) || 0.014));
-      const wtH = wt * 0.5;
-      const hCx = (hx0 + hx1) * 0.5, hCy = (hy0 + hy1) * 0.5;
-      const hHalfX = Math.max(0.06, (hx1 - hx0) * 0.5);
-      const hHalfY = Math.max(0.06, (hy1 - hy0) * 0.5);
-      const floorHz = Math.max(0.006, wtH);
-      const wallZ0 = hz0 + floorHz * 2;
-      const wallH = Math.max(0.04, hz1 - wallZ0);
-      const wallCz = wallZ0 + wallH * 0.5;
-      const wallHz = wallH * 0.5;
-      // Floor plate
-      pushExtrudedBox(hopperV, hCx, hCy, hz0 + floorHz, hHalfX, hHalfY, floorHz);
-      // +X front wall and -X rear wall
-      pushExtrudedBox(hopperV, hx1 - wtH, hCy, wallCz, wtH, hHalfY, wallHz);
-      pushExtrudedBox(hopperV, hx0 + wtH, hCy, wallCz, wtH, hHalfY, wallHz);
-      // +Y left wall and -Y right wall
-      const innerHalfX = Math.max(0.01, hHalfX - wt);
-      pushExtrudedBox(hopperV, hCx, hy1 - wtH, wallCz, innerHalfX, wtH, wallHz);
-      pushExtrudedBox(hopperV, hCx, hy0 + wtH, wallCz, innerHalfX, wtH, wallHz);
+      // Partitioned/stepped open-top walled hopper panels (hopperPanelsM) with 5-panel hopperBoundsM fallback.
+      const hopperGeom = buildHopperPanelGeometry(spec, hx, hy, stowedH);
+      const hopperV = hopperGeom.verts;
+      const hz1 = hopperGeom.hz1;
 
       const parts = [
         { role: 'bumper', tint: alliance === 'RED' ? COLOR.red : COLOR.blue, buf: track(makeBuf(bumperV)), count: bumperV.length / 6 },
@@ -1684,34 +1760,15 @@
         });
       });
 
-      // Compact turret or fixed ranged launcher (stowed strictly within localTopCap, keeping open-top hopper visible)
+      // Compact turret or fixed ranged launcher using exact turretMountM / releaseHeightM
       if (spec.hasRanged !== false) {
-        const turretV = [];
-        const hasPivot = Array.isArray(spec.turretPivotM) && spec.turretPivotM.length >= 3;
-        const pkt = hb?.launcherPocketM && Array.isArray(hb.launcherPocketM.fromM) && Array.isArray(hb.launcherPocketM.toM)
-          ? hb.launcherPocketM : null;
-        const turretHz = 0.048;
-        const tHx = Math.min(0.11, hx * 0.28);
-        const tHy = Math.min(0.10, hy * 0.26);
-        let pivot = null;
-        if (hasPivot) {
-          pushExtrudedBox(turretV, 0.03, 0, 0, tHx, tHy, turretHz);
-          const px = pkt ? (Number(pkt.fromM[0]) + Number(pkt.toM[0])) * 0.5 : Number(spec.turretPivotM[0]) || -hx * 0.45;
-          const py = pkt ? (Number(pkt.fromM[1]) + Number(pkt.toM[1])) * 0.5 : Number(spec.turretPivotM[1]) || 0;
-          const pz = Math.max(0.20, Math.min(Number(spec.turretPivotM[2]) || (hz1 - turretHz), localTopCap - turretHz));
-          pivot = [px, py, pz];
-        } else {
-          const px = pkt ? (Number(pkt.fromM[0]) + Number(pkt.toM[0])) * 0.5 : -hx * 0.48;
-          const py = pkt ? (Number(pkt.fromM[1]) + Number(pkt.toM[1])) * 0.5 : 0;
-          const tz = Math.max(0.22, Math.min(localTopCap - turretHz, stowedH * 0.78));
-          pushExtrudedBox(turretV, px, py, tz, tHx, tHy, turretHz);
-        }
+        const turretGeom = buildTurretMountGeometry(spec, hx, hy, stowedH, localTopCap, hz1);
         parts.push({
           role: 'turret',
-          pivot,
+          pivot: turretGeom.pivot,
           tint: COLOR.shooter,
-          buf: track(makeBuf(turretV)),
-          count: turretV.length / 6,
+          buf: track(makeBuf(turretGeom.verts)),
+          count: turretGeom.verts.length / 6,
         });
       }
 
@@ -3889,6 +3946,8 @@
   }
 
   globalThis.__conceptReplayHelpers = {
+    buildHopperPanelGeometry,
+    buildTurretMountGeometry,
     buildRampPrismMesh,
     classifyWorldGroup,
     parseFieldGlb,

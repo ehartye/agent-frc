@@ -110,8 +110,14 @@ def bottleneck_hint_from_buckets(
     output_kinds: set[str] | None = None,
     activity_count: int | None = None,
     decline_reasons: list[str] | None = None,
+    self_hits: int = 0,
 ) -> str:
     """Turn kernel numeric timeBuckets and solver diagnostics into one concise, season-neutral coaching hint."""
+    if int(self_hits or 0) > 0:
+        return (
+            f"Launcher self-obstruction ({int(self_hits)} self-hits): launched pieces collided with the robot's own "
+            "hopper/mast; lower firing-sector hopper wall or raise releaseHeight"
+        )
     idle_s = float(buckets.get("idleOrDisabledS", 0.0))
     w_wait = float(buckets.get("windowWaitS", 0.0))
     t_empty = float(buckets.get("travelEmptyS", 0.0))
@@ -266,10 +272,12 @@ def attach_coaching_hints(
     cap_map = out.get("capturedCounts") or {}
     shot_map = out.get("shotCounts") or {}
     placed_map = out.get("placedCounts") or {}
+    self_hit_map = out.get("selfHitCount") or {}
     diagnostics = {}
     for rid, b in buckets_map.items():
         act = int(cap_map.get(rid, 0)) + int(shot_map.get(rid, 0)) + int(placed_map.get(rid, 0))
         d_reasons = (decline_reasons_by_robot or {}).get(rid)
+        s_hits = int(self_hit_map.get(rid, 0) or 0)
         diag_row = {
             **b,
             "bottleneckHint": bottleneck_hint_from_buckets(
@@ -280,6 +288,7 @@ def attach_coaching_hints(
                 output_kinds=(output_kinds_by_robot or {}).get(rid),
                 activity_count=act,
                 decline_reasons=d_reasons,
+                self_hits=s_hits,
             ),
         }
         if d_reasons:
@@ -1358,16 +1367,27 @@ def _compute_hopper_bounds_for_spec(
     fy: float,
     stowed_h: float,
     has_ranged: bool,
+    piece_radius_m: float = 0.075,
 ) -> dict[str, Any]:
     """Return robot-local open-top hopper bounds (delegating to kernel helper with safe fallback)."""
+    compute_fn = None
     try:
-        from frc_design_kernel.trials.concept_mujoco_ports import compute_concept_hopper_bounds
-
-        bounds = compute_concept_hopper_bounds(spec)
-        if isinstance(bounds, dict) and bounds.get("fromM") and bounds.get("toM"):
-            return bounds
-    except (ImportError, AttributeError):
-        pass
+        from frc_design_kernel.trials.concept_hopper import compute_concept_hopper_bounds as compute_fn
+    except ImportError:
+        try:
+            from frc_design_kernel.trials.concept_mujoco_ports import compute_concept_hopper_bounds as compute_fn
+        except ImportError:
+            compute_fn = None
+    if spec is not None and compute_fn is not None:
+        try:
+            try:
+                bounds = compute_fn(spec, piece_radius_m=piece_radius_m)
+            except TypeError:
+                bounds = compute_fn(spec)
+            if isinstance(bounds, dict) and bounds.get("fromM") and bounds.get("toM"):
+                return bounds
+        except (AttributeError, TypeError, ValueError):
+            pass
     hx = max(0.24, fx * 0.5)
     hy = max(0.24, fy * 0.5)
     gc = float(getattr(spec, "ground_clearance_m", 0.065) or 0.065)
@@ -1516,6 +1536,14 @@ def _build_robot_specs_and_candidates(
                         except ImportError:
                             pass
 
+        piece_r_m = float(getattr(scenario, "piece_radius_m", 0.075) or 0.075)
+        hopper_bounds = _compute_hopper_bounds_for_spec(spec, fx, fy, stowed_h, ranged_out is not None, piece_r_m)
+        hopper_panels = hopper_bounds.get("hopperPanelsM") if isinstance(hopper_bounds, dict) else None
+        turret_mount = hopper_bounds.get("turretMountM") if isinstance(hopper_bounds, dict) else None
+        climber_mast = hopper_bounds.get("climberMastM") if isinstance(hopper_bounds, dict) else None
+        if isinstance(turret_mount, dict) and isinstance(turret_mount.get("pivotM"), list) and len(turret_mount["pivotM"]) >= 3:
+            turret_pivot = [round(float(v), 4) for v in turret_mount["pivotM"][:3]]
+
         robot_specs[r.id] = {
             "id": cid,
             "name": cname,
@@ -1527,7 +1555,10 @@ def _build_robot_specs_and_candidates(
             "stowedHeightM": stowed_h,
             "maxHeightM": round(float(getattr(spec, "max_height_m", 0.76)), 4),
             "capacity": int(getattr(spec, "capacity", 1)),
-            "hopperBoundsM": _compute_hopper_bounds_for_spec(spec, fx, fy, stowed_h, ranged_out is not None),
+            "hopperBoundsM": hopper_bounds,
+            "hopperPanelsM": hopper_panels,
+            "turretMountM": turret_mount,
+            "climberMastM": climber_mast,
             "hasRanged": ranged_out is not None,
             "hasEndgame": has_endgame,
             "endgame": (
@@ -2273,9 +2304,33 @@ def _surface_diagnostics(res: dict[str, Any]) -> None:
     if not isinstance(qc, dict):
         qc = {"passed": True, "status": "PASS", "failureCount": 0, "failures": []}
         summary["matchQc"] = qc
-    for key in ("peakPitchDeg", "missedShots", "areaCoverage", "soloCycleReport"):
+    for key in ("peakPitchDeg", "missedShots", "areaCoverage", "soloCycleReport", "selfHitCount", "shotObstructedBySelf"):
         if key in summary and summary[key] is not None and key not in qc:
             qc[key] = summary[key]
+    self_hits = summary.get("selfHitCount")
+    if isinstance(self_hits, dict):
+        failures = list(qc.get("failures") or ())
+        added_self_hit = False
+        for rid, raw_cnt in self_hits.items():
+            cnt = int(raw_cnt or 0)
+            if cnt <= 0:
+                continue
+            if not any(
+                isinstance(f, dict) and f.get("code") == "launcher_self_obstruction" and f.get("robot") == rid
+                for f in failures
+            ):
+                failures.append({
+                    "code": "launcher_self_obstruction",
+                    "robot": rid,
+                    "selfHitCount": cnt,
+                    "detail": f"Robot {rid} recorded {cnt} launched piece self-collision(s) with its own hopper, mast, or chassis.",
+                })
+                added_self_hit = True
+        if added_self_hit:
+            qc["failures"] = failures
+            qc["failureCount"] = len(failures)
+            qc["passed"] = False
+            qc["status"] = "FAIL"
 
 
 def run_solo_cycle_isolation(
