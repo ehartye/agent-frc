@@ -340,3 +340,30 @@ test('review.html #review-logic preserves glTF baseColorFactor material colors a
   const localPts = helpers.localFieldSamplePoints(cs, {}, parsed, 2800, [[0, 0, 0], [500, 500, 400]]);
   assert.ok(localPts.every(p => p[0] >= -100 && p[0] <= 1100), 'carpet spanning -10000..10000 mm must not widen local interaction framing');
 });
+
+test('review.html #review-logic cameraProjection keeps orthographic parity by default and converges in perspective mode', () => {
+  const helpers = loadReviewLogic();
+  assert.equal(typeof helpers.cameraProjection, 'function');
+  const cam = { az: Math.PI, el: 0.28, x: 0, y: 0, scale: 0.045 };
+  const center = [0, 0, 0];
+
+  const ortho = helpers.cameraProjection(cam, center, 1200, 700, 0, 60000, false);
+  const oNearSpan = Math.abs(ortho.project([-6000, 4000, 0])[0] - ortho.project([-6000, -4000, 0])[0]);
+  const oFarSpan = Math.abs(ortho.project([6000, 4000, 0])[0] - ortho.project([6000, -4000, 0])[0]);
+  assert.ok(Math.abs(oNearSpan - oFarSpan) < 1e-6, 'orthographic projection must keep equal width across depth');
+  assert.equal(ortho.project([0, 0, 0])[3], 1, 'orthographic w must remain 1');
+
+  const persp = helpers.cameraProjection(cam, center, 1200, 700, 0, 60000, true);
+  const pNearL = persp.project([-6000, -4000, 0]);
+  const pNearR = persp.project([-6000, 4000, 0]);
+  const pFarL = persp.project([6000, -4000, 0]);
+  const pFarR = persp.project([6000, 4000, 0]);
+  const pNearSpan = Math.abs(pNearR[0] - pNearL[0]);
+  const pFarSpan = Math.abs(pFarR[0] - pFarL[0]);
+  assert.ok(pNearL[3] > 0 && pFarL[3] > pNearL[3], 'far point must have larger homogeneous eye depth w');
+  assert.ok(pFarSpan < pNearSpan * 0.75, `perspective mode must converge with distance (far=${pFarSpan.toFixed(3)} vs near=${pNearSpan.toFixed(3)})`);
+
+  // Verify review.html exposes Perspective checkbox unchecked by default
+  const html = readFileSync(REVIEW_HTML, 'utf8');
+  assert.match(html, /<input id="perspective" type="checkbox">\s*Perspective/);
+});

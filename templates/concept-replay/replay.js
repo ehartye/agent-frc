@@ -1,6 +1,6 @@
 // Season-neutral WebGL2 3D match, AI & native referee replay player for Agent FRC.
-// Uses hardware DEPTH_TEST, constant-scale orthographic-tilt projection (elevation >= 0.22 rad
-// above the arena floor), articulated 3D concept bots, typed 3D game pieces, and native field meshes.
+// Uses hardware DEPTH_TEST, 38-deg perspective in 3D orbit and constant-scale orthographic in Overhead
+// (elevation >= 0.22 rad above the arena floor), articulated 3D concept bots, typed 3D game pieces, and native field meshes.
 (() => {
   'use strict';
 
@@ -830,6 +830,66 @@
     return inside;
   }
 
+  const PERSPECTIVE_FOV_RAD = 38 * Math.PI / 180;
+  const PERSPECTIVE_FOCAL = 1 / Math.tan(PERSPECTIVE_FOV_RAD * 0.5);
+
+  function isOrthoCamera(cam = camera) {
+    return Boolean(cam?.overhead) || Math.abs((Number(cam?.elevation) || 0) - Math.PI / 2) < 1e-4;
+  }
+
+  function buildViewMatrix(w, h, cam = camera, bounds = arenaBounds) {
+    const s = Math.sin(cam.azimuth), c = Math.cos(cam.azimuth);
+    const l = Math.sin(cam.elevation), a = Math.cos(cam.elevation);
+    const u = [-s, c, 0], v = [-l * c, -l * s, a], d = [-a * c, -a * s, -l];
+    const aspect = Math.max(1, Number(w) || 1) / Math.max(1, Number(h) || 1);
+    const baseScale = 0.92 * (Number(cam.zoom) || 1) / Math.max(bounds.hx, bounds.hy * aspect);
+    const sx = baseScale, sy = baseScale * aspect;
+    const px = (Number(cam.panX) || 0) + (Number(bounds.cx) || 0);
+    const py = (Number(cam.panY) || 0) + (Number(bounds.cy) || 0);
+    if (isOrthoCamera(cam)) {
+      const depth = 0.032;
+      const tx = -sx * (u[0] * px + u[1] * py);
+      const ty = -sy * (v[0] * px + v[1] * py) - 0.04;
+      const tz = -depth * (d[0] * px + d[1] * py);
+      return new Float32Array([
+        sx * u[0], sy * v[0], depth * d[0], 0,
+        sx * u[1], sy * v[1], depth * d[1], 0,
+        sx * u[2], sy * v[2], depth * d[2], 0,
+        tx, ty, tz, 1,
+      ]);
+    }
+    const dist = PERSPECTIVE_FOCAL / Math.max(1e-6, sy);
+    const ex = px - dist * d[0], ey = py - dist * d[1], ez = -dist * d[2];
+    const sceneRadius = Math.hypot(bounds.hx, bounds.hy, 3.0) + 6.0;
+    const near = Math.max(0.35, dist - sceneRadius);
+    const far = Math.max(near + 5.0, dist + sceneRadius + 10.0);
+    const fx = sx * dist, fy = sy * dist;
+    const A = (far + near) / (far - near);
+    const B = (-2 * far * near) / (far - near);
+    const uE = u[0] * ex + u[1] * ey + u[2] * ez;
+    const vE = v[0] * ex + v[1] * ey + v[2] * ez;
+    const dE = d[0] * ex + d[1] * ey + d[2] * ez;
+    const y0 = fy * v[0] - 0.04 * d[0];
+    const y1 = fy * v[1] - 0.04 * d[1];
+    const y2 = fy * v[2] - 0.04 * d[2];
+    return new Float32Array([
+      fx * u[0], y0, A * d[0], d[0],
+      fx * u[1], y1, A * d[1], d[1],
+      fx * u[2], y2, A * d[2], d[2],
+      -fx * uE, -(fy * vE - 0.04 * dE), B - A * dE, -dE,
+    ]);
+  }
+
+  function projectWorldToScreenPct(view, pt) {
+    if (!view || !Array.isArray(pt) || pt.length < 3) return null;
+    const x = Number(pt[0]) || 0, y = Number(pt[1]) || 0, z = Number(pt[2]) || 0;
+    const cw = view[3] * x + view[7] * y + view[11] * z + view[15];
+    if (!Number.isFinite(cw) || cw <= 1e-5) return null;
+    const cx = (view[0] * x + view[4] * y + view[8] * z + view[12]) / cw;
+    const cy = (view[1] * x + view[5] * y + view[9] * z + view[13]) / cw;
+    return [50 + 50 * cx, 50 - 50 * cy];
+  }
+
   function screenPointToWorldRay(ndcX, ndcY, cam = camera, bounds = arenaBounds, w = 1, h = 1) {
     const s = Math.sin(cam.azimuth), c = Math.cos(cam.azimuth);
     const l = Math.sin(cam.elevation), a = Math.cos(cam.elevation);
@@ -841,14 +901,29 @@
     const sx = baseScale, sy = baseScale * aspect;
     const px = (Number(cam.panX) || 0) + (Number(bounds.cx) || 0);
     const py = (Number(cam.panY) || 0) + (Number(bounds.cy) || 0);
-    const uCoord = (Number(ndcX) || 0) / sx + (u[0] * px + u[1] * py);
-    const vCoord = ((Number(ndcY) || 0) + 0.04) / sy + (v[0] * px + v[1] * py);
-    const bx = uCoord * u[0] + vCoord * v[0];
-    const by = uCoord * u[1] + vCoord * v[1];
-    const bz = uCoord * u[2] + vCoord * v[2];
+    if (isOrthoCamera(cam)) {
+      const uCoord = (Number(ndcX) || 0) / sx + (u[0] * px + u[1] * py);
+      const vCoord = ((Number(ndcY) || 0) + 0.04) / sy + (v[0] * px + v[1] * py);
+      const bx = uCoord * u[0] + vCoord * v[0];
+      const by = uCoord * u[1] + vCoord * v[1];
+      const bz = uCoord * u[2] + vCoord * v[2];
+      return {
+        origin: [bx - 50 * d[0], by - 50 * d[1], bz - 50 * d[2]],
+        dir: [d[0], d[1], d[2]],
+      };
+    }
+    const dist = PERSPECTIVE_FOCAL / Math.max(1e-6, sy);
+    const origin = [px - dist * d[0], py - dist * d[1], -dist * d[2]];
+    const fx = sx * dist, fy = sy * dist;
+    const ku = (Number(ndcX) || 0) / fx;
+    const kv = ((Number(ndcY) || 0) + 0.04) / fy;
+    const rx = d[0] + ku * u[0] + kv * v[0];
+    const ry = d[1] + ku * u[1] + kv * v[1];
+    const rz = d[2] + ku * u[2] + kv * v[2];
+    const len = Math.hypot(rx, ry, rz) || 1;
     return {
-      origin: [bx - 50 * d[0], by - 50 * d[1], bz - 50 * d[2]],
-      dir: [d[0], d[1], d[2]],
+      origin,
+      dir: [rx / len, ry / len, rz / len],
     };
   }
 
@@ -1267,24 +1342,7 @@
   }
 
   function viewMatrix(w, h) {
-    const s = Math.sin(camera.azimuth), c = Math.cos(camera.azimuth);
-    const l = Math.sin(camera.elevation), a = Math.cos(camera.elevation);
-    const u = [-s, c, 0], v = [-l * c, -l * s, a], d = [-a * c, -a * s, -l];
-    const aspect = w / Math.max(1, h);
-    const baseScale = 0.92 * camera.zoom / Math.max(arenaBounds.hx, arenaBounds.hy * aspect);
-    const x = baseScale, y = baseScale * aspect;
-    const depth = 0.032;
-    const px = camera.panX + arenaBounds.cx;
-    const py = camera.panY + arenaBounds.cy;
-    const tx = -x * (u[0] * px + u[1] * py);
-    const ty = -y * (v[0] * px + v[1] * py) - 0.04;
-    const tz = -depth * (d[0] * px + d[1] * py);
-    return new Float32Array([
-      x * u[0], y * v[0], depth * d[0], 0,
-      x * u[1], y * v[1], depth * d[1], 0,
-      x * u[2], y * v[2], depth * d[2], 0,
-      tx, ty, tz, 1,
-    ]);
+    return buildViewMatrix(w, h, camera, arenaBounds);
   }
 
   function quatToMat(x, y, z, qw, qx, qy, qz) {
@@ -2253,12 +2311,15 @@
         ], IDENTITY, COLOR.selected, gl.LINES);
       }
       if (pinEl && Array.isArray(pinPos) && pinPos.length >= 3) {
-        const sx = 50 + 50 * (view[0] * pinPos[0] + view[4] * pinPos[1] + view[8] * pinPos[2] + view[12]);
-        const sy = 50 - 50 * (view[1] * pinPos[0] + view[5] * pinPos[1] + view[9] * pinPos[2] + view[13]);
-        pinEl.hidden = false;
-        pinEl.style.left = `${Math.max(6, Math.min(94, sx))}%`;
-        pinEl.style.top = `${Math.max(8, Math.min(92, sy))}%`;
-        pinEl.textContent = selectedComponent.name;
+        const proj = projectWorldToScreenPct(view, pinPos);
+        if (proj) {
+          pinEl.hidden = false;
+          pinEl.style.left = `${Math.max(6, Math.min(94, proj[0]))}%`;
+          pinEl.style.top = `${Math.max(8, Math.min(92, proj[1]))}%`;
+          pinEl.textContent = selectedComponent.name;
+        } else {
+          pinEl.hidden = true;
+        }
       } else if (pinEl) {
         pinEl.hidden = true;
       }
@@ -2373,10 +2434,12 @@
       const lbl = robotLabels[rid];
       if (lbl) {
         const lz = pz + rm.stowedH + 0.22;
-        const sx = 50 + 50 * (view[0] * px + view[4] * py + view[8] * lz + view[12]);
-        const sy = 50 - 50 * (view[1] * px + view[5] * py + view[9] * lz + view[13]);
-        lbl.style.left = `${sx}%`;
-        lbl.style.top = `${sy}%`;
+        const proj = projectWorldToScreenPct(view, [px, py, lz]);
+        lbl.hidden = !proj;
+        if (proj) {
+          lbl.style.left = `${proj[0]}%`;
+          lbl.style.top = `${proj[1]}%`;
+        }
         const heldTxt = st.heldCount !== undefined ? ` (${st.heldCount})` : '';
         lbl.textContent = `${rid}${st.action ? ' · ' + st.action : ''}${heldTxt}`;
         lbl.classList.toggle('selected', rid === selectedBot);
@@ -3842,6 +3905,8 @@
     resolvePhaseLimit,
     polyLines,
     polygonArea2D,
+    buildViewMatrix,
+    projectWorldToScreenPct,
     screenPointToWorldRay,
     pickFloorZoneAtXY,
     rayHitsAabb,

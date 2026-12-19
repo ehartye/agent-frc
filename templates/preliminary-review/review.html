@@ -51,7 +51,7 @@ aside{padding:16px;align-self:start}aside label{display:block;margin-bottom:5px}
 </dl></details>
 <div class="grid">
 <section class="viewer" aria-label="Model and controls">
- <div class="bar"><b>Assembly layout</b><label><input id="labels" type="checkbox"> Labels</label><span id="labelPages" hidden><button id="labelPrev" aria-label="Previous callouts">‹</button><output id="labelPageCount"></output><button id="labelNext" aria-label="Next callouts">›</button></span><label><input id="floor" type="checkbox" checked> Floor</label><label id="hideFieldToggle" hidden><input id="hideField" type="checkbox"> Hide field parts</label><label id="cutawayToggle" hidden><input type="checkbox" id="cutaway"> <span id="cutawayLabel"></span></label><label id="conceptBoxToggle" hidden><input type="checkbox" id="conceptBox" checked> Conceptual box</label><button id="reset">Fit robot</button><button id="field" aria-describedby="fieldWhy">Fit field interaction</button><button id="wholeField" hidden>Fit whole field</button><button id="expand" aria-label="Expand model viewer">Expand</button></div>
+ <div class="bar"><b>Assembly layout</b><label><input id="labels" type="checkbox"> Labels</label><span id="labelPages" hidden><button id="labelPrev" aria-label="Previous callouts">‹</button><output id="labelPageCount"></output><button id="labelNext" aria-label="Next callouts">›</button></span><label><input id="floor" type="checkbox" checked> Floor</label><label><input id="perspective" type="checkbox"> Perspective</label><label id="hideFieldToggle" hidden><input id="hideField" type="checkbox"> Hide field parts</label><label id="cutawayToggle" hidden><input type="checkbox" id="cutaway"> <span id="cutawayLabel"></span></label><label id="conceptBoxToggle" hidden><input type="checkbox" id="conceptBox" checked> Conceptual box</label><button id="reset">Fit robot</button><button id="field" aria-describedby="fieldWhy">Fit field interaction</button><button id="wholeField" hidden>Fit whole field</button><button id="expand" aria-label="Expand model viewer">Expand</button></div>
  <div id="stage"><canvas id="canvas" tabindex="0" aria-label="Solid model. Drag to orbit, Shift-drag to pan. Arrow keys rotate, Shift and arrow keys pan."></canvas><div id="names"></div><div id="sceneStatus" role="status">Loading geometry…</div></div>
  <small>Drag to orbit · Shift-drag or right-drag to pan · Scroll to zoom · Arrows rotate · Home fits robot</small>
  <div class="bar playback"><select aria-label="Mission animation" id="motion"></select><button id="play">Play</button><select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".25">¼×</option><option value="4">4×</option><option value="10">10×</option></select><input id="time" aria-label="Position on path" type="range" min="0" max="24" value="0"><output id="fraction">0%</output></div>
@@ -372,8 +372,31 @@ function carriedValues(base,param,rest,now,out){
  for(let k=0;k<param.length;k++){const f=param[k],i=Math.min(Math.floor(f),rest.length-2),w=f-i,a=now[i],b=now[i+1],ra=rest[i],rb=rest[i+1];
   for(let j=0;j<3;j++)out[6*k+j]=base[6*k+j]+(a[j]-ra[j])*(1-w)+(b[j]-rb[j])*w}
  return out}
+function cameraProjection(cam,center,width,height,rail,effDepth,perspective=false){
+ const ca=Math.cos(cam.az),sa=Math.sin(cam.az),ce=Math.cos(cam.el),se=Math.sin(cam.el),sc=cam.scale;
+ const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],sxNdc=(2*cam.x+rail)/width,syNdc=-2*cam.y/height;
+ if(perspective){
+  const fovF=1/Math.tan(19*Math.PI/180),u0=[-sa,ca,0],v0=[-se*ca,-se*sa,ce],fwd=[-ce*ca,-ce*sa,-se];
+  const sx=2*sc/width,sy=2*sc/height,dist=fovF/Math.max(1e-8,sy);
+  const eye=center.map((q,i)=>q-dist*fwd[i]),halfSpan=.65*effDepth,near=Math.max(25,dist-halfSpan),far=Math.max(near+100,dist+halfSpan);
+  const fx=sx*dist,fy=sy*dist,A=(far+near)/(far-near),B=(-2*far*near)/(far-near);
+  const uE=dot(u0,eye),vE=dot(v0,eye),dE=dot(fwd,eye);
+  const cxV=u0.map((q,i)=>fx*q+sxNdc*fwd[i]),cyV=v0.map((q,i)=>fy*q+syNdc*fwd[i]),czV=fwd.map(q=>A*q);
+  const cOff=[-(fx*uE+sxNdc*dE),-(fy*vE+syNdc*dE),B-A*dE,-dE];
+  return {
+   matrix:[cxV[0],cyV[0],czV[0],fwd[0],cxV[1],cyV[1],czV[1],fwd[1],cxV[2],cyV[2],czV[2],fwd[2],...cOff],
+   project:p=>{const cw=dot(fwd,p)+cOff[3];const inv=cw>1?1/cw:1;return [(dot(cxV,p)+cOff[0])*inv,(dot(cyV,p)+cOff[1])*inv,(dot(czV,p)+cOff[2])*inv,cw]},
+  };
+ }
+ const u=[-sa,ca,0].map(v=>v*2*sc/width),v=[-se*ca,-se*sa,ce].map(v=>v*2*sc/height),z=[ce*ca,ce*sa,se].map(v=>-v/effDepth);
+ const off=[sxNdc-dot(u,center),syNdc-dot(v,center),-dot(z,center)];
+ return {
+  matrix:[u[0],v[0],z[0],0,u[1],v[1],z[1],0,u[2],v[2],z[2],0,...off,1],
+  project:p=>[dot(u,p)+off[0],dot(v,p)+off[1],dot(z,p)+off[2],1],
+ };
+}
 function followable(href,base){try{const u=new URL(href,base);return u.protocol==='https:'||u.origin===new URL(base).origin?u:null}catch{return null}}
-if(typeof globalThis!=='undefined')globalThis.__preliminaryReviewHelpers={fieldFitState,parseFieldGlb,fieldMatrix4,transformPoint16,transformAabb16,fieldDepthMm,localFieldSamplePoints,DEFAULT_FIELD_XFORM};
+if(typeof globalThis!=='undefined')globalThis.__preliminaryReviewHelpers={fieldFitState,parseFieldGlb,fieldMatrix4,transformPoint16,transformAabb16,fieldDepthMm,localFieldSamplePoints,cameraProjection,DEFAULT_FIELD_XFORM};
 </script>
 <script>
 'use strict';
@@ -563,13 +586,12 @@ function render(){
  const cs=current(),t=frameOf(),canvas=$('canvas'),width=canvas.clientWidth,height=canvas.clientHeight,dpr=Math.min(devicePixelRatio||1,2),pw=Math.round(width*dpr),ph=Math.round(height*dpr);
  if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;gl.viewport(0,0,pw,ph)}
  gl.clearColor(.082,.173,.282,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
- const rail=$('labels').checked?labelRail(width):0,ca=Math.cos(cam.az),sa=Math.sin(cam.az),ce=Math.cos(cam.el),se=Math.sin(cam.el),sc=cam.scale;
+ const rail=$('labels').checked?labelRail(width):0;
  const effDepth=fieldDepthMm(cs,scene,activeFieldGlb&&!$('hideField').checked&&!isolated?activeFieldGlb:null,cam.depth||12*extent);
- const u=[-sa,ca,0].map(v=>v*2*sc/width),v=[-se*ca,-se*sa,ce].map(v=>v*2*sc/height),z=[ce*ca,ce*sa,se].map(v=>-v/effDepth);
  const at=followPoint(cs,t),center=at&&cam.follow&&cam.anchor?cam.center.map((q,i)=>q+at[i]-cam.anchor[i]):cam.center;
- const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0),off=[(2*cam.x+rail)/width-dot(u,center),-2*cam.y/height-dot(v,center),-dot(z,center)];
- lastProjection=p=>[dot(u,p)+off[0],dot(v,p)+off[1],dot(z,p)+off[2]];
- gl.uniformMatrix4fv(locations.camera,false,[u[0],v[0],z[0],0,u[1],v[1],z[1],0,u[2],v[2],z[2],0,...off,1]);
+ const proj=cameraProjection(cam,center,width,height,rail,effDepth,Boolean($('perspective')?.checked));
+ lastProjection=proj.project;
+ gl.uniformMatrix4fv(locations.camera,false,proj.matrix);
  const paintMat=(item,mat16,col,hatch=0)=>{gl.uniform1f(locations.hatch,hatch);gl.bindBuffer(gl.ARRAY_BUFFER,item.buffer);gl.vertexAttribPointer(position,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,24,12);gl.uniformMatrix4fv(locations.pose,false,mat16);gl.uniform3fv(locations.tint,col);gl.drawArrays(item.mode,0,item.count)};
  const paint=(item,m,col,hatch=0)=>paintMat(item,modelMatrix(m),col,hatch);
  const field=[1,0,0,0,0,1,0,0,0,0,1,0];
@@ -590,7 +612,7 @@ function render(){
   const b=scene.bodies[id],m=poseAt(cs,id,t);let col=b.tint;
   if(marked.includes(id))col=[1,.34,.14];else if(!selNames.has(id)&&!b.fixture)col=b.dim;if(id===selected)col=[1,.79,.27];
   paint(gpu.mesh(cs.bodies[id].mesh),m,col,allowanceIds.has(id)?1:0);
-  if(rail&&($('labels').checked||marked.includes(id)||id===selected)){const p=lastProjection(flat(m,scene.meshes[cs.bodies[id].mesh].anchor)),x=(p[0]+1)*width/2,y=(1-p[1])*height/2;if(x>rail+17&&x<width-4&&y>4&&y<height-4)labels.push({id,name:b.name,x,y})}
+  if(rail&&($('labels').checked||marked.includes(id)||id===selected)){const p=lastProjection(flat(m,scene.meshes[cs.bodies[id].mesh].anchor)),x=(p[0]+1)*width/2,y=(1-p[1])*height/2;if((p[3]??1)>0&&x>rail+17&&x<width-4&&y>4&&y<height-4)labels.push({id,name:b.name,x,y})}
  }
  if(!isolated)for(const tube of cs.tubes||[]){if(tube.body&&$('hideField').checked)continue;const values=tube.body?carriedMesh(tube,t):tubeTriangles(tubePoints(tube,t),tube.radiusMm);gl.bindBuffer(gl.ARRAY_BUFFER,gpu.tube.buffer);gl.bufferData(gl.ARRAY_BUFFER,values,gl.DYNAMIC_DRAW);gpu.tube.count=values.length/6;paint(gpu.tube,UNMOVED,tube.body?scene.bodies[tube.body].tint:rgb(tube.color))}
  drawLeaders(labels,width,height,rail);
@@ -609,20 +631,23 @@ function readout(){
 function pick(e){
  const r=$('canvas').getBoundingClientRect(),x=2*(e.clientX-r.left)/r.width-1,y=1-2*(e.clientY-r.top)/r.height,cs=current(),t=frameOf();let best=1/0,hit=null,fieldHit=null,fieldMat=null;
  for(const id of visibleBodies(presentIds(cs),isolated)){const m=poseAt(cs,id,t),mesh=scene.meshes[cs.bodies[id].mesh],pts=mesh.v.map(p=>lastProjection(flat(m,p)));
-  for(const [i,j,k] of mesh.f){const [a,b,c]=[pts[i],pts[j],pts[k]],det=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(det)<1e-14)continue;
+  for(const [i,j,k] of mesh.f){const [a,b,c]=[pts[i],pts[j],pts[k]];if((a[3]??1)<=0||(b[3]??1)<=0||(c[3]??1)<=0)continue;const det=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(det)<1e-14)continue;
    const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/det,v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/det,h=1-u-v;if(Math.min(u,v,h)<0)continue;const z=u*a[2]+v*b[2]+h*c[2];if(z<best){best=z;hit=id}}}
  if(activeFieldGlb&&!$('hideField').checked&&!isolated&&Array.isArray(activeFieldGlb.nodes)){
   const fm=fieldMatrix4(cs,scene);
   for(const node of activeFieldGlb.nodes){
    const corners=aabbCorners(node.bounds[0],node.bounds[1]).map(p=>lastProjection(transformPoint16(fm,p)));
-   let minX=1/0,maxX=-1/0,minY=1/0,maxY=-1/0;
-   for(const cp of corners){if(cp[0]<minX)minX=cp[0];if(cp[0]>maxX)maxX=cp[0];if(cp[1]<minY)minY=cp[1];if(cp[1]>maxY)maxY=cp[1]}
-   if(x<minX||x>maxX||y<minY||y>maxY)continue;
+   if(corners.every(cp=>(cp[3]??1)>0)){
+    let minX=1/0,maxX=-1/0,minY=1/0,maxY=-1/0;
+    for(const cp of corners){if(cp[0]<minX)minX=cp[0];if(cp[0]>maxX)maxX=cp[0];if(cp[1]<minY)minY=cp[1];if(cp[1]>maxY)maxY=cp[1]}
+    if(x<minX||x>maxX||y<minY||y>maxY)continue;
+   }
    const tris=node.tris;
    for(let ti=0;ti+8<tris.length;ti+=9){
     const a=lastProjection(transformPoint16(fm,[tris[ti],tris[ti+1],tris[ti+2]]));
     const b=lastProjection(transformPoint16(fm,[tris[ti+3],tris[ti+4],tris[ti+5]]));
     const c=lastProjection(transformPoint16(fm,[tris[ti+6],tris[ti+7],tris[ti+8]]));
+    if((a[3]??1)<=0||(b[3]??1)<=0||(c[3]??1)<=0)continue;
     const det=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(det)<1e-14)continue;
     const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/det,v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/det,h=1-u-v;if(Math.min(u,v,h)<0)continue;
     const z=u*a[2]+v*b[2]+h*c[2];if(z<best){best=z;hit=null;fieldHit=node;fieldMat=fm}
@@ -985,7 +1010,7 @@ async function init(){
  $('save').onclick=()=>{const name=$('subname').value.trim();if(!name||!picked.size){$('inventoryScope').textContent='Enter a subsystem name and select at least one component.';return}custom[name]=[...picked];writeGroups();group();$('subset').value=name;$('subset').onchange()};
  $('motion').onchange=()=>activate();$('time').oninput=()=>{stop();draw()};$('play').onclick=()=>timer?stop():start();$('speed').onchange=stop;
  $('labelPrev').onclick=()=>{labelPage=Math.max(0,labelPage-1);draw()};$('labelNext').onclick=()=>{labelPage+=1;draw()};
- for(const id of ['labels','floor','cutaway','conceptBox','hideField'])$(id).onchange=draw;
+ for(const id of ['labels','floor','perspective','cutaway','conceptBox','hideField'])$(id).onchange=draw;
  $('expand').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.querySelector('.viewer').requestFullscreen()}catch{}};
  document.addEventListener('fullscreenchange',()=>{$('expand').textContent=document.fullscreenElement?'Restore':'Expand';draw()});
  $('set').onchange=$('filter').onchange=evidence;$('reset').onclick=()=>{userInteracted=true;reset()};$('field').onclick=()=>{userInteracted=true;fieldFit()};$('wholeField').onclick=()=>{userInteracted=true;wholeFieldFit()};
