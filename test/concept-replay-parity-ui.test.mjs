@@ -550,3 +550,43 @@ test('3D replay UI groups run selector by study (<optgroup>) and defaults to fir
   assert.doesNotMatch(singleGroupHtml, /<optgroup/);
   assert.match(singleGroupHtml, /<option value="0">/);
 });
+
+test('3D orbit uses 38-deg perspective (converging down-field sidelines), Overhead stays orthographic, and picking ray inverts projection', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { buildViewMatrix, projectWorldToScreenPct, screenPointToWorldRay } = globalThis.__conceptReplayHelpers;
+  assert.equal(typeof buildViewMatrix, 'function');
+  assert.equal(typeof projectWorldToScreenPct, 'function');
+
+  const bounds = { cx: 0, cy: 0, hx: 8.6, hy: 4.4 };
+  // Looking over an alliance wall along +X (azimuth = pi => eye at -X looking toward +X)
+  const shoulderCam = { azimuth: Math.PI, elevation: 0.25, zoom: 1.0, panX: 0, panY: 0, overhead: false };
+  const viewPersp = buildViewMatrix(1200, 600, shoulderCam, bounds);
+  const nearL = projectWorldToScreenPct(viewPersp, [-6, -4, 0]);
+  const nearR = projectWorldToScreenPct(viewPersp, [-6, 4, 0]);
+  const farL = projectWorldToScreenPct(viewPersp, [6, -4, 0]);
+  const farR = projectWorldToScreenPct(viewPersp, [6, 4, 0]);
+  assert.ok(nearL && nearR && farL && farR, 'all four arena corners must project in front of the camera');
+  const nearSpan = Math.abs(nearR[0] - nearL[0]);
+  const farSpan = Math.abs(farR[0] - farL[0]);
+  assert.ok(farSpan < nearSpan * 0.75, `perspective must converge down-field sidelines (farSpan=${farSpan.toFixed(2)} vs nearSpan=${nearSpan.toFixed(2)})`);
+
+  // Overhead mode stays strictly orthographic: equal width at opposite ends of the field
+  const overCam = { azimuth: -Math.PI / 2, elevation: Math.PI / 2, zoom: 1.0, panX: 0, panY: 0, overhead: true };
+  const viewOrtho = buildViewMatrix(1200, 600, overCam, bounds);
+  const oNearL = projectWorldToScreenPct(viewOrtho, [-6, -4, 0]);
+  const oNearR = projectWorldToScreenPct(viewOrtho, [-6, 4, 0]);
+  const oFarL = projectWorldToScreenPct(viewOrtho, [6, -4, 0]);
+  const oFarR = projectWorldToScreenPct(viewOrtho, [6, 4, 0]);
+  assert.ok(Math.abs(Math.abs(oFarR[1] - oFarL[1]) - Math.abs(oNearR[1] - oNearL[1])) < 1e-6, 'overhead view must preserve constant orthographic scale');
+
+  // Off-center perspective picking ray must invert buildViewMatrix exactly
+  const ndcX = 0.35, ndcY = -0.22;
+  const ray = screenPointToWorldRay(ndcX, ndcY, shoulderCam, bounds, 1200, 600);
+  const sFloor = -ray.origin[2] / ray.dir[2];
+  assert.ok(sFloor > 0, 'tilted perspective ray must intersect floor in front of eye');
+  const hitPt = [ray.origin[0] + sFloor * ray.dir[0], ray.origin[1] + sFloor * ray.dir[1], 0];
+  const reproj = projectWorldToScreenPct(viewPersp, hitPt);
+  assert.ok(reproj, 'floor hit point must reproject in front of eye');
+  assert.ok(Math.abs(reproj[0] - (50 + 50 * ndcX)) < 1e-4, `reprojected X mismatch: ${reproj[0]} vs ${50 + 50 * ndcX}`);
+  assert.ok(Math.abs(reproj[1] - (50 - 50 * ndcY)) < 1e-4, `reprojected Y mismatch: ${reproj[1]} vs ${50 - 50 * ndcY}`);
+});
