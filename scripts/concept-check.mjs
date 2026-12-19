@@ -23,7 +23,8 @@ export function isConceptFeasible(limits) {
   const replyOk = !(limits?.reply?.readings ?? [])
     .filter(matchReading)
     .some(g => (g.findings ?? []).some(f => f.status === 'FAIL'));
-  return capOk && intentOk && replyOk;
+  const clearanceOk = limits?.launcherClearance?.ok !== false;
+  return capOk && intentOk && replyOk && clearanceOk;
 }
 
 function countLabels(value, counts) {

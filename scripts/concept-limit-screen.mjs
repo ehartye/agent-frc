@@ -193,7 +193,7 @@ export function screenCapacityLimits(document, pieceMetrics, {
 }
 
 /** Keep native claim evaluation and evidence coverage side by side. Coverage never changes a kernel finding. */
-export function screenConceptLimits(document, {runtime, selection, edition, reading, root, claimInput, limitEvidence, pieceMetrics}) {
+export function screenConceptLimits(document, {runtime, selection, edition, reading, root, claimInput, limitEvidence, pieceMetrics, launcherClearance}) {
   const claims=input(root,claimInput), evidence=input(root,limitEvidence);
   if(!Array.isArray(claims.value) || claims.value.some(claim=>!claim || typeof claim!=='object' || Array.isArray(claim)))
     throw Error('Robot claims must be a file containing an array of native kernel Claims.');
@@ -201,13 +201,15 @@ export function screenConceptLimits(document, {runtime, selection, edition, read
   const designIntentSpec=deriveDesignIntent(document);
   const temporary=mkdtempSync(path.join(tmpdir(),'native-robot-limit-'));
   const claimsFile=path.join(temporary,'claims.json'), evidenceFile=path.join(temporary,'evidence.json');
+  const conceptFile=path.join(temporary,'concept.json');
 
   let reply, scopes;
   try {
     writeFileSync(claimsFile,JSON.stringify(claims.value));
     writeFileSync(evidenceFile,JSON.stringify(attestations));
+    writeFileSync(conceptFile,JSON.stringify(document));
     reply=runtime.robot(selection,claimsFile);
-    scopes=runtime.robotScope({...selection, ...(designIntentSpec?{designIntent:designIntentSpec}:{})},claimsFile,evidenceFile);
+    scopes=runtime.robotScope({...selection, ...(designIntentSpec?{designIntent:designIntentSpec}:{}), conceptFile},claimsFile,evidenceFile);
   } finally {
     rmSync(temporary,{recursive:true,force:true});
   }
@@ -242,6 +244,10 @@ export function screenConceptLimits(document, {runtime, selection, edition, read
   });
   const scopeMetrics = pieceMetrics ?? scopes.find(row => selectedReading === undefined || row.reading === selectedReading)?.pieceMetrics ?? scopes[0]?.pieceMetrics;
   const capacityChecks = screenCapacityLimits(document, scopeMetrics);
+  const resolvedLauncherClearance = launcherClearance
+    ?? scopes.find(row => selectedReading === undefined || row.reading === selectedReading)?.launcherClearance
+    ?? scopes[0]?.launcherClearance
+    ?? null;
   return {
     basis:{kernelRevision:runtime.provenance.revision,season:selection.season??null,edition,events:selection.events,
       ...(selection.snapshot?{snapshot:{file:posix(path.relative(root,selection.snapshot)),sha256:readStudy(selection.snapshot).sha256}}:{}),
@@ -251,6 +257,7 @@ export function screenConceptLimits(document, {runtime, selection, edition, read
     coverage,
     designIntent,
     capacityChecks,
+    launcherClearance:resolvedLauncherClearance,
     massBudget:assumedMass(document,scopes,selectedReading),
   };
 }

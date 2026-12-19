@@ -213,6 +213,37 @@ def _piece_metrics(model):
         return {}
 
 
+def _norm_piece(token):
+    return str(token or "").strip().lower().removeprefix("piece.").replace("_", " ")
+
+
+def _launcher_clearance(concept_path, piece_metrics):
+    if not concept_path:
+        return None
+    try:
+        from frc_design_kernel import check_concept_launcher_clearance
+    except ImportError:
+        return None
+    doc = json.loads(Path(concept_path).read_text(encoding="utf-8"))
+    radii_m = []
+    norm_metrics = {_norm_piece(k): v for k, v in (piece_metrics or {}).items() if isinstance(v, dict)}
+    for out_p in doc.get("outputs") or ():
+        if not isinstance(out_p, dict) or out_p.get("kind") != "ranged":
+            continue
+        for piece_key in out_p.get("pieces") or ():
+            m = norm_metrics.get(_norm_piece(piece_key))
+            narrow_mm = m.get("narrowMm") if isinstance(m, dict) else None
+            if isinstance(narrow_mm, (int, float)) and narrow_mm > 0:
+                radii_m.append(float(narrow_mm) / 2000.0)
+    if not radii_m:
+        for m in norm_metrics.values():
+            narrow_mm = m.get("narrowMm")
+            if isinstance(narrow_mm, (int, float)) and narrow_mm > 0:
+                radii_m.append(float(narrow_mm) / 2000.0)
+    piece_radius_m = max(radii_m) if radii_m else 0.075
+    return check_concept_launcher_clearance(doc, piece_radius_m=piece_radius_m)
+
+
 def query(request, claims_path, evidence_path):
     season = load_installed(request["season"]) if "season" in request else read_snapshot(request["snapshot"])
     claims = read_claims(claims_path)
@@ -227,6 +258,7 @@ def query(request, claims_path, evidence_path):
         else:
             evidence[(row["reading"], row["rule"])] = row
     design_intent = request.get("designIntent")
+    concept_file = request.get("conceptFile")
     groups = []
     for reading, model in all_variants:
         events = event_kinds(model, request["events"])
@@ -234,12 +266,14 @@ def query(request, claims_path, evidence_path):
         rows = [row for row in model.of_type(Limit) + model.of_type(Requirement) if is_robot_rule(model, row)]
         scopes = [scope(model, row, resolved, events, evidence.pop((reading, row.id), None)) for row in rows]
         budget = inspection_budget(model, events)
+        metrics = _piece_metrics(model)
         groups.append({
             "reading": reading,
             "scopes": scopes,
             "inspectionBudget": budget,
             "designIntent": _design_intent_findings(model, events, design_intent, budget),
-            "pieceMetrics": _piece_metrics(model),
+            "pieceMetrics": metrics,
+            "launcherClearance": _launcher_clearance(concept_file, metrics),
         })
     if evidence:
         reading, rule = next(iter(evidence))

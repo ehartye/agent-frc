@@ -6,7 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const kernelRepository = 'https://github.com/ehartye/frc-design-kernel.git';
-export const pinnedKernelRevision = '292ca56b55a287a9603edb689f7cecf6ec744637';
+export const pinnedKernelRevision = 'dcf9253f5a1087c2d4d5882472a68e7d787c1e30';
 export const supportedKernelFormats = Object.freeze({model: 33, answers: 3});
 export const runtimeFormat = 'agent-frc/game-runtime@1';
 export const recovery = 'Run node scripts/check-environment.mjs --task game-model --prepare-game-runtime with Node 22+. Use --python PYTHON_EXECUTABLE for a Python 3.14 or later bootstrap and reuse --game-runtime DIRECTORY if supplied.';
@@ -274,9 +274,14 @@ class GameRuntime {
     return this.#query('robot', season, [path.resolve(claimsFile), ...eventArgs], snapshot);
   }
 
-  robotScope({season, snapshot, events = [], designIntent}, claimsFile, evidenceFile) {
+  robotScope({season, snapshot, events = [], designIntent, conceptFile}, claimsFile, evidenceFile) {
     const game = snapshot === undefined ? {season} : {snapshot:nativeSnapshot(snapshot)};
-    const payload = {...game, events, ...(designIntent ? {designIntent} : {})};
+    const payload = {
+      ...game,
+      events,
+      ...(designIntent ? {designIntent} : {}),
+      ...(conceptFile ? {conceptFile: path.resolve(conceptFile)} : {}),
+    };
     const child = invoke(this.python, [robotScopeCheck, JSON.stringify(payload), claimsFile, evidenceFile], this.#run);
     if (child.status !== 0 || child.error) throw new GameRuntimeError('kernel-query-failed', failure(child));
     return json(child, 'robot rule scope');

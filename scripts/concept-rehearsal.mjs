@@ -47,10 +47,13 @@ export function parseSlotSwapArg(spec) {
 
 export function bottleneckHintFromBuckets(buckets = {}, latchedAtS = null, { refusedCorridors = null, rateLimited = null } = {}) {
   const noSol = Number(buckets.noSolutions ?? 0);
+  const selfHits = Number(buckets.selfHitCount ?? 0);
   const lzRef = Number(buckets.launchZoneRefusals ?? 0);
   const rlBlk = Number(buckets.routeLimitBlocks ?? 0);
   const obsOv = Number(buckets.obstacleOverlapFrames ?? 0);
   const robOv = Number(buckets.robotOverlapFrames ?? 0);
+  if (selfHits > 0)
+    return `Launcher self-obstruction (${selfHits} self-hits): launched pieces collided with the robot's own hopper/mast; lower firing-sector hopper wall or raise releaseHeight`;
   if (noSol >= 3)
     return `Ballistic launch unsolvable (${noSol} ticks): check releaseHeight, launchSpeed band, elevation limits, or shooting poses`;
   if (lzRef >= 3)
