@@ -83,6 +83,21 @@ Start a drive from these bounds when the team has no module, gearing or current 
 
 **Rotation.** The [WPILib swerve example](https://raw.githubusercontent.com/wpilibsuite/allwpilib/v2026.2.1/wpilibjExamples/src/main/java/edu/wpi/first/wpilibj/examples/swervebot/Drivetrain.java) caps rotation at half a turn per second (180 deg/s). The [CTRE Phoenix 6 swerve example](https://raw.githubusercontent.com/CrossTheRoadElec/Phoenix6-Examples/b5d4978b3ee59bf463dc19281648ed06a2d74190/java/SwerveWithPathPlanner/src/main/java/frc/robot/RobotContainer.java) caps it at three quarters of a turn (270 deg/s). The PathPlanner defaults above cap it at 540 deg/s. These are drivability caps, below what the wheels could reach.
 
+## Choose serial indexing vs. a bulk hopper
+
+Pick the storage regime from the game's native possession rules, piece geometry, and supply density before CAD. Storage claims change `body.stowedHeight`, route eligibility, unload bottlenecks, launcher clearance, and loaded drive mass.
+
+| Dimension | Controlled serial indexer (`1–2` pieces) | Bulk open/agitated hopper (`3+` pieces) |
+| --- | --- | --- |
+| When to use | Possession capped at 1–2 pieces, or pieces require strict orientation through transfer | Rules allow multi-piece or unlimited carrying and floor/station supply density rewards batch cycling |
+| Envelope & route trade-off | Narrow channel leaves frame space free for low pivots, elevators, climbers, and bracing | Volume sets `stowedHeight` × footprint; compare a low-ceiling hopper clearing low underpasses against a tall high-capacity hopper on open routes |
+| Capacity bound | Fix `storage.capacity.*` to the rule cap or controlled slot count (`1–2`) | Size from `(stowedHeight - groundClearance) * frameLength * frameWidth` and realistic packing; pass `limits.capacityChecks` and `unobstructedCapacityOk` instead of picking round guesses |
+| Cycle bottleneck | Keep `storage.transferTime` short and focus on transit and placement dwell | Sweep `storage.capacity.*` jointly with unload/singulation cadence (`outputs[].secondsPerPiece` — wide/multi-stream launchers or low banking ports vs. single-stream turrets) and active scoring windows |
+| Self-clearance | Confirm narrow throat clears moving pivots and frame rails | Co-budget wall height, `releaseHeight`, `turret` sweep, minimum launch elevation, and climber mast keep-out so `limits.launcherClearance` passes with zero self-hits |
+| Promotion carry-over | Transfer controlled piece orientation and port timings | Carry `storage.capacity.*` as a North Star premise and include full-load `capacity * pieceMassKg` in loaded drive mass (`movingKg`) via `concept:promote` |
+
+When a field mixes low overhead passages with open routes and supports multi-piece carrying, include both a low-ceiling hopper candidate and a taller high-capacity candidate in `concept:study` under matched clocks, stock, and peer rosters before choosing an architecture.
+
 ## Mass and physical design checks
 
 Give `massLb` its own project basis. Treat an estimated range as a design budget. When the game supplies a single applicable inspection accounting limit, the native screen can propose 75–95% of that limit as an assumed starting range. Narrow it as component and assembly evidence becomes available.

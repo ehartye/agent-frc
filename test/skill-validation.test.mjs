@@ -117,3 +117,39 @@ test('CLI retains manifest schema, subtitle and compatibility checks', t => {
   fs.writeFileSync(compat, JSON.stringify({ ...originalCompat, version: '99.0.0' }));
   assert.match(run().stderr, /\.codex-plugin\/plugin\.json: version-mismatch/);
 });
+
+test('packaged SKILL.md files pass metadata, description-budget, and substitution checks; conceptual skill links storage-regime guidance', () => {
+  const skillsDir = path.join(root, 'skills');
+  const entries = fs.readdirSync(skillsDir, { withFileTypes: true })
+    .filter(d => d.isDirectory())
+    .map(d => ({
+      path: `skills/${d.name}/SKILL.md`,
+      folder: d.name,
+      body: fs.readFileSync(path.join(skillsDir, d.name, 'SKILL.md'), 'utf8'),
+    }));
+  const { skills, issues } = validateSkills(entries);
+  assert.deepEqual(issues, [], `unexpected skill validation issues: ${JSON.stringify(issues)}`);
+  assert.ok(skills.length > 0, 'expected packaged skills');
+  for (const skill of skills) {
+    assert.ok(
+      skill.description.length <= 1024,
+      `${skill.path}: description length ${skill.description.length} exceeds 1024`,
+    );
+  }
+  for (const item of entries) {
+    assert.doesNotMatch(
+      item.body,
+      /\$[0-9]|\$ARG/,
+      `${item.path}: must not contain positional argument substitution tokens`,
+    );
+  }
+  const conceptSkill = entries.find(e => e.folder === 'frc-conceptual-design');
+  assert.ok(conceptSkill, 'frc-conceptual-design skill must exist');
+  assert.match(conceptSkill.body, /bulk hopper/i);
+  assert.match(
+    conceptSkill.body,
+    /\.\.\/\.\.\/docs\/concept-bots\.md#choose-serial-indexing-vs-a-bulk-hopper/,
+  );
+  const conceptBotsDoc = fs.readFileSync(path.join(root, 'docs/concept-bots.md'), 'utf8');
+  assert.match(conceptBotsDoc, /^## Choose serial indexing vs\. a bulk hopper$/m);
+});
