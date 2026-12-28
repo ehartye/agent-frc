@@ -291,7 +291,30 @@
         "null"
       ],
       "x-supplier": "optional",
-      "description": "Optional cargo capacity, bay clearance, passage probe and loaded mass verification summary from the kernel cargo job."
+      "description": "Optional cargo capacity, bay clearance, passage probe, projectile launch-cone self-clearance and loaded mass verification summary from the kernel cargo job.",
+      "properties": {
+        "launchClearanceOk": {
+          "type": "boolean"
+        },
+        "minLaunchClearanceMm": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "launchPorts": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "launchClearanceFailures": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "fieldCadSha256": {
       "type": [

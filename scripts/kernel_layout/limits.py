@@ -111,6 +111,16 @@ def cargo(inputs, results):
         details = found.get("bayContainmentFailures") or []
         suffix = ": " + "; ".join(str(v) for v in details) if details else ""
         unmet.append(dict(kind="cargo", text="Cargo storage bay lacks physical floor or perimeter containment walls" + suffix))
+    launch_ok = found.get("launchClearanceOk", True)
+    launch_failures = list(found.get("launchClearanceFailures") or [])
+    if not launch_ok:
+        detail = "; ".join(str(v) for v in launch_failures) or "projectile sweep intersects robot solids"
+        unmet.append(dict(
+            kind="cargo",
+            text="Launch-cone self-clearance: " + detail,
+            limit="every ranged launch port clears non-launcher robot solids across its full yaw and elevation sweep",
+            found=detail,
+        ))
     if not found.get("payloadMassOk", True):
         mod_raw = found.get("modeledPayloadMassKg")
         mod_mass = mod_raw.get("value") if isinstance(mod_raw, dict) else mod_raw
@@ -137,5 +147,13 @@ def cargo(inputs, results):
                 if not ok:
                     unmet.append(dict(kind="cargo", text=f"Drive {name} movingKg ({val:.2f} kg) is below loaded operating mass ({dry + load:.2f} kg)"))
     status = "fail" if any(r.get("status", "fail") == "fail" for r in unmet) else "open" if unmet else "pass"
-    report = dict(found, status=status, driveMovingKgChecks=drive_checks)
+    report = dict(
+        found,
+        status=status,
+        driveMovingKgChecks=drive_checks,
+        launchClearanceOk=bool(launch_ok),
+        minLaunchClearanceMm=found.get("minLaunchClearanceMm"),
+        launchPorts=list(found.get("launchPorts") or []),
+        launchClearanceFailures=launch_failures,
+    )
     return report, unmet

@@ -200,7 +200,10 @@ export function compareWithVerdict(scene, verdict) {
   if (!same(scene.narrativeReview?.objectives ?? [], verdict.narrative?.objectives ?? [])) errors.push('Scene narrative objectives differ from the verdict');
   const jobs = list => (list || []).map(j => [j.id, j.file]);
   if (scene.records?.folder !== verdict.records?.folder || !same(jobs(scene.records?.jobs), jobs(verdict.records?.jobs))) errors.push('Scene records differ from the verdict\'s');
-  const cargoSummary = c => c ? [c.status ?? null, c.capacity ?? null, c.packedCapacityEstimate ?? null, c.passagesOk ?? null, c.payloadMassOk ?? null] : null;
+  const cargoSummary = c => c ? [
+    c.status ?? null, c.capacity ?? null, c.packedCapacityEstimate ?? null, c.passagesOk ?? null, c.payloadMassOk ?? null,
+    c.launchClearanceOk ?? true, c.minLaunchClearanceMm ?? null, c.launchPorts ?? [], c.launchClearanceFailures ?? [],
+  ] : null;
   if (verdict.cargo && !same(cargoSummary(scene.cargo), cargoSummary(verdict.cargo))) errors.push('Scene cargo differs from the verdict');
   if (!verdict.cargo && scene.cargo) errors.push('Scene cargo is present without a verdict cargo result');
   return errors;
