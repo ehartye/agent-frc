@@ -132,6 +132,7 @@ def cargo_summary(verdict):
         "status", "capacity", "packedCapacityEstimate", "packedGridCount", "clearVolumeM3",
         "minPassageClearanceMm", "passagesOk", "bayEnvelopeOk",
         "bayContainmentOk", "bayContainmentFailures",
+        "launchClearanceOk", "minLaunchClearanceMm", "launchPorts", "launchClearanceFailures",
         "ignoreAuditOk", "bayBlocked", "payloadMassOk",
         "modeledPayloadMassKg", "expectedFullLoadKg",
         "dryInspectionMassKg", "loadedOperatingMassKg",
