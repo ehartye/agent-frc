@@ -61,7 +61,8 @@ Model how one robot completes each scoring, banking, or endgame routine as a clo
      --out kickoff/motion-narratives.json
    ```
    Every claimed `thresholdValue` is checked programmatically against the actual swept bracket containing `kneeValue`. Passing `--combinations` adds the whole-match 1-robot routine combinations table (`Auto / Open / Closed / Endgame` schedule, stacked `timeBuckets` clock bar, leading bottleneck, and 3D replay link) right above the Archetype Roster.
-5. **Present 4–6 Archetype Cards, apply `--tweak` edits, and record CP2 approval:**
+5. **Present 4–6 Archetype Cards, run optional historical archetype search, apply `--tweak` edits, and record CP2 approval:**
+   - Optionally run `node scripts/archetype-search.mjs --from-kickoff <kickoff-dir> --before <YYYY> --proposals <kickoff-dir>/cp2-archetypes.json --grades A,B,C` from the installed plugin root ([whole-robot archetype search](../../docs/archetype-search.md)) before finalizing `cp2-archetypes.json` to ground contrasting 4-slot morphological families and flag `"split_across_robots"` co-packaging gaps around resolved CP2 knees. Check `shape_fallback_used`, keep `spec_only` / `cad_component_only` bounds separate from reported operation, keep raw citations private (never copy team names into `kickoff/archetype-approval.json`), and continue from first principles on `status: "gap"`.
    - Pair a calibrated reference concept bot, composable behavior, and driver tier into 4–6 contrasting Hardware + Behavior + Driver Archetype Cards citing verified `kneeCitations` and 3D replays (`?run=<replayRunId>`).
    - Apply student parameter adjustments with repeatable `--tweak <id>:<param>=<val>` flags and approve CP2:
    ```sh

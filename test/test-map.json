@@ -7,6 +7,7 @@
     "logic": [
       "actuator-duties.test.mjs",
       "alliance-completion.test.mjs",
+      "archetype-search.test.mjs",
       "assembly-accounting.test.mjs",
       "assembly-native-mass.test.mjs",
       "atomic-write.test.mjs",
