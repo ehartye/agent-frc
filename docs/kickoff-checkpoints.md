@@ -62,11 +62,12 @@ Skill ownership flows cleanly from single-robot closed-loop circuits to 6-robot 
    ```sh
    npm run kickoff:checkpoint -- narratives \
      --motion-scope kickoff/motion-scope.json \
-     --input kickoff/cp2-studies.json \
+     --studies kickoff/cp2-studies.json \
+     --combinations kickoff/cp2-routine-combinations.json \
      --out kickoff/motion-narratives.json
    ```
 
-   Every entry in `narrative.diminishingReturns[]` is verified programmatically against the actual swept `curves[]`: each `curveId` and `pointer` must exist, and its claimed `thresholdValue` must lie inside the adjacent swept bracket containing `kneeValue`. Hallucinated curves or out-of-bracket knee claims are rejected.
+   Every entry in `narrative.diminishingReturns[]` is verified programmatically against the actual swept `curves[]`: each `curveId` and `pointer` must exist, and its claimed `thresholdValue` must lie inside the adjacent swept bracket containing `kneeValue`. Hallucinated curves or out-of-bracket knee claims are rejected. Optional `--combinations` records head-to-head whole-match 1-robot routine combinations (`routineSchedule`, `totalSoloPts`, `cyclePts`/`endgamePts`, `bankedOrFerriedCount`, `timeBuckets`, `bottleneckHint`, and `replayRunId`) rendered as a stacked match-clock comparison table in Section 2 before the Archetype Roster.
 
 3. **Build 4–6 paired Hardware + Behavior + Driver Archetype Cards.** Combine a reference concept bot, composable behavior, and driver tier into 4–6 contrasting archetypes (for example: fast low-profile cycler, high-capacity open-lane scorer, ferry/feeder support, and counter-defense specialist). Cite the CP2 knees (`kneeCitations`) that justify each archetype's headline parameters, and inspect 3D replays (`?run=<replayRunId>`) with students.
 

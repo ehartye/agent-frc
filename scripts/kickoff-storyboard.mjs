@@ -85,6 +85,26 @@ a.cp-step:hover{border-color:var(--blue)}
 .cp-curve-caption{display:flex;flex-wrap:wrap;gap:6px 12px;font:500 .76rem var(--mono);color:var(--muted)}
 .cp-curve-caption strong{color:var(--ink)}
 .cp-dr-list{margin:.5rem 0 0;padding-left:1.2rem;display:flex;flex-direction:column;gap:4px;font-size:.92rem}
+.cp-combo-block{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--orange);padding:15px 16px;margin:1.2rem 0 1.4rem}
+.cp-combo-scroll{overflow-x:auto;margin-top:.65rem}
+.cp-combo-table{width:100%;border-collapse:collapse;font-size:.88rem}
+.cp-combo-table th,.cp-combo-table td{padding:9px 10px;border-bottom:1px solid #e4ecef;text-align:left;vertical-align:top}
+.cp-combo-table th{background:#edf3f7;font:700 .72rem var(--mono);text-transform:uppercase;color:var(--navy)}
+.cp-combo-table td.n,.cp-combo-table th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cp-sched-list{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.cp-sched-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:3px;font:500 .71rem var(--mono);background:#f3f7fa;border:1px solid #d0dde4;color:var(--ink)}
+.cp-sched-chip b{color:var(--navy)}
+.cp-tbar{display:flex;width:100%;min-width:150px;height:12px;border-radius:3px;overflow:hidden;background:#e4ecef;margin-bottom:4px}
+.cp-tbar-seg{display:block;height:100%}
+.cp-tbar-seg--travel{background:#194fb0}
+.cp-tbar-seg--acquire{background:#0f766e}
+.cp-tbar-seg--deliver{background:#d97706}
+.cp-tbar-seg--wait{background:#b91c1c}
+.cp-tbar-seg--endgame{background:#6d28d9}
+.cp-tbar-seg--idle{background:#94a3b8}
+.cp-tbar-legend{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:.45rem;font:500 .72rem var(--mono);color:var(--muted)}
+.cp-tbar-legend span{display:inline-flex;align-items:center;gap:5px}
+.cp-tbar-legend i{display:inline-block;width:9px;height:9px;border-radius:2px}
 .cp-archetype-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:14px;margin-top:.8rem}
 .cp-archetype-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--blue);padding:14px 15px;display:flex;flex-direction:column;gap:9px}
 .cp-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:14px;margin:.8rem 0 1.2rem}
@@ -792,6 +812,86 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix}) {
     </article>`;
   }).join('\n');
 
+  const combos = Array.isArray(motionNarratives?.routineCombinations) ? motionNarratives.routineCombinations : [];
+  const combosHtml = combos.length
+    ? (() => {
+        const sortedCombos = [...combos].sort((a, b) => Number(b.totalSoloPts ?? 0) - Number(a.totalSoloPts ?? 0));
+        const rowsHtml = sortedCombos.map(rc => {
+          const sched = rc.routineSchedule && typeof rc.routineSchedule === 'object' ? rc.routineSchedule : null;
+          const schedChips = sched
+            ? [
+                ['Auto', sched.auto],
+                ['Open', sched.openWindow ?? sched.primary],
+                ['Closed', sched.closedWindow ?? sched.fallback],
+                ['End', sched.endgame],
+              ].filter(([, v]) => v).map(([k, v]) => `<span class="cp-sched-chip"><b>${esc(k)}:</b> ${esc(v)}</span>`).join('')
+            : '';
+          const tb = rc.timeBuckets && typeof rc.timeBuckets === 'object' ? rc.timeBuckets : null;
+          let clockHtml = '<span class="muted">—</span>';
+          if (tb) {
+            const travel = Math.max(0, Number(tb.travelEmptyS || 0) + Number(tb.travelLoadedS || 0));
+            const acq = Math.max(0, Number(tb.acquireS || 0));
+            const del = Math.max(0, Number(tb.deliverS || 0));
+            const wait = Math.max(0, Number(tb.windowWaitS || 0));
+            const end = Math.max(0, Number(tb.endgameS || 0));
+            const idle = Math.max(0, Number(tb.idleOrDisabledS || 0));
+            const sum = travel + acq + del + wait + end + idle || 1;
+            const seg = (cls, val, label) => val > 0.01
+              ? `<span class="cp-tbar-seg cp-tbar-seg--${cls}" style="width:${((val / sum) * 100).toFixed(1)}%" title="${esc(`${label}: ${num(val, 1)} s`)}"></span>`
+              : '';
+            const parts = [
+              `Travel ${num(travel, 0)}s`,
+              `Acq ${num(acq, 0)}s`,
+              `Del ${num(del, 0)}s`,
+              `Wait ${num(wait, 1)}s`,
+              ...(end > 0.1 ? [`End ${num(end, 0)}s`] : []),
+            ];
+            clockHtml = `<div class="cp-tbar" aria-label="${esc(parts.join(', '))}">${seg('travel', travel, 'Travel')}${seg('acquire', acq, 'Acquire')}${seg('deliver', del, 'Deliver')}${seg('wait', wait, 'Window wait')}${seg('endgame', end, 'Endgame')}${seg('idle', idle, 'Idle')}</div><small class="muted">${esc(parts.join(' · '))}</small>`;
+          }
+          const scoreParts = [];
+          if (Number.isFinite(Number(rc.cyclePts)) && Number.isFinite(Number(rc.endgamePts))) {
+            scoreParts.push(`${num(rc.cyclePts, 0)} cycle + ${num(rc.endgamePts, 0)} end`);
+          }
+          if (Number(rc.bankedOrFerriedCount) > 0) {
+            scoreParts.push(`${num(rc.bankedOrFerriedCount, 0)} banked/ferried`);
+          }
+          const replayHtml = hasReplays && rc.replayRunId
+            ? `<a class="cta cp-watch-btn" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(rc.replayRunId)}&bot=B1`)}" data-motion-title="${esc(rc.title || rc.id)}">▶ Watch 3D</a>`
+            : '<span class="muted">—</span>';
+          return `<tr data-checkpoint="cp2" data-param="${esc(rc.id)}">
+            <td><strong>${esc(rc.title || rc.id)}</strong>${schedChips ? `<div class="cp-sched-list">${schedChips}</div>` : ''}</td>
+            <td class="n"><strong>${esc(num(rc.totalSoloPts))} pts</strong>${scoreParts.length ? `<br><small class="muted">${esc(scoreParts.join(' · '))}</small>` : ''}</td>
+            <td style="min-width:190px">${clockHtml}</td>
+            <td style="font-size:.82rem">${esc(rc.bottleneckHint || '—')}</td>
+            <td style="white-space:nowrap">${replayHtml}</td>
+          </tr>`;
+        }).join('\n');
+        return `<div class="cp-combo-block" data-checkpoint="cp2" id="cp2-routine-combinations">
+          <div class="cp-card-top">
+            <div>
+              <p class="eyebrow" style="margin-bottom:2px">Whole-Match 1-Robot Playbooks</p>
+              <h3>Routine Combinations Comparison (${combos.length})</h3>
+            </div>
+          </div>
+          <p class="muted" style="margin:.35rem 0 0;font-size:.88rem">How individual CP1 circuits combine on one robot across the match clock (Auto → Open/Primary → Closed/Fallback → Endgame) before 6-robot alliance meta.</p>
+          <div class="cp-tbar-legend" aria-hidden="true">
+            <span><i style="background:#194fb0"></i>Travel</span>
+            <span><i style="background:#0f766e"></i>Acquire</span>
+            <span><i style="background:#d97706"></i>Deliver</span>
+            <span><i style="background:#b91c1c"></i>Window wait</span>
+            <span><i style="background:#6d28d9"></i>Endgame</span>
+            <span><i style="background:#94a3b8"></i>Idle</span>
+          </div>
+          <div class="cp-combo-scroll">
+            <table class="opp-table cp-combo-table">
+              <thead><tr><th>Combination &amp; Schedule</th><th class="n">Solo Score</th><th>Match Clock Split</th><th>Leading Bottleneck</th><th>Replay</th></tr></thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>`;
+      })()
+    : '';
+
   const staleMsgs = [...cp2.staleReasons, ...(cp2.present ? [] : narrativesStaleReasons || [])];
 
   return `<section class="cp-section" id="cp2-archetypes" data-checkpoint="cp2">
@@ -808,6 +908,7 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix}) {
     ${staleMsgs.length ? `<div class="cp-stale-alert"><strong>Stale checkpoint:</strong> ${esc(staleMsgs.join('; '))}</div>` : ''}
     ${archetypes?.rationale ? `<div class="cp-rationale"><strong>Archetype approval rationale:</strong> ${esc(archetypes.rationale)}</div>` : ''}
     ${studiesHtml}
+    ${combosHtml}
     ${archCardsHtml ? `<h3 style="margin:1.2rem 0 .4rem">Approved Archetype Roster (${archetypes.archetypes.length})</h3><div class="cp-archetype-grid">${archCardsHtml}</div>` : ''}
   </section>`;
 }

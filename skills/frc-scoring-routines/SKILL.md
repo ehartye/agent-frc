@@ -47,14 +47,15 @@ Model how one robot completes each scoring, banking, or endgame routine as a clo
    - Run `node "<plugin>/scripts/concept-rehearsal.mjs" isolate --scenario <file> --mode physics3d --bot B1 --strict-qc --text` (and pack 3D replays for student inspection).
    - Confirm zero `robot_path_oscillation` (no frequent back-and-forth movement or uncommanded `>125°` moving reversals), zero `launcher_self_obstruction` (`selfHitCount === 0`), `peakPitchDeg < 35°`, serial port cadence, intended corridor lane and climb docking, and valid same-alliance human-player inward facing (`summary.matchQc.humanPlayers`, `minInwardFacingDot >= 0.25`).
    - Whenever actual 3D scores diverge from `expectedSolo` or fail QC without a verified physical explanation, fix the scenario, corridor graph, or behavior hysteresis and re-run until `allChecksPassed === true`.
-4. **Verify deterministic diminishing-returns narratives (`kickoff/motion-narratives.json`):**
+4. **Verify deterministic diminishing-returns narratives and compare whole-match routine combinations (`kickoff/motion-narratives.json`):**
    ```sh
    npm run kickoff:checkpoint -- narratives \
      --motion-scope kickoff/motion-scope.json \
-     --input kickoff/cp2-studies.json \
+     --studies kickoff/cp2-studies.json \
+     --combinations kickoff/cp2-routine-combinations.json \
      --out kickoff/motion-narratives.json
    ```
-   Every claimed `thresholdValue` is checked programmatically against the actual swept bracket containing `kneeValue`.
+   Every claimed `thresholdValue` is checked programmatically against the actual swept bracket containing `kneeValue`. Passing `--combinations` adds the whole-match 1-robot routine combinations table (`Auto / Open / Closed / Endgame` schedule, stacked `timeBuckets` clock bar, leading bottleneck, and 3D replay link) right above the Archetype Roster.
 5. **Present 4–6 Archetype Cards, apply `--tweak` edits, and record CP2 approval:**
    - Pair a calibrated reference concept bot, composable behavior, and driver tier into 4–6 contrasting Hardware + Behavior + Driver Archetype Cards citing verified `kneeCitations` and 3D replays (`?run=<replayRunId>`).
    - Apply student parameter adjustments with repeatable `--tweak <id>:<param>=<val>` flags and approve CP2:

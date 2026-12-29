@@ -868,3 +868,77 @@ print("WALLED_CIRCUITS_OK")
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /WALLED_CIRCUITS_OK/);
 });
+
+test('writeMotionNarratives persists routineCombinations via JS API and --combinations CLI flag', () => {
+  // Catches dropped routineCombinations or broken --combinations / --input aliases in kickoff-checkpoints.mjs.
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-cp2-combos-'));
+  try {
+    const kdir = path.join(dir, 'kickoff');
+    mkdirSync(kdir, {recursive: true});
+    const catPath = path.join(kdir, 'motions-catalog.json');
+    writeFileSync(catPath, JSON.stringify(makeSyntheticCatalog(), null, 2) + '\n', 'utf8');
+    const cp1 = writeMotionScope({
+      outPath: path.join(kdir, 'motion-scope.json'),
+      catalogFile: catPath,
+      actorKind: 'students',
+      who: 'Strategy Subteam',
+      rationale: 'Analyze high-goal scoring.',
+      decisions: [{motionId: 'score-high-goal-teleop', disposition: 'analyze', reason: 'Primary scorer'}],
+    });
+    const speedCurve = analyzeMotionCurve({
+      id: 'drive-speed',
+      pointer: '/drive/topSpeed/value',
+      label: 'Drive top speed',
+      unit: 'm/s',
+      betterDirection: 'higher',
+      points: [
+        {value: 3.0, meanPts: 30, sePts: 1.0, dominantBucket: 'travel', dominantShare: 0.6},
+        {value: 4.5, meanPts: 50, sePts: 1.0, dominantBucket: 'intake', dominantShare: 0.45},
+      ],
+    });
+    const studiesFile = path.join(kdir, 'studies.json');
+    writeFileSync(studiesFile, JSON.stringify([{
+      motionId: 'score-high-goal-teleop',
+      title: 'High-goal speed sweep',
+      evidenceFiles: [],
+      curves: [speedCurve],
+      narrative: {
+        summary: 'Levels out around 4.5 m/s.',
+        diminishingReturns: [{curveId: 'drive-speed', pointer: '/drive/topSpeed/value', thresholdValue: 4.5, unit: 'm/s', takeaway: 'Speed saturates.'}],
+        archetypeImplications: 'Target 4.5 m/s.',
+      },
+    }], null, 2) + '\n', 'utf8');
+    const combosFile = path.join(kdir, 'combos.json');
+    writeFileSync(combosFile, JSON.stringify([{
+      id: 'combo-a',
+      title: 'Alpha Burst + Climb',
+      routineSchedule: {auto: 'Bin', openWindow: 'High goal', closedWindow: 'Bank', endgame: 'Perch'},
+      totalSoloPts: 120,
+      cyclePts: 100,
+      endgamePts: 20,
+      bankedCount: 6,
+      ferryCount: 4,
+      timeBuckets: {travelEmptyS: 20, travelLoadedS: 20, acquireS: 40, deliverS: 30, windowWaitS: 2, endgameS: 10, idleOrDisabledS: 38},
+      bottleneckHint: 'Acquisition bound',
+      replayRunId: 'cp2-combo-a',
+    }], null, 2) + '\n', 'utf8');
+    const outNar = path.join(kdir, 'motion-narratives.json');
+    const cli = spawnSync(process.execPath, [
+      path.join(REPO_ROOT, 'scripts', 'kickoff-checkpoints.mjs'),
+      'narratives',
+      '--motion-scope', cp1.outPath,
+      '--input', studiesFile,
+      '--combinations', combosFile,
+      '--out', outNar,
+    ], {encoding: 'utf8'});
+    assert.equal(cli.status, 0, cli.stderr);
+    const nar = JSON.parse(readFileSync(outNar, 'utf8'));
+    assert.equal(nar.routineCombinations.length, 1);
+    assert.equal(nar.routineCombinations[0].id, 'combo-a');
+    assert.equal(nar.routineCombinations[0].bankedOrFerriedCount, 10);
+    assert.equal(nar.routineCombinations[0].cyclePts, 100);
+    assert.equal(nar.routineCombinations[0].endgamePts, 20);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

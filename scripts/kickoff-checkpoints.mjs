@@ -134,6 +134,7 @@ export function writeMotionNarratives({
   outPath = 'kickoff/motion-narratives.json',
   motionScopeFile,
   studies = [],
+  routineCombinations = [],
 } = {}) {
   if (!motionScopeFile) throw Error('writeMotionNarratives requires --motion-scope <file>.');
   if (!Array.isArray(studies) || !studies.length) throw Error('writeMotionNarratives requires at least one study entry.');
@@ -167,10 +168,55 @@ export function writeMotionNarratives({
     }
     return entry;
   });
+  const normRef = ref => {
+    if (!ref) return undefined;
+    if (typeof ref === 'string') {
+      const abs = path.resolve(ref);
+      return existsSync(abs) ? pinFile(abs, outDir) : ref;
+    }
+    if (ref?.file && /^[a-f0-9]{64}$/.test(ref.sha256 ?? '')) return ref;
+    return undefined;
+  };
+  const normalizedCombos = (Array.isArray(routineCombinations) ? routineCombinations : []).map(rc => {
+    const id = String(rc?.id ?? '').trim();
+    if (!id) throw Error('Every routineCombination entry requires a non-empty id.');
+    const totalSoloPts = Number(rc.totalSoloPts ?? rc.soloScorePts);
+    if (!Number.isFinite(totalSoloPts)) {
+      throw Error(`routineCombination "${id}" requires finite numeric totalSoloPts.`);
+    }
+    const rawEnd = rc.endgamePts ?? rc.climbPts;
+    const endgamePts = rawEnd != null && Number.isFinite(Number(rawEnd)) ? Number(rawEnd) : undefined;
+    const rawCycle = rc.cyclePts ?? rc.fuelPts;
+    const cyclePts = rawCycle != null && Number.isFinite(Number(rawCycle))
+      ? Number(rawCycle)
+      : (endgamePts !== undefined ? totalSoloPts - endgamePts : undefined);
+    const bankedOrFerriedCount = Number.isFinite(Number(rc.bankedOrFerriedCount))
+      ? Number(rc.bankedOrFerriedCount)
+      : (rc.bankedCount != null || rc.ferryCount != null
+        ? Number(rc.bankedCount || 0) + Number(rc.ferryCount || 0)
+        : undefined);
+    const botPin = normRef(rc.bot);
+    const behPin = normRef(rc.behavior);
+    return {
+      id,
+      title: String(rc.title ?? id).trim(),
+      ...(botPin !== undefined ? {bot: botPin} : {}),
+      ...(behPin !== undefined ? {behavior: behPin} : {}),
+      ...(rc.routineSchedule && typeof rc.routineSchedule === 'object' ? {routineSchedule: rc.routineSchedule} : {}),
+      totalSoloPts,
+      ...(cyclePts !== undefined ? {cyclePts} : {}),
+      ...(endgamePts !== undefined ? {endgamePts} : {}),
+      ...(bankedOrFerriedCount !== undefined ? {bankedOrFerriedCount} : {}),
+      ...(rc.timeBuckets && typeof rc.timeBuckets === 'object' ? {timeBuckets: rc.timeBuckets} : {}),
+      ...(rc.bottleneckHint ? {bottleneckHint: String(rc.bottleneckHint)} : {}),
+      ...(rc.replayRunId ? {replayRunId: String(rc.replayRunId)} : {}),
+    };
+  });
   const doc = {
     schema: MOTION_NARRATIVES_SCHEMA,
     upstreamMotionScope: pinFile(scopeAbs, outDir),
     studies: normalizedStudies,
+    ...(normalizedCombos.length ? {routineCombinations: normalizedCombos} : {}),
   };
   mkdirSync(outDir, {recursive: true});
   writeFileSync(outAbs, JSON.stringify(doc, null, 2) + '\n', 'utf8');
@@ -641,7 +687,7 @@ export function main(argv = process.argv.slice(2)) {
         else if (a === '--who') opts.who = rest[++i];
         else if (a === '--exploratory') opts.exploratory = true;
         else if (a === '--rationale') opts.rationale = rest[++i];
-        else if (a === '--decisions') decisionsFile = rest[++i];
+        else if (a === '--decisions' || a === '--input') decisionsFile = rest[++i];
         else if (a === '--proposal-check') opts.proposalCheckFiles.push(rest[++i]);
         else if (a === '--out') opts.outPath = rest[++i];
         else throw Error('Unknown argument: ' + a);
@@ -654,19 +700,38 @@ export function main(argv = process.argv.slice(2)) {
     }
 
     if (sub === 'narratives') {
-      const opts = {outPath: 'kickoff/motion-narratives.json'};
+      const opts = {outPath: 'kickoff/motion-narratives.json', routineCombinations: []};
       let studiesFile = null;
+      let combosFile = null;
       for (let i = 0; i < rest.length; i++) {
         const a = rest[i];
         if (a === '--motion-scope') opts.motionScopeFile = rest[++i];
-        else if (a === '--studies') studiesFile = rest[++i];
+        else if (a === '--studies' || a === '--input') studiesFile = rest[++i];
+        else if (a === '--combinations') combosFile = rest[++i];
         else if (a === '--out') opts.outPath = rest[++i];
         else throw Error('Unknown argument: ' + a);
       }
       if (!studiesFile) throw Error('narratives requires --studies <json-file>.');
-      opts.studies = readJson(path.resolve(studiesFile));
+      const loadedStudies = readJson(path.resolve(studiesFile));
+      if (loadedStudies && !Array.isArray(loadedStudies) && Array.isArray(loadedStudies.studies)) {
+        opts.studies = loadedStudies.studies;
+        if (Array.isArray(loadedStudies.routineCombinations)) opts.routineCombinations = loadedStudies.routineCombinations;
+      } else {
+        opts.studies = loadedStudies;
+      }
+      if (combosFile) {
+        const loadedCombos = readJson(path.resolve(combosFile));
+        opts.routineCombinations = Array.isArray(loadedCombos)
+          ? loadedCombos
+          : (Array.isArray(loadedCombos?.combinations) ? loadedCombos.combinations : (Array.isArray(loadedCombos?.routineCombinations) ? loadedCombos.routineCombinations : []));
+      }
       const {outPath, document} = writeMotionNarratives(opts);
-      console.log(JSON.stringify({outPath, schema: document.schema, studies: document.studies.length}, null, 2));
+      console.log(JSON.stringify({
+        outPath,
+        schema: document.schema,
+        studies: document.studies.length,
+        ...(document.routineCombinations ? {routineCombinations: document.routineCombinations.length} : {}),
+      }, null, 2));
       return 0;
     }
 
@@ -681,7 +746,7 @@ export function main(argv = process.argv.slice(2)) {
         else if (a === '--who') opts.who = rest[++i];
         else if (a === '--exploratory') opts.exploratory = true;
         else if (a === '--rationale') opts.rationale = rest[++i];
-        else if (a === '--archetypes') archetypesFile = rest[++i];
+        else if (a === '--archetypes' || a === '--input') archetypesFile = rest[++i];
         else if (a === '--tweak') opts.tweaks.push(rest[++i]);
         else if (a === '--out') opts.outPath = rest[++i];
         else throw Error('Unknown argument: ' + a);
@@ -728,7 +793,7 @@ export function main(argv = process.argv.slice(2)) {
         else if (a === '--who') opts.who = rest[++i];
         else if (a === '--exploratory') opts.exploratory = true;
         else if (a === '--rationale') opts.rationale = rest[++i];
-        else if (a === '--candidates') candidatesFile = rest[++i];
+        else if (a === '--candidates' || a === '--input') candidatesFile = rest[++i];
         else if (a === '--out') opts.outPath = rest[++i];
         else throw Error('Unknown argument: ' + a);
       }
