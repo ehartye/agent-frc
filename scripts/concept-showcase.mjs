@@ -459,7 +459,7 @@ function renderOpportunityStudyPageHtml({
 }
 
 export function renderConceptShowcaseHtml({
-  title = 'Conceptual Design Showcase',
+  title = null,
   seasonLabel = 'Conceptual design',
   candidates = [],
   runs = [],
@@ -787,8 +787,20 @@ export function renderConceptShowcaseHtml({
   if (matchRuns.length) jumpLinks.push(`<a class="cta secondary" href="#match-reel">Saved Matches (${matchRuns.length})</a>`);
   if (preliminaryHref) jumpLinks.push(`<a class="cta secondary" href="${esc(preliminaryHref)}">Preliminary Review</a>`);
   const jumpNavHtml = jumpLinks.length >= 2
-    ? `<nav class="cta-row" aria-label="Showcase sections" style="margin:0 0 1.2rem">${jumpLinks.join('')}</nav>`
+    ? `<nav class="cta-row" aria-label="Page sections" style="margin:0 0 1.2rem">${jumpLinks.join('')}</nav>`
     : '';
+
+  const effectiveTitle = title || (hasSelection
+    ? 'Conceptual Design Showcase'
+    : (hasKickoff ? 'Kickoff & Concept Workbench' : 'Conceptual Design Study'));
+  const siteContext = hasSelection
+    ? 'Conceptual design · Selected concept showcase'
+    : (hasKickoff ? 'Kickoff & conceptual design · In progress' : 'Conceptual design · Candidate study');
+  const leadText = hasSelection
+    ? 'Selected conceptual design and candidate pool linked directly to the consequential 3D matches that decided the study.'
+    : (hasKickoff && ordered.length === 0 && matchRuns.length === 0
+      ? 'Working team notebook for scoping game motions, testing sensitivity curves, choosing an alliance role, and co-designing robot concepts.'
+      : 'Candidate pool under evaluation, linked directly to the consequential 3D matches and capability studies.');
 
   const tournamentSectionHtml = (hasKickoff && ordered.length === 0 && matchRuns.length === 0)
     ? `<section class="cp-section" id="candidates" data-checkpoint="cp4">
@@ -810,20 +822,20 @@ export function renderConceptShowcaseHtml({
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#142f63">
   <link rel="icon" href="data:,">
-  <title>${esc(title)} · Agent FRC</title>
+  <title>${esc(effectiveTitle)} · Agent FRC</title>
   <style>${inlineThemeFonts()}${STYLE}${STORYBOARD_STYLE}</style>
 </head>
 <body>
   <header class="site-header">
     <div class="site-bar">
       <span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span>
-      <span class="site-context">Conceptual design · Candidate showcase</span>
+      <span class="site-context">${esc(siteContext)}</span>
     </div>
   </header>
   <main>
     <p class="eyebrow">${esc(seasonLabel)}</p>
-    <h1>${esc(title)}</h1>
-    <p class="lead">Top conceptual design candidates linked directly to the consequential 3D matches that determine the candidate pool.</p>
+    <h1>${esc(effectiveTitle)}</h1>
+    <p class="lead">${esc(leadText)}</p>
     ${bannerHtml}
     ${stepperHtml}
     ${jumpNavHtml}
@@ -894,7 +906,7 @@ export function buildConceptShowcase({
   selectionFile = null,
   preliminaryHref = null,
   preliminarySummary = null,
-  title = 'Conceptual Design Showcase',
+  title = null,
   outDir,
 } = {}) {
   if (!outDir) throw Error('Supply --out <dir> for the conceptual design showcase.');
@@ -966,8 +978,9 @@ export function buildConceptShowcase({
       : oppMatchedRunIds.has(r?.id)
   );
 
-  const matchRuns = allMatchRuns.filter(r => !isOpportunityOnlyRun(r));
-  const soloRuns = allSoloRuns.filter(r => !isOpportunityOnlyRun(r));
+  const isCp1PreviewRun = r => String(r?.id || '').startsWith('cp1-');
+  const matchRuns = allMatchRuns.filter(r => !isOpportunityOnlyRun(r) && !isCp1PreviewRun(r));
+  const soloRuns = allSoloRuns.filter(r => !isOpportunityOnlyRun(r) && !isCp1PreviewRun(r));
 
   const capacityByConcept = discoverConceptCapacities({
     conceptsDir,
@@ -1214,7 +1227,7 @@ export function buildConceptShowcase({
     soloExpectation = JSON.parse(readFileSync(path.resolve(soloExpectationFile), 'utf8'));
   } else {
     soloExpectation = synthesizeSoloExpectation({
-      manifestRuns: allRuns,
+      manifestRuns: allRuns.filter(r => !isCp1PreviewRun(r)),
       soloStudies: parsedSoloStudies.map(p => p.doc),
       opportunityStudies: parsedOpportunityStudies.map(p => p.doc),
     });
@@ -1261,9 +1274,10 @@ export function buildConceptShowcase({
   const hasReplays = kickoffState.hasAnyCheckpoints
     ? Boolean(replaysDir && existsSync(path.join(outAbs, 'replays', 'index.html')))
     : true;
-  const seasonLabel = (manifest.seasonLabel && manifest.seasonLabel !== 'Conceptual design')
-    ? manifest.seasonLabel
-    : (kickoffState.motionCatalog?.season || manifest.seasonLabel || 'Conceptual design');
+  const rawSeasonLabel = manifest.seasonLabel && !/rough-cut/i.test(manifest.seasonLabel) ? manifest.seasonLabel : null;
+  const seasonLabel = (rawSeasonLabel && rawSeasonLabel !== 'Conceptual design')
+    ? rawSeasonLabel
+    : (kickoffState.motionCatalog?.season ? `Season ${kickoffState.motionCatalog.season}` : (manifest.seasonLabel || 'Conceptual design'));
 
   const html = renderConceptShowcaseHtml({
     title,
