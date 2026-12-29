@@ -9,54 +9,94 @@ const num=n=>Number.isFinite(n)?String(Number(n.toFixed(3))):'—';
 const yes=flag=>flag===true?'yes':flag===false?'no':'—';
 const pct=n=>Number.isFinite(n)?Math.round(n*100)+'%':'—';
 
-const STYLE=`:root{--ink:#182e49;--muted:#516677;--paper:#f7faf8;--card:#ffffff;--line:#b7c9d0;--accent:#194fb0;--band:#d9ecdf;
---good:#1f7a4d;--bad:#b4432a;--warn-bg:#fae3ce;--warn-edge:#b85a26;--head:#142f63;
---display:"Barlow Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;--body:"Source Sans 3","Segoe UI",sans-serif}
-@media (prefers-color-scheme:dark){:root{--ink:#e9edf2;--muted:#a3afbd;--paper:#11161c;--card:#1a222b;--line:#33404d;--accent:#8db7ff;
---band:#1f3a2c;--good:#6fd0a8;--bad:#ff9a86;--warn-bg:#3a2617;--warn-edge:#f0bd5e;--head:#c9d7ef}}
+const STYLE=`:root{--ink:#182e49;--muted:#516677;--paper:#f7faf8;--card:#ffffff;--line:#b7c9d0;--navy:#142f63;--blue:#194fb0;--blue-bg:#eaf2fb;
+--orange:#ffb282;--good:#0f5132;--good-bg:#d4efe3;--warn:#8a4018;--warn-bg:#fae3ce;--warn-edge:#d79b68;--bad:#932917;--bad-bg:#fbe1dc;--bad-edge:#d98b7c;
+--accent:var(--blue);--band:var(--good-bg);--head:var(--navy);
+--display:"Barlow Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;--body:"Source Sans 3","Segoe UI",sans-serif;
+--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace}
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 var(--body)}
+a{color:var(--blue);font-weight:600;text-underline-offset:2px}a:hover{color:var(--navy)}a:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:3px}
 header.site-header{background:#142f63;color:#ffffff;border-bottom:4px solid #ffb282}
 .site-bar{max-width:72rem;margin:0 auto;padding:0 clamp(14px,3vw,48px);min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:14px 24px}
 .site-brand{display:inline-flex;align-items:center;gap:.7rem;font:700 21px/1 var(--body);letter-spacing:-.03em;color:#ffffff}
 .site-mark{display:flex;align-items:flex-end;gap:2px;transform:skew(-14deg)}
 .site-mark i{display:block;width:6px;height:18px;background:#ffb282}
 .site-mark i:nth-child(2){height:25px}.site-mark i:nth-child(3){height:13px}
-.site-context{font:500 .8rem ui-monospace,Consolas,monospace;color:#dfeaf4}
+.site-context{font:500 .8rem var(--mono);color:#dfeaf4}
 main{max-width:72rem;margin:0 auto;padding:1.5rem clamp(14px,3vw,48px) 3rem}
+.eyebrow{margin:0 0 4px;font:600 .78rem var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
 h1,h2,h3{font-family:var(--display);color:var(--head);margin:1.4rem 0 .4rem;line-height:1.1}h1{font-size:2.2rem;margin-top:0}h2{font-size:1.5rem}h3{font-size:1.15rem;margin:0 0 .3rem;overflow-wrap:anywhere}
 p{margin:.3rem 0}.muted,figcaption{color:var(--muted)}figcaption{font-size:.9rem}
-.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:.95rem}
-th,td{border-bottom:1px solid var(--line);padding:4px 10px 4px 0;text-align:left;vertical-align:top}th{font-weight:600}td.n{text-align:right}
+.cta-row{display:flex;flex-wrap:wrap;gap:10px;margin:.6rem 0 1rem}
+.cta{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:4px;font:700 .9rem var(--body);text-decoration:none;background:var(--orange);color:var(--ink);border:1px solid var(--ink)}
+.cta.secondary{background:var(--card);color:var(--navy);border-color:var(--line)}
+.cta.secondary:hover{border-color:var(--blue);color:var(--blue);background:#f3f8fb}
+.scroll{background:var(--card);border:1px solid var(--line);border-top:3px solid var(--navy);border-radius:4px;overflow-x:auto;margin:.6rem 0 1rem}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:.92rem}
+thead th{background:#edf3f7;font:700 .74rem var(--mono);text-transform:uppercase;letter-spacing:.04em;color:var(--navy);border-bottom:1px solid var(--line)}
+th,td{border-bottom:1px solid #e4ecef;padding:8px 12px;text-align:left;vertical-align:top}th{font-weight:600}td.n{text-align:right}
+tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:#f3f8fb}
 #fragility{background:var(--warn-bg);border-left:5px solid var(--warn-edge);padding:10px 14px;margin:1rem 0}#fragility ul{margin:.3rem 0 0;padding-left:1.2rem}
 .sweeps{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px}
 figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
 svg{display:block;width:100%;height:auto}svg text{fill:var(--muted);font:11px var(--body)}
 .axis{stroke:var(--line)}.curve{fill:none;stroke:var(--accent);stroke-width:2}.runner{stroke:var(--muted);stroke-dasharray:4 3}
 .range{fill:var(--band)}.even{stroke:var(--bad);stroke-width:1.5;stroke-dasharray:2 2}.base{stroke:var(--ink);stroke-width:1}
-.dot-in{fill:var(--good)}.dot-out{fill:var(--bad)}code{font-size:.9em}
+.dot-in{fill:var(--good)}.dot-out{fill:var(--bad)}code{font:500 .88em var(--mono)}
 .badge{display:inline-block;border-radius:4px;padding:0 6px;font-size:.85rem;white-space:nowrap}.badge.warn{background:var(--warn-bg);border:1px solid var(--warn-edge)}
-.rp-pills{display:flex;flex-wrap:wrap;gap:4px}.rp-pill{display:inline-block;padding:1px 6px;border-radius:3px;font:600 .78rem ui-monospace,Consolas,monospace;background:var(--band);color:var(--good);border:1px solid var(--good)}
-.verdict-allowed{color:var(--good);font-weight:600}.verdict-unresolved{color:var(--warn-edge);font-weight:600}.verdict-violation{color:var(--bad);font-weight:600}
-#official-limits details{padding:.6rem 0;border-bottom:1px solid var(--line)}#official-limits summary{cursor:pointer;overflow-wrap:anywhere}
+.rp-pills{display:flex;flex-wrap:wrap;gap:4px}.rp-pill{display:inline-block;padding:1px 6px;border-radius:3px;font:600 .78rem var(--mono);background:var(--good-bg);color:var(--good);border:1px solid #96ccb4}
+.verdict-allowed{color:var(--good);font-weight:600}.verdict-unresolved{color:var(--warn);font-weight:600}.verdict-violation{color:var(--bad);font-weight:600}
+.limits-link{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:4px;font:700 .76rem var(--mono);text-decoration:none;white-space:nowrap;border:1px solid var(--line)}
+.limits-link.is-fail{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-edge)}
+.limits-link.is-open{background:var(--blue-bg);color:var(--blue);border-color:#aac4e8}
+.limits-link.is-clean{background:var(--good-bg);color:var(--good);border-color:#96ccb4}
+.limits-link:hover{filter:brightness(.96)}
+.status-chip{display:inline-block;padding:2px 7px;border-radius:3px;font:700 .74rem var(--mono);white-space:nowrap;border:1px solid var(--line)}
+.status-chip.is-pass,.status-chip.is-covered{background:var(--good-bg);color:var(--good);border-color:#96ccb4}
+.status-chip.is-fail{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-edge)}
+.status-chip.is-open{background:var(--blue-bg);color:var(--blue);border-color:#aac4e8}
+#official-limits details{background:var(--card);border:1px solid var(--line);border-radius:4px;margin:.65rem 0;padding:0}
+#official-limits details[open]{padding-bottom:.75rem}
+#official-limits details:target{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue-bg)}
+#official-limits summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;cursor:pointer;overflow-wrap:anywhere;background:#f4f8fa;border-radius:4px;font-weight:600}
+#official-limits details[open]>summary{border-bottom:1px solid var(--line);border-radius:4px 4px 0 0}
+#official-limits details>*:not(summary){margin-left:14px;margin-right:14px}
 #official-limits th,#official-limits td{min-width:6.5rem}#official-limits td:nth-child(5){min-width:15rem}
 `;
 
 const screenId=id=>'robot-limits-'+encodeURIComponent(id);
 const readingRows=(screen,rows)=>rows.filter(group=>screen.basis.reading===undefined || group.reading===screen.basis.reading);
-function officialLabel(screen) {
+function officialStatus(screen) {
   const failed=readingRows(screen,screen.reply.readings).flatMap(group=>group.findings).filter(row=>row.status==='FAIL').length;
   const open=readingRows(screen,screen.coverage).flatMap(group=>group.findings).filter(row=>row.status==='open').length;
-  return [failed?`${failed} FAIL`:null,open?`${open} open`:null].filter(Boolean).join(' · ') || 'Screening details';
+  const label=[failed?`${failed} FAIL`:null,open?`${open} open`:null].filter(Boolean).join(' · ') || 'Screening details';
+  const variant=failed>0?'is-fail':(open>0?'is-open':'is-clean');
+  return {label,variant};
+}
+const statusChip=value=>{
+  const text=String(value??'');
+  const norm=text.toLowerCase();
+  const cls=norm==='pass'?'is-pass':norm==='fail'?'is-fail':norm==='open'?'is-open':norm==='covered'?'is-covered':'';
+  return cls?`<span class="status-chip ${cls}">${esc(text)}</span>`:esc(text);
+};
+function studyHeading(results) {
+  const raw=String(results.study?.file??'').trim();
+  if(!raw)return 'Concept study results';
+  const stem=raw.replace(/^.*[\\/]/,'').replace(/\.[^.]+$/,'').trim();
+  if(!stem)return 'Concept study results';
+  return stem.split(/[-_\s]+/).filter(Boolean).map(w=>w[0].toUpperCase()+w.slice(1)).join(' ');
 }
 
 function nativeLimitDetails(screens) {
   const candidates=Object.entries(screens).map(([id,screen])=>{
+    const st=officialStatus(screen);
     const readings=screen.reply.readings.map(group=>{
       const coverage=new Map(screen.coverage.find(row=>row.reading===group.reading)?.findings.map(row=>[row.rule,row]));
       const rows=group.findings.map(finding=>{
         const evidence=coverage.get(finding.rule), margin=finding.margin;
-        return `<tr><th scope="row"><code>${esc(finding.rule)}</code><br>${esc(finding.label)}</th><td>${esc(finding.status)}</td>
-<td>${margin?`${num(margin.si)} ${esc(margin.base??'')}`:'—'}</td><td>${esc(evidence?.status??'open')}</td>
+        return `<tr><th scope="row"><code>${esc(finding.rule)}</code><br>${esc(finding.label)}</th><td>${statusChip(finding.status)}</td>
+<td>${margin?`${num(margin.si)} ${esc(margin.base??'')}`:'—'}</td><td>${statusChip(evidence?.status??'open')}</td>
 <td>${esc(finding.detail??'')}${evidence?.reasons?.map(reason=>`<p>${esc(reason)}</p>`).join('')??''}
 ${evidence?.basis?`<p>${esc(evidence.basis)} · <code>${esc(evidence.source.file)}${esc(evidence.source.pointer)}</code></p>`:''}</td></tr>`;
       }).join('\n');
@@ -65,7 +105,7 @@ ${evidence?.basis?`<p>${esc(evidence.basis)} · <code>${esc(evidence.source.file
 <tbody>${rows}</tbody></table></div>`;
     }).join('\n');
     const budget=screen.massBudget;
-    return `<details id="${esc(screenId(id))}"><summary><strong>${esc(id)}</strong> · ${esc(officialLabel(screen))}</summary>
+    return `<details id="${esc(screenId(id))}"><summary><span><strong>${esc(id)}</strong> · ${esc(st.label)}</span></summary>
 ${budget?`<p>Project mass budget ${num(budget.min)} to ${num(budget.max)} lb · ${esc(budget.label)}. ${esc(budget.basis)}</p>`:''}
 ${readings}</details>`;
   }).join('\n');
@@ -146,19 +186,22 @@ function formatBonusPills(bonusRpRates) {
   return `<div class="rp-pills">${entries.map(([k, v]) => `<span class="rp-pill">${esc(k.replace(/^award\./, ''))} ${pct(Number(v))}</span>`).join('')}</div>`;
 }
 
-export function resultsPage(results) {
+export function resultsPage(results,{backHref=null,backLabel='← Back to Concept Showcase'}={}) {
   const ranking=results.ranking??[], contexts=results.contexts??[], flips=results.fragility?.flips??[];
   const hasRp=ranking.some(r=>Number.isFinite(r.meanRp));
   const leader=ranking[0], second=ranking[1];
   const decided={meanMargin:'by mean margin',worstMargin:`on worst margin: ${esc(second?.id)} has the same mean`,id:`only by ID order: ${esc(second?.id)} has the same mean and worst margin`}[results.leaderDecidedBy]??'';
   const s=r=>r.costSignals??{};
   const screens=results.officialLimits;
-  const rows=ranking.map(r=>`<tr><td class="n">${r.rank}</td><th scope="row">${esc(r.id)}</th><td>${esc(r.concept??'—')}</td>
+  const rows=ranking.map(r=>{
+    const lim=screens?.[r.id]?officialStatus(screens[r.id]):null;
+    return `<tr><td class="n">${r.rank}</td><th scope="row">${esc(r.id)}</th><td>${esc(r.concept??'—')}</td>
 <td class="n">${num(r.meanMargin)}</td><td class="n">${num(r.worstMargin)}</td><td class="n">${num(r.maximumRegret)}</td>${hasRp?`<td class="n">${num(r.meanRp)}</td>`:''}
 <td class="n">${num(s(r).massLbMax)}</td><td class="n">${num(s(r).inputPorts)}</td><td class="n">${num(s(r).outputPorts)}</td>
 <td>${yes(s(r).ranged)}</td><td>${yes(s(r).turret)}</td><td>${yes(s(r).adjustableElevation)}</td><td>${yes(s(r).firesWhileMoving)}</td>
-<td class="n">${pct(s(r).assumedShare)}</td><td class="n">${num(r.featureCount)}</td><td>${yes(r.pareto)}</td><td>${screens?.[r.id]?
-  `<a href="#${esc(screenId(r.id))}">${esc(officialLabel(screens[r.id]))}</a>`:'—'}</td></tr>`).join('\n');
+<td class="n">${pct(s(r).assumedShare)}</td><td class="n">${num(r.featureCount)}</td><td>${yes(r.pareto)}</td><td>${lim?
+  `<a class="limits-link ${lim.variant}" href="#${esc(screenId(r.id))}">${esc(lim.label)}<span aria-hidden="true">↓</span></a>`:'—'}</td></tr>`;
+  }).join('\n');
   const noiseFlips=results.fragility?.withinNoiseFlips??[];
   const banner=results.fragility?.fragile?`<section id="fragility" role="alert"><strong>Fragile: ${esc(leader?.id)} leads, but depends on these assumptions.</strong>
 Each variant below changes one assumed quantity and puts another candidate first beyond paired seed noise.
@@ -204,11 +247,16 @@ ${oppCellRows ? `<details style="margin-top:.75rem"><summary>Per-context opportu
 <tbody>${oppCellRows}</tbody></table></div></details>` : ''}
 </section>`
     : '';
+  const pageTitle=studyHeading(results);
+  const backCta=backHref?`<div class="cta-row"><a class="cta secondary" href="${esc(backHref)}">${esc(backLabel)}</a></div>`:'';
+  const inlineScript=`<script>(()=>{const openTarget=h=>{if(!h||!h.startsWith('#robot-limits-'))return;const el=document.getElementById(decodeURIComponent(h.slice(1)))||document.getElementById(h.slice(1));if(el&&el.tagName==='DETAILS')el.open=true};document.addEventListener('click',e=>{const a=e.target&&e.target.closest&&e.target.closest('a.limits-link');if(a)openTarget(a.getAttribute('href'))});window.addEventListener('hashchange',()=>openTarget(location.hash));openTarget(location.hash)})()</script>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Concept study results</title><style>${inlineThemeFonts()}${STYLE}</style></head>
+<title>${esc(pageTitle)}</title><style>${inlineThemeFonts()}${STYLE}</style></head>
 <body><header class="site-header"><div class="site-bar"><span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span><span class="site-context">Conceptual design · Study results</span></div></header><main>
-<h1>Concept study results</h1>
+<p class="eyebrow">CONCEPTUAL DESIGN · STUDY REPORT</p>
+<h1>${esc(pageTitle)}</h1>
+${backCta}
 <p>Study <code>${esc(results.study?.file??'')}</code> · ${results.plannedMatches??'—'} matches · focal side ${esc(results.side??'')}</p>
 ${rateLimitLine}
 ${heading}
@@ -230,10 +278,10 @@ ${openRefereeSection}
 ${invalid}
 ${unmodeled}
 <h2>Scope</h2><p class="muted">${esc(results.scope??'')}</p>
-</main></body></html>
+</main>${inlineScript}</body></html>
 `;
 }
 
-export async function writeResultsPage(results,file) {
-  writeFileSync(file,resultsPage(results));
+export async function writeResultsPage(results,file,opts={}) {
+  writeFileSync(file,resultsPage(results,opts));
 }

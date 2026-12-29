@@ -7,6 +7,7 @@ import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync}
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {inlineThemeFonts} from './theme-fonts.mjs';
+import {resultsPage} from './concept-results-page.mjs';
 import {
   loadKickoffCheckpoints,
   renderCheckpointSectionsHtml,
@@ -34,6 +35,7 @@ const STYLE = `:root{
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 var(--body)}
+a{color:var(--blue)}
 header.site-header{background:var(--navy);color:#ffffff;border-bottom:4px solid var(--orange)}
 .site-bar{max-width:78rem;margin:0 auto;padding:0 clamp(14px,3vw,40px);min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:14px 24px}
 .site-brand{display:inline-flex;align-items:center;gap:.7rem;font:700 21px/1 var(--body);letter-spacing:-.03em;color:#ffffff}
@@ -85,6 +87,8 @@ h3{font-size:1.3rem}
 .opp-table th,.opp-table td{padding:6px 8px;border-bottom:1px solid #e4ecef;text-align:left;vertical-align:top}
 .opp-table th{background:#f0f5f8;font:700 .72rem var(--mono);text-transform:uppercase;color:var(--navy)}
 .opp-table td.n{text-align:right}
+.opp-table a{color:var(--blue);font-weight:700;text-decoration:none}
+.opp-table a:hover{text-decoration:underline}
 `;
 
 export function extractStorageCapacity(obj) {
@@ -1296,7 +1300,19 @@ export function buildConceptShowcase({
   for (const sp of [...studyPages, ...soloStudyPages, ...opportunityStudyPages]) {
     const abs = path.resolve(sp);
     const base = path.basename(abs);
-    cpSync(abs, path.join(studiesOut, base));
+    const outPath = path.join(studiesOut, base);
+    const sibJson = abs.replace(/\.html$/i, '.json');
+    let rendered = false;
+    if (sibJson !== abs && existsSync(sibJson)) {
+      try {
+        const jsonDoc = JSON.parse(readFileSync(sibJson, 'utf8'));
+        if (jsonDoc?.schema === 'agent-frc/concept-results@1') {
+          writeFileSync(outPath, resultsPage(jsonDoc, {backHref: '../index.html'}), 'utf8');
+          rendered = true;
+        }
+      } catch { /* fall back to copying the existing HTML page */ }
+    }
+    if (!rendered) cpSync(abs, outPath);
     copiedStudies.push({label: base.replace(/\.html$/i, ''), href: `studies/${base}`, stem: base.replace(/\.html$/i, '')});
   }
 
