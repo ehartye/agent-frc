@@ -63,6 +63,7 @@
       "hydrated-field-viewer-glb.test.mjs",
       "kernel-layout-size.test.mjs",
       "kickoff-checkpoints.test.mjs",
+      "kickoff-live-workbench.test.mjs",
       "kickoff-meta-discovery.test.mjs",
       "kickoff-storyboard.test.mjs",
       "kickoff.test.mjs",
