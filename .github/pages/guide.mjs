@@ -22,6 +22,7 @@ export const stages = [
     docs: [
       ['Student-in-the-loop Kickoff checkpoints, live workbench, and static showcase', 'docs/kickoff-checkpoints.md'],
       ['Multi-fidelity simulation & curve credibility (CP1–CP4)', 'docs/kickoff-checkpoints.md#multi-fidelity-simulation--curve-credibility'],
+      ['Compare whole-robot archetypes and co-packaging at CP2', 'docs/archetype-search.md'],
       ['Find roles and run a matched alliance study', 'docs/season-meta-lab.md'],
       ['Imagine partner execution, counter-defense and match ecosystems', 'docs/concept-behaviors.md'],
       ['Empirical meta matrix, pressure sweeps, and balanced ecosystem export', 'docs/kickoff-meta-tournament.md'],
