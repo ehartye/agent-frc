@@ -16,6 +16,8 @@ At Kickoff, [select the game from the prepared design kernel](docs/project-rules
 | **Conceptual to Preliminary** | [Block out the whole robot](skills/frc-preliminary-design/SKILL.md). Check mission clearance, mass, and loaded voltage. Run trials that could change the layout. | An effective, versioned preliminary design with its handoff. |
 | **Preliminary to Detailed** | Start from that release. [Model the parts and joints in Fusion](skills/frc-detailed-design/SKILL.md) and [review mechanical readiness](skills/frc-mechanical-readiness/SKILL.md) before accepting the design. | An effective detailed revision with fabrication information and a bench-test record. |
 
+[Compare a task and size a mechanism](docs/design-fit.md) across both milestones. Set `FRC_EXAMPLE_PROVIDER` to the absolute path of a trusted local Python script supporting `fit --json`. From the plugin root, run `node scripts/design-fit.mjs conceptual plan.json > concept-report.json` for candidate `roller-a`, then `node scripts/design-fit.mjs preliminary concept-report.json refinement.json` to compare roller gaps and gearing. Keep both reports private. Without a provider, the command preserves the task and identifies the evidence gap.
+
 When a layout breaks an accepted assumption or a detailed component exceeds its reserved space, revisit the decision that set that constraint. [Design handoffs and return criteria](docs/design-phase-detail.md)
 
 ## Practice and develop robot code

@@ -47,6 +47,7 @@
       "decision-chain.test.mjs",
       "design-artifact.test.mjs",
       "design-audit.test.mjs",
+      "design-fit.test.mjs",
       "design-iterations.test.mjs",
       "design-methods.test.mjs",
       "design-versions.test.mjs",
