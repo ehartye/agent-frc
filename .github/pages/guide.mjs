@@ -41,6 +41,7 @@ export const stages = [
     docs: [
       ['Conceptual design and field rehearsal', 'docs/design-phase-detail.md'],
       ['Live Kickoff workbench (showcase:serve) vs. static GitHub Pages', 'docs/kickoff-checkpoints.md#live-interactive-workbench-showcaseserve-vs-static-github-pages'],
+      ['Compare the task before choosing a motor', 'docs/design-fit.md#conceptual-design'],
       ['Compare historical design examples', 'docs/concept-examples.md'],
       ['Describe and rehearse a concept bot', 'docs/concept-bots.md'],
       ['Composable behaviors, driver profiles and custom escape hatch', 'docs/concept-behaviors.md'],
@@ -55,6 +56,7 @@ export const stages = [
     skills: ['frc-preliminary-design', 'frc-swerve', 'frc-start-over'],
     docs: [
       ['Three design phases and their exit criteria', 'docs/design-phase-detail.md'],
+      ['Sweep candidate gearing and geometry against the original task', 'docs/design-fit.md#preliminary-design'],
       ['Compare a calculated lift or launch with cited examples', 'docs/preliminary-motion.md'],
       ['Run the layout check and read the issued verdict', 'docs/preliminary-design.md#run-the-check'],
       ['Compare modeled mass, cargo bay containment, discrete packing, launch-cone self-clearance and loaded drive budgets', 'docs/preliminary-design.md#mass-and-voltage-budgets'],
