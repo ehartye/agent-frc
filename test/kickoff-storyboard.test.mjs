@@ -502,3 +502,61 @@ test('kickoff-storyboard: exploratory checkpoint renders EXPLORATORY badge', () 
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('kickoff-storyboard: unapproved CP1 marks only CP1 active (others upcoming) and embeds rough-cut 3D preview drawers', () => {
+  // Catches all 4 checkpoints showing NEXT UP simultaneously or missing inline rough-cut 3D motion preview drawers.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-cp1-active-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    writeJsonWithSha(path.join(kickoffDir, 'motions-catalog.json'), {
+      schema: 'agent-frc/kickoff-motions-catalog@1',
+      season: 'Synthetic Yard Season',
+      kernelRevision: '0000000',
+      clock: {autoS: 15, teleopS: 135, endgameWindowS: 20, robotsPerAlliance: 3},
+      robotLimits: {maxMassKg: 54.4, massRule: 'R102', maxPerimeterM: 3.05, startHeightM: 1.05, inPlayHeightM: 1.2},
+      pieces: [{id: 'orb', term: 'ORB', shape: 'BALL', narrowMm: 150, massKg: 0.2}],
+      supplyContext: [{id: 'supply-chute', actor: 'Human Player', title: 'Human Player: CHUTE -> FIELD', summary: 'Human player introduces ORBs.'}],
+      motions: [
+        {
+          id: 'score-orb-goal',
+          kind: 'scoring',
+          title: 'ORB scored in GOAL',
+          period: 'auto+teleop',
+          pieces: ['orb'],
+          targetKey: 'goal',
+          points: 2,
+          pointsSummary: 'Auto: 2 pts · Teleop: 1 pt',
+          fromLocation: 'Midfield staging',
+          toLocation: 'GOAL',
+          plainDescription: 'Pick up ORB from midfield and launch into GOAL.',
+          designQuestion: 'Where does intake cadence flatten out?',
+          ruleCitations: ['G201'],
+        },
+      ],
+    });
+    const replaysDir = path.join(dir, 'packed-replays');
+    mkdirSync(replaysDir, {recursive: true});
+    writeFileSync(path.join(replaysDir, 'index.html'), '<!doctype html><html><body>Replay Viewer</body></html>\n', 'utf8');
+    writeFileSync(path.join(replaysDir, 'manifest.json'), JSON.stringify({
+      schema: 'agent-frc/concept-replay-manifest@1',
+      seasonLabel: 'Synthetic Yard Season',
+      runs: [{id: 'cp1-score-orb-goal', title: 'Rough Cut: Score ORB', solo: true, score: {blue: 20, red: 0}, candidates: [{id: 'placeholder', slots: ['B1']}]}],
+    }, null, 2) + '\n', 'utf8');
+
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const res = buildConceptShowcase({kickoffDir, replaysDir, outDir});
+    assert.deepEqual(res.checkpointStatuses, {cp1: 'next-up', cp2: 'upcoming', cp3: 'upcoming', cp4: 'upcoming'});
+
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /ACTIVE · IN REVIEW/);
+    assert.match(html, /UPCOMING/);
+    assert.match(html, /Field Supply &amp; Human Feed Context/);
+    assert.match(html, /details class="cp-anim-drawer" data-replay-url="replays\/index\.html\?run=cp1-score-orb-goal&amp;bot=B1"/);
+    assert.match(html, /Watch Rough-Cut 3D Motion/);
+    assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

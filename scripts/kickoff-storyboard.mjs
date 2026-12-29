@@ -17,7 +17,8 @@ export const STORYBOARD_STYLE = `
 .cp-step[data-status="approved"]{border-top-color:var(--good)}
 .cp-step[data-status="exploratory"]{border-top-color:#c96d27}
 .cp-step[data-status="stale"]{border-top-color:#b3261e;background:#fff7f6}
-.cp-step[data-status="next-up"]{border-top-color:var(--blue);opacity:.92}
+.cp-step[data-status="next-up"]{border-top-color:var(--orange);background:#fffdf9;box-shadow:0 3px 10px rgba(20,47,99,.07)}
+.cp-step[data-status="upcoming"]{border-top-color:#cad6dc;opacity:.68}
 .cp-step-head{display:flex;justify-content:space-between;align-items:center;gap:6px}
 .cp-step-num{font:700 .72rem var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .cp-step-title{font:700 1.02rem var(--display);color:var(--navy);line-height:1.15}
@@ -26,8 +27,22 @@ export const STORYBOARD_STYLE = `
 .cp-pill--approved{background:var(--good-bg);color:var(--good);border-color:#96ccb4}
 .cp-pill--exploratory{background:#fae3ce;color:#8a4018;border-color:#d79b68}
 .cp-pill--stale{background:#fbe1dc;color:#932917;border-color:#d98b7c}
-.cp-pill--next{background:#e8eef3;color:var(--navy);border-color:var(--line)}
+.cp-pill--next{background:#fff0e0;color:#8a4018;border-color:#e8a870}
+.cp-pill--upcoming{background:#edf2f5;color:var(--muted);border-color:#d0dce2}
 .cp-pill--tweak{background:#eaf2fb;color:var(--blue);border-color:#9fc0e6}
+.cp-supply-box{background:#f3f7fa;border:1px solid #cddbe3;border-left:4px solid var(--blue);padding:11px 14px;border-radius:4px;margin:.7rem 0 1.2rem}
+.cp-supply-box h3{font-size:1.02rem;margin:0 0 6px}
+.cp-supply-list{margin:0;padding-left:1.15rem;display:grid;gap:4px;font-size:.88rem}
+.cp-group-head{margin:1.35rem 0 .6rem;font-size:1.22rem;color:var(--navy);border-bottom:1px solid #dbe5ea;padding-bottom:4px}
+.cp-route-bar{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 8px;border-radius:3px;background:#eef5fc;color:var(--navy);font:600 .78rem var(--mono);border:1px solid #c9ddf2}
+.cp-design-q{margin:0;padding:7px 10px;background:#f7fafc;border-left:3px solid var(--blue);font-size:.85rem;color:var(--ink)}
+.cp-anim-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px}
+.cp-anim-drawer{width:100%}
+.cp-anim-drawer summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:4px;font:700 .84rem var(--body);background:var(--orange);color:var(--ink);border:1px solid var(--ink)}
+.cp-anim-drawer summary::-webkit-details-marker{display:none}
+.cp-anim-drawer[open] summary{background:var(--navy);color:#ffffff;border-color:var(--navy)}
+.cp-anim-mount{margin-top:8px}
+.cp-anim-iframe{width:100%;height:340px;border:1px solid var(--line);border-radius:4px;background:#0e1b2d;display:block}
 .cp-hash{font:500 .72rem var(--mono);color:var(--muted);background:#f0f5f8;padding:1px 5px;border-radius:3px}
 .cp-section{margin:1.8rem 0 2.2rem;padding-top:1.2rem;border-top:2px solid #dbe5ea}
 .cp-section-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px 16px;margin-bottom:.8rem}
@@ -280,9 +295,10 @@ export function loadKickoffCheckpoints({
     {
       id: 'cp1',
       number: 1,
-      title: '1. Scoring Motions',
+      title: '1. Robot Motions & Scope',
       href: '#cp1-motions',
       ...cp1,
+      hasInputs: Boolean(catalogEntry),
     },
     {
       id: 'cp2',
@@ -290,6 +306,7 @@ export function loadKickoffCheckpoints({
       title: '2. Motion Curves & Archetypes',
       href: '#cp2-archetypes',
       ...cp2,
+      hasInputs: Boolean(narrativesEntry),
     },
     {
       id: 'cp3',
@@ -297,6 +314,7 @@ export function loadKickoffCheckpoints({
       title: '3. Meta, Role & Candidate Pool',
       href: '#cp3-role-candidates',
       ...cp3Step,
+      hasInputs: Boolean(metaEntry || cp3a.present),
       subHashes: [cp3a.sha256 ? `3a:${shortHash(cp3a.sha256)}` : null, cp3b.sha256 ? `3b:${shortHash(cp3b.sha256)}` : null].filter(Boolean),
     },
     {
@@ -305,8 +323,23 @@ export function loadKickoffCheckpoints({
       title: '4. Tournament & Selection',
       href: '#candidates',
       ...cp4,
+      hasInputs: false,
     },
   ];
+
+  // Only the first unapproved checkpoint is active ("NEXT UP" / "ACTIVE · IN REVIEW"); later ones are "UPCOMING".
+  let foundActive = false;
+  for (const step of steps) {
+    if (step.status === 'next-up') {
+      if (!foundActive) {
+        foundActive = true;
+        step.label = step.hasInputs ? 'ACTIVE · IN REVIEW' : 'NEXT UP';
+      } else {
+        step.status = 'upcoming';
+        step.label = 'UPCOMING';
+      }
+    }
+  }
 
   const hasAnyCheckpoints = Boolean(
     catalogEntry || scopeEntry || narrativesEntry || archetypesEntry || metaEntry || roleEntry || poolEntry,
@@ -352,6 +385,7 @@ function pillClass(status) {
   if (status === 'approved') return 'cp-pill cp-pill--approved';
   if (status === 'exploratory') return 'cp-pill cp-pill--exploratory';
   if (status === 'stale') return 'cp-pill cp-pill--stale';
+  if (status === 'upcoming') return 'cp-pill cp-pill--upcoming';
   return 'cp-pill cp-pill--next';
 }
 
@@ -507,10 +541,11 @@ export function renderCheckpointStepperHtml(state) {
   </nav>`;
 }
 
-function renderCp1Section(state, {hasReplays, replayHrefPrefix}) {
+function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
   const {motionCatalog, motionScope, checkpoints} = state;
   if (!motionCatalog && !motionScope) return '';
   const cp1 = checkpoints.cp1;
+  const runIdSet = new Set((allRuns || []).map(r => r?.id).filter(Boolean));
 
   const decisionByMotion = new Map();
   for (const d of motionScope?.decisions || []) {
@@ -555,15 +590,26 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix}) {
     stripParts.push(`<span><b>Pieces:</b> ${motionCatalog.pieces.map(p => esc(p.term || p.id)).join(', ')}</span>`);
   }
 
-  const cardsHtml = mergedMotions.map(({motion: m, decision: d}) => {
+  const supplyItems = Array.isArray(motionCatalog?.supplyContext) ? motionCatalog.supplyContext : [];
+  const supplyHtml = supplyItems.length
+    ? `<aside class="cp-supply-box">
+        <h3>Field Supply &amp; Human Feed Context (Not Robot Mechanisms)</h3>
+        <ul class="cp-supply-list">
+          ${supplyItems.map(s => `<li><strong>${esc(s.title || `${s.fromLocation} -> ${s.toLocation}`)}:</strong> ${esc(s.summary || '')}</li>`).join('\n')}
+        </ul>
+      </aside>`
+    : '';
+
+  let hasAnyCardReplay = false;
+  const renderCard = ({motion: m, decision: d}) => {
     const disp = d?.disposition || 'unscoped';
     const dispBadge = disp === 'analyze'
       ? '<span class="cp-pill cp-pill--approved">ANALYZE</span>'
       : disp === 'defer'
         ? '<span class="cp-pill cp-pill--exploratory">DEFER</span>'
         : disp === 'exclude'
-          ? '<span class="cp-pill cp-pill--next">EXCLUDE</span>'
-          : '<span class="cp-pill cp-pill--next">CATALOGED</span>';
+          ? '<span class="cp-pill cp-pill--upcoming">EXCLUDE</span>'
+          : '<span class="cp-pill cp-pill--next">NEEDS DECISION</span>';
     const cycleTxt = Array.isArray(m.estCycleRangeS) && m.estCycleRangeS.length === 2
       ? `${num(m.estCycleRangeS[0])}–${num(m.estCycleRangeS[1])} s`
       : '—';
@@ -573,29 +619,66 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix}) {
     const tweaksHtml = d?.tweaks && typeof d.tweaks === 'object' && Object.keys(d.tweaks).length
       ? `<div class="cp-tags">${Object.entries(d.tweaks).map(([k, v]) => `<span class="cp-pill cp-pill--tweak" data-param="${esc(`${m.id}.${k}`)}">${esc(k)}=${esc(v)}</span>`).join('')}</div>`
       : '';
+    const routeBar = (m.fromLocation || m.toLocation)
+      ? `<div class="cp-route-bar"><span>${esc(m.fromLocation || 'Start')}</span><span>→</span><span>${esc(m.toLocation || 'Target')}</span></div>`
+      : '';
+    const bodyText = m.plainDescription || m.summary || '';
+    const designQ = m.designQuestion
+      ? `<p class="cp-design-q"><strong>CP2 study question:</strong> ${esc(m.designQuestion)}</p>`
+      : '';
+    const resolvedRunId = m.replayRunId || (runIdSet.has(`cp1-${m.id}`) ? `cp1-${m.id}` : null);
+    let animHtml = '';
+    if (hasReplays && resolvedRunId) {
+      hasAnyCardReplay = true;
+      const runHref = `${replayHrefPrefix}?run=${encodeURIComponent(resolvedRunId)}&bot=B1`;
+      animHtml = `<div class="cp-anim-actions">
+        <details class="cp-anim-drawer" data-replay-url="${esc(runHref)}">
+          <summary>▶ Watch Rough-Cut 3D Motion</summary>
+          <div class="cp-anim-mount"></div>
+        </details>
+        <a class="cta secondary" href="${esc(runHref)}">Open Full 3D Viewer ↗</a>
+      </div>`;
+    }
 
     return `<article class="cp-motion-card" data-checkpoint="cp1" data-param="${esc(m.id)}" data-disposition="${esc(disp)}">
       <div class="cp-card-top">
         <div>
           <h3>${esc(m.title || m.id)}</h3>
-          <p class="muted" style="margin:2px 0 0"><code>${esc(m.id)}</code>${m.kind ? ` · ${esc(m.kind)}` : ''}${m.period ? ` · ${esc(m.period)}` : ''}</p>
+          <p class="muted" style="margin:2px 0 0"><code>${esc(m.id)}</code>${m.period ? ` · ${esc(m.period)}` : ''}</p>
         </div>
         ${dispBadge}
       </div>
-      ${m.summary ? `<p style="margin:0;font-size:.9rem">${esc(m.summary)}</p>` : ''}
+      ${routeBar}
+      ${bodyText ? `<p style="margin:0;font-size:.93rem;line-height:1.48">${esc(bodyText)}</p>` : ''}
+      ${designQ}
       <dl class="cp-kv">
-        <div><dt>Points</dt><dd>${m.points != null ? esc(m.points) : '—'}</dd></div>
+        <div><dt>Points</dt><dd>${esc(m.pointsSummary || (m.points != null ? m.points : '—'))}</dd></div>
         <div><dt>RP</dt><dd>${m.rpContribution ? esc(m.rpContribution) : '—'}</dd></div>
-        <div><dt>Supply cap</dt><dd>${m.supplyCap != null ? esc(m.supplyCap) : '—'}</dd></div>
         <div><dt>Clearance</dt><dd>${m.clearanceHeightM != null ? `${esc(num(m.clearanceHeightM, 2))} m` : '—'}</dd></div>
         <div><dt>Est. cycle</dt><dd>${esc(cycleTxt)}</dd></div>
       </dl>
-      ${m.windowNote ? `<p class="muted" style="margin:0;font-size:.82rem"><strong>Window:</strong> ${esc(m.windowNote)}</p>` : ''}
+      ${m.windowNote ? `<p class="muted" style="margin:0;font-size:.82rem"><strong>Window / rule note:</strong> ${esc(m.windowNote)}</p>` : ''}
+      ${animHtml}
       ${cites}
-      ${d?.reason ? `<p style="margin:0;font-size:.86rem"><strong>Decision:</strong> ${esc(d.reason)}</p>` : ''}
+      ${d?.reason ? `<p style="margin:0;font-size:.86rem"><strong>Team decision:</strong> ${esc(d.reason)}</p>` : ''}
       ${tweaksHtml}
     </article>`;
-  }).join('\n');
+  };
+
+  const groups = [
+    {label: 'Scoring & Piece-Handling Motions', items: mergedMotions.filter(x => x.motion.kind === 'scoring' || x.motion.kind === 'feed_route')},
+    {label: 'Endgame & Climb Motions', items: mergedMotions.filter(x => x.motion.kind === 'endgame')},
+    {label: 'Midfield Route & Envelope Regimes', items: mergedMotions.filter(x => x.motion.kind === 'traversal')},
+    {label: 'Other Motions', items: mergedMotions.filter(x => !['scoring', 'feed_route', 'endgame', 'traversal'].includes(x.motion.kind))},
+  ].filter(g => g.items.length > 0);
+
+  const groupedHtml = groups.length > 1
+    ? groups.map(g => `<h3 class="cp-group-head">${esc(g.label)} (${g.items.length})</h3><div class="cp-motion-grid">${g.items.map(renderCard).join('\n')}</div>`).join('\n')
+    : `<div class="cp-motion-grid">${mergedMotions.map(renderCard).join('\n') || '<p class="muted">No candidate motions listed.</p>'}</div>`;
+
+  const drawerScript = hasAnyCardReplay
+    ? `<script>(function(){document.querySelectorAll('details.cp-anim-drawer').forEach(function(el){el.addEventListener('toggle',function(){var m=el.querySelector('.cp-anim-mount');if(!m)return;if(el.open){var f=document.createElement('iframe');f.className='cp-anim-iframe';f.src=el.dataset.replayUrl||'';f.title='Rough-cut 3D motion preview';m.innerHTML='';m.appendChild(f);}else{m.innerHTML='';}});});})();</script>`
+    : '';
 
   const explorerLink = hasReplays
     ? `<a class="cta secondary" href="${esc(replayHrefPrefix)}">Open 3D Field Explorer</a>`
@@ -604,8 +687,8 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix}) {
   return `<section class="cp-section" id="cp1-motions" data-checkpoint="cp1">
     <div class="cp-section-head">
       <div>
-        <p class="eyebrow">Checkpoint 1 · Scoring Motions &amp; Scope</p>
-        <h2>1. Scoring Motions (${mergedMotions.length})</h2>
+        <p class="eyebrow">Checkpoint 1 · Candidate Robot Motions &amp; Scope</p>
+        <h2>1. Candidate Robot Motions &amp; Route Regimes (${mergedMotions.length})</h2>
       </div>
       <div class="cp-tags" style="align-items:center">
         <span class="${pillClass(cp1.status)}">${esc(cp1.label)}</span>
@@ -613,10 +696,13 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix}) {
         ${explorerLink}
       </div>
     </div>
+    ${!motionScope ? '<p class="muted" style="margin:.2rem 0 .8rem">Review each physical robot motion and midfield route regime below, then tell your coach/agent which ones to <strong>ANALYZE</strong> (run sensitivity sweeps in CP2), <strong>DEFER</strong> (keep as context), or <strong>EXCLUDE</strong>.</p>' : ''}
     ${cp1.stale ? `<div class="cp-stale-alert"><strong>Stale checkpoint:</strong> ${esc(cp1.staleReasons.join('; '))}</div>` : ''}
     ${motionScope?.rationale ? `<div class="cp-rationale"><strong>Team scope rationale:</strong> ${esc(motionScope.rationale)}</div>` : ''}
     ${stripParts.length ? `<div class="cp-strip">${stripParts.join('')}</div>` : ''}
-    <div class="cp-motion-grid">${cardsHtml || '<p class="muted">No scoring motions listed.</p>'}</div>
+    ${supplyHtml}
+    ${groupedHtml}
+    ${drawerScript}
   </section>`;
 }
 
@@ -814,10 +900,10 @@ function renderCp3Section(state) {
   </section>`;
 }
 
-export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayHrefPrefix = 'replays/index.html'} = {}) {
+export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayHrefPrefix = 'replays/index.html', allRuns = []} = {}) {
   if (!state || !state.hasAnyCheckpoints) return '';
   return [
-    renderCp1Section(state, {hasReplays, replayHrefPrefix}),
+    renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns}),
     renderCp2Section(state, {hasReplays, replayHrefPrefix}),
     renderCp3Section(state),
   ].filter(Boolean).join('\n');
