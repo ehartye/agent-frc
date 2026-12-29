@@ -299,6 +299,17 @@ def _supply_caps_by_piece(answers_doc: dict[str, Any], robots_per: int) -> dict[
     return caps
 
 
+def _supply_zones(answers_doc: dict[str, Any]) -> list[str]:
+    """Return human-readable pickup/staging locations from native supply rows."""
+    seen: list[str] = []
+    for row in (answers_doc.get("supply") or {}).get("supplies") or ():
+        for key in ("where", "at", "zone"):
+            loc = _resolve_place_label(row.get(key), "")
+            if loc and loc.upper() not in ("FIELD", "ROBOT", "ALLIANCE") and loc not in seen:
+                seen.append(loc)
+    return seen
+
+
 def _rp_map(answers_doc: dict[str, Any]) -> dict[str, str]:
     """Map achievement row id / term -> RP threshold description."""
     out: dict[str, str] = {}
@@ -309,7 +320,7 @@ def _rp_map(answers_doc: dict[str, Any]) -> dict[str, str]:
         if q != "RankingPoints" and not thr:
             continue
         rp_val = _si(val, 1.0) or 1.0
-        aw_term = str(aw.get("term") or (aw.get("achievement") or {}).get("term") or "bonus RP")
+        aw_term = _term_text(aw.get("term")) or _term_text((aw.get("achievement") or {}).get("term")) or "bonus RP"
         if not isinstance(thr, dict):
             continue
         at_least = _si(thr.get("at_least"))
@@ -319,12 +330,51 @@ def _rp_map(answers_doc: dict[str, Any]) -> dict[str, str]:
         for key in ("counts", "sums"):
             for item in thr.get(key) or ():
                 if isinstance(item, dict):
-                    t = str(item.get("term") or "").strip().lower()
+                    t = _term_text(item.get("term")).lower()
                     if t:
                         out[t] = note
                     for r in _citations(item):
                         out[r] = note
     return out
+
+
+def _strip_phase_qualifiers(text: str) -> tuple[str, str | None]:
+    """Strip parenthetical auto/teleop qualifiers from a title, returning (clean_title, note)."""
+    s = str(text or "").strip()
+    notes: list[str] = []
+    def _repl(m: re.Match[str]) -> str:
+        inner = m.group(1).strip()
+        if re.search(r"\b(auto|teleop|max|not\s+amplified|amplified)\b", inner, re.IGNORECASE):
+            notes.append(inner)
+            return ""
+        return m.group(0)
+    cleaned = re.sub(r"\s*\(([^)]+)\)", _repl, s).strip()
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned or s, ("; ".join(notes) if notes else None)
+
+
+def _format_points_summary(pts_by_period: dict[str, list[int | float]]) -> tuple[int | float, str]:
+    order = ("auto", "teleop", "endgame", "match")
+    labels = {"auto": "Auto", "teleop": "Teleop", "endgame": "Endgame", "match": "Match"}
+    parts: list[str] = []
+    all_pts: list[int | float] = []
+    for per in order:
+        vals = sorted({v for v in pts_by_period.get(per, ())})
+        if not vals:
+            continue
+        all_pts.extend(vals)
+        if len(vals) == 1:
+            v = vals[0]
+            unit = "pt" if v == 1 else "pts"
+            parts.append(f"{labels[per]}: {v} {unit}")
+        else:
+            parts.append(f"{labels[per]}: {vals[0]}–{vals[-1]} pts")
+    peak = max(all_pts) if all_pts else 0
+    return peak, " · ".join(parts) if parts else f"{peak} pts"
+
+
+def _fmt_m_in(meters: float) -> str:
+    return f"{meters:.3f} m ({meters / 0.0254:.1f} in)"
 
 
 def _period_label(periods: list[Any], clock_phases: list[dict[str, Any]]) -> str:
@@ -420,12 +470,15 @@ def extract_motions_catalog(
     pieces = _extract_pieces(answers_doc)
     caps = _supply_caps_by_piece(answers_doc, clock["robotsPerAlliance"])
     rp_by_ach = _rp_map(answers_doc)
+    supply_locs = _supply_zones(answers_doc)
+    pieces_by_id = {p["id"]: p for p in pieces}
     clock_phases = list((answers_doc.get("clock") or {}).get("phases") or ())
     field_len = _field_length_m(answers_doc)
     target_heights = _target_heights_from_field(answers_doc, field)
 
     resolved_season = season_id or str((answers_doc.get("identity") or {}).get("season") or (answers_doc.get("season") or {}).get("game_name") or "custom-season")
     motions: list[dict[str, Any]] = []
+    supply_context: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
 
     def _unique_id(base: str) -> str:
@@ -457,9 +510,10 @@ def extract_motions_catalog(
                     named_field_things.append((t_term, t_slug))
     named_field_things.sort(key=lambda pair: len(pair[0]), reverse=True)
 
-    # 1. Scoring & Endgame motions from scoring.awards (merging conditional phase-schedule duplicates)
+    # 1. Scoring & Endgame motions from scoring.awards (merging Auto/Teleop & shift duplicates for the same physical robot action)
     scoring_awards = list((answers_doc.get("scoring") or {}).get("awards") or ())
     merged_award_index: dict[tuple[Any, ...], dict[str, Any]] = {}
+    merged_pts_map: dict[str, dict[str, list[int | float]]] = {}
     scored_targets: set[str] = set()
     for aw in scoring_awards:
         ach = aw.get("achievement") or {}
@@ -475,22 +529,29 @@ def extract_motions_catalog(
         cites = _citations(aw)
         ach_term = _term_text(ach.get("term")) or _trace_label(ach) or _term_text(aw.get("term")) or _trace_id_slug(aw) or "target"
         aw_term = _term_text(aw.get("term")) or ach_term
+        clean_title, qual_note = _strip_phase_qualifiers(aw_term)
         aw_targets = [_resolve_place_label(t) for t in (aw.get("targets") or ())]
         aw_targets = [t for t in aw_targets if t]
         if aw_targets:
             target_key = _slug(aw_targets[0], "field-target")
+            target_disp = aw_targets[0]
         else:
             inferred = ""
+            inferred_disp = ""
             haystack = f"{aw_term} {ach_term}".lower()
             for term_txt, t_slug in named_field_things:
                 if re.search(rf"(?:^|\W){re.escape(term_txt.lower())}(?:$|\W)", haystack):
                     inferred = t_slug
+                    inferred_disp = term_txt
                     break
             target_key = inferred or _trace_id_slug(aw) or _slug(ach_term, "target")
+            target_disp = inferred_disp or target_key.upper()
         period = _period_label(list(aw.get("periods") or ()), clock_phases)
 
         states = ach.get("states") or ()
         window_parts: list[str] = []
+        if qual_note:
+            window_parts.append(qual_note)
         for st in states:
             if isinstance(st, dict):
                 st_name = _term_text(st.get("state")) or _term_text(st.get("term"))
@@ -515,27 +576,34 @@ def extract_motions_catalog(
             or any(tok in ach_term.lower() for tok in ("climb", "park", "hang", "level", "perch", "ascend", "elevate", "dock", "cage", "rung"))
         )
         if is_endgame:
-            eff_period = "endgame" if period == "match" else period
-            disp_title = f"{aw_term} (auto)" if (eff_period == "auto" and not aw_term.lower().endswith("(auto)")) else aw_term
+            eff_period = "auto" if period == "auto" else "endgame"
             default_win = "During auto phase" if eff_period == "auto" else (f"Final {clock['endgameWindowS']}s window" if clock["endgameWindowS"] else None)
             eff_win = window_note or default_win
-            merge_key = ("endgame", disp_title, eff_period, pts_num, (), target_key)
+            merge_key = ("endgame", _slug(clean_title, target_key))
             if merge_key in merged_award_index:
                 existing = merged_award_index[merge_key]
+                merged_pts_map[existing["id"]].setdefault(eff_period, []).append(pts_num)
+                if eff_period not in existing["period"]:
+                    existing["period"] = "auto+endgame"
                 for c in cites:
                     if c not in existing["ruleCitations"]:
                         existing["ruleCitations"].append(c)
                 if eff_win and eff_win not in str(existing.get("windowNote") or ""):
                     existing["windowNote"] = f"{existing['windowNote']}; {eff_win}" if existing.get("windowNote") else eff_win
+                if rp_note and not existing.get("rpContribution"):
+                    existing["rpContribution"] = rp_note
                 continue
             est_cycle = [3.0, 12.0] if any(tok in ach_term.lower() for tok in ("high", "top", "deep", "3", "level-3")) else [2.0, 8.0]
+            mid = _unique_id(f"endgame-{clean_title}")
+            merged_pts_map[mid] = {eff_period: [pts_num]}
             entry = {
-                "id": _unique_id(f"endgame-{aw_term}-{eff_period}" if eff_period == "auto" else f"endgame-{aw_term}"),
+                "id": mid,
                 "kind": "endgame",
-                "title": disp_title,
+                "title": clean_title,
                 "period": eff_period,
                 "pieces": [],
                 "targetKey": target_key,
+                "targetDisplay": target_disp,
                 "points": pts_num,
                 "rpContribution": rp_note,
                 "windowNote": eff_win,
@@ -543,33 +611,40 @@ def extract_motions_catalog(
                 "clearanceHeightM": target_heights.get(target_key),
                 "estCycleRangeS": est_cycle,
                 "ruleCitations": cites,
-                "summary": f"Endgame robot task '{disp_title}' worth {pts_num} pts" + (f" ({rp_note})" if rp_note else "") + ".",
+                "summary": f"Endgame robot task '{clean_title}' worth {pts_num} pts" + (f" ({rp_note})" if rp_note else "") + ".",
             }
             merged_award_index[merge_key] = entry
             motions.append(entry)
         elif aw_pieces:
             scored_targets.add(target_key)
-            disp_title = f"{aw_term} ({period})" if period != "match" else aw_term
-            merge_key = ("scoring", disp_title, period, pts_num, tuple(aw_pieces), target_key)
+            merge_key = ("scoring", tuple(aw_pieces), target_key)
             if merge_key in merged_award_index:
                 existing = merged_award_index[merge_key]
+                merged_pts_map[existing["id"]].setdefault(period, []).append(pts_num)
+                if existing["period"] != period and existing["period"] != "auto+teleop":
+                    existing["period"] = "auto+teleop"
                 for c in cites:
                     if c not in existing["ruleCitations"]:
                         existing["ruleCitations"].append(c)
                 if window_note and window_note not in str(existing.get("windowNote") or ""):
                     existing["windowNote"] = f"{existing['windowNote']}; {window_note}" if existing.get("windowNote") else window_note
+                if rp_note and not existing.get("rpContribution"):
+                    existing["rpContribution"] = rp_note
                 continue
             cap = sum(caps.get(p, 0) for p in aw_pieces) or caps.get("*") or None
             h_m = target_heights.get(target_key)
             travel_lo = max(1.5, round(field_len * 0.22 / 4.2, 1))
             travel_hi = max(travel_lo + 1.5, round(field_len * 0.55 / 3.0 + (0.8 if (h_m or 0) > 1.0 else 0.3), 1))
+            mid = _unique_id(f"score-{clean_title}")
+            merged_pts_map[mid] = {period: [pts_num]}
             entry = {
-                "id": _unique_id(f"score-{aw_term}-{period}"),
+                "id": mid,
                 "kind": "scoring",
-                "title": disp_title,
+                "title": clean_title,
                 "period": period,
                 "pieces": aw_pieces,
                 "targetKey": target_key,
+                "targetDisplay": target_disp,
                 "points": pts_num,
                 "rpContribution": rp_note,
                 "windowNote": window_note,
@@ -577,12 +652,12 @@ def extract_motions_catalog(
                 "clearanceHeightM": h_m,
                 "estCycleRangeS": [travel_lo, travel_hi],
                 "ruleCitations": cites,
-                "summary": f"Score {', '.join(aw_pieces)} into {target_key} during {period} for {pts_num} pts" + (f" ({window_note})" if window_note else "") + ".",
+                "summary": f"Score {', '.join(aw_pieces)} into {target_disp} for {pts_num} pts.",
             }
             merged_award_index[merge_key] = entry
             motions.append(entry)
 
-    # 2. Feed / banking routes from supply.routes
+    # 2. Supply routes: keep ROBOT banking/feeding routes in motions[]; move Human/Field supply routes to supplyContext[]
     for idx, route in enumerate((answers_doc.get("supply") or {}).get("routes") or (), 1):
         actor_term = _term_text(route.get("moved_by"))
         if "STAFF" in actor_term.upper():
@@ -593,39 +668,54 @@ def extract_motions_catalog(
         to_t = _resolve_place_label(route.get("to"), "") or (through_list[0] if through_list else "FIELD")
         if "ROBOT" in actor_term.upper() and from_t.upper() == "FIELD" and any(_slug(th) in scored_targets for th in through_list):
             continue
+        r_label = _trace_label(route)
+        if "ROBOT" not in actor_term.upper():
+            actor_kind = "Human Player" if ("HUMAN" in actor_term.upper() or (not actor_term and to_t.upper() == "FIELD")) else "Field Recirculation"
+            supply_context.append({
+                "id": _slug(f"supply-{from_t}-{to_t}-{idx}", f"supply-{idx}"),
+                "actor": actor_kind,
+                "title": f"{actor_kind}: {from_t} -> {to_t}",
+                "fromLocation": from_t,
+                "toLocation": to_t,
+                "summary": r_label or f"Moves {', '.join(r_pieces) or 'pieces'} from {from_t} to {to_t}.",
+                "ruleCitations": _citations(route),
+            })
+            continue
         takes_s = _si(route.get("takes"))
         lo_s = round(max(1.0, takes_s * 0.8), 1) if takes_s else 2.5
         hi_s = round(max(lo_s + 1.0, takes_s * 1.4), 1) if takes_s else 6.5
         cap = sum(caps.get(p, 0) for p in r_pieces) or caps.get("*") or None
         period = _period_label(list(route.get("during") or ()), clock_phases)
-        if "ROBOT" in actor_term.upper():
-            prefix = "Robot route"
-        elif "HUMAN" in actor_term.upper() or (not actor_term and to_t.upper() == "FIELD"):
-            prefix = "Human feed"
-        else:
-            prefix = "Field recirculation"
-        r_label = _trace_label(route)
-        title = f"{prefix}: {from_t} -> {to_t}"
-        summary = f"Transfer {', '.join(r_pieces) or 'pieces'} from {from_t} to {to_t}" + (f" ({r_label})." if r_label else ".")
+        piece_names = ", ".join((pieces_by_id.get(p, {}).get("term") or p.upper()) for p in r_pieces) or "game pieces"
         motions.append({
-            "id": _unique_id(f"feed-{from_t}-{to_t}-{idx}"),
+            "id": _unique_id(f"feed-{from_t}-{to_t}"),
             "kind": "feed_route",
-            "title": title,
+            "title": f"Robot banking / transfer: {from_t} -> {to_t}",
             "period": period,
             "pieces": r_pieces,
             "targetKey": _slug(to_t, "route-target"),
             "points": 0,
+            "pointsSummary": "0 direct pts (banks supply)",
             "rpContribution": None,
-            "windowNote": r_label or None,
+            "windowNote": r_label or "Useful during closed scoring windows or congested lanes",
             "supplyCap": cap,
             "clearanceHeightM": None,
             "estCycleRangeS": [lo_s, hi_s],
+            "fromLocation": from_t,
+            "toLocation": to_t,
             "ruleCitations": _citations(route),
-            "summary": summary,
+            "summary": f"Transfer {piece_names} from {from_t} to {to_t}" + (f" ({r_label})." if r_label else "."),
+            "plainDescription": (
+                f"Pick up {piece_names} from {from_t} and push or dump them into {to_t}"
+                + (f" ({r_label})" if r_label else "")
+                + ". Earns 0 direct points on deposit, but lets an alliance stockpile pieces during closed scoring windows or hand off to a partner."
+            ),
+            "designQuestion": "Does banking pieces during closed or congested windows outperform holding extra pieces onboard?",
         })
 
-    # 3. Low-ceiling / ramp traversal regimes from field zones, things, and optional field geometry
+    # 3. Driveline traversal regimes (strictly matching _TRAVERSAL_RE so elevated scoring/climb zones never leak in)
     seen_traversal: set[str] = set()
+    in_play_h = robot_limits.get("inPlayHeightM") or robot_limits.get("startHeightM") or 0.762
     for zone in (answers_doc.get("field") or {}).get("zones") or ():
         if str(zone.get("side") or "").upper() == "ROBOT":
             continue
@@ -634,6 +724,8 @@ def extract_motions_catalog(
         z_id = _trace_id_slug(zone)
         z_slug = _slug(z_term or z_id or z_lbl, "zone")
         if _is_non_traversal_fixture(f"{z_term} {z_id} {z_lbl}"):
+            continue
+        if not _TRAVERSAL_RE.search(f"{z_term} {z_id} {z_lbl}"):
             continue
         top_h = _si(zone.get("top"))
         if top_h is not None and top_h < 0.25:
@@ -647,25 +739,36 @@ def extract_motions_catalog(
                     low_sz = h
                     break
         clearance = top_h if (top_h is not None and 0.30 <= top_h <= 1.25) else low_sz
-        is_trav = clearance is not None or bool(_TRAVERSAL_RE.search(f"{z_term} {z_id} {z_lbl}"))
-        if is_trav and not _traversal_overlaps(z_slug, seen_traversal):
+        if not _traversal_overlaps(z_slug, seen_traversal):
             seen_traversal.add(z_slug)
             disp = z_term or z_lbl or z_slug
+            clr_r = round(clearance, 3) if clearance is not None else None
             motions.append({
                 "id": _unique_id(f"traverse-{z_slug}"),
                 "kind": "traversal",
-                "title": f"Traverse {disp}",
+                "title": f"Route regime: {disp}",
                 "period": "match",
                 "pieces": [],
                 "targetKey": z_slug,
                 "points": 0,
+                "pointsSummary": "Route / envelope choice",
                 "rpContribution": None,
-                "windowNote": f"Clearance {round(clearance, 3)} m" if clearance is not None else "Obstacle / ramp traversal",
+                "windowNote": f"Ceiling clearance {_fmt_m_in(clr_r)}" if clr_r is not None else "Obstacle / ramp crossing",
                 "supplyCap": None,
-                "clearanceHeightM": round(clearance, 3) if clearance is not None else None,
+                "clearanceHeightM": clr_r,
                 "estCycleRangeS": [0.8, 2.2],
+                "fromLocation": "Alliance Zone <-> Midfield",
+                "toLocation": f"{disp}" + (f" ({_fmt_m_in(clr_r)} max height)" if clr_r is not None else ""),
                 "ruleCitations": _citations(zone),
-                "summary": f"Field traversal regime '{disp}'" + (f" with {round(clearance, 3)} m vertical clearance." if clearance is not None else "."),
+                "summary": f"Field traversal regime '{disp}'" + (f" with {_fmt_m_in(clr_r)} vertical clearance." if clr_r is not None else "."),
+                "plainDescription": (
+                    f"Drive flat underneath {disp} to move between collection and scoring zones. "
+                    f"The overhead ceiling is {_fmt_m_in(clr_r)} — {_fmt_m_in(max(0.0, in_play_h - clr_r))} lower than the {_fmt_m_in(in_play_h)} robot height limit, "
+                    "which trades hopper and mechanism height for a fast, flat shortcut."
+                    if clr_r is not None and clr_r < in_play_h
+                    else f"Cross {disp} between field zones without an overhead height cap (full {_fmt_m_in(in_play_h)} robot height allowed)."
+                ),
+                "designQuestion": "Does the cycle-time shortcut of a low-ceiling corridor beat the larger storage volume of a full-height ramp-crossing robot?",
             })
 
     for th in (answers_doc.get("field") or {}).get("things") or ():
@@ -682,18 +785,27 @@ def extract_motions_catalog(
             motions.append({
                 "id": _unique_id(f"traverse-{t_slug}"),
                 "kind": "traversal",
-                "title": f"Traverse {disp}",
+                "title": f"Route regime: Drive over {disp}",
                 "period": "match",
                 "pieces": [],
                 "targetKey": t_slug,
                 "points": 0,
+                "pointsSummary": "Route / envelope choice",
                 "rpContribution": None,
-                "windowNote": "Obstacle / ramp traversal",
+                "windowNote": f"No overhead ceiling (full {_fmt_m_in(in_play_h)} height allowed)",
                 "supplyCap": None,
                 "clearanceHeightM": None,
                 "estCycleRangeS": [0.8, 2.2],
+                "fromLocation": "Alliance Zone <-> Midfield",
+                "toLocation": f"Over {disp} ramp",
                 "ruleCitations": _citations(th),
-                "summary": f"Field traversal regime '{disp}'.",
+                "summary": f"Field traversal regime over '{disp}'.",
+                "plainDescription": (
+                    f"Drive over the {disp} barrier to move between collection and scoring zones. "
+                    f"Unlike a low-ceiling shortcut, this route lets your robot use the full {_fmt_m_in(in_play_h)} height limit for a taller bulk hopper or launcher, "
+                    "at the cost of slower ramp crossing and tighter ground-clearance/bumper geometry."
+                ),
+                "designQuestion": "Does carrying a larger full-height hopper over the barrier outscore a faster low-profile robot using the flat shortcut?",
             })
 
     if field is not None:
@@ -703,8 +815,9 @@ def extract_motions_catalog(
             th_meta = field_things_by_slug.get(of_slug) or {}
             if not of_slug or _is_non_traversal_fixture(of_str, th_meta.get("kind", "")) or _traversal_overlaps(of_slug, seen_traversal):
                 continue
+            if not _TRAVERSAL_RE.search(of_slug):
+                continue
             pieces_geom = getattr(it, "pieces", ()) or ()
-            # Overhead under-clearance requires an elevated bottom Z (band[0] >= 0.30), never floor-mounted walls.
             overhead_clearances = [
                 float(pc.band[0])
                 for pc in pieces_geom
@@ -712,25 +825,73 @@ def extract_motions_catalog(
                 and 0.30 <= float(pc.band[0]) <= 1.25
                 and float(pc.band[1]) > float(pc.band[0]) + 0.03
             ]
-            if (of_str.startswith("zone.") and overhead_clearances) or _TRAVERSAL_RE.search(of_slug):
-                seen_traversal.add(of_slug)
-                clr = round(min(overhead_clearances), 3) if overhead_clearances else None
-                motions.append({
-                    "id": _unique_id(f"traverse-{of_slug}"),
-                    "kind": "traversal",
-                    "title": f"Traverse {th_meta.get('term') or of_slug}",
-                    "period": "match",
-                    "pieces": [],
-                    "targetKey": of_slug,
-                    "points": 0,
-                    "rpContribution": None,
-                    "windowNote": f"Clearance {clr} m" if clr is not None else "Geometry traversal regime",
-                    "supplyCap": None,
-                    "clearanceHeightM": clr,
-                    "estCycleRangeS": [0.8, 2.2],
-                    "ruleCitations": [of_str],
-                    "summary": f"Geometry traversal regime '{of_str}'" + (f" with {clr} m vertical clearance." if clr is not None else "."),
-                })
+            seen_traversal.add(of_slug)
+            clr = round(min(overhead_clearances), 3) if overhead_clearances else None
+            disp = th_meta.get("term") or of_slug
+            motions.append({
+                "id": _unique_id(f"traverse-{of_slug}"),
+                "kind": "traversal",
+                "title": f"Route regime: {disp}",
+                "period": "match",
+                "pieces": [],
+                "targetKey": of_slug,
+                "points": 0,
+                "pointsSummary": "Route / envelope choice",
+                "rpContribution": None,
+                "windowNote": f"Ceiling clearance {_fmt_m_in(clr)}" if clr is not None else "Obstacle / ramp crossing",
+                "supplyCap": None,
+                "clearanceHeightM": clr,
+                "estCycleRangeS": [0.8, 2.2],
+                "fromLocation": "Alliance Zone <-> Midfield",
+                "toLocation": disp,
+                "ruleCitations": [of_str],
+                "summary": f"Geometry traversal regime '{of_str}'" + (f" with {_fmt_m_in(clr)} vertical clearance." if clr is not None else "."),
+                "plainDescription": (
+                    f"Drive through {disp} ({_fmt_m_in(clr)} overhead clearance) when moving across the field."
+                    if clr is not None
+                    else f"Cross {disp} when moving between collection and scoring zones."
+                ),
+                "designQuestion": "Does this route regime improve cycle time enough to justify its envelope or drivetrain trade-off?",
+            })
+
+    # Finalize merged scoring & endgame entries with plain-language descriptions and period point summaries.
+    pickup_str = ", ".join(supply_locs[:3]) if supply_locs else "field staging & feed zones"
+    for m in motions:
+        mid = m["id"]
+        if mid not in merged_pts_map:
+            continue
+        peak_pts, pts_summary = _format_points_summary(merged_pts_map[mid])
+        m["points"] = peak_pts
+        m["pointsSummary"] = pts_summary
+        target_disp = m.pop("targetDisplay", m["targetKey"].upper())
+        if m["kind"] == "scoring":
+            p_desc_parts = []
+            for pid in m.get("pieces") or ():
+                pm = pieces_by_id.get(pid) or {}
+                sz = f" ({pm['narrowMm']:.0f} mm {str(pm.get('shape') or 'piece').lower()})" if pm.get("narrowMm") else ""
+                p_desc_parts.append(f"{pm.get('term') or pid.upper()}{sz}")
+            p_desc = ", ".join(p_desc_parts) or "game pieces"
+            m["fromLocation"] = pickup_str
+            m["toLocation"] = target_disp
+            m["summary"] = f"Score {p_desc} into {target_disp} ({pts_summary})."
+            rp_tail = f" Counts toward {m['rpContribution']}." if m.get("rpContribution") else ""
+            win_tail = f" Timing note: {m['windowNote']}." if m.get("windowNote") else ""
+            m["plainDescription"] = (
+                f"Pick up {p_desc} from {pickup_str}, drive into scoring range of {target_disp}, and deliver pieces to score ({pts_summary})."
+                f"{win_tail}{rp_tail}"
+            )
+            m["designQuestion"] = "Where do intake speed, storage capacity, and unload rate hit diminishing returns once travel and active-window timing dominate?"
+        elif m["kind"] == "endgame":
+            m["fromLocation"] = "Field play -> Climb approach"
+            m["toLocation"] = f"{target_disp} ({m['title']})"
+            rp_tail = f" Contributes toward {m['rpContribution']}." if m.get("rpContribution") else ""
+            win_tail = f" Window: {m['windowNote']}." if m.get("windowNote") else ""
+            m["summary"] = f"{m['title']} ({pts_summary})."
+            m["plainDescription"] = (
+                f"Break off from piece cycling, align on {target_disp}, and complete '{m['title']}' ({pts_summary})."
+                f"{win_tail}{rp_tail}"
+            )
+            m["designQuestion"] = "How many seconds of piece scoring can we trade for this climb, and how much mass and height budget does the mechanism take?"
 
     return {
         "schema": SCHEMA,
@@ -740,6 +901,7 @@ def extract_motions_catalog(
         "clock": clock,
         "robotLimits": robot_limits,
         "pieces": pieces,
+        "supplyContext": supply_context,
         "motions": motions,
     }
 

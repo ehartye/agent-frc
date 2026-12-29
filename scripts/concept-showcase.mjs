@@ -496,8 +496,9 @@ export function renderConceptShowcaseHtml({
     return (a.rank ?? 999) - (b.rank ?? 999);
   });
 
-  const matchRuns = runs.filter(r => !isSoloReplayRun(r));
-  const splitSoloRuns = soloRuns.length ? soloRuns : runs.filter(r => isSoloReplayRun(r));
+  const isCp1PreviewRun = r => String(r?.id || '').startsWith('cp1-');
+  const matchRuns = runs.filter(r => !isSoloReplayRun(r) && !isCp1PreviewRun(r));
+  const splitSoloRuns = (soloRuns.length ? soloRuns : runs.filter(r => isSoloReplayRun(r))).filter(r => !isCp1PreviewRun(r));
   const topSoloRun = soloCandidates.length && splitSoloRuns.length
     ? (splitSoloRuns.find(r => matchSoloRunCandidates(r, soloCandidates).some(m => m.id === soloCandidates[0].id)) || splitSoloRuns[0])
     : null;
@@ -767,7 +768,7 @@ export function renderConceptShowcaseHtml({
 
   const stepperHtml = hasKickoff ? renderCheckpointStepperHtml(kickoffState) : '';
   const checkpointSectionsHtml = hasKickoff
-    ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: replayHrefBase})
+    ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: replayHrefBase, allRuns: allRunsForLookup})
     : '';
 
   const jumpLinks = [];

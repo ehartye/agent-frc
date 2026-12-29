@@ -272,7 +272,10 @@ shape1 = {
     "supply": {
         "pieces": [{"term": "disc", "shape": "CYLINDER", "sizes": [{"measure": "HEIGHT", "value": {"nominal": {"si": 0.05}}}, {"measure": "MASS", "value": {"nominal": {"si": 0.24}}}]}],
         "supplies": [{"total": True, "whose": "EACH_ALLIANCE", "pieces": [{"term": "disc"}], "most": {"si": 30.0}}],
-        "routes": [{"pieces": [{"term": "disc"}], "from": {"term": "feeder"}, "to": {"term": "zone-mid"}, "during": [], "takes": {"si": 2.0}, "trace": {"rows": ["route.disc-feed"]}}],
+        "routes": [
+            {"pieces": [{"term": "disc"}], "from": {"term": "field"}, "to": {"term": "bank-bin"}, "moved_by": {"term": "ROBOT"}, "during": [], "takes": {"si": 2.0}, "trace": {"rows": ["route.disc-bank"]}},
+            {"pieces": [{"term": "disc"}], "from": {"term": "feeder"}, "to": {"term": "zone-mid"}, "moved_by": {"term": "HUMAN PLAYER"}, "during": [], "takes": {"si": 2.0}, "trace": {"rows": ["route.disc-feed"]}},
+        ],
     },
     "scoring": {
         "awards": [
@@ -677,7 +680,7 @@ assert set(scoring[0]["ruleCitations"]) == {"award.phase-a", "award.phase-b"}, s
 endgame = [m for m in cat["motions"] if m["kind"] == "endgame"]
 assert len(endgame) == 1 and endgame[0]["period"] == "auto" and "auto" in endgame[0]["windowNote"].lower(), endgame[0]
 feeds = [m for m in cat["motions"] if m["kind"] == "feed_route"]
-assert len(feeds) == 1 and feeds[0]["title"].startswith("Robot route: FIELD -> BIN"), feeds
+assert len(feeds) == 1 and feeds[0]["title"].startswith("Robot banking / transfer: FIELD -> BIN"), feeds
 trav_keys = {m["targetKey"] for m in cat["motions"] if m["kind"] == "traversal"}
 assert "under-arch" in trav_keys and "ramp" in trav_keys and "overhead-bridge" in trav_keys, trav_keys
 assert "bumper-zone" not in trav_keys and "guardrail" not in trav_keys and "apriltag-arch" not in trav_keys, trav_keys
