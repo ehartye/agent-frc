@@ -1092,3 +1092,70 @@ test('Showcase decluttering: scopes primary and solo cards 1-to-1 without prefix
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('Study report theming: light palette, .limits-link chips, inline auto-open script, backHref CTA, and .opp-table a styling', async () => {
+  const {resultsPage} = await import('../scripts/concept-results-page.mjs');
+  const makeScreen = (findingStatus, covStatus) => ({
+    basis: {reading: 'Base'},
+    reply: {readings: [{reading: 'Base', findings: [{rule: 'R101', label: 'Perimeter', status: findingStatus, detail: 'checked'}]}]},
+    coverage: [{reading: 'Base', findings: [{rule: 'R101', status: covStatus}]}],
+  });
+  const resultsDoc = {
+    schema: 'agent-frc/concept-results@1',
+    study: {file: 'kickoff/studies/ranking.json'},
+    side: 'blue',
+    plannedMatches: 6,
+    ranking: [
+      {rank: 1, id: 'clean-bot', meanMargin: 12, worstMargin: 8, maximumRegret: 0, featureCount: 2, pareto: true},
+      {rank: 2, id: 'open-bot', meanMargin: 6, worstMargin: 2, maximumRegret: 6, featureCount: 3, pareto: false},
+      {rank: 3, id: 'fail-bot', meanMargin: 1, worstMargin: -2, maximumRegret: 11, featureCount: 4, pareto: false},
+    ],
+    officialLimits: {
+      'clean-bot': makeScreen('PASS', 'covered'),
+      'open-bot': makeScreen('PASS', 'open'),
+      'fail-bot': makeScreen('FAIL', 'covered'),
+    },
+  };
+
+  const standalone = resultsPage(resultsDoc);
+  // Unified light engineering-sheet palette (no dark-mode override) and preserved header literal
+  assert.doesNotMatch(standalone, /prefers-color-scheme:\s*dark/i);
+  assert.match(standalone, /header\.site-header\{background:#142f63;color:#ffffff;border-bottom:4px solid #ffb282\}/);
+  // Tactile .limits-link chip variants
+  assert.match(standalone, /<a class="limits-link is-clean" href="#robot-limits-clean-bot">Screening details<span aria-hidden="true">↓<\/span><\/a>/);
+  assert.match(standalone, /<a class="limits-link is-open" href="#robot-limits-open-bot">1 open<span aria-hidden="true">↓<\/span><\/a>/);
+  assert.match(standalone, /<a class="limits-link is-fail" href="#robot-limits-fail-bot">1 FAIL<span aria-hidden="true">↓<\/span><\/a>/);
+  // Inline auto-open <script> with NO src= attribute
+  assert.match(standalone, /<script>[\s\S]*#robot-limits-[\s\S]*\.open=true[\s\S]*<\/script>/);
+  assert.doesNotMatch(standalone, /<script[^>]*\bsrc=/i);
+  // Failing control: standalone resultsPage without backHref omits Back to Concept Showcase CTA
+  assert.doesNotMatch(standalone, /Back to Concept Showcase/);
+  assert.match(standalone, /<h1>Ranking<\/h1>/);
+
+  // Showcase build re-renders concept-results@1 JSON siblings with backHref: '../index.html' and preserves .opp-table a link styling
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-study-theme-'));
+  try {
+    const rankJson = path.join(dir, 'ranking.json');
+    const rankHtml = path.join(dir, 'ranking.html');
+    const rawHtml = path.join(dir, 'raw-notes.html');
+    writeFileSync(rankJson, JSON.stringify(resultsDoc, null, 2) + '\n', 'utf8');
+    writeFileSync(rankHtml, '<html><body>stale page</body></html>\n', 'utf8');
+    writeFileSync(rawHtml, '<html><body>raw fallback page</body></html>\n', 'utf8');
+    const outDir = path.join(dir, 'out');
+    const built = buildConceptShowcase({
+      studyFiles: [rankJson],
+      studyPages: [rankHtml, rawHtml],
+      outDir,
+    });
+    const renderedStudy = readFileSync(path.join(outDir, 'studies', 'ranking.html'), 'utf8');
+    assert.match(renderedStudy, /<a class="cta secondary" href="\.\.\/index\.html">← Back to Concept Showcase<\/a>/);
+    assert.doesNotMatch(renderedStudy, /stale page/);
+    // Failing control: page without a concept-results@1 JSON sibling falls back to cpSync verbatim
+    const fallbackStudy = readFileSync(path.join(outDir, 'studies', 'raw-notes.html'), 'utf8');
+    assert.match(fallbackStudy, /raw fallback page/);
+    const indexHtml = readFileSync(built.indexPath, 'utf8');
+    assert.match(indexHtml, /\.opp-table a\{color:var\(--blue\);font-weight:700;text-decoration:none\}/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
