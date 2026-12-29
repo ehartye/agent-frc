@@ -427,6 +427,7 @@ test('kickoff-storyboard: full CP1-CP4 build with replays and selection links cl
     assert.deepEqual(res.checkpointStatuses, {cp1: 'approved', cp2: 'approved', cp3: 'approved', cp4: 'approved'});
 
     const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /<h1>Conceptual Design Showcase<\/h1>/);
     assert.match(html, /SELECTED FOR PRELIMINARY DESIGN/);
     assert.match(html, /Open 3D Field Explorer/);
     assert.match(html, /replays\/index\.html\?run=solo-arch-fast-cycler/);
@@ -550,6 +551,10 @@ test('kickoff-storyboard: unapproved CP1 marks only CP1 active (others upcoming)
     assert.deepEqual(res.checkpointStatuses, {cp1: 'next-up', cp2: 'upcoming', cp3: 'upcoming', cp4: 'upcoming'});
 
     const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /<h1>Kickoff &amp; Concept Workbench<\/h1>/);
+    assert.match(html, /Kickoff &amp; conceptual design · In progress/);
+    assert.doesNotMatch(html, /Conceptual Design Showcase|Candidate showcase/);
+    assert.doesNotMatch(html, /id="solo-scoring-study"/);
     assert.match(html, /ACTIVE · IN REVIEW/);
     assert.match(html, /UPCOMING/);
     assert.match(html, /Field Supply &amp; Human Feed Context/);
