@@ -679,3 +679,82 @@ test('kickoff-storyboard: closed-loop circuits render loop route bar, circuitDis
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('kickoff-storyboard: CP2 routineCombinations renders comparison table, schedule pills, time bar, and modal replay links', () => {
+  // Catches regressions in the CP2 whole-match 1-robot routine combinations table and stacked match-clock bar.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-combos-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {scopeSha} = seedCp1(kickoffDir);
+    const narFile = path.join(kickoffDir, 'motion-narratives.json');
+    writeJsonWithSha(narFile, {
+      schema: 'agent-frc/kickoff-motion-narratives@1',
+      upstreamMotionScope: {file: 'kickoff/motion-scope.json', sha256: scopeSha},
+      studies: [
+        {
+          motionId: 'high-goal-cycle',
+          title: 'High Goal Orb Cycle Sensitivity',
+          evidenceFiles: [],
+          curves: [
+            {
+              id: 'drive-speed',
+              pointer: '/drive/topSpeed/value',
+              label: 'Top Drive Speed',
+              unit: 'm/s',
+              betterDirection: 'higher',
+              points: [
+                {value: 3.0, meanPts: 40, sePts: 1, dominantBucket: 'travel', dominantShare: 0.6},
+                {value: 4.5, meanPts: 60, sePts: 1, dominantBucket: 'intake', dominantShare: 0.45},
+              ],
+              kneeValue: 4.5,
+              kneeIndex: 1,
+              gainToKneePts: 20,
+              marginalGainBeyondKneePts: 0,
+            },
+          ],
+          narrative: {
+            summary: 'Drive speed improves output to 4.5 m/s.',
+            diminishingReturns: [{curveId: 'drive-speed', pointer: '/drive/topSpeed/value', thresholdValue: 4.5, unit: 'm/s', takeaway: 'Levels out at 4.5 m/s.'}],
+            archetypeImplications: 'Use 4.5 m/s drivetrain.',
+          },
+        },
+      ],
+      routineCombinations: [
+        {
+          id: 'combo-hoard-perch',
+          title: 'Ridge Hoarder + Perch Climb',
+          routineSchedule: {auto: 'Bin sweep', openWindow: 'Midfield burst', closedWindow: 'Hoard', endgame: 'Perch L2'},
+          totalSoloPts: 155,
+          cyclePts: 135,
+          endgamePts: 20,
+          bankedOrFerriedCount: 12,
+          timeBuckets: {travelEmptyS: 20, travelLoadedS: 22, acquireS: 60, deliverS: 30, windowWaitS: 2, endgameS: 10, idleOrDisabledS: 16},
+          bottleneckHint: 'Intake acquisition bound',
+          replayRunId: 'cp2-combo-hoard-perch',
+        },
+      ],
+    });
+    const replaysDir = path.join(dir, 'replays');
+    mkdirSync(replaysDir, {recursive: true});
+    writeFileSync(path.join(replaysDir, 'index.html'), '<!doctype html><html><body>Replay</body></html>\n', 'utf8');
+    writeFileSync(path.join(replaysDir, 'manifest.json'), JSON.stringify({
+      schema: 'agent-frc/concept-replay-manifest@1',
+      runs: [{id: 'cp2-combo-hoard-perch', title: 'Ridge Hoarder', solo: true, score: {blue: 155, red: 0}}],
+    }), 'utf8');
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const res = buildConceptShowcase({kickoffDir, replaysDir, outDir});
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /id="cp2-routine-combinations"/);
+    assert.match(html, /Ridge Hoarder \+ Perch Climb/);
+    assert.match(html, /<b>Auto:<\/b> Bin sweep/);
+    assert.match(html, /<b>Closed:<\/b> Hoard/);
+    assert.match(html, /135 cycle \+ 20 end · 12 banked\/ferried/);
+    assert.match(html, /class="cp-tbar"/);
+    assert.match(html, /class="cta cp-watch-btn" href="replays\/index\.html\?run=cp2-combo-hoard-perch&amp;bot=B1"/);
+    assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
