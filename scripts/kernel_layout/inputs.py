@@ -27,7 +27,7 @@ from .files import named, number, read, reference
 
 SCHEMA = "agent-frc/layout-judgement@2"
 REQUIREMENTS = "agent-frc/design-criteria@1"
-INSTALL = "pip install --upgrade git+https://github.com/ehartye/frc-design-kernel@ab7d92e31b8e162b8d999fc1d3d93aa4bbfcbf62"
+INSTALL = "pip install --upgrade git+https://github.com/ehartye/frc-design-kernel@a52d8fc8b7bbe454fcaf7cacadb247ecffe8efa3"
 ROLES = ("structure", "bumper", "drive", "battery", "mechanism", "payload", "service", "other", "fixture")
 # Group roles that are not physical robot parts: game pieces, and service gauges or clearance envelopes.
 NOT_ROBOT = ("payload", "service")
