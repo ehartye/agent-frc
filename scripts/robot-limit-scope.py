@@ -226,6 +226,8 @@ def _launcher_clearance(concept_path, piece_metrics):
     except ImportError:
         return None
     doc = json.loads(Path(concept_path).read_text(encoding="utf-8"))
+    if isinstance(doc, dict) and isinstance(doc.get("id"), str):
+        doc["id"] = re.sub(r"[^a-z0-9_-]+", "_", doc["id"].lower()).strip("_-") or "concept"
     norm_metrics = {_norm_piece(k): v for k, v in (piece_metrics or {}).items() if isinstance(v, dict)}
     cap_map = (doc.get("storage") or {}).get("capacity")
     storage_radii_m = []
