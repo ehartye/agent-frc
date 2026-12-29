@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {constants as zlibConstants, createGzip} from 'node:zlib';
+import {createKickoffLiveHandler} from './kickoff-live-api.mjs';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -117,9 +118,10 @@ function acceptsGzip(req) {
   return /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
 }
 
-export function createShowcaseServer(rootDir, {fieldCacheDir, log = console.log} = {}) {
+export function createShowcaseServer(rootDir, {fieldCacheDir, kickoffDir, readOnly = false, log = console.log} = {}) {
   const root = path.resolve(rootDir);
   const cacheRoot = resolveFieldCacheDir(fieldCacheDir);
+  const kickoffLive = createKickoffLiveHandler({rootDir: root, kickoffDir, readOnly});
   const warnedShas = new Set();
 
   return http.createServer((req, res) => {
@@ -131,6 +133,21 @@ export function createShowcaseServer(rootDir, {fieldCacheDir, log = console.log}
     } catch {
       res.writeHead(400);
       res.end(isHead ? undefined : 'Bad request');
+      return;
+    }
+
+    if (decoded === '/__kickoff' || decoded.startsWith('/__kickoff/')) {
+      if (!kickoffLive) {
+        const body = JSON.stringify({ok: false, error: 'Live kickoff workbench disabled'});
+        res.writeHead(404, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Length': Buffer.byteLength(body),
+          'Cache-Control': 'no-store',
+        });
+        res.end(isHead ? undefined : body);
+        return;
+      }
+      kickoffLive.handleRequest(req, res, decoded);
       return;
     }
 
@@ -216,19 +233,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const argv = process.argv.slice(2);
   if (argv.includes('--help') || argv.includes('-h')) {
     console.log(
-      'Usage: node scripts/showcase-serve.mjs --dir DIR [--port 8080] [--host 0.0.0.0] [--lan] [--field-cache DIR]',
+      'Usage: node scripts/showcase-serve.mjs --dir DIR [--port 8080] [--host 0.0.0.0] [--lan] [--field-cache DIR] [--kickoff-dir DIR] [--read-only]',
     );
     process.exit(0);
   }
-  let dir = '.', port = 8080, host = '0.0.0.0', fieldCacheDir;
+  let dir = '.', port = 8080, host = '0.0.0.0', fieldCacheDir, kickoffDir, readOnly = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--dir') dir = argv[++i];
     else if (argv[i] === '--port') port = Number(argv[++i]);
     else if (argv[i] === '--host') host = argv[++i];
     else if (argv[i] === '--lan') host = '0.0.0.0';
     else if (argv[i] === '--field-cache') fieldCacheDir = argv[++i];
+    else if (argv[i] === '--kickoff-dir') kickoffDir = argv[++i];
+    else if (argv[i] === '--read-only') readOnly = true;
   }
-  const server = createShowcaseServer(dir, {fieldCacheDir});
+  const server = createShowcaseServer(dir, {fieldCacheDir, kickoffDir, readOnly});
   server.listen(port, host, () => {
     const addr = server.address();
     const actualPort = typeof addr === 'object' && addr ? addr.port : port;
