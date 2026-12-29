@@ -45,8 +45,17 @@ export const STORYBOARD_STYLE = `
 .cp-replay-modal-actions{display:flex;align-items:center;gap:8px}
 .cp-replay-modal-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:4px;font:700 .82rem var(--body);cursor:pointer;text-decoration:none;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#ffffff}
 .cp-replay-modal-btn.close{background:var(--orange);color:var(--ink);border-color:var(--orange)}
-.cp-replay-modal-stage{flex:1 1 auto;width:100%;min-height:0;background:#0e1b2d}
+.cp-replay-modal-stage{flex:1 1 auto;width:100%;min-height:0;background:#0e1b2d;position:relative;display:flex;flex-direction:column}
 .cp-replay-modal-iframe{width:100%;height:100%;border:0;display:block}
+.cp-sketch-canvas{flex:1 1 auto;width:100%;min-height:0;display:block;cursor:grab;background:radial-gradient(circle at 50% 40%,#172a46 0%,#0c1728 100%)}
+.cp-sketch-canvas:active{cursor:grabbing}
+.cp-sketch-footer{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:10px 16px;background:#10223b;border-top:1px solid rgba(255,255,255,.14);color:#e5eef7;font-size:.86rem}
+.cp-sketch-steps{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.cp-sketch-step{padding:3px 9px;border-radius:3px;font:600 .76rem var(--mono);background:rgba(255,255,255,.08);color:#a9bfd6;border:1px solid transparent}
+.cp-sketch-step.active{background:var(--orange);color:var(--ink);border-color:var(--orange)}
+.cp-sketch-scrub{display:flex;align-items:center;gap:10px;min-width:210px}
+.cp-sketch-scrub input[type="range"]{width:160px;accent-color:var(--orange)}
+.cp-sketch-tag{display:inline-block;padding:2px 7px;border-radius:3px;font:600 .7rem var(--mono);background:rgba(255,178,130,.18);color:var(--orange);border:1px solid rgba(255,178,130,.45);letter-spacing:.04em}
 .cp-hash{font:500 .72rem var(--mono);color:var(--muted);background:#f0f5f8;padding:1px 5px;border-radius:3px}
 .cp-section{margin:1.8rem 0 2.2rem;padding-top:1.2rem;border-top:2px solid #dbe5ea}
 .cp-section-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px 16px;margin-bottom:.8rem}
@@ -632,7 +641,11 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
       : '';
     const resolvedRunId = m.replayRunId || (runIdSet.has(`cp1-${m.id}`) ? `cp1-${m.id}` : null);
     let animHtml = '';
-    if (hasReplays && resolvedRunId) {
+    if (m.roughCut && typeof m.roughCut === 'object') {
+      animHtml = `<div class="cp-anim-actions">
+        <button type="button" class="cta cp-sketch-btn" data-sketch-motion="${esc(m.id)}">▶ Watch Rough-Cut Sketch</button>
+      </div>`;
+    } else if (hasReplays && resolvedRunId) {
       const runHref = `${replayHrefPrefix}?run=${encodeURIComponent(resolvedRunId)}&bot=B1`;
       animHtml = `<div class="cp-anim-actions">
         <a class="cta cp-watch-btn" href="${esc(runHref)}" data-motion-title="${esc(m.title || m.id)}">▶ Watch Rough-Cut 3D Motion</a>
@@ -896,6 +909,285 @@ function renderCp3Section(state) {
 
 export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayHrefPrefix = 'replays/index.html', allRuns = []} = {}) {
   if (!state || !state.hasAnyCheckpoints) return '';
+  const sketchMotions = {};
+  for (const m of state.motionCatalog?.motions || []) {
+    if (m?.id && m?.roughCut && typeof m.roughCut === 'object') {
+      sketchMotions[m.id] = {id: m.id, title: m.title || m.id, roughCut: m.roughCut};
+    }
+  }
+  const hasSketches = Object.keys(sketchMotions).length > 0;
+  const sketchPayload = hasSketches
+    ? JSON.stringify({
+        fieldSketch: state.motionCatalog?.fieldSketch || {bounds: {xMin: -8.25, xMax: 8.25, yMin: -4.05, yMax: 4.05}, structures: []},
+        motions: sketchMotions,
+      }).replace(/</g, '\\u003c')
+    : '';
+  const sketchModalHtml = hasSketches
+    ? `<dialog class="cp-replay-modal" id="cp-sketch-modal" aria-label="Rough-cut motion sketch">
+        <div class="cp-replay-modal-shell">
+          <div class="cp-replay-modal-bar">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <h3 class="cp-replay-modal-title" id="cp-sketch-title">Rough-Cut Motion Sketch</h3>
+              <span class="cp-sketch-tag">ZERO-PHYSICS ROUGH SKETCH · NO PHASES</span>
+            </div>
+            <div class="cp-replay-modal-actions">
+              <button type="button" class="cp-replay-modal-btn" id="cp-sketch-view">Top-Down 2D</button>
+              <button type="button" class="cp-replay-modal-btn" id="cp-sketch-play">⏸ Pause</button>
+              <button type="button" class="cp-replay-modal-btn close" id="cp-sketch-close">✕ Close (Esc)</button>
+            </div>
+          </div>
+          <div class="cp-replay-modal-stage">
+            <canvas class="cp-sketch-canvas" id="cp-sketch-canvas"></canvas>
+            <div class="cp-sketch-footer">
+              <div class="cp-sketch-steps" id="cp-sketch-steps"></div>
+              <div class="cp-sketch-scrub">
+                <span class="muted" style="color:#a9bfd6;font-size:.76rem">Drag to orbit · Scroll to zoom</span>
+                <input type="range" id="cp-sketch-range" min="0" max="1000" value="0" aria-label="Animation progress">
+              </div>
+            </div>
+          </div>
+        </div>
+      </dialog>
+      <script type="application/json" id="cp-sketch-data">${sketchPayload}</script>
+      <script>(function(){
+        var dataEl=document.getElementById('cp-sketch-data');
+        var dlg=document.getElementById('cp-sketch-modal');
+        var canvas=document.getElementById('cp-sketch-canvas');
+        if(!dataEl||!dlg||!canvas)return;
+        var DATA=JSON.parse(dataEl.textContent||'{}');
+        var ctx=canvas.getContext('2d');
+        var titleEl=document.getElementById('cp-sketch-title');
+        var stepsEl=document.getElementById('cp-sketch-steps');
+        var rangeEl=document.getElementById('cp-sketch-range');
+        var viewBtn=document.getElementById('cp-sketch-view');
+        var playBtn=document.getElementById('cp-sketch-play');
+        var closeBtn=document.getElementById('cp-sketch-close');
+        var active=null,playing=true,topDown=false,u=0,lastTs=0,raf=0;
+        var cam={yaw:-0.55,pitch:0.62,zoom:1.0};
+        var drag=null;
+        function lerp(a,b,t){return a+(b-a)*t;}
+        function clamp01(t){return t<0?0:(t>1?1:t);}
+        function smooth(t){t=clamp01(t);return t*t*(3-2*t);}
+        function resize(){var r=canvas.getBoundingClientRect();var dpr=window.devicePixelRatio||1;canvas.width=Math.max(300,Math.floor(r.width*dpr));canvas.height=Math.max(200,Math.floor(r.height*dpr));ctx.setTransform(dpr,0,0,dpr,0,0);}
+        function project(x,y,z,W,H,bounds){
+          var cx=(bounds.xMin+bounds.xMax)/2, cy=(bounds.yMin+bounds.yMax)/2;
+          var spanX=Math.max(6,bounds.xMax-bounds.xMin), spanY=Math.max(4,bounds.yMax-bounds.yMin);
+          var px=x-cx, py=y-cy, pz=z;
+          if(topDown){
+            var s=Math.min(W/(spanX+2.4),H/(spanY+2.4))*cam.zoom;
+            return [W/2+px*s, H/2-py*s, pz];
+          }
+          var cyaw=Math.cos(cam.yaw), syaw=Math.sin(cam.yaw);
+          var rx=px*cyaw - py*syaw, ry=px*syaw + py*cyaw;
+          var cp=Math.cos(cam.pitch), sp=Math.sin(cam.pitch);
+          var ry2=ry*sp - pz*cp, rz2=ry*cp + pz*sp;
+          var dist=Math.max(spanX,spanY)*1.45;
+          var persp=dist/Math.max(2, dist-rz2);
+          var scale=Math.min(W,H)*0.056*cam.zoom*persp;
+          return [W/2+rx*scale, H/2-ry2*scale, rz2];
+        }
+        function drawPoly(pts,fill,stroke,lw){
+          if(pts.length<2)return;
+          ctx.beginPath();ctx.moveTo(pts[0][0],pts[0][1]);
+          for(var i=1;i<pts.length;i++)ctx.lineTo(pts[i][0],pts[i][1]);
+          ctx.closePath();
+          if(fill){ctx.fillStyle=fill;ctx.fill();}
+          if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw||1;ctx.stroke();}
+        }
+        function drawPrism(plan,z0,z1,W,H,bounds,fillTop,fillSide,stroke){
+          var bot=plan.map(function(p){return project(p[0],p[1],z0,W,H,bounds);});
+          var top=plan.map(function(p){return project(p[0],p[1],z1,W,H,bounds);});
+          if(!topDown && z1>z0+0.02){
+            for(var i=0;i<plan.length;i++){
+              var j=(i+1)%plan.length;
+              drawPoly([bot[i],bot[j],top[j],top[i]],fillSide,stroke,1);
+            }
+          }
+          drawPoly(top,fillTop,stroke,1.25);
+        }
+        function boxPlan(cx,cy,lx,ly,ang){
+          var ca=Math.cos(ang), sa=Math.sin(ang), hx=lx/2, hy=ly/2;
+          return [[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]].map(function(c){return [cx+c[0]*ca-c[1]*sa, cy+c[0]*sa+c[1]*ca];});
+        }
+        function evalPath(pts,t){
+          if(!pts||pts.length===0)return {x:0,y:0,ang:0};
+          if(pts.length===1)return {x:pts[0][0],y:pts[0][1],ang:0};
+          var segs=[],tot=0;
+          for(var i=0;i<pts.length-1;i++){var d=Math.hypot(pts[i+1][0]-pts[i][0],pts[i+1][1]-pts[i][1]);segs.push(d);tot+=d;}
+          if(tot<1e-4)return {x:pts[0][0],y:pts[0][1],ang:0};
+          var target=clamp01(t)*tot, acc=0;
+          for(var j=0;j<segs.length;j++){
+            if(acc+segs[j]>=target||j===segs.length-1){
+              var lt=segs[j]>1e-4?(target-acc)/segs[j]:0;
+              var p0=pts[j], p1=pts[j+1];
+              return {x:lerp(p0[0],p1[0],lt), y:lerp(p0[1],p1[1],lt), ang:Math.atan2(p1[1]-p0[1],p1[0]-p0[0])};
+            }
+            acc+=segs[j];
+          }
+        }
+        function renderFrame(){
+          if(!active)return;
+          var r=canvas.getBoundingClientRect(), W=r.width, H=r.height;
+          var fs=DATA.fieldSketch||{bounds:{xMin:-8.25,xMax:8.25,yMin:-4.05,yMax:4.05},structures:[]};
+          var b=fs.bounds;
+          ctx.clearRect(0,0,W,H);
+          // Carpet & grid
+          var carpet=[[b.xMin,b.yMin],[b.xMax,b.yMin],[b.xMax,b.yMax],[b.xMin,b.yMax]].map(function(p){return project(p[0],p[1],0,W,H,b);});
+          drawPoly(carpet,'#1b304d','#4e7094',1.8);
+          ctx.strokeStyle='rgba(140,180,220,0.14)';ctx.lineWidth=1;
+          for(var gx=Math.ceil(b.xMin);gx<=Math.floor(b.xMax);gx+=2){
+            var a=project(gx,b.yMin,0,W,H,b), c=project(gx,b.yMax,0,W,H,b);
+            ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(c[0],c[1]);ctx.stroke();
+          }
+          var m0=project(0,b.yMin,0,W,H,b), m1=project(0,b.yMax,0,W,H,b);
+          ctx.strokeStyle='rgba(255,255,255,0.28)';ctx.lineWidth=1.5;ctx.setLineDash([6,6]);
+          ctx.beginPath();ctx.moveTo(m0[0],m0[1]);ctx.lineTo(m1[0],m1[1]);ctx.stroke();ctx.setLineDash([]);
+          // Structures depth-sorted
+          var structs=(fs.structures||[]).map(function(s){
+            var sx=0,sy=0;for(var i=0;i<s.plan.length;i++){sx+=s.plan[i][0];sy+=s.plan[i][1];}
+            sx/=s.plan.length;sy/=s.plan.length;
+            var pr=project(sx,sy,(s.z0+s.z1)/2,W,H,b);
+            return {s:s,depth:pr[2],cx:sx,cy:sy};
+          }).sort(function(a,b2){return a.depth-b2.depth;});
+          for(var si=0;si<structs.length;si++){
+            var st=structs[si].s;
+            var colTop=st.alliance==='blue'?'rgba(62,135,235,0.34)':(st.alliance==='red'?'rgba(220,78,78,0.28)':'rgba(148,175,202,0.30)');
+            var colSide=st.alliance==='blue'?'rgba(38,94,180,0.26)':(st.alliance==='red'?'rgba(165,54,54,0.22)':'rgba(98,125,152,0.24)');
+            var colEdge=st.alliance==='blue'?'rgba(130,192,255,0.65)':(st.alliance==='red'?'rgba(245,142,142,0.5)':'rgba(195,214,232,0.55)');
+            drawPrism(st.plan,st.z0,st.z1,W,H,b,colTop,colSide,colEdge);
+          }
+          // Motion sketch keyframes
+          var rc=active.roughCut;
+          var stepIdx=0;
+          var botX=0,botY=0,botZ=0,botAng=0,botL=rc.botBoxM[0],botW=rc.botBoxM[1],botH=rc.botBoxM[2];
+          var piecePos=null;
+          if(rc.mode==='piece-cycle'){
+            var pathPts=rc.path||[[rc.pickup.xyz[0],rc.pickup.xyz[1],0]];
+            // Dashed floor path
+            ctx.strokeStyle='rgba(255,178,130,0.75)';ctx.lineWidth=2.4;ctx.setLineDash([7,5]);
+            ctx.beginPath();
+            for(var pi=0;pi<pathPts.length;pi++){var pp=project(pathPts[pi][0],pathPts[pi][1],0.04,W,H,b);if(pi===0)ctx.moveTo(pp[0],pp[1]);else ctx.lineTo(pp[0],pp[1]);}
+            ctx.stroke();ctx.setLineDash([]);
+            // Pickup & Goal markers
+            var pk=project(rc.pickup.xyz[0],rc.pickup.xyz[1],0.05,W,H,b);
+            var gl=project(rc.goal.xyz[0],rc.goal.xyz[1],rc.goal.xyz[2],W,H,b);
+            ctx.fillStyle='#57d9a3';ctx.beginPath();ctx.arc(pk[0],pk[1],7,0,Math.PI*2);ctx.fill();
+            ctx.fillStyle='#ff8f40';ctx.beginPath();ctx.arc(gl[0],gl[1],8,0,Math.PI*2);ctx.fill();
+            ctx.font='700 12px "IBM Plex Mono",monospace';ctx.fillStyle='#c4f5df';ctx.fillText('PICKUP',pk[0]+10,pk[1]+4);
+            ctx.fillStyle='#ffd2b0';ctx.fillText('GOAL: '+rc.goal.label,gl[0]+11,gl[1]+4);
+            // 4 phases: [0..0.18] approach/pickup, [0.18..0.32] piece->bot, [0.32..0.72] bot->goal, [0.72..0.92] piece->goal, [0.92..1] hold
+            var startPos=pathPts[0], endPos=pathPts[pathPts.length-1];
+            if(u<0.18){
+              stepIdx=0;
+              var t0=smooth(u/0.18);
+              botX=lerp(startPos[0]-0.75,startPos[0],t0); botY=startPos[1]; botAng=0;
+              piecePos=[rc.pickup.xyz[0],rc.pickup.xyz[1],rc.pickup.xyz[2]];
+            }else if(u<0.32){
+              stepIdx=1;
+              var t1=smooth((u-0.18)/0.14);
+              botX=startPos[0]; botY=startPos[1]; botAng=Math.atan2(endPos[1]-startPos[1],endPos[0]-startPos[0]);
+              piecePos=[lerp(rc.pickup.xyz[0],botX,t1),lerp(rc.pickup.xyz[1],botY,t1),lerp(rc.pickup.xyz[2],botH+rc.piece.radiusM,t1)];
+            }else if(u<0.72){
+              stepIdx=2;
+              var ep=evalPath(pathPts,smooth((u-0.32)/0.40));
+              botX=ep.x; botY=ep.y; botAng=ep.ang;
+              piecePos=[botX,botY,botH+rc.piece.radiusM];
+            }else if(u<0.92){
+              stepIdx=3;
+              var t3=smooth((u-0.72)/0.20);
+              botX=endPos[0]; botY=endPos[1]; botAng=Math.atan2(rc.goal.xyz[1]-botY,rc.goal.xyz[0]-botX);
+              var zStart=botH+rc.piece.radiusM, zEnd=rc.goal.xyz[2], zPeak=rc.goal.arcZ||Math.max(zStart,zEnd)+0.5;
+              var zArc=(1-t3)*(1-t3)*zStart + 2*(1-t3)*t3*zPeak + t3*t3*zEnd;
+              piecePos=[lerp(botX,rc.goal.xyz[0],t3), lerp(botY,rc.goal.xyz[1],t3), zArc];
+              // Dotted launch arc
+              ctx.strokeStyle='rgba(255,210,120,0.65)';ctx.lineWidth=1.8;ctx.setLineDash([4,4]);ctx.beginPath();
+              for(var k=0;k<=14;k++){var tk=k/14;var zk=(1-tk)*(1-tk)*zStart+2*(1-tk)*tk*zPeak+tk*tk*zEnd;var kp=project(lerp(botX,rc.goal.xyz[0],tk),lerp(botY,rc.goal.xyz[1],tk),zk,W,H,b);if(k===0)ctx.moveTo(kp[0],kp[1]);else ctx.lineTo(kp[0],kp[1]);}
+              ctx.stroke();ctx.setLineDash([]);
+            }else{
+              stepIdx=3;
+              botX=endPos[0]; botY=endPos[1]; botAng=Math.atan2(rc.goal.xyz[1]-botY,rc.goal.xyz[0]-botX);
+              piecePos=[rc.goal.xyz[0],rc.goal.xyz[1],rc.goal.xyz[2]];
+            }
+          }else if(rc.mode==='climb'){
+            var stP=rc.start.xyz, dkP=rc.dock.xyz;
+            var pA=project(stP[0],stP[1],0.04,W,H,b), pD=project(dkP[0],dkP[1],0.04,W,H,b), pTop=project(dkP[0],dkP[1],rc.climbZ,W,H,b);
+            ctx.strokeStyle='rgba(255,178,130,0.75)';ctx.lineWidth=2.4;ctx.setLineDash([7,5]);
+            ctx.beginPath();ctx.moveTo(pA[0],pA[1]);ctx.lineTo(pD[0],pD[1]);ctx.lineTo(pTop[0],pTop[1]);ctx.stroke();ctx.setLineDash([]);
+            ctx.fillStyle='#ff8f40';ctx.beginPath();ctx.arc(pTop[0],pTop[1],7,0,Math.PI*2);ctx.fill();
+            ctx.font='700 12px "IBM Plex Mono",monospace';ctx.fillStyle='#ffd2b0';ctx.fillText('CLIMB: '+rc.climbZ.toFixed(2)+' m',pTop[0]+10,pTop[1]+4);
+            if(u<0.45){
+              stepIdx=0; var tc=smooth(u/0.45);
+              botX=lerp(stP[0],dkP[0],tc); botY=lerp(stP[1],dkP[1],tc); botZ=0; botAng=Math.atan2(dkP[1]-stP[1],dkP[0]-stP[0]);
+            }else if(u<0.58){
+              stepIdx=1; botX=dkP[0]; botY=dkP[1]; botZ=0; botAng=Math.atan2(dkP[1]-stP[1],dkP[0]-stP[0]);
+            }else{
+              stepIdx=2; var tl=smooth((u-0.58)/0.32);
+              botX=dkP[0]; botY=dkP[1]; botZ=lerp(0,rc.climbZ,tl); botAng=Math.atan2(dkP[1]-stP[1],dkP[0]-stP[0]);
+            }
+          }else if(rc.mode==='traversal'){
+            var sT=rc.start.xyz, mT=rc.crossing.xyz, eT=rc.end.xyz;
+            var p1=project(sT[0],sT[1],0.04,W,H,b), p2=project(mT[0],mT[1],mT[2]+0.04,W,H,b), p3=project(eT[0],eT[1],0.04,W,H,b);
+            ctx.strokeStyle='rgba(255,178,130,0.8)';ctx.lineWidth=2.5;ctx.setLineDash([7,5]);
+            ctx.beginPath();ctx.moveTo(p1[0],p1[1]);ctx.lineTo(p2[0],p2[1]);ctx.lineTo(p3[0],p3[1]);ctx.stroke();ctx.setLineDash([]);
+            if(rc.crossing.ceilingZ){
+              var bar=boxPlan(mT[0],mT[1],0.35,1.4,0);
+              drawPrism(bar,rc.crossing.ceilingZ,rc.crossing.ceilingZ+0.12,W,H,b,'rgba(255,143,64,0.85)','rgba(210,100,30,0.75)','#ffd2b0');
+              var lbl=project(mT[0],mT[1],rc.crossing.ceilingZ+0.22,W,H,b);
+              ctx.font='700 12px "IBM Plex Mono",monospace';ctx.fillStyle='#ffd2b0';ctx.fillText('CEILING '+rc.crossing.ceilingZ+' m',lbl[0]+10,lbl[1]);
+            }
+            var tr=smooth(u<0.88?u/0.88:1);
+            stepIdx=tr<0.32?0:(tr<0.68?1:2);
+            botX=lerp(sT[0],eT[0],tr); botY=lerp(sT[1],eT[1],tr); botAng=Math.atan2(eT[1]-sT[1],eT[0]-sT[0]);
+            var bumpLift=mT[2]>0.02?Math.max(0,1-Math.abs(tr-0.5)*4.2)*mT[2]:0;
+            botZ=bumpLift;
+          }
+          // Draw Rough Robot Shape (translucent cyan/blue rough block)
+          var bp=boxPlan(botX,botY,botL,botW,botAng);
+          drawPrism(bp,botZ,botZ+botH,W,H,b,'rgba(56,189,248,0.78)','rgba(14,116,144,0.68)','#e0f7ff');
+          var bl=project(botX,botY,botZ+botH+0.18,W,H,b);
+          ctx.font='700 11px "IBM Plex Mono",monospace';ctx.fillStyle='#e0f7ff';ctx.fillText('ROUGH BOT ('+botH.toFixed(2)+' m)',bl[0]-52,bl[1]-6);
+          // Draw Game Piece
+          if(piecePos){
+            var gp=project(piecePos[0],piecePos[1],piecePos[2],W,H,b);
+            var gr=Math.max(6,rc.piece.radiusM*58*cam.zoom);
+            ctx.fillStyle='#facc15';ctx.strokeStyle='#713f12';ctx.lineWidth=2;
+            ctx.beginPath();ctx.arc(gp[0],gp[1],gr,0,Math.PI*2);ctx.fill();ctx.stroke();
+          }
+          // Highlight active step pill
+          var pills=stepsEl.querySelectorAll('.cp-sketch-step');
+          for(var idx=0;idx<pills.length;idx++)pills[idx].classList.toggle('active',idx===stepIdx);
+        }
+        function tick(ts){
+          if(!dlg.open){raf=0;return;}
+          if(!lastTs)lastTs=ts;
+          var dt=(ts-lastTs)/1000;lastTs=ts;
+          if(playing){u=(u+dt/6.4)%1;rangeEl.value=String(Math.round(u*1000));}
+          renderFrame();
+          raf=requestAnimationFrame(tick);
+        }
+        function openSketch(motionId){
+          active=DATA.motions&&DATA.motions[motionId];
+          if(!active)return;
+          titleEl.textContent=active.title;
+          stepsEl.innerHTML=(active.roughCut.steps||[]).map(function(s){return '<span class="cp-sketch-step">'+s.replace(/</g,'&lt;')+'</span>';}).join('');
+          u=0;playing=true;lastTs=0;playBtn.textContent='⏸ Pause';rangeEl.value='0';
+          dlg.showModal();resize();renderFrame();
+          if(!raf)raf=requestAnimationFrame(tick);
+        }
+        dlg.addEventListener('close',function(){if(raf){cancelAnimationFrame(raf);raf=0;}active=null;});
+        dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close();});
+        closeBtn.addEventListener('click',function(){dlg.close();});
+        playBtn.addEventListener('click',function(){playing=!playing;playBtn.textContent=playing?'⏸ Pause':'▶ Play';});
+        viewBtn.addEventListener('click',function(){topDown=!topDown;viewBtn.textContent=topDown?'3D Iso View':'Top-Down 2D';renderFrame();});
+        rangeEl.addEventListener('input',function(){playing=false;playBtn.textContent='▶ Play';u=Number(rangeEl.value)/1000;renderFrame();});
+        canvas.addEventListener('pointerdown',function(e){drag={x:e.clientX,y:e.clientY,yaw:cam.yaw,pitch:cam.pitch};canvas.setPointerCapture(e.pointerId);});
+        canvas.addEventListener('pointermove',function(e){if(!drag||topDown)return;cam.yaw=drag.yaw-(e.clientX-drag.x)*0.008;cam.pitch=Math.max(0.18,Math.min(1.35,drag.pitch+(e.clientY-drag.y)*0.007));renderFrame();});
+        canvas.addEventListener('pointerup',function(){drag=null;});
+        canvas.addEventListener('wheel',function(e){e.preventDefault();cam.zoom=Math.max(0.55,Math.min(2.2,cam.zoom*(e.deltaY>0?0.92:1.08)));renderFrame();},{passive:false});
+        window.addEventListener('resize',function(){if(dlg.open){resize();renderFrame();}});
+        document.querySelectorAll('button.cp-sketch-btn').forEach(function(btn){btn.addEventListener('click',function(){openSketch(btn.dataset.sketchMotion);});});
+      })();</script>`
+    : '';
   const modalHtml = hasReplays
     ? `<dialog class="cp-replay-modal" id="cp-replay-modal" aria-label="3D motion preview">
         <div class="cp-replay-modal-shell">
@@ -915,6 +1207,7 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
     renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns}),
     renderCp2Section(state, {hasReplays, replayHrefPrefix}),
     renderCp3Section(state),
+    sketchModalHtml,
     modalHtml,
   ].filter(Boolean).join('\n');
 }

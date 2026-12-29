@@ -684,6 +684,8 @@ assert len(feeds) == 1 and feeds[0]["title"].startswith("Robot banking / transfe
 trav_keys = {m["targetKey"] for m in cat["motions"] if m["kind"] == "traversal"}
 assert "under-arch" in trav_keys and "ramp" in trav_keys and "overhead-bridge" in trav_keys, trav_keys
 assert "bumper-zone" not in trav_keys and "guardrail" not in trav_keys and "apriltag-arch" not in trav_keys, trav_keys
+assert isinstance(cat.get("fieldSketch"), dict) and "bounds" in cat["fieldSketch"], cat.get("fieldSketch")
+assert all(isinstance(m.get("roughCut"), dict) and m["roughCut"].get("mode") in ("piece-cycle", "climb", "traversal") for m in cat["motions"]), cat["motions"]
 print("BLANK_FILTER_OK")
 `;
   const res = spawnSync(PYTHON, ['-B', '-c', pyCode], {encoding: 'utf8'});
