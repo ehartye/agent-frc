@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { isConceptFeasible } from '../scripts/concept-check.mjs';
 import { screenConceptLimits, screenCapacityLimits } from '../scripts/concept-limit-screen.mjs';
 import { pinnedKernelRevision } from '../scripts/game-runtime.mjs';
+import { variantConceptId } from '../scripts/concept-study.mjs';
 
 const read = rel => JSON.parse(readFileSync(new URL('../' + rel, import.meta.url)));
 const turret = read('examples/concept-bots/turret-shooter.json');
@@ -308,4 +309,29 @@ write_snapshot(Season([*facts, orb, orb_d, orb_sup, rod, rod_d, rod_sup]), root 
     assert.equal(twoOrbsDoc.valid, true);
     assert.equal(twoOrbsDoc.feasible, false);
     assert.equal(twoOrbsDoc.limits.launcherClearance?.unobstructedCapacityOk, false);
+
+    // Swept variant IDs containing dots must normalize cleanly in robot-limit-scope.py launcher clearance.
+    const dottedPass = structuredClone(heteroBot);
+    dottedPass.id = variantConceptId('turret', '/storage/capacity/large-orb/value', 1);
+    writeFileSync(path.join(dir, 'hetero-dotted.json'), JSON.stringify(dottedPass, null, 2));
+    const dottedPassRes = spawnSync(process.execPath, [cli, 'hetero-dotted.json', '--snapshot', 'snap.json', '--kernel-revision', pinnedKernelRevision], {
+      cwd: dir, encoding: 'utf8',
+    });
+    assert.equal(dottedPassRes.status, 0, dottedPassRes.stderr);
+    const dottedPassDoc = JSON.parse(dottedPassRes.stdout);
+    assert.equal(dottedPassDoc.valid, true);
+    assert.equal(dottedPassDoc.feasible, true);
+    assert.equal(dottedPassDoc.limits.launcherClearance?.unobstructedCapacityOk, true);
+
+    const dottedFail = structuredClone(twoOrbsBot);
+    dottedFail.id = variantConceptId('turret', '/storage/capacity/large-orb/value', 2);
+    writeFileSync(path.join(dir, 'two-orbs-dotted.json'), JSON.stringify(dottedFail, null, 2));
+    const dottedFailRes = spawnSync(process.execPath, [cli, 'two-orbs-dotted.json', '--snapshot', 'snap.json', '--kernel-revision', pinnedKernelRevision], {
+      cwd: dir, encoding: 'utf8',
+    });
+    assert.equal(dottedFailRes.status, 1, dottedFailRes.stderr);
+    const dottedFailDoc = JSON.parse(dottedFailRes.stdout);
+    assert.equal(dottedFailDoc.valid, true);
+    assert.equal(dottedFailDoc.feasible, false);
+    assert.equal(dottedFailDoc.limits.launcherClearance?.unobstructedCapacityOk, false);
   });
