@@ -22,7 +22,7 @@
 // and the command prints a warning. Only its mass premise reaches preliminary design.
 // A selected role's ranking is a recommendation from the modelled field; the selection is the student's decision.
 import path from 'node:path';
-import {readFileSync,writeFileSync,mkdirSync,readdirSync,rmSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,readdirSync,rmSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
@@ -31,9 +31,10 @@ import {sweepableQuantities} from './concept-study.mjs';
 import {betterDirection} from './concept-tournament.mjs';
 import {resolveGameRuntime} from './game-runtime.mjs';
 import {STUDY_SCHEMA, verifyKernelStudyBasis} from './concept-study-kernel.mjs';
+import {validateActor, validateCheckpointChain} from './kickoff-checkpoints.mjs';
 
 export const SELECTION_SCHEMA='agent-frc/concept-selection@1';
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" RESULTS.json --candidate ID --basis "WHY" --out DIR [--game-runtime DIRECTORY] [--interface PART=GROUP]...';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" RESULTS.json --candidate ID --basis "WHY" --out DIR [--actor-kind students|mentor] [--who "NAME"] [--game-runtime DIRECTORY] [--interface PART=GROUP]...';
 
 const label=value=>typeof value==='string' && value.trim().length>0;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -66,7 +67,7 @@ export function interfaceOf(pointer,doc) {
 const premiseId=(concept,tag)=>(concept+'.'+tag).replace(/[^A-Za-z0-9._-]/g,'_');
 
 // The selection record and premise records for one candidate. renames maps a default interface name to a group.
-export function conceptSelection({results,resultsRef,conceptRef,document,study,studyFile,candidate,basis,selectionFile,renames=new Map()}) {
+export function conceptSelection({results,resultsRef,conceptRef,document,study,studyFile,candidate,basis,selectionFile,renames=new Map(),actor=null}) {
   if(results?.schema!=='agent-frc/concept-results@1')throw Error('Supply an agent-frc/concept-results@1 file.');
   if(!results.native)throw Error('Rerun concept:study from current native Strategy role evidence.');
   if(results.status!=='complete')throw Error('Resolve the open native study before selecting a candidate.');
@@ -178,6 +179,7 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
       [failed?'native FAIL findings':null,open?'open evidence coverage':null].filter(Boolean).join(' and ')+'. Review the findings in the selection record.');
   }
   const selection={schema:SELECTION_SCHEMA,selected:candidate,basis:basis.trim(),
+    ...(actor?{actor}:{}),
     results:resultsRef,concept:conceptRef,scenarioId,
     wasFirst:results.leader===candidate,leader:results.leader,leaderDecidedBy:results.leaderDecidedBy,
     pareto:entry.pareto,fragile:results.fragility.fragile,flips:results.fragility.flips,
@@ -203,13 +205,15 @@ export function stalePremises(folder,written,selectionFile) {
 
 // The command line. Returns the exit code; io injects the project root and output for tests.
 export async function main(args,{cwd=process.cwd(),log=console.log,error=console.error,runtimeResolver=resolveGameRuntime,readScenario}={}) {
-  let resultsArg,candidate,basis,out,gameRuntime;const renames=new Map();
+  let resultsArg,candidate,basis,out,gameRuntime,actorKind,who;const renames=new Map();
   try{
     for(let i=0;i<args.length;i++){
       const arg=args[i],value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
       if(arg==='--candidate' && candidate===undefined)candidate=value();
       else if(arg==='--basis' && basis===undefined)basis=value();
       else if(arg==='--out' && out===undefined)out=value();
+      else if(arg==='--actor-kind' && actorKind===undefined)actorKind=value();
+      else if(arg==='--who' && who===undefined)who=value();
       else if(arg==='--game-runtime' && gameRuntime===undefined)gameRuntime=value();
       else if(arg==='--interface'){
         const [part,group,...rest]=value().split('=');
@@ -221,6 +225,13 @@ export async function main(args,{cwd=process.cwd(),log=console.log,error=console
     }
     if(!resultsArg || !candidate || !out)throw Error(USAGE);
     if(!label(basis))throw Error('Give the student’s reason for the selection with --basis.');
+    let actor=null;
+    if(actorKind!==undefined){
+      if(String(actorKind).trim()==='agent-exploratory'){
+        throw Error('CP4 concept:select refuses actor.kind "agent-exploratory": only students or mentor may select the final concept.');
+      }
+      actor=validateActor({actorKind,who,exploratory:false}).actor;
+    }
     const root=path.resolve(cwd), resultsFile=path.resolve(root,resultsArg), outDir=path.resolve(root,out);
     if(!within(root,resultsFile) || !within(root,outDir))throw Error('Keep the results file and the selection folder inside the project.');
     const project=file=>posix(path.relative(root,file));
@@ -234,6 +245,30 @@ export async function main(args,{cwd=process.cwd(),log=console.log,error=console
       return {file,bytes};
     };
     if(results?.schema!=='agent-frc/concept-results@1')throw Error('Supply an agent-frc/concept-results@1 file.');
+    if(results.checkpointStatus==='exploratory' || results.checkpointChain?.status==='exploratory'){
+      throw Error('CP4 concept:select refuses exploratory study results: approve all upstream Kickoff checkpoints (CP1->CP3b) and rerun concept:study without --exploratory.');
+    }
+    // Hard-refuse if referenced or discovered upstream kickoff/ checkpoints are exploratory, provisional, agent-exploratory, or SHA-256 stale.
+    const kickoffDirFromResults=results.checkpointChain?.dir ? path.resolve(base,results.checkpointChain.dir) : null;
+    const discoveredKickoffDir=kickoffDirFromResults ?? (
+      [path.join(root,'kickoff'), path.join(base,'kickoff')].find(d=>
+        existsSync(path.join(d,'motion-scope.json')) ||
+        existsSync(path.join(d,'archetype-approval.json')) ||
+        existsSync(path.join(d,'role-selection.json')) ||
+        existsSync(path.join(d,'candidate-pool.json'))
+      ) ?? null
+    );
+    if(discoveredKickoffDir){
+      const cpCheck=validateCheckpointChain({
+        dir:discoveredKickoffDir,
+        upTo:'CP3b',
+        allowExploratory:false,
+        candidateConcepts:results.concepts ?? null,
+      });
+      if(!cpCheck.ok){
+        throw Error('CP4 concept:select refused due to upstream Kickoff checkpoint failure ('+cpCheck.status+'): '+cpCheck.issues.join('; '));
+      }
+    }
     if(!results.native)throw Error('Rerun concept:study from current native Strategy role evidence.');
     if(results.status!=='complete')throw Error('Resolve the open native study before selecting a candidate.');
     if(!results.ranking?.some(r=>r.id===candidate))throw Error('Unknown candidate '+candidate+': choose one of '+(results.ranking??[]).map(r=>r.id).join(', ')+'.');
@@ -248,7 +283,7 @@ export async function main(args,{cwd=process.cwd(),log=console.log,error=console
     });
     const selectionFile=project(path.join(outDir,'concept-selection.json'));
     const {selection,premises,warnings}=conceptSelection({results,document:decode(concept.bytes),study:conceptStudy,studyFile:study.file,
-      candidate,basis,selectionFile,renames,
+      candidate,basis,selectionFile,renames,actor,
       resultsRef:{file:project(resultsFile),sha256:hash(resultsBytes)},
       conceptRef:{id:pin.id,file:project(concept.file),sha256:pin.sha256}});
     mkdirSync(path.join(outDir,'premises'),{recursive:true});

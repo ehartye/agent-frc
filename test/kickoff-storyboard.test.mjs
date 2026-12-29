@@ -1,0 +1,504 @@
+/** @lane merge */
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {buildConceptShowcase} from '../scripts/concept-showcase.mjs';
+import {loadKickoffCheckpoints, renderCurveSvg} from '../scripts/kickoff-storyboard.mjs';
+import {checkSite} from '../templates/project-ci/site-check.mjs';
+
+const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+function writeJsonWithSha(filePath, obj) {
+  const raw = JSON.stringify(obj, null, 2) + '\n';
+  writeFileSync(filePath, raw, 'utf8');
+  return createHash('sha256').update(Buffer.from(raw, 'utf8')).digest('hex');
+}
+
+function seedCp1(kickoffDir) {
+  const catalogFile = path.join(kickoffDir, 'motions-catalog.json');
+  const catalogSha = writeJsonWithSha(catalogFile, {
+    schema: 'agent-frc/kickoff-motions-catalog@1',
+    season: 'Synthetic Yard Season',
+    kernelRevision: '0000000',
+    clock: {autoS: 15, teleopS: 135, endgameWindowS: 20, robotsPerAlliance: 3},
+    robotLimits: {maxMassKg: 54.4, massRule: 'R102', maxPerimeterM: 3.05, startHeightM: 1.05, inPlayHeightM: 1.8},
+    pieces: [
+      {id: 'orb', term: 'Orb', shape: 'sphere', narrowMm: 180, massKg: 0.25},
+      {id: 'disc', term: 'Disc', shape: 'cylinder', narrowMm: 220, massKg: 0.32},
+    ],
+    motions: [
+      {
+        id: 'high-goal-cycle',
+        kind: 'scoring',
+        title: 'High Goal Orb Cycle',
+        period: 'auto+teleop',
+        pieces: ['orb'],
+        targetKey: 'high-goal',
+        points: 5,
+        rpContribution: 'Scoring threshold RP (24 orbs)',
+        windowNote: 'Active throughout match',
+        supplyCap: 36,
+        clearanceHeightM: 1.45,
+        estCycleRangeS: [4.2, 6.8],
+        ruleCitations: ['G201', 'S104'],
+        summary: 'Collect orb from central lane and launch into elevated high goal.',
+      },
+      {
+        id: 'under-arch-feed',
+        kind: 'feed_route',
+        title: 'Under-Arch Relay Feed',
+        period: 'teleop',
+        pieces: ['orb'],
+        targetKey: 'home-zone',
+        points: 0,
+        rpContribution: 'Enables partner throughput',
+        windowNote: 'Teleop only',
+        supplyCap: null,
+        clearanceHeightM: 0.72,
+        estCycleRangeS: [3.1, 4.5],
+        ruleCitations: ['G305'],
+        summary: 'Relay orbs under the low-clearance arch to alliance staging zone.',
+      },
+      {
+        id: 'low-basin-dump',
+        kind: 'scoring',
+        title: 'Low Basin Deposit',
+        period: 'teleop',
+        pieces: ['disc'],
+        targetKey: 'low-basin',
+        points: 1,
+        rpContribution: null,
+        windowNote: 'Always open',
+        supplyCap: 12,
+        clearanceHeightM: null,
+        estCycleRangeS: [5.0, 7.5],
+        ruleCitations: ['S110'],
+        summary: 'Deposit discs into floor-level basin for low marginal return.',
+      },
+    ],
+  });
+
+  const scopeFile = path.join(kickoffDir, 'motion-scope.json');
+  const scopeSha = writeJsonWithSha(scopeFile, {
+    schema: 'agent-frc/kickoff-motion-scope@1',
+    status: 'approved',
+    recordedAt: '2026-01-10T18:00:00Z',
+    actor: {kind: 'students', who: 'Strategy Subteam'},
+    catalog: {file: 'kickoff/motions-catalog.json', sha256: catalogSha},
+    rationale: 'Prioritize high-goal orb cycling and keep under-arch relay on watchlist; exclude low-basin disc dump.',
+    decisions: [
+      {motionId: 'high-goal-cycle', disposition: 'analyze', reason: 'Primary scoring and RP driver.', tweaks: {maxRangeM: 4.5}},
+      {motionId: 'under-arch-feed', disposition: 'defer', reason: 'Evaluate only if partner congestion appears.'},
+      {motionId: 'low-basin-dump', disposition: 'exclude', reason: 'Too few points per second.'},
+    ],
+  });
+
+  return {catalogFile, catalogSha, scopeFile, scopeSha};
+}
+
+function seedCp2(kickoffDir, scopeSha) {
+  const narrativesFile = path.join(kickoffDir, 'motion-narratives.json');
+  const narrativesSha = writeJsonWithSha(narrativesFile, {
+    schema: 'agent-frc/kickoff-motion-narratives@1',
+    upstreamMotionScope: {file: 'kickoff/motion-scope.json', sha256: scopeSha},
+    studies: [
+      {
+        motionId: 'high-goal-cycle',
+        title: 'High Goal Orb Cycle Sensitivity',
+        evidenceFiles: [{file: 'kickoff/sweeps/high-goal-speed.json', sha256: 'aaaa1111'}],
+        replayRunId: 'sweep-high-goal-knee',
+        curves: [
+          {
+            id: 'drive-speed',
+            pointer: 'bot.drivetrain.maxSpeedMps',
+            label: 'Top Drive Speed',
+            unit: 'm/s',
+            betterDirection: 'higher',
+            points: [
+              {value: 3.0, meanPts: 42.0, sePts: 1.8, dominantBucket: 'transit', dominantShare: 0.64},
+              {value: 4.0, meanPts: 56.5, sePts: 1.9, dominantBucket: 'transit', dominantShare: 0.52},
+              {value: 4.5, meanPts: 63.0, sePts: 1.7, dominantBucket: 'intake', dominantShare: 0.48},
+              {value: 5.5, meanPts: 65.2, sePts: 2.0, dominantBucket: 'intake', dominantShare: 0.56},
+            ],
+            kneeValue: 4.5,
+            kneeIndex: 2,
+            gainToKneePts: 21.0,
+            marginalGainBeyondKneePts: 2.2,
+            dominantBottleneckAtKnee: 'intake',
+            dominantBottleneckShare: 0.48,
+          },
+        ],
+        narrative: {
+          summary: 'Transit speed dominates until 4.5 m/s, after which intake acquisition caps cycle rate.',
+          diminishingReturns: [
+            {
+              curveId: 'drive-speed',
+              pointer: 'bot.drivetrain.maxSpeedMps',
+              thresholdValue: 4.5,
+              unit: 'm/s',
+              takeaway: 'Above 4.5 m/s, extra top speed adds only +2.2 pts while increasing tip risk.',
+            },
+          ],
+          archetypeImplications: 'Keep drivetrain around 4.5 m/s and invest mass budget in wide intake capture.',
+        },
+      },
+    ],
+  });
+
+  const archetypesFile = path.join(kickoffDir, 'archetype-approval.json');
+  const archetypesSha = writeJsonWithSha(archetypesFile, {
+    schema: 'agent-frc/kickoff-archetype-approval@1',
+    status: 'approved',
+    recordedAt: '2026-01-11T19:00:00Z',
+    actor: {kind: 'students', who: 'Design Lead'},
+    upstreamMotionScope: {file: 'kickoff/motion-scope.json', sha256: scopeSha},
+    motionNarratives: {file: 'kickoff/motion-narratives.json', sha256: narrativesSha},
+    rationale: 'Approve two complementary archetypes grounded in the 4.5 m/s drive-speed knee.',
+    archetypes: [
+      {
+        id: 'arch-fast-cycler',
+        name: 'Fast High-Goal Cycler',
+        roleSummary: 'High-rate orb scorer operating at the 4.5 m/s speed knee.',
+        bot: {file: 'kickoff/bots/fast-cycler.json', sha256: 'bbbb2222'},
+        behavior: {file: 'kickoff/behaviors/fast-cycler.json', sha256: 'cccc3333'},
+        driverTier: 'experienced',
+        headline: {topSpeedMps: 4.5, capacity: 4, intakeCadenceS: 0.55},
+        kneeCitations: [{motionId: 'high-goal-cycle', curveId: 'drive-speed', pointer: 'bot.drivetrain.maxSpeedMps', value: 4.5, reason: 'At knee'}],
+        soloScorePts: 63.0,
+        replayRunId: 'solo-arch-fast-cycler',
+        studentTweaks: ['capacity=4 (bumped from 3)'],
+      },
+      {
+        id: 'arch-low-feeder',
+        name: 'Under-Arch Feeder',
+        roleSummary: 'Low-profile orb collector clearing the 0.72 m arch.',
+        bot: {file: 'kickoff/bots/low-feeder.json', sha256: 'dddd4444'},
+        behavior: {file: 'kickoff/behaviors/low-feeder.json', sha256: 'eeee5555'},
+        driverTier: 'standard',
+        headline: {topSpeedMps: 4.2, capacity: 6, stowedHeightM: 0.65},
+        kneeCitations: [{motionId: 'high-goal-cycle', curveId: 'drive-speed', pointer: 'bot.drivetrain.maxSpeedMps', value: 4.5, reason: 'Below knee for compactness'}],
+        soloScorePts: 48.5,
+        replayRunId: 'solo-arch-low-feeder',
+      },
+    ],
+  });
+
+  return {narrativesFile, narrativesSha, archetypesFile, archetypesSha};
+}
+
+function seedCp3(kickoffDir, archetypesSha) {
+  const metaFile = path.join(kickoffDir, 'meta-matrix.json');
+  writeJsonWithSha(metaFile, {
+    schema: 'agent-frc/meta-discovery-report@1',
+    pressures: [
+      {
+        id: 'regional-balanced',
+        title: 'Regional Balanced Field',
+        leaderboard: [
+          {rank: 1, id: 'arch-fast-cycler', name: 'Fast High-Goal Cycler', meanMargin: 18.4, meanSe: 2.1, settled: true, roleClass: 'dominant-scorer'},
+          {rank: 2, id: 'arch-low-feeder', name: 'Under-Arch Feeder', meanMargin: 6.2, meanSe: 3.9, settled: false, roleClass: 'unsettled-support'},
+        ],
+      },
+    ],
+  });
+
+  const roleFile = path.join(kickoffDir, 'role-selection.json');
+  const roleSha = writeJsonWithSha(roleFile, {
+    schema: 'agent-frc/role-selection@1',
+    role: 'primary-orb-cycler',
+    title: 'Primary High-Goal Orb Cycler',
+    status: 'approved',
+    recordedAt: '2026-01-12T17:00:00Z',
+    recordedBy: 'Captain Ava',
+    actor: {kind: 'students', who: 'Captain Ava'},
+    upstreamArchetypeApproval: {file: 'kickoff/archetype-approval.json', sha256: archetypesSha},
+    fallbackRole: 'under-arch-support',
+    patternNarrative: 'Fast High-Goal Cycler holds a settled +18.4 ± 2.1 margin edge across regional partner mixes.',
+    rationale: 'Commit to primary orb cycling with under-arch support as fallback.',
+    evidence: {metaReport: 'kickoff/meta-matrix.json'},
+  });
+
+  const poolFile = path.join(kickoffDir, 'candidate-pool.json');
+  const poolSha = writeJsonWithSha(poolFile, {
+    schema: 'agent-frc/kickoff-candidate-pool@1',
+    status: 'approved',
+    recordedAt: '2026-01-12T20:00:00Z',
+    actor: {kind: 'mentor', who: 'Lead Mentor'},
+    upstreamRoleSelection: {file: 'kickoff/role-selection.json', sha256: roleSha},
+    rationale: 'Advance two mechanically distinct cycler concepts that passed concept:check.',
+    candidates: [
+      {
+        id: 'alpha-turret',
+        name: 'Alpha Turret Cycler',
+        concept: {file: 'kickoff/concepts/alpha-turret.json', sha256: '1111aaaa'},
+        checkReceipt: {file: 'kickoff/checks/alpha-turret.json', sha256: '2222bbbb', feasible: true},
+        betsOn: 'Fast aim-on-the-move scoring at 4.5 m/s knee with zero chassis rotation penalty.',
+        givesUp: 'Extra turret mass and wiring complexity; cannot pass under 0.72 m arch.',
+        kneeCitations: ['bot.drivetrain.maxSpeedMps@4.5'],
+      },
+      {
+        id: 'beta-fixed',
+        name: 'Beta Fixed-Hood Cycler',
+        concept: {file: 'kickoff/concepts/beta-fixed.json', sha256: '3333cccc'},
+        checkReceipt: {file: 'kickoff/checks/beta-fixed.json', sha256: '4444dddd', feasible: true},
+        betsOn: 'Low CG, sub-arch clearance, and simple mechanical packaging.',
+        givesUp: 'Requires brief chassis alignment pause before launch.',
+        kneeCitations: ['bot.drivetrain.maxSpeedMps@4.5'],
+      },
+    ],
+  });
+
+  return {metaFile, roleFile, roleSha, poolFile, poolSha};
+}
+
+test('kickoff-storyboard: progressive CP1-only build succeeds with zero replays and passes site-check', () => {
+  // Catches regressions where CP1-only builds crash without --replays or emit broken relative links to replays/index.html.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-cp1-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {scopeSha} = seedCp1(kickoffDir);
+
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+
+    const cli = spawnSync(process.execPath, [
+      path.join(ROOT, 'scripts', 'concept-showcase.mjs'),
+      '--kickoff-dir', kickoffDir,
+      '--out', outDir,
+    ], {encoding: 'utf8'});
+    assert.equal(cli.status, 0, cli.stderr);
+
+    const html = readFileSync(path.join(outDir, 'index.html'), 'utf8');
+    assert.match(html, /data-checkpoint-stepper="true"/);
+    assert.match(html, /APPROVED · Strategy Subteam/);
+    assert.match(html, new RegExp(scopeSha.slice(0, 8)));
+    assert.match(html, /id="cp1-motions"/);
+    assert.match(html, /data-checkpoint="cp1" data-param="high-goal-cycle" data-disposition="analyze"/);
+    assert.match(html, /data-disposition="defer"/);
+    assert.match(html, /data-disposition="exclude"/);
+    assert.match(html, /G201/);
+    assert.match(html, /1\.45 m/);
+    assert.match(html, /Prioritize high-goal orb cycling/);
+    // Zero replays -> must NOT emit a broken replays/index.html link
+    assert.doesNotMatch(html, /href="replays\/index\.html"/);
+    assert.doesNotMatch(html, /id="cp2-archetypes"/);
+    assert.doesNotMatch(html, /id="cp3-role-candidates"/);
+
+    assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('kickoff-storyboard: CP1+CP2 renders SVG knee marker, diminishing-returns bullets, and archetype cards with tweaks', () => {
+  // Catches missing SVG knee callouts, omitted diminishing-returns takeaways, or missing data-param attributes at CP2.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-cp2-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {scopeSha} = seedCp1(kickoffDir);
+    seedCp2(kickoffDir, scopeSha);
+
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const res = buildConceptShowcase({kickoffDir, outDir});
+    assert.equal(res.hasKickoffCheckpoints, true);
+    assert.equal(res.checkpointStatuses.cp1, 'approved');
+    assert.equal(res.checkpointStatuses.cp2, 'approved');
+    assert.equal(res.checkpointStatuses.cp3, 'next-up');
+
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /id="cp2-archetypes"/);
+    assert.match(html, /<svg class="cp-curve-svg"/);
+    assert.match(html, /data-knee-line="true"/);
+    assert.match(html, /Knee: 4\.5 m\/s/);
+    assert.match(html, /\+2\.2 pts beyond knee/);
+    assert.match(html, /Bottleneck at knee: intake \(48%\)/);
+    assert.match(html, /Above 4\.5 m\/s, extra top speed adds only \+2\.2 pts/);
+    assert.match(html, /Fast High-Goal Cycler/);
+    assert.match(html, /Tweak: capacity=4 \(bumped from 3\)/);
+    assert.match(html, /data-param="arch-fast-cycler\.topSpeedMps"/);
+
+    // Also verify standalone renderCurveSvg export handles minimal curves cleanly.
+    const emptySvg = renderCurveSvg({id: 'empty', label: 'Empty Curve', points: []});
+    assert.match(emptySvg, /No swept curve points recorded/);
+
+    assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('kickoff-storyboard: CP1-CP3b renders meta ±SE settled/unsettled pills, role selection, and candidate betsOn/givesUp', () => {
+  // Catches regressions in CP3a/CP3b rendering (meta ±SE, settled badges, role fallback, and Bets On / Gives Up cards).
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-cp3-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {scopeSha} = seedCp1(kickoffDir);
+    const {archetypesSha} = seedCp2(kickoffDir, scopeSha);
+    seedCp3(kickoffDir, archetypesSha);
+
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const res = buildConceptShowcase({kickoffDir, outDir});
+    assert.equal(res.checkpointStatuses.cp3, 'approved');
+    assert.equal(res.checkpointStatuses.cp4, 'next-up');
+
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /id="cp3-role-candidates"/);
+    assert.match(html, /18\.4 ± 2\.1/);
+    assert.match(html, /SETTLED/);
+    assert.match(html, /UNSETTLED/);
+    assert.match(html, /dominant-scorer/);
+    assert.match(html, /Primary High-Goal Orb Cycler/);
+    assert.match(html, /under-arch-support/);
+    assert.match(html, /Alpha Turret Cycler/);
+    assert.match(html, /concept:check PASS/);
+    assert.match(html, /<b>Bets On<\/b>Fast aim-on-the-move scoring/);
+    assert.match(html, /<b>Gives Up<\/b>Extra turret mass/);
+    assert.match(html, /data-checkpoint="cp3b" data-param="alpha-turret"/);
+
+    assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('kickoff-storyboard: full CP1-CP4 build with replays and selection links cleanly and passes site-check', () => {
+  // Catches broken links or missing selection state when combining kickoff checkpoints with 3D replays and CP4 tournament results.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-cp4-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {scopeSha} = seedCp1(kickoffDir);
+    const {archetypesSha} = seedCp2(kickoffDir, scopeSha);
+    const {poolSha} = seedCp3(kickoffDir, archetypesSha);
+
+    const selFile = path.join(kickoffDir, 'concept-selection.json');
+    writeJsonWithSha(selFile, {
+      schema: 'agent-frc/concept-selection@1',
+      status: 'approved',
+      selected: 'alpha-turret',
+      actor: {kind: 'students', who: 'Build Team'},
+      upstreamCandidatePool: {file: 'kickoff/candidate-pool.json', sha256: poolSha},
+      reason: 'Best median margin and partner versatility.',
+    });
+
+    const replaysDir = path.join(dir, 'packed-replays');
+    mkdirSync(replaysDir, {recursive: true});
+    writeFileSync(path.join(replaysDir, 'index.html'), '<!doctype html><html><body>Replay Viewer</body></html>\n', 'utf8');
+    writeFileSync(path.join(replaysDir, 'manifest.json'), JSON.stringify({
+      schema: 'agent-frc/concept-replay-manifest@1',
+      seasonLabel: 'Synthetic Yard Season',
+      runs: [
+        {
+          id: 'alpha-turret-s1',
+          title: '#1 alpha-turret (seed 1, 74-52)',
+          score: {blue: 74, red: 52},
+          candidates: [{id: 'alpha-turret', name: 'Alpha Turret Cycler', slots: ['B1']}],
+        },
+      ],
+    }, null, 2) + '\n', 'utf8');
+
+    const studyFile = path.join(dir, 'study-results.json');
+    writeJsonWithSha(studyFile, {
+      ranking: [
+        {rank: 1, id: 'alpha-turret', meanMargin: 22.0, worstMargin: 14.0, costSignals: {massLbMax: 112}},
+        {rank: 2, id: 'beta-fixed', meanMargin: 11.5, worstMargin: 4.0, costSignals: {massLbMax: 101}},
+      ],
+    });
+
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const res = buildConceptShowcase({
+      kickoffDir,
+      replaysDir,
+      studyFiles: [studyFile],
+      outDir,
+    });
+    assert.equal(res.hasSelection, true);
+    assert.deepEqual(res.checkpointStatuses, {cp1: 'approved', cp2: 'approved', cp3: 'approved', cp4: 'approved'});
+
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /SELECTED FOR PRELIMINARY DESIGN/);
+    assert.match(html, /Open 3D Field Explorer/);
+    assert.match(html, /replays\/index\.html\?run=solo-arch-fast-cycler/);
+    assert.match(html, /replays\/index\.html\?run=alpha-turret-s1&amp;bot=B1/);
+
+    assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('kickoff-storyboard: stale upstream SHA-256 renders visible STALE badge in stepper and section', () => {
+  // Control test proving SHA-256 verification catches upstream edits and flags downstream checkpoints as STALE.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-stale-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {scopeFile, scopeSha} = seedCp1(kickoffDir);
+    const {archetypesSha} = seedCp2(kickoffDir, scopeSha);
+    seedCp3(kickoffDir, archetypesSha);
+
+    // Mutate CP1 motion-scope.json AFTER CP2 & CP3 were recorded -> CP2 & CP3 become stale!
+    const mutatedScope = JSON.parse(readFileSync(scopeFile, 'utf8'));
+    mutatedScope.rationale = 'Updated rationale after CP2 was already approved.';
+    writeFileSync(scopeFile, JSON.stringify(mutatedScope, null, 2) + '\n', 'utf8');
+
+    const state = loadKickoffCheckpoints({kickoffDir});
+    assert.equal(state.checkpoints.cp1.stale, false);
+    assert.equal(state.checkpoints.cp2.stale, true);
+    assert.equal(state.checkpoints.cp2.status, 'stale');
+    assert.equal(state.checkpoints.cp3a.stale, true);
+    assert.equal(state.checkpoints.cp3b.stale, true);
+
+    const outDir = path.join(dir, 'docs', 'concept');
+    const res = buildConceptShowcase({kickoffDir, outDir});
+    assert.equal(res.checkpointStatuses.cp1, 'approved');
+    assert.equal(res.checkpointStatuses.cp2, 'stale');
+    assert.equal(res.checkpointStatuses.cp3, 'stale');
+
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /data-checkpoint="cp2" data-status="stale"/);
+    assert.match(html, /STALE — NEEDS RE-CONFIRM/);
+    assert.match(html, /motion-scope\.json changed/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('kickoff-storyboard: exploratory checkpoint renders EXPLORATORY badge', () => {
+  // Control test proving agent-exploratory / exploratory status renders a visible EXPLORATORY badge.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-exp-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {catalogSha} = seedCp1(kickoffDir);
+    writeJsonWithSha(path.join(kickoffDir, 'motion-scope.json'), {
+      schema: 'agent-frc/kickoff-motion-scope@1',
+      status: 'exploratory',
+      recordedAt: '2026-01-10T18:00:00Z',
+      actor: {kind: 'agent-exploratory', who: 'dry-run'},
+      catalog: {file: 'kickoff/motions-catalog.json', sha256: catalogSha},
+      rationale: 'Dry run exploration only.',
+      decisions: [{motionId: 'high-goal-cycle', disposition: 'analyze', reason: 'Dry run'}],
+    });
+
+    const outDir = path.join(dir, 'docs', 'concept');
+    const res = buildConceptShowcase({kickoffDir, outDir});
+    assert.equal(res.checkpointStatuses.cp1, 'exploratory');
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /data-checkpoint="cp1" data-status="exploratory"/);
+    assert.match(html, /EXPLORATORY/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

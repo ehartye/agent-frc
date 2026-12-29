@@ -9,6 +9,27 @@ export const ROLE_SELECTION_SCHEMA = 'agent-frc/role-selection@1';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const posix = file => file.split(path.sep).join('/');
+const VALID_ACTOR_KINDS = new Set(['students', 'mentor', 'agent-exploratory']);
+const AGENT_PLACEHOLDER = /^(agent|ai|bot|llm|assistant|auto|placeholder|tbd|n\/a|none|unknown|agent-exploratory)$/i;
+
+function resolveRoleActor({actorKind, who, exploratory}) {
+  if (!actorKind) return null;
+  const kind = String(actorKind).trim();
+  if (!VALID_ACTOR_KINDS.has(kind)) {
+    throw Error(`Invalid --actor-kind "${kind}": expected "students", "mentor", or "agent-exploratory".`);
+  }
+  const cleanWho = typeof who === 'string' ? who.trim() : '';
+  if (kind === 'agent-exploratory') {
+    if (!exploratory) {
+      throw Error('--actor-kind agent-exploratory requires --exploratory.');
+    }
+    return {kind, who: cleanWho || 'agent-exploratory'};
+  }
+  if (!cleanWho || AGENT_PLACEHOLDER.test(cleanWho)) {
+    throw Error(`--actor-kind ${kind} requires a real non-empty --who naming the approving person or group.`);
+  }
+  return {kind, who: cleanWho};
+}
 
 export function buildRoleSelection({
   role,
@@ -20,6 +41,12 @@ export function buildRoleSelection({
   recordedBy = 'team',
   status = 'selected',
   provisional = false,
+  exploratory = false,
+  actorKind = null,
+  who = null,
+  archetypesFile = null,
+  fallbackRole = null,
+  patternNarrative = null,
 } = {}) {
   if (!role || typeof role !== 'string' || !role.trim()) {
     throw Error('Supply --role <id> naming the chosen match role.');
@@ -30,6 +57,7 @@ export function buildRoleSelection({
   if (!Array.isArray(evidenceFiles) || !evidenceFiles.length) {
     throw Error('Supply at least one --evidence <file> (meta:discover results, proposal:check report, or rehearsal receipt).');
   }
+  const actor = resolveRoleActor({actorKind, who, exploratory});
   const outDir = path.dirname(path.resolve(outPath));
   const evidence = evidenceFiles.map(file => {
     const abs = path.resolve(file);
@@ -39,13 +67,30 @@ export function buildRoleSelection({
       sha256: sha256(bytes),
     };
   });
+  let upstreamArchetypeApproval = null;
+  if (archetypesFile) {
+    const absArch = path.resolve(archetypesFile);
+    const bytes = readFileSync(absArch);
+    upstreamArchetypeApproval = {
+      file: posix(path.relative(outDir, absArch)),
+      sha256: sha256(bytes),
+    };
+  }
+  const effectiveStatus = exploratory || actor?.kind === 'agent-exploratory'
+    ? 'exploratory'
+    : (provisional ? 'provisional' : status);
+  const effectiveRecordedBy = (recordedBy && recordedBy !== 'team' ? recordedBy : (actor?.who || recordedBy || 'team')).trim() || 'team';
   return {
     schema: ROLE_SELECTION_SCHEMA,
     role: role.trim(),
     title: (title && title.trim()) || role.trim(),
-    status: provisional ? 'provisional' : status,
+    status: effectiveStatus,
     recordedAt: new Date().toISOString(),
-    recordedBy: recordedBy.trim() || 'team',
+    recordedBy: effectiveRecordedBy,
+    ...(actor ? {actor} : {}),
+    ...(upstreamArchetypeApproval ? {upstreamArchetypeApproval} : {}),
+    ...(fallbackRole && String(fallbackRole).trim() ? {fallbackRole: String(fallbackRole).trim()} : {}),
+    ...(patternNarrative && String(patternNarrative).trim() ? {patternNarrative: String(patternNarrative).trim()} : {}),
     ...(season ? {season: String(season)} : {}),
     rationale: rationale.trim(),
     evidence,
@@ -61,7 +106,7 @@ export function writeRoleSelection(opts) {
 }
 
 function parseArgs(argv) {
-  const opts = {evidenceFiles: [], outPath: 'kickoff/role-selection.json', provisional: false};
+  const opts = {evidenceFiles: [], outPath: 'kickoff/role-selection.json', provisional: false, exploratory: false};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--help' || a === '-h') return {help: true};
@@ -73,6 +118,12 @@ function parseArgs(argv) {
     else if (a === '--season') opts.season = argv[++i];
     else if (a === '--recorded-by') opts.recordedBy = argv[++i];
     else if (a === '--provisional') opts.provisional = true;
+    else if (a === '--exploratory') opts.exploratory = true;
+    else if (a === '--actor-kind') opts.actorKind = argv[++i];
+    else if (a === '--who') opts.who = argv[++i];
+    else if (a === '--archetypes') opts.archetypesFile = argv[++i];
+    else if (a === '--fallback-role') opts.fallbackRole = argv[++i];
+    else if (a === '--pattern-narrative') opts.patternNarrative = argv[++i];
     else throw Error('Unknown argument: ' + a);
   }
   return opts;
@@ -80,7 +131,7 @@ function parseArgs(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const usage =
-    'Usage: node scripts/role-select.mjs --role <id> --rationale "<why>" --evidence <file> [--evidence <file>...] [--title "<title>"] [--season <id>] [--recorded-by "<who>"] [--provisional] [--out kickoff/role-selection.json]';
+    'Usage: node scripts/role-select.mjs --role <id> --rationale "<why>" --evidence <file> [--evidence <file>...] [--title "<title>"] [--season <id>] [--recorded-by "<who>"] [--actor-kind students|mentor|agent-exploratory] [--who "<name>"] [--archetypes <file>] [--fallback-role <id>] [--pattern-narrative "<text>"] [--provisional] [--exploratory] [--out kickoff/role-selection.json]';
   try {
     const opts = parseArgs(process.argv.slice(2));
     if (opts.help) {

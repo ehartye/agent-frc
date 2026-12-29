@@ -2,7 +2,7 @@
 
 Starting a new season from a blank page creates two traps: either students argue over whiteboard scores that violate piece supply and clock physics, or they freeze five slow "vanilla" peers and optimize one robot against an lopsided roster.
 
-Use this three-command Kickoff pipeline to move from brand-new rules to emergent roles and balanced Conceptual Design casts:
+Use this three-command Kickoff pipeline inside the [4-Checkpoint student-in-the-loop Kickoff workflow](kickoff-checkpoints.md) (CP1 → CP2 → CP3a) to move from brand-new rules to emergent roles and balanced Conceptual Design casts:
 
 ## 1. Validate whiteboard box-scores with zero bots (`proposal:check`)
 
@@ -30,7 +30,7 @@ This creates:
 ## 3. Run the empirical meta matrix & Kickoff student-pod tournament (`meta:discover`)
 
 `meta:discover` reads **every `agent-frc/concept-alliance@1` JSON file in a folder** (`--alliances-dir`), plays a symmetrized $K \times K$ round-robin matrix (both Blue and Red sides so field asymmetry cancels) across optional environment pressures (`--pressures driver=rookie,veteran,elite` or `speed=3.5,4.4,5.2`), and reports:
-- **Win-Loss-Tie & mean margin** (familiar tournament standings).
+- **Win-Loss-Tie, mean margin, and per-cell `±SE` (`settled` / `unsettled`)** — reports `cellSeMatrix` across seeds plus `meanSe` and `headToHeadSe` on leaderboard rows. A leader is marked `settled: true` only when `seeds >= 2` and the deciding margin exceeds `1.96 * SE`; sub-noise edges are flagged `unsettled-leader` / `unsettled` so teams know when to add seeds.
 - **Clone-resistant Nash equilibrium meta weight (`Nash%`) & max regret** — so submitting three nearly identical cycler alliances cannot skew ratings against a genuine counter-pick.
 - **Best Counter & `TimeBuckets` bottleneck shifts** explaining *why* a specialized role emerged or faded under each driver/speed pressure.
 
@@ -38,6 +38,7 @@ This creates:
 npm run meta:discover -- \
   --scenario kickoff/scenario.json \
   --alliances-dir kickoff/seeded-cast/alliances \
+  --archetypes kickoff/archetype-approval.json \
   --pressures driver=rookie,veteran,elite \
   --workers 6 \
   --budget-seconds 300 \
@@ -46,6 +47,8 @@ npm run meta:discover -- \
   --pack-top-replays kickoff/tournament-replay \
   --text
 ```
+
+Passing `--archetypes` or `--require-checkpoints` (or running when `kickoff/motion-scope.json` / `kickoff/archetype-approval.json` already exist alongside the scenario) verifies an approved, non-stale CP1 → CP2 chain before simulating; `--exploratory` is reserved for explicit user-requested dry runs and stamps `checkpointStatus: "exploratory"`. Refresh the progressive living storyboard after each checkpoint with `npm run concept:showcase -- --kickoff-dir kickoff --out docs/concept`.
 
 `meta:discover` prints the planned match count up front, runs matches in parallel (`--workers N`, default `min(cpu_count, 8)`), streams per-match progress to stderr, checks the probe-batch projection against `--budget-seconds` (override with `--allow-long`), and writes LF-only JSON and Markdown files so SHA-256 ecosystem pins stay stable across operating systems.
 

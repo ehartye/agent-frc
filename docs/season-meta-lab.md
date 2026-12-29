@@ -14,13 +14,15 @@ Start with one changed action on the same field state. Count the extra alliance 
 
 ### Compare team scenarios with the kernel referee
 
-Use the prepared game runtime from [Field Lab](kickoff-field-lab.md) with `npm run proposal:check`, `npm run kickoff:seed-cast`, and `npm run meta:discover` ([Kickoff meta matrix and student-pod tournament](kickoff-meta-tournament.md)). Within each context, keep the field, opening stock, starting poses, partner/opponent ecosystem, and modeled referee reading fixed while varying the focal robot's role or behavior policy.
+Follow the [student-in-the-loop Kickoff checkpoints](kickoff-checkpoints.md) (CP1 motion scope → CP2 verified curves & archetypes → CP3a role selection) using the prepared game runtime from [Field Lab](kickoff-field-lab.md) with `npm run proposal:check`, `npm run kickoff:seed-cast`, and `npm run meta:discover` ([Kickoff meta matrix and student-pod tournament](kickoff-meta-tournament.md)). Within each context, keep the field, opening stock, starting poses, partner/opponent ecosystem, and modeled referee reading fixed while varying the focal robot's role or behavior policy.
 
 ```sh
 node "<plugin-root>/scripts/seed-cast.mjs" --season SEASON_ID --out-dir kickoff
-node "<plugin-root>/scripts/meta-discover.mjs" --scenario kickoff/scenario.json --alliances-dir kickoff/alliances --export-ecosystems kickoff/ecosystems --out kickoff/meta-matrix.json
-node "<plugin-root>/scripts/role-select.mjs" --role primary-cycler --rationale "Team selected primary-cycler after reviewing meta-matrix.json." --evidence kickoff/meta-matrix.json --out kickoff/role-selection.json
+node "<plugin-root>/scripts/meta-discover.mjs" --scenario kickoff/scenario.json --alliances-dir kickoff/alliances --archetypes kickoff/archetype-approval.json --export-ecosystems kickoff/ecosystems --out kickoff/meta-matrix.json
+node "<plugin-root>/scripts/role-select.mjs" --role primary-cycler --fallback-role ferry-support --archetypes kickoff/archetype-approval.json --actor-kind students --who "Strategy Subteam" --pattern-narrative "Two cyclers plus a low-ceiling feeder hold the highest margin across driver tiers." --rationale "Team selected primary-cycler after reviewing settled meta-matrix.json." --evidence kickoff/meta-matrix.json --out kickoff/role-selection.json
 ```
+
+`meta:discover` reports per-cell `±SE` (`cellSeMatrix`, `meanSe`, `headToHeadSe`) and classifies each leader as `settled` or `unsettled` (`seeds >= 2` and deciding margin `> 1.96 * SE`). Refresh the progressive living showcase at any checkpoint with `npm run concept:showcase -- --kickoff-dir kickoff --out docs/concept`.
 
 Each trial preserves physical actions, native credits and paid match points. Read the score under its modeled reading. An undecided match-point test keeps the comparison open, and its numeric receipt remains available for inspection. Check recovery and later access with the physical evidence. Use measured or assumed rate evidence separately when carrying a team-selected role into a hardware demand.
 

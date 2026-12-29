@@ -7,6 +7,12 @@ import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync}
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {inlineThemeFonts} from './theme-fonts.mjs';
+import {
+  loadKickoffCheckpoints,
+  renderCheckpointSectionsHtml,
+  renderCheckpointStepperHtml,
+  STORYBOARD_STYLE,
+} from './kickoff-storyboard.mjs';
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const num = n => Number.isFinite(n) ? String(Number(n.toFixed(1))) : '—';
@@ -468,6 +474,8 @@ export function renderConceptShowcaseHtml({
   preliminaryHref = null,
   preliminarySummary = null,
   replayHrefBase = 'replays/index.html',
+  kickoffState = null,
+  hasReplays = true,
 } = {}) {
   const selectedIds = new Set();
   if (selection) {
@@ -493,17 +501,22 @@ export function renderConceptShowcaseHtml({
   const topSoloRun = soloCandidates.length && splitSoloRuns.length
     ? (splitSoloRuns.find(r => matchSoloRunCandidates(r, soloCandidates).some(m => m.id === soloCandidates[0].id)) || splitSoloRuns[0])
     : null;
-  const topSoloCta = topSoloRun
+  const topSoloCta = hasReplays && topSoloRun
     ? `<a class="cta secondary" href="${esc(`${replayHrefBase}?run=${encodeURIComponent(topSoloRun.id)}&bot=${encodeURIComponent(focalSlotForRun(topSoloRun, soloCandidates[0]?.id, 'blue'))}`)}">Watch #1 Solo Baseline</a>`
+    : '';
+  const simCta = hasReplays
+    ? `<a class="cta" href="${esc(replayHrefBase)}">Open 3D Match Simulator</a>`
     : '';
   const prelimCta = preliminaryHref
     ? `<a class="cta secondary" id="preliminary-review-cta" href="${esc(preliminaryHref)}">Preliminary Design Review</a>`
     : '';
-  const bannerCtas = `<div class="cta-row" style="margin-top:0">${topSoloCta}<a class="cta" href="${esc(replayHrefBase)}">Open 3D Match Simulator</a>${prelimCta}</div>`;
+  const bannerCtaInner = `${topSoloCta}${simCta}${prelimCta}`;
+  const bannerCtas = bannerCtaInner ? `<div class="cta-row" style="margin-top:0">${bannerCtaInner}</div>` : '';
   const prelimNote = preliminarySummary
     ? `<p class="muted" id="preliminary-summary" style="margin:.35rem 0 0">${esc(preliminarySummary)}</p>`
     : '';
 
+  const hasKickoff = Boolean(kickoffState?.hasAnyCheckpoints);
   const bannerHtml = hasSelection
     ? `<section class="status-banner selected" id="selection-status">
         <div>
@@ -513,14 +526,23 @@ export function renderConceptShowcaseHtml({
         </div>
         ${bannerCtas}
       </section>`
-    : `<section class="status-banner" id="selection-status">
-        <div>
-          <span class="status-pill">CANDIDATE POOL · AWAITING TEAM SELECTION</span>
-          <p style="margin:.4rem 0 0">Observe each candidate in the local 3D match simulator below, then record the team's selection with <code>npm run concept:select</code>.</p>
-          ${prelimNote}
-        </div>
-        ${bannerCtas}
-      </section>`;
+    : (hasKickoff && ordered.length === 0 && matchRuns.length === 0)
+      ? `<section class="status-banner" id="selection-status">
+          <div>
+            <span class="status-pill">KICKOFF STORYBOARD · IN PROGRESS</span>
+            <p style="margin:.4rem 0 0">Progressive student-in-the-loop kickoff record. Complete each checkpoint to unlock downstream studies and tournament selection.</p>
+            ${prelimNote}
+          </div>
+          ${bannerCtas}
+        </section>`
+      : `<section class="status-banner" id="selection-status">
+          <div>
+            <span class="status-pill">CANDIDATE POOL · AWAITING TEAM SELECTION</span>
+            <p style="margin:.4rem 0 0">Observe each candidate in the local 3D match simulator below, then record the team's selection with <code>npm run concept:select</code>.</p>
+            ${prelimNote}
+          </div>
+          ${bannerCtas}
+        </section>`;
 
   const cardsHtml = ordered.map(c => {
     const isSel = selectedIds.has(c.id);
@@ -743,7 +765,21 @@ export function renderConceptShowcaseHtml({
     ? `<section><h2>Concept study reports</h2><div class="cta-row">${studies.map(s => `<a class="cta secondary" href="${esc(s.href)}">${esc(s.label)}</a>`).join('')}</div></section>`
     : '';
 
+  const stepperHtml = hasKickoff ? renderCheckpointStepperHtml(kickoffState) : '';
+  const checkpointSectionsHtml = hasKickoff
+    ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: replayHrefBase})
+    : '';
+
   const jumpLinks = [];
+  if (hasKickoff && (kickoffState.motionCatalog || kickoffState.motionScope)) {
+    jumpLinks.push('<a class="cta secondary" href="#cp1-motions">CP1 Motions</a>');
+  }
+  if (hasKickoff && (kickoffState.motionNarratives || kickoffState.archetypes)) {
+    jumpLinks.push('<a class="cta secondary" href="#cp2-archetypes">CP2 Curves &amp; Archetypes</a>');
+  }
+  if (hasKickoff && (kickoffState.metaReport || kickoffState.roleSelection || kickoffState.candidatePool)) {
+    jumpLinks.push('<a class="cta secondary" href="#cp3-role-candidates">CP3 Meta &amp; Pool</a>');
+  }
   if (soloSectionHtml) jumpLinks.push(`<a class="cta secondary" href="#solo-scoring-study">Solo Bot Baseline (${soloCandidates.length})</a>`);
   if (ordered.length) jumpLinks.push(`<a class="cta secondary" href="#candidates">Alliance Candidate Pool (${ordered.length})</a>`);
   if (oppSectionHtml) jumpLinks.push(`<a class="cta secondary" href="#scoring-opportunity-studies">Opportunity Studies (${opportunityStudies.length})</a>`);
@@ -753,6 +789,19 @@ export function renderConceptShowcaseHtml({
     ? `<nav class="cta-row" aria-label="Showcase sections" style="margin:0 0 1.2rem">${jumpLinks.join('')}</nav>`
     : '';
 
+  const tournamentSectionHtml = (hasKickoff && ordered.length === 0 && matchRuns.length === 0)
+    ? `<section class="cp-section" id="candidates" data-checkpoint="cp4">
+        <p class="eyebrow">Checkpoint 4 · Tournament &amp; Concept Selection</p>
+        <h2>4. Tournament &amp; Selection</h2>
+        <p class="muted">Tournament rankings, consequential 3D replays, and team selection will appear here once <code>concept:study</code> and <code>concept:select</code> run.</p>
+      </section>`
+    : `<h2>Candidate pool</h2>
+    <section class="candidate-grid" id="candidates" data-checkpoint="cp4">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section>
+    ${oppSectionHtml}
+    ${studiesHtml}
+    <h2>Saved consequential matches (${matchRuns.length})</h2>
+    <section class="reel" id="match-reel">${reelHtml || '<p class="muted">No saved matches found in replays/manifest.json.</p>'}</section>`;
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -761,7 +810,7 @@ export function renderConceptShowcaseHtml({
   <meta name="theme-color" content="#142f63">
   <link rel="icon" href="data:,">
   <title>${esc(title)} · Agent FRC</title>
-  <style>${inlineThemeFonts()}${STYLE}</style>
+  <style>${inlineThemeFonts()}${STYLE}${STORYBOARD_STYLE}</style>
 </head>
 <body>
   <header class="site-header">
@@ -775,14 +824,11 @@ export function renderConceptShowcaseHtml({
     <h1>${esc(title)}</h1>
     <p class="lead">Top conceptual design candidates linked directly to the consequential 3D matches that determine the candidate pool.</p>
     ${bannerHtml}
+    ${stepperHtml}
     ${jumpNavHtml}
+    ${checkpointSectionsHtml}
     ${soloSectionHtml}
-    <h2>Candidate pool</h2>
-    <section class="candidate-grid" id="candidates">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section>
-    ${oppSectionHtml}
-    ${studiesHtml}
-    <h2>Saved consequential matches (${matchRuns.length})</h2>
-    <section class="reel" id="match-reel">${reelHtml || '<p class="muted">No saved matches found in replays/manifest.json.</p>'}</section>
+    ${tournamentSectionHtml}
   </main>
 </body>
 </html>
@@ -827,8 +873,16 @@ export function synthesizeSoloExpectation({manifestRuns = [], soloStudies = [], 
 }
 
 export function buildConceptShowcase({
-  replaysDir,
+  replaysDir = null,
   conceptsDir = null,
+  kickoffDir = null,
+  motionCatalogFile = null,
+  motionScopeFile = null,
+  motionNarrativesFile = null,
+  archetypesFile = null,
+  metaReportFile = null,
+  roleSelectionFile = null,
+  candidatePoolFile = null,
   studyFiles = [],
   soloStudyFiles = [],
   opportunityStudyFiles = [],
@@ -1165,9 +1219,23 @@ export function buildConceptShowcase({
     });
   }
 
+  const kickoffState = loadKickoffCheckpoints({
+    kickoffDir,
+    motionCatalogFile,
+    motionScopeFile,
+    motionNarrativesFile,
+    archetypesFile,
+    metaReportFile,
+    roleSelectionFile,
+    candidatePoolFile,
+    selectionFile,
+  });
+
   let selection = null;
   if (selectionFile && existsSync(path.resolve(selectionFile))) {
     selection = JSON.parse(readFileSync(path.resolve(selectionFile), 'utf8'));
+  } else if (kickoffState.selection) {
+    selection = kickoffState.selection;
   }
 
   let resolvedPrelimHref = preliminaryHref;
@@ -1189,9 +1257,16 @@ export function buildConceptShowcase({
     }
   }
 
+  const hasReplays = kickoffState.hasAnyCheckpoints
+    ? Boolean(replaysDir && existsSync(path.join(outAbs, 'replays', 'index.html')))
+    : true;
+  const seasonLabel = (manifest.seasonLabel && manifest.seasonLabel !== 'Conceptual design')
+    ? manifest.seasonLabel
+    : (kickoffState.motionCatalog?.season || manifest.seasonLabel || 'Conceptual design');
+
   const html = renderConceptShowcaseHtml({
     title,
-    seasonLabel: manifest.seasonLabel || 'Conceptual design',
+    seasonLabel,
     candidates: [...candMap.values()],
     runs: matchRuns,
     soloCandidates,
@@ -1204,6 +1279,8 @@ export function buildConceptShowcase({
     selection,
     preliminaryHref: resolvedPrelimHref,
     preliminarySummary: resolvedPrelimSummary,
+    kickoffState,
+    hasReplays,
   });
   const indexPath = path.join(outAbs, 'index.html');
   writeFileSync(indexPath, html, 'utf8');
@@ -1216,6 +1293,8 @@ export function buildConceptShowcase({
     soloRunCount: soloRuns.length,
     opportunityStudyCount: opportunityStudies.length,
     hasSelection: Boolean(selection),
+    hasKickoffCheckpoints: kickoffState.hasAnyCheckpoints,
+    checkpointStatuses: Object.fromEntries(kickoffState.steps.map(s => [s.id, s.status])),
   };
 }
 
@@ -1226,6 +1305,14 @@ function parseArgs(argv) {
     if (a === '--help' || a === '-h') return {help: true};
     if (a === '--replays') opts.replaysDir = argv[++i];
     else if (a === '--concepts-dir') opts.conceptsDir = argv[++i];
+    else if (a === '--kickoff-dir') opts.kickoffDir = argv[++i];
+    else if (a === '--motion-catalog') opts.motionCatalogFile = argv[++i];
+    else if (a === '--motion-scope') opts.motionScopeFile = argv[++i];
+    else if (a === '--motion-narratives') opts.motionNarrativesFile = argv[++i];
+    else if (a === '--archetypes') opts.archetypesFile = argv[++i];
+    else if (a === '--meta-report') opts.metaReportFile = argv[++i];
+    else if (a === '--role-selection') opts.roleSelectionFile = argv[++i];
+    else if (a === '--candidate-pool') opts.candidatePoolFile = argv[++i];
     else if (a === '--study') opts.studyFiles.push(argv[++i]);
     else if (a === '--solo-study') opts.soloStudyFiles.push(argv[++i]);
     else if (a === '--opportunity-study') opts.opportunityStudyFiles.push(argv[++i]);
@@ -1245,7 +1332,7 @@ function parseArgs(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const usage =
-    'Usage: node scripts/concept-showcase.mjs --replays DIR --out DIR [--study RESULTS.json]... [--solo-study RESULTS.json]... [--opportunity-study RESULTS.json]... [--study-page RESULTS.html]... [--selection kickoff/concept-selection.json] [--title TEXT]';
+    'Usage: node scripts/concept-showcase.mjs [--replays DIR] [--kickoff-dir DIR] --out DIR [--motion-catalog FILE] [--motion-scope FILE] [--motion-narratives FILE] [--archetypes FILE] [--meta-report FILE] [--role-selection FILE] [--candidate-pool FILE] [--study RESULTS.json]... [--solo-study RESULTS.json]... [--opportunity-study RESULTS.json]... [--study-page RESULTS.html]... [--selection kickoff/concept-selection.json] [--title TEXT]';
   try {
     const opts = parseArgs(process.argv.slice(2));
     if (opts.help) {

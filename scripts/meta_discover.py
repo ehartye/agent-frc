@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -63,16 +64,21 @@ def analyze_payoff_matrix(
     wins: list[list[int]],
     ties: list[list[int]],
     diag_by_id: dict[str, dict[str, float]],
+    se_matrix: list[list[float]] | None = None,
+    n_seeds: int = 1,
 ) -> dict[str, Any]:
-    """Compute clone-resistant Nash standings, W-L-T record, regret, counters and role labels."""
+    """Compute clone-resistant Nash standings, W-L-T record, SE uncertainty, regret, counters and role labels."""
     n = len(alliance_ids)
+    eff_se = se_matrix if se_matrix is not None else [[0.0] * n for _ in range(n)]
     nash = solve_nash_mixture(matrix)
     col_best = [max(matrix[k][j] for k in range(n)) for j in range(n)] if n else []
+    idx_by_id = {aid: i for i, aid in enumerate(alliance_ids)}
 
     rows = []
     for i, aid in enumerate(alliance_ids):
         others = [j for j in range(n) if j != i]
         mean_m = sum(matrix[i][j] for j in others) / len(others) if others else 0.0
+        mean_se = math.sqrt(sum(eff_se[i][j] ** 2 for j in others)) / len(others) if others else 0.0
         worst_j = min(others, key=lambda j: matrix[i][j]) if others else i
         best_j = max(others, key=lambda j: matrix[i][j]) if others else i
         worst_m = matrix[i][worst_j] if others else 0.0
@@ -88,6 +94,9 @@ def analyze_payoff_matrix(
             "basis": info.get("basis", ""),
             "nashWeight": nash[i],
             "meanMargin": round(mean_m, 2),
+            "meanSe": round(mean_se, 2),
+            "headToHeadSe": 0.0,
+            "settled": False,
             "worstMargin": round(worst_m, 2),
             "maxRegret": round(max_regret, 2),
             "wins": w_cnt,
@@ -102,6 +111,28 @@ def analyze_payoff_matrix(
     rows.sort(key=lambda r: (-round(r["nashWeight"], 3), -r["worstMargin"], -r["meanMargin"], r["id"]))
     for rank, row in enumerate(rows, 1):
         row["rank"] = rank
+
+    # Compute headToHeadSe and settled status against the deciding adjacent rival in standings.
+    for pos, row in enumerate(rows):
+        if len(rows) < 2:
+            row["headToHeadSe"] = 0.0
+            row["settled"] = bool(n_seeds >= 2)
+            continue
+        rival = rows[1] if pos == 0 else rows[pos - 1]
+        ri = idx_by_id[row["id"]]
+        rj = idx_by_id[rival["id"]]
+        h2h_se = float(eff_se[ri][rj])
+        row["headToHeadSe"] = round(h2h_se, 2)
+        if n_seeds < 2:
+            row["settled"] = False
+        else:
+            deciding_margin = abs(matrix[ri][rj]) if h2h_se > 0 else abs(row["meanMargin"] - rival["meanMargin"])
+            deciding_se = h2h_se if h2h_se > 0 else math.hypot(row["meanSe"], rival["meanSe"])
+            is_settled = deciding_margin > 1.96 * deciding_se if deciding_se > 0 else deciding_margin > 1e-6
+            row["settled"] = bool(is_settled)
+            if not is_settled:
+                row["roleClass"] = "unsettled-leader" if pos == 0 else "unsettled"
+
     record_sorted = sorted(rows, key=lambda r: (-(r["wins"] * 2 + r["ties"]), -r["meanMargin"], r["id"]))
     rec_rank = {r["id"]: idx + 1 for idx, r in enumerate(record_sorted)}
     for row in rows:
@@ -111,6 +142,7 @@ def analyze_payoff_matrix(
     return {
         "alliances": alliance_ids,
         "payoffMatrix": [[round(v, 2) for v in r] for r in matrix],
+        "cellSeMatrix": [[round(v, 2) for v in r] for r in eff_se],
         "leaderboard": rows,
         "activeMetaCycle": len(active_meta) >= 2,
         "championId": rows[0]["id"] if rows else None,
@@ -372,6 +404,7 @@ def discover_meta(
     pressure_reports = []
     for p_idx, pres in enumerate(pressures):
         matrix = [[0.0] * n for _ in range(n)]
+        se_matrix = [[0.0] * n for _ in range(n)]
         wins = [[0] * n for _ in range(n)]
         ties = [[0] * n for _ in range(n)]
         diag_acc = {aid: {"windowWaitS": 0.0, "defendS": 0.0, "doubleCommits": 0.0, "corridorBlocks": 0.0, "n": 0} for aid in alliance_ids}
@@ -416,8 +449,15 @@ def discover_meta(
                         ties[i][j] += 1
                         ties[j][i] += 1
                 mean_pair = sum(margins) / len(margins)
+                if len(margins) >= 2:
+                    var = sum((m - mean_pair) ** 2 for m in margins) / (len(margins) - 1)
+                    cell_se = math.sqrt(var / len(margins))
+                else:
+                    cell_se = 0.0
                 matrix[i][j] = mean_pair
                 matrix[j][i] = -mean_pair
+                se_matrix[i][j] = cell_se
+                se_matrix[j][i] = cell_se
 
         diag_avg = {
             aid: {
@@ -428,7 +468,10 @@ def discover_meta(
             }
             for aid, d in diag_acc.items()
         }
-        analyzed = analyze_payoff_matrix(alliance_ids, meta_by_id, matrix, wins, ties, diag_avg)
+        analyzed = analyze_payoff_matrix(
+            alliance_ids, meta_by_id, matrix, wins, ties, diag_avg,
+            se_matrix=se_matrix, n_seeds=n_seeds,
+        )
         pressure_reports.append({"pressure": pres["label"], **analyzed})
 
     primary = pressure_reports[-1]
@@ -494,13 +537,15 @@ def format_report_text(report: dict[str, Any]) -> str:
         lines.append(f"  [WARN] {warn}")
     for slice_rep in report.get("pressures") or ():
         lines.append(f"\n=== Pressure: {slice_rep['pressure']} ===")
-        lines.append("Rank | Alliance | Authors | W-L-T | Mean | Worst | Nash% | Class | Best Counter")
+        lines.append("Rank | Alliance | Authors | W-L-T | Mean (±SE) | Worst | Nash% | Class | Best Counter")
         for r in slice_rep.get("leaderboard") or ():
             auth = ", ".join(r.get("authors") or ()) or "-"
             wlt = f"{r['wins']}-{r['losses']}-{r['ties']}"
             ctr = f"{r['bestCounter']['id']} ({r['bestCounter']['margin']:+.1f})"
+            se_val = float(r.get("meanSe", 0.0))
+            mean_str = f"{r['meanMargin']:+.1f}±{se_val:.1f}"
             lines.append(
-                f"  #{r['rank']} | {r['id']} | {auth} | {wlt} | {r['meanMargin']:+.1f} | {r['worstMargin']:+.1f} | "
+                f"  #{r['rank']} | {r['id']} | {auth} | {wlt} | {mean_str} | {r['worstMargin']:+.1f} | "
                 f"{r['nashWeight'] * 100:4.0f}% | {r['roleClass']} | {ctr}"
             )
     if report.get("exportedEcosystems"):
@@ -522,6 +567,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-long", action="store_true", help="Continue even when the probe projection exceeds --budget-seconds")
     parser.add_argument("--export-ecosystems", type=Path, default=None, help="Directory to write balanced agent-frc/concept-ecosystem@1 casts")
     parser.add_argument("--pack-top-replays", type=Path, default=None, help="Directory to pack the featured championship 3D replay viewer")
+    parser.add_argument("--archetypes", type=Path, default=None, help="Optional CP2 kickoff/archetype-approval.json")
+    parser.add_argument("--require-checkpoints", action="store_true", help="Require approved non-stale CP1->CP2 checkpoints")
+    parser.add_argument("--exploratory", action="store_true", help="Allow exploratory CP1->CP2 checkpoints and stamp report exploratory")
+    parser.add_argument("--checkpoint-status", default=None, help="Internal checkpoint status stamped by wrapper")
     parser.add_argument("--text", action="store_true", help="Print human-readable tournament leaderboard instead of JSON")
     parser.add_argument("--markdown-out", type=Path, default=None)
     parser.add_argument("--json-out", type=Path, default=None)
@@ -534,6 +583,10 @@ def main(argv: list[str] | None = None) -> int:
         budget_seconds=args.budget_seconds, allow_long=args.allow_long,
         export_ecosystems_dir=args.export_ecosystems, pack_top_replays_dir=args.pack_top_replays,
     )
+    if args.checkpoint_status:
+        report["checkpointStatus"] = args.checkpoint_status
+    elif args.exploratory:
+        report["checkpointStatus"] = "exploratory"
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
