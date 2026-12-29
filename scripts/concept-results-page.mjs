@@ -45,6 +45,9 @@ svg{display:block;width:100%;height:auto}svg text{fill:var(--muted);font:11px va
 .range{fill:var(--band)}.even{stroke:var(--bad);stroke-width:1.5;stroke-dasharray:2 2}.base{stroke:var(--ink);stroke-width:1}
 .dot-in{fill:var(--good)}.dot-out{fill:var(--bad)}code{font:500 .88em var(--mono)}
 .badge{display:inline-block;border-radius:4px;padding:0 6px;font-size:.85rem;white-space:nowrap}.badge.warn{background:var(--warn-bg);border:1px solid var(--warn-edge)}
+.cp-engine-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:3px;font:700 .72rem var(--mono);letter-spacing:.03em;white-space:nowrap;border:1px solid transparent;cursor:help;vertical-align:middle}
+.cp-engine-pill--kinematic{background:#eaf2fb;color:#14407a;border-color:#9fc0e6}
+.cp-engine-pill--physics3d{background:#e7f6ee;color:#0f5132;border-color:#8bc7a8}
 .rp-pills{display:flex;flex-wrap:wrap;gap:4px}.rp-pill{display:inline-block;padding:1px 6px;border-radius:3px;font:600 .78rem var(--mono);background:var(--good-bg);color:var(--good);border:1px solid #96ccb4}
 .verdict-allowed{color:var(--good);font-weight:600}.verdict-unresolved{color:var(--warn);font-weight:600}.verdict-violation{color:var(--bad);font-weight:600}
 .limits-link{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:4px;font:700 .76rem var(--mono);text-decoration:none;white-space:nowrap;border:1px solid var(--line)}
@@ -64,6 +67,25 @@ svg{display:block;width:100%;height:auto}svg text{fill:var(--muted);font:11px va
 #official-limits details>*:not(summary){margin-left:14px;margin-right:14px}
 #official-limits th,#official-limits td{min-width:6.5rem}#official-limits td:nth-child(5){min-width:15rem}
 `;
+
+const ENGINE_META={
+  kinematic:{
+    label:'Kinematic · Solid-OBB',
+    cls:'cp-engine-pill cp-engine-pill--kinematic',
+    tooltip:'Cycle-clock screen (10 Hz 2D solid-OBB + piece conservation + native Referee); omits wheel slip, inertia, ramp pitch, and pushing — confirm cliffs in 3D',
+  },
+  physics3d:{
+    label:'3D Physics · MuJoCo',
+    cls:'cp-engine-pill cp-engine-pill--physics3d',
+    tooltip:'250 Hz 3D rigid-body & contact dynamics; omits battery sag, thermal derating, and worn-carpet calibration unless coupled',
+  },
+};
+const resolveEngineKey=mode=>String(mode??'kinematic').toLowerCase()==='physics3d'?'physics3d':'kinematic';
+const renderEnginePill=mode=>{
+  const key=resolveEngineKey(mode);
+  const meta=ENGINE_META[key];
+  return `<span class="${meta.cls}" data-engine="${key}" title="${esc(meta.tooltip)}">${esc(meta.label)}</span>`;
+};
 
 const screenId=id=>'robot-limits-'+encodeURIComponent(id);
 const readingRows=(screen,rows)=>rows.filter(group=>screen.basis.reading===undefined || group.reading===screen.basis.reading);
@@ -208,8 +230,13 @@ Each variant below changes one assumed quantity and puts another candidate first
 <ul>${flips.map(f=>`<li><code>${esc(f.pointer)}</code> = ${num(f.value)} (${esc(f.variant.split('@')[0])}) puts <strong>${esc(f.newLeader)}</strong> first</li>`).join('')}</ul></section>`:
     (noiseFlips.length?`<p class="muted">Note: ${noiseFlips.length} variant flip${noiseFlips.length===1?' was':'s were'} within paired seed uncertainty and not counted as fragility.</p>`:'');
   const contextRows=contexts.map(c=>`<tr><th scope="row">${esc(c.id)}</th>${ranking.map(r=>`<td class="n">${num(r.margins?.[c.id])}</td>`).join('')}<td>${esc(c.basis??'')}</td></tr>`).join('\n');
-  const figures=(results.competitiveRanges??[]).map(row=>`<figure><h3>${esc(row.role)} · <code>${esc(row.pointer)}</code></h3>
-<p class="muted">${esc(row.label)} quantity · base ${num(row.base)}${row.betterDirection?' · '+esc(row.betterDirection)+' is better':''}</p>${curve(row)}<figcaption>${sweepCaption(row)}</figcaption></figure>`).join('\n');
+  const studyMode=resolveEngineKey(results.mode ?? results.native?.mode ?? 'kinematic');
+  const studyEnginePill=renderEnginePill(studyMode);
+  const figures=(results.competitiveRanges??[]).map(row=>{
+    const rowMode=resolveEngineKey(row.mode ?? studyMode);
+    return `<figure data-engine="${rowMode}"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><h3>${esc(row.role)} · <code>${esc(row.pointer)}</code></h3>${renderEnginePill(rowMode)}</div>
+<p class="muted">${esc(row.label)} quantity · base ${num(row.base)}${row.betterDirection?' · '+esc(row.betterDirection)+' is better':''}</p>${curve(row)}<figcaption>${sweepCaption(row)}</figcaption></figure>`;
+  }).join('\n');
   const invalid=(results.invalidVariants??[]).length?`<h2>Variants not played</h2><ul>${results.invalidVariants.map(v=>`<li><code>${esc(v.id)}</code>: ${esc(v.error)}</li>`).join('')}</ul>`:'';
   const open=results.native && results.status==='open';
   const heading=open?`<p role="alert"><strong>Native comparison still open.</strong> ${esc(results.reason)}</p>`:
@@ -257,7 +284,7 @@ ${oppCellRows ? `<details style="margin-top:.75rem"><summary>Per-context opportu
 <p class="eyebrow">CONCEPTUAL DESIGN · STUDY REPORT</p>
 <h1>${esc(pageTitle)}</h1>
 ${backCta}
-<p>Study <code>${esc(results.study?.file??'')}</code> · ${results.plannedMatches??'—'} matches · focal side ${esc(results.side??'')}</p>
+<p>Study <code>${esc(results.study?.file??'')}</code> · ${results.plannedMatches??'—'} matches · focal side ${esc(results.side??'')} · ${studyEnginePill}</p>
 ${rateLimitLine}
 ${heading}
 ${banner}

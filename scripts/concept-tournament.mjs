@@ -152,6 +152,26 @@ export function analyzeTournament({
   baseRoles,contexts,cells,axes=[],variants=[],signals={},scoreLabel='paid match points',
   side='blue',partnerSets=[],referenceCandidate=null,scenarioSweeps=[],rateLimitsInEffect=null,
 }) {
+  // Guardrail 5: refuse pooling mixed-mode study cells (kinematic vs physics3d) in a single ranking table.
+  const seenModes=new Set();
+  const normMode=raw=>{
+    if(raw==null||raw==='')return null;
+    const s=String(raw).trim().toLowerCase();
+    if(s==='kinematic'||s==='solid-obb'||s==='tier1'||s==='tier-1')return 'kinematic';
+    if(s==='physics3d'||s==='mujoco'||s==='3d'||s==='tier2'||s==='tier-2')return 'physics3d';
+    return s;
+  };
+  for(const c of cells??[]){
+    const cm=normMode(c?.mode??c?.engine);
+    if(cm)seenModes.add(cm);
+    for(const t of Array.isArray(c?.trials)?c.trials:[]){
+      const tm=normMode(t?.mode??t?.engine);
+      if(tm)seenModes.add(tm);
+    }
+  }
+  if(seenModes.size>1){
+    throw Error(`Cannot pool mixed-mode study cells (${[...seenModes].sort().join(', ')}) in a single ranking table; keep kinematic and physics3d evaluations separate.`);
+  }
   const cellMap=new Map(cells.map(c=>[c.role+'\u0000'+c.context,c]));
   const margin=new Map(cells.map(c=>[c.role+'\u0000'+c.context,c.margin]));
   const baseContexts=contexts.filter(c=>!c.scenarioAxis);
@@ -790,7 +810,8 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
     if(!ranges.length)return {meanRange:0,maxRange:0};
     return {meanRange:Number((ranges.reduce((a,b)=>a+b,0)/ranges.length).toFixed(3)),maxRange:Number(Math.max(...ranges).toFixed(3))};
   };
-  const results={schema:RESULTS_SCHEMA,status:comparison.status,reason:comparison.reason,
+  const studyMode=study.mode??'kinematic';
+  const results={schema:RESULTS_SCHEMA,mode:studyMode,status:comparison.status,reason:comparison.reason,
     ...(study.title?{title:study.title}:{}),
     strictQc:comparison.strictQc??Boolean(strictQc || study.strictQc),
     allowViolations:comparison.allowViolations??Boolean(study.allowViolations),
@@ -799,7 +820,7 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
     totalViolations:comparison.totalViolations??0,
     ...(comparison.summary?{summary:comparison.summary}:{}),
     study:{file:refer(studyPath),sha256:hash(studyBytes)},concepts,side:study.side,contexts,
-    native:{rules,mode:study.mode??'kinematic',seeds:study.seeds??[1],workers:comparison.workers??1,openAxes,openRefereeTests,incompleteScoreNotes,
+    native:{rules,mode:studyMode,seeds:study.seeds??[1],workers:comparison.workers??1,openAxes,openRefereeTests,incompleteScoreNotes,
       ...(comparison.rateLimitsInEffect?{rateLimitsInEffect:comparison.rateLimitsInEffect}:{}),
       ...(comparison.rateLimitedCandidates?.length?{rateLimitedCandidates:comparison.rateLimitedCandidates}:{})},officialLimits,plannedMatches:comparison.plannedMatches,
     ...analysis,ranking:analysis.ranking.map(r=>({...r,massLb:officialLimits[r.id].massBudget,seedSpread:spreadFor(r.id)})),

@@ -7,7 +7,7 @@ import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {extractGameRuntimeArg, resolveKernelCliPython, withPythonImportHint} from './game-runtime.mjs';
-import {analyzeMotionCurve, verifyMotionNarrative} from './kickoff-knees.mjs';
+import {analyzeMotionCurve, assertUnmixedCurveModes, normalizeCurveMode, verifyMotionNarrative} from './kickoff-knees.mjs';
 import {ROLE_SELECTION_SCHEMA, writeRoleSelection} from './role-select.mjs';
 
 export const MOTIONS_CATALOG_SCHEMA = 'agent-frc/kickoff-motions-catalog@1';
@@ -146,9 +146,36 @@ export function writeMotionNarratives({
     throw Error(`Expected ${MOTION_SCOPE_SCHEMA} in ${motionScopeFile}.`);
   }
   const normalizedStudies = studies.map(st => {
-    const curves = (st.curves ?? []).map(c =>
-      c.kneeValue !== undefined && Number.isInteger(c.kneeIndex) ? c : analyzeMotionCurve(c),
-    );
+    const curves = (st.curves ?? []).map(c => {
+      const resolvedMode = assertUnmixedCurveModes(c?.points, {curveId: c?.id ?? 'curve', declaredMode: c?.mode ?? null});
+      if (c?.kneeValue !== undefined && Number.isInteger(c?.kneeIndex)) {
+        const pts = Array.isArray(c.points) ? c.points : [];
+        let kneeStatus = c.kneeStatus === 'flat_within_noise' || c.kneeStatus === 'resolved' ? c.kneeStatus : null;
+        if (!kneeStatus) {
+          const firstMean = pts.length ? Number(pts[0]?.meanPts ?? 0) : 0;
+          const bestMean = pts.length ? Math.max(...pts.map(p => Number(p?.meanPts ?? 0))) : 0;
+          const totalGain = bestMean - firstMean;
+          const maxSe = Math.max(0, ...pts.map(p => Number(p?.sePts ?? 0)));
+          kneeStatus = pts.length < 2 || totalGain <= 0 || (maxSe > 0 && totalGain <= Math.max(1.5 * maxSe, 1.5))
+            ? 'flat_within_noise'
+            : 'resolved';
+        }
+        let kneeBand = Array.isArray(c.kneeBand) && c.kneeBand.length === 2 ? c.kneeBand : undefined;
+        if (!kneeBand && pts.length > 0 && c.kneeIndex >= 0 && c.kneeIndex < pts.length) {
+          const loIdx = Math.max(0, c.kneeIndex - 1);
+          const hiIdx = Math.min(pts.length - 1, c.kneeIndex + 1);
+          const vals = [Number(pts[loIdx].value), Number(pts[c.kneeIndex].value), Number(pts[hiIdx].value)].filter(Number.isFinite);
+          if (vals.length) kneeBand = [Math.min(...vals), Math.max(...vals)];
+        }
+        return {
+          ...c,
+          mode: resolvedMode,
+          kneeStatus,
+          ...(kneeBand ? {kneeBand} : {}),
+        };
+      }
+      return analyzeMotionCurve({...c, mode: resolvedMode});
+    });
     const evidenceFiles = (st.evidenceFiles ?? []).map(ef => {
       if (typeof ef === 'string') return pinFile(ef, outDir);
       if (ef?.file && /^[a-f0-9]{64}$/.test(ef.sha256 ?? '')) return ef;
@@ -197,9 +224,11 @@ export function writeMotionNarratives({
         : undefined);
     const botPin = normRef(rc.bot);
     const behPin = normRef(rc.behavior);
+    const rcMode = rc.mode != null && rc.mode !== '' ? normalizeCurveMode(rc.mode) : undefined;
     return {
       id,
       title: String(rc.title ?? id).trim(),
+      ...(rcMode !== undefined ? {mode: rcMode} : {}),
       ...(botPin !== undefined ? {bot: botPin} : {}),
       ...(behPin !== undefined ? {behavior: behPin} : {}),
       ...(rc.routineSchedule && typeof rc.routineSchedule === 'object' ? {routineSchedule: rc.routineSchedule} : {}),
