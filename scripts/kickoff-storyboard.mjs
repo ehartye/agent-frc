@@ -520,8 +520,22 @@ export function renderCurveSvg(curve) {
     ? `Bottleneck at knee: ${curve.dominantBottleneckAtKnee}${Number.isFinite(Number(curve.dominantBottleneckShare)) ? ` (${Math.round(Number(curve.dominantBottleneckShare) * 100)}%)` : ''}`
     : '';
   const descText = [label, kneeVal != null ? `Knee at ${num(kneeVal, 2)} ${unit}`.trim() : '', marginalBeyond, bottleneck].filter(Boolean).join('. ');
+  const curvePayload = {
+    id: curve.id || '',
+    pointer: paramKey,
+    label,
+    unit,
+    kneeValue: kneeVal,
+    betterDirection: curve.betterDirection || 'higher',
+    plot: {W, H, padL, padR, padT, padB, xMin, xMax, yMin, yMax},
+    points: pts.map(p => ({
+      value: Number(p.value),
+      meanPts: Number(p.meanPts),
+      sePts: Math.max(0, Number(p.sePts || 0)),
+    })),
+  };
 
-  return `<figure class="cp-curve-card" style="margin:0" data-checkpoint="cp2" data-curve-id="${esc(curve.id || '')}" data-param="${esc(paramKey)}">
+  return `<figure class="cp-curve-card" style="margin:0" data-checkpoint="cp2" data-curve-id="${esc(curve.id || '')}" data-param="${esc(paramKey)}" data-curve-points="${esc(JSON.stringify(curvePayload))}">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
       <strong style="font-size:.95rem;color:var(--navy)">${esc(label)}</strong>
       <code class="cp-hash">${esc(paramKey || curve.id || '')}</code>
@@ -1067,21 +1081,26 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
       </dialog>
       <script type="application/json" id="cp-sketch-data">${sketchPayload}</script>
       <script>(function(){
-        var dataEl=document.getElementById('cp-sketch-data');
-        var dlg=document.getElementById('cp-sketch-modal');
-        var canvas=document.getElementById('cp-sketch-canvas');
-        if(!dataEl||!dlg||!canvas)return;
-        var DATA=JSON.parse(dataEl.textContent||'{}');
-        var ctx=canvas.getContext('2d');
-        var titleEl=document.getElementById('cp-sketch-title');
-        var stepsEl=document.getElementById('cp-sketch-steps');
-        var rangeEl=document.getElementById('cp-sketch-range');
-        var viewBtn=document.getElementById('cp-sketch-view');
-        var playBtn=document.getElementById('cp-sketch-play');
-        var closeBtn=document.getElementById('cp-sketch-close');
+        var dataEl,dlg,canvas,DATA,ctx,titleEl,stepsEl,rangeEl,viewBtn,playBtn,closeBtn;
         var active=null,playing=true,topDown=false,u=0,lastTs=0,raf=0;
         var cam={yaw:-0.55,pitch:0.62,zoom:1.0};
         var drag=null;
+        function syncRefs(){
+          dataEl=document.getElementById('cp-sketch-data');
+          dlg=document.getElementById('cp-sketch-modal');
+          canvas=document.getElementById('cp-sketch-canvas');
+          if(!dataEl||!dlg||!canvas)return false;
+          try{DATA=JSON.parse(dataEl.textContent||'{}');}catch(_e){DATA={};}
+          ctx=canvas.getContext('2d');
+          titleEl=document.getElementById('cp-sketch-title');
+          stepsEl=document.getElementById('cp-sketch-steps');
+          rangeEl=document.getElementById('cp-sketch-range');
+          viewBtn=document.getElementById('cp-sketch-view');
+          playBtn=document.getElementById('cp-sketch-play');
+          closeBtn=document.getElementById('cp-sketch-close');
+          return true;
+        }
+        if(!syncRefs())return;
         function lerp(a,b,t){return a+(b-a)*t;}
         function lerpAngle(a0,a1,t){var d=((a1-a0+Math.PI)%(2*Math.PI));if(d<0)d+=2*Math.PI;return a0+(d-Math.PI)*t;}
         function clamp01(t){return t<0?0:(t>1?1:t);}
@@ -1328,6 +1347,7 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
           raf=requestAnimationFrame(tick);
         }
         function openSketch(motionId){
+          if(!syncRefs())return;
           active=DATA.motions&&DATA.motions[motionId];
           if(!active)return;
           titleEl.textContent=active.title;
@@ -1336,18 +1356,33 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
           dlg.showModal();resize();renderFrame();
           if(!raf)raf=requestAnimationFrame(tick);
         }
-        dlg.addEventListener('close',function(){if(raf){cancelAnimationFrame(raf);raf=0;}active=null;});
-        dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close();});
-        closeBtn.addEventListener('click',function(){dlg.close();});
-        playBtn.addEventListener('click',function(){playing=!playing;playBtn.textContent=playing?'⏸ Pause':'▶ Play';});
-        viewBtn.addEventListener('click',function(){topDown=!topDown;viewBtn.textContent=topDown?'3D Iso View':'Top-Down 2D';renderFrame();});
-        rangeEl.addEventListener('input',function(){playing=false;playBtn.textContent='▶ Play';u=Number(rangeEl.value)/1000;renderFrame();});
-        canvas.addEventListener('pointerdown',function(e){drag={x:e.clientX,y:e.clientY,yaw:cam.yaw,pitch:cam.pitch};canvas.setPointerCapture(e.pointerId);});
-        canvas.addEventListener('pointermove',function(e){if(!drag||topDown)return;cam.yaw=drag.yaw-(e.clientX-drag.x)*0.008;cam.pitch=Math.max(0.18,Math.min(1.35,drag.pitch+(e.clientY-drag.y)*0.007));renderFrame();});
-        canvas.addEventListener('pointerup',function(){drag=null;});
-        canvas.addEventListener('wheel',function(e){e.preventDefault();cam.zoom=Math.max(0.55,Math.min(2.2,cam.zoom*(e.deltaY>0?0.92:1.08)));renderFrame();},{passive:false});
-        window.addEventListener('resize',function(){if(dlg.open){resize();renderFrame();}});
-        document.querySelectorAll('button.cp-sketch-btn').forEach(function(btn){btn.addEventListener('click',function(){openSketch(btn.dataset.sketchMotion);});});
+        function bindSketchControls(){
+          if(!syncRefs()||dlg.dataset.bound==='1')return;
+          dlg.dataset.bound='1';
+          dlg.addEventListener('close',function(){if(raf){cancelAnimationFrame(raf);raf=0;}active=null;});
+          dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close();});
+          closeBtn.addEventListener('click',function(){dlg.close();});
+          playBtn.addEventListener('click',function(){playing=!playing;playBtn.textContent=playing?'⏸ Pause':'▶ Play';});
+          viewBtn.addEventListener('click',function(){topDown=!topDown;viewBtn.textContent=topDown?'3D Iso View':'Top-Down 2D';renderFrame();});
+          rangeEl.addEventListener('input',function(){playing=false;playBtn.textContent='▶ Play';u=Number(rangeEl.value)/1000;renderFrame();});
+          canvas.addEventListener('pointerdown',function(e){drag={x:e.clientX,y:e.clientY,yaw:cam.yaw,pitch:cam.pitch};canvas.setPointerCapture(e.pointerId);});
+          canvas.addEventListener('pointermove',function(e){if(!drag||topDown)return;cam.yaw=drag.yaw-(e.clientX-drag.x)*0.008;cam.pitch=Math.max(0.18,Math.min(1.35,drag.pitch+(e.clientY-drag.y)*0.007));renderFrame();});
+          canvas.addEventListener('pointerup',function(){drag=null;});
+          canvas.addEventListener('wheel',function(e){e.preventDefault();cam.zoom=Math.max(0.55,Math.min(2.2,cam.zoom*(e.deltaY>0?0.92:1.08)));renderFrame();},{passive:false});
+        }
+        bindSketchControls();
+        if(!window.__agentFrcSketchDelegated){
+          window.__agentFrcSketchDelegated=true;
+          document.addEventListener('click',function(e){
+            var btn=e.target&&e.target.closest?e.target.closest('button.cp-sketch-btn'):null;
+            if(!btn)return;
+            bindSketchControls();
+            openSketch(btn.dataset.sketchMotion);
+          });
+          window.addEventListener('resize',function(){if(dlg&&dlg.open){resize();renderFrame();}});
+        }
+        window.__agentFrcBindSketchModal=bindSketchControls;
+        window.__agentFrcBindModals=function(){bindSketchControls();if(typeof window.__agentFrcBindReplayModal==='function')window.__agentFrcBindReplayModal();};
       })();</script>`
     : '';
   const modalHtml = hasReplays
@@ -1363,7 +1398,7 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
           <div class="cp-replay-modal-stage" id="cp-replay-modal-stage"></div>
         </div>
       </dialog>
-      <script>(function(){var dlg=document.getElementById('cp-replay-modal');if(!dlg)return;var titleEl=document.getElementById('cp-replay-modal-title');var openEl=document.getElementById('cp-replay-modal-open');var closeBtn=document.getElementById('cp-replay-modal-close');var stage=document.getElementById('cp-replay-modal-stage');function clearStage(){if(stage)stage.innerHTML='';}dlg.addEventListener('close',clearStage);dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close();});if(closeBtn)closeBtn.addEventListener('click',function(){dlg.close();});document.querySelectorAll('a.cp-watch-btn').forEach(function(link){link.addEventListener('click',function(e){if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0||typeof dlg.showModal!=='function')return;e.preventDefault();var url=link.getAttribute('href')||'';if(titleEl)titleEl.textContent=link.dataset.motionTitle||'3D Motion Preview';if(openEl)openEl.setAttribute('href',url);if(stage){var f=document.createElement('iframe');f.className='cp-replay-modal-iframe';f.src=url;f.title=link.dataset.motionTitle||'3D motion preview';stage.innerHTML='';stage.appendChild(f);}dlg.showModal();});});})();</script>`
+      <script>(function(){function bindReplayModal(){var dlg=document.getElementById('cp-replay-modal');if(!dlg||dlg.dataset.bound==='1')return;dlg.dataset.bound='1';var closeBtn=document.getElementById('cp-replay-modal-close');function clearStage(){var st=document.getElementById('cp-replay-modal-stage');if(st)st.innerHTML='';}dlg.addEventListener('close',clearStage);dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close();});if(closeBtn)closeBtn.addEventListener('click',function(){dlg.close();});}bindReplayModal();if(!window.__agentFrcReplayDelegated){window.__agentFrcReplayDelegated=true;document.addEventListener('click',function(e){var link=e.target&&e.target.closest?e.target.closest('a.cp-watch-btn'):null;if(!link||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;var dlg=document.getElementById('cp-replay-modal');if(!dlg||typeof dlg.showModal!=='function')return;bindReplayModal();e.preventDefault();var url=link.getAttribute('href')||'';var titleEl=document.getElementById('cp-replay-modal-title');var openEl=document.getElementById('cp-replay-modal-open');var stage=document.getElementById('cp-replay-modal-stage');if(titleEl)titleEl.textContent=link.dataset.motionTitle||'3D Motion Preview';if(openEl)openEl.setAttribute('href',url);if(stage){var f=document.createElement('iframe');f.className='cp-replay-modal-iframe';f.src=url;f.title=link.dataset.motionTitle||'3D motion preview';stage.innerHTML='';stage.appendChild(f);}dlg.showModal();});}window.__agentFrcBindReplayModal=bindReplayModal;window.__agentFrcBindModals=function(){if(typeof window.__agentFrcBindSketchModal==='function')window.__agentFrcBindSketchModal();bindReplayModal();};})();</script>`
     : '';
   return [
     renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns}),
