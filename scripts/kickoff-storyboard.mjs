@@ -37,12 +37,16 @@ export const STORYBOARD_STYLE = `
 .cp-route-bar{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 8px;border-radius:3px;background:#eef5fc;color:var(--navy);font:600 .78rem var(--mono);border:1px solid #c9ddf2}
 .cp-design-q{margin:0;padding:7px 10px;background:#f7fafc;border-left:3px solid var(--blue);font-size:.85rem;color:var(--ink)}
 .cp-anim-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px}
-.cp-anim-drawer{width:100%}
-.cp-anim-drawer summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:4px;font:700 .84rem var(--body);background:var(--orange);color:var(--ink);border:1px solid var(--ink)}
-.cp-anim-drawer summary::-webkit-details-marker{display:none}
-.cp-anim-drawer[open] summary{background:var(--navy);color:#ffffff;border-color:var(--navy)}
-.cp-anim-mount{margin-top:8px}
-.cp-anim-iframe{width:100%;height:340px;border:1px solid var(--line);border-radius:4px;background:#0e1b2d;display:block}
+.cp-replay-modal{width:min(95vw,1560px);height:88vh;max-width:95vw;max-height:90vh;margin:auto;padding:0;border:2px solid var(--navy);border-radius:6px;background:#0e1b2d;color:#ffffff;box-shadow:0 24px 64px rgba(10,22,40,.5);overflow:hidden}
+.cp-replay-modal::backdrop{background:rgba(12,24,44,.7);backdrop-filter:blur(2px)}
+.cp-replay-modal-shell{display:flex;flex-direction:column;width:100%;height:100%}
+.cp-replay-modal-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;background:var(--navy);border-bottom:3px solid var(--orange);color:#ffffff;flex:0 0 auto}
+.cp-replay-modal-title{font:700 1.1rem var(--display);letter-spacing:.01em;color:#ffffff;margin:0}
+.cp-replay-modal-actions{display:flex;align-items:center;gap:8px}
+.cp-replay-modal-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:4px;font:700 .82rem var(--body);cursor:pointer;text-decoration:none;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#ffffff}
+.cp-replay-modal-btn.close{background:var(--orange);color:var(--ink);border-color:var(--orange)}
+.cp-replay-modal-stage{flex:1 1 auto;width:100%;min-height:0;background:#0e1b2d}
+.cp-replay-modal-iframe{width:100%;height:100%;border:0;display:block}
 .cp-hash{font:500 .72rem var(--mono);color:var(--muted);background:#f0f5f8;padding:1px 5px;border-radius:3px}
 .cp-section{margin:1.8rem 0 2.2rem;padding-top:1.2rem;border-top:2px solid #dbe5ea}
 .cp-section-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px 16px;margin-bottom:.8rem}
@@ -629,14 +633,9 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
     const resolvedRunId = m.replayRunId || (runIdSet.has(`cp1-${m.id}`) ? `cp1-${m.id}` : null);
     let animHtml = '';
     if (hasReplays && resolvedRunId) {
-      hasAnyCardReplay = true;
       const runHref = `${replayHrefPrefix}?run=${encodeURIComponent(resolvedRunId)}&bot=B1`;
       animHtml = `<div class="cp-anim-actions">
-        <details class="cp-anim-drawer" data-replay-url="${esc(runHref)}">
-          <summary>▶ Watch Rough-Cut 3D Motion</summary>
-          <div class="cp-anim-mount"></div>
-        </details>
-        <a class="cta secondary" href="${esc(runHref)}">Open Full 3D Viewer ↗</a>
+        <a class="cta cp-watch-btn" href="${esc(runHref)}" data-motion-title="${esc(m.title || m.id)}">▶ Watch Rough-Cut 3D Motion</a>
       </div>`;
     }
 
@@ -676,10 +675,6 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
     ? groups.map(g => `<h3 class="cp-group-head">${esc(g.label)} (${g.items.length})</h3><div class="cp-motion-grid">${g.items.map(renderCard).join('\n')}</div>`).join('\n')
     : `<div class="cp-motion-grid">${mergedMotions.map(renderCard).join('\n') || '<p class="muted">No candidate motions listed.</p>'}</div>`;
 
-  const drawerScript = hasAnyCardReplay
-    ? `<script>(function(){document.querySelectorAll('details.cp-anim-drawer').forEach(function(el){el.addEventListener('toggle',function(){var m=el.querySelector('.cp-anim-mount');if(!m)return;if(el.open){var f=document.createElement('iframe');f.className='cp-anim-iframe';f.src=el.dataset.replayUrl||'';f.title='Rough-cut 3D motion preview';m.innerHTML='';m.appendChild(f);}else{m.innerHTML='';}});});})();</script>`
-    : '';
-
   const explorerLink = hasReplays
     ? `<a class="cta secondary" href="${esc(replayHrefPrefix)}">Open 3D Field Explorer</a>`
     : '';
@@ -702,7 +697,6 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
     ${stripParts.length ? `<div class="cp-strip">${stripParts.join('')}</div>` : ''}
     ${supplyHtml}
     ${groupedHtml}
-    ${drawerScript}
   </section>`;
 }
 
@@ -902,9 +896,25 @@ function renderCp3Section(state) {
 
 export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayHrefPrefix = 'replays/index.html', allRuns = []} = {}) {
   if (!state || !state.hasAnyCheckpoints) return '';
+  const modalHtml = hasReplays
+    ? `<dialog class="cp-replay-modal" id="cp-replay-modal" aria-label="3D motion preview">
+        <div class="cp-replay-modal-shell">
+          <div class="cp-replay-modal-bar">
+            <h3 class="cp-replay-modal-title" id="cp-replay-modal-title">3D Motion Preview</h3>
+            <div class="cp-replay-modal-actions">
+              <a class="cp-replay-modal-btn" id="cp-replay-modal-open" href="${esc(replayHrefPrefix)}" target="_blank" rel="noopener">Open Full Tab ↗</a>
+              <button type="button" class="cp-replay-modal-btn close" id="cp-replay-modal-close">✕ Close (Esc)</button>
+            </div>
+          </div>
+          <div class="cp-replay-modal-stage" id="cp-replay-modal-stage"></div>
+        </div>
+      </dialog>
+      <script>(function(){var dlg=document.getElementById('cp-replay-modal');if(!dlg)return;var titleEl=document.getElementById('cp-replay-modal-title');var openEl=document.getElementById('cp-replay-modal-open');var closeBtn=document.getElementById('cp-replay-modal-close');var stage=document.getElementById('cp-replay-modal-stage');function clearStage(){if(stage)stage.innerHTML='';}dlg.addEventListener('close',clearStage);dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close();});if(closeBtn)closeBtn.addEventListener('click',function(){dlg.close();});document.querySelectorAll('a.cp-watch-btn').forEach(function(link){link.addEventListener('click',function(e){if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0||typeof dlg.showModal!=='function')return;e.preventDefault();var url=link.getAttribute('href')||'';if(titleEl)titleEl.textContent=link.dataset.motionTitle||'3D Motion Preview';if(openEl)openEl.setAttribute('href',url);if(stage){var f=document.createElement('iframe');f.className='cp-replay-modal-iframe';f.src=url;f.title=link.dataset.motionTitle||'3D motion preview';stage.innerHTML='';stage.appendChild(f);}dlg.showModal();});});})();</script>`
+    : '';
   return [
     renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns}),
     renderCp2Section(state, {hasReplays, replayHrefPrefix}),
     renderCp3Section(state),
+    modalHtml,
   ].filter(Boolean).join('\n');
 }
