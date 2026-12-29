@@ -54,6 +54,7 @@ export const stages = [
     skills: ['frc-preliminary-design', 'frc-swerve', 'frc-start-over'],
     docs: [
       ['Three design phases and their exit criteria', 'docs/design-phase-detail.md'],
+      ['Compare a calculated lift or launch with cited examples', 'docs/preliminary-motion.md'],
       ['Run the layout check and read the issued verdict', 'docs/preliminary-design.md#run-the-check'],
       ['Compare modeled mass, cargo bay containment, discrete packing, launch-cone self-clearance and loaded drive budgets', 'docs/preliminary-design.md#mass-and-voltage-budgets'],
       ['Keep geometry in the design source and reasons in the judgement file', 'docs/preliminary-design.md#the-design-source-and-the-judgement-file'],
