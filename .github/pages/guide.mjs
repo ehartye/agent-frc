@@ -40,6 +40,7 @@ export const stages = [
     skills: ['frc-conceptual-design'],
     docs: [
       ['Conceptual design and field rehearsal', 'docs/design-phase-detail.md'],
+      ['Compare historical design examples', 'docs/concept-examples.md'],
       ['Describe and rehearse a concept bot', 'docs/concept-bots.md'],
       ['Composable behaviors, driver profiles and custom escape hatch', 'docs/concept-behaviors.md'],
       ['Screen a concept against official robot limits', 'docs/concept-bots.md#screen-a-concept-against-native-robot-limits'],
