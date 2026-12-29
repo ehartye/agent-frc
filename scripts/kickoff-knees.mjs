@@ -1,11 +1,42 @@
 // Deterministic diminishing-returns knee analyzer & motion narrative verifier for Kickoff CP2.
 
 const round3 = n => Number(Number(n).toFixed(3));
+const VALID_MODES = new Set(['kinematic', 'physics3d']);
+
+export function normalizeCurveMode(raw, {defaultMode = 'kinematic'} = {}) {
+  if (raw == null || raw === '') return defaultMode;
+  const s = String(raw).trim().toLowerCase();
+  if (s === 'kinematic' || s === 'solid-obb' || s === 'tier1' || s === 'tier-1') return 'kinematic';
+  if (s === 'physics3d' || s === 'mujoco' || s === '3d' || s === 'tier2' || s === 'tier-2') return 'physics3d';
+  throw Error(`Invalid simulation mode "${raw}": expected "kinematic" or "physics3d".`);
+}
+
+export function assertUnmixedCurveModes(points, {curveId = 'curve', declaredMode = null} = {}) {
+  const seen = new Set();
+  const explicitMode = declaredMode != null && declaredMode !== ''
+    ? normalizeCurveMode(declaredMode)
+    : null;
+  if (explicitMode) seen.add(explicitMode);
+  for (const pt of Array.isArray(points) ? points : []) {
+    if (!pt || typeof pt !== 'object') continue;
+    const rawPtMode = pt.mode ?? pt.engine;
+    if (rawPtMode != null && rawPtMode !== '') {
+      seen.add(normalizeCurveMode(rawPtMode));
+    }
+  }
+  if (seen.size > 1) {
+    throw Error(
+      `Curve "${curveId}" mixes incompatible simulation modes (${[...seen].sort().join(', ')}); never pool kinematic (Tier-1) and physics3d (Tier-2) points on one curve.`,
+    );
+  }
+  if (seen.size === 1) return [...seen][0];
+  return 'kinematic';
+}
 
 function normalizePoint(pt) {
   const value = Number(pt?.value);
-  const meanPts = Number(pt?.meanPts ?? pt?.meanMargin);
-  const sePts = Number(pt?.sePts ?? pt?.pairedSE ?? pt?.se ?? 0);
+  const meanPts = Number(pt?.meanPts ?? pt?.meanBluePoints ?? pt?.meanMargin);
+  const sePts = Number(pt?.sePts ?? pt?.seBluePoints ?? pt?.pairedSE ?? pt?.se ?? 0);
   if (!Number.isFinite(value) || !Number.isFinite(meanPts)) {
     throw Error('Every curve point requires finite numeric value and meanPts.');
   }
@@ -18,12 +49,33 @@ function normalizePoint(pt) {
   };
 }
 
+function smoothInterior3Pt(ys) {
+  const n = ys.length;
+  if (n < 4) return [...ys];
+  const out = new Array(n);
+  out[0] = ys[0];
+  out[n - 1] = ys[n - 1];
+  for (let i = 1; i < n - 1; i++) {
+    out[i] = 0.25 * ys[i - 1] + 0.5 * ys[i] + 0.25 * ys[i + 1];
+  }
+  return out;
+}
+
 /**
  * Analyze a 1D parameter sweep curve ordered worse -> better along `betterDirection`.
- * Computes deterministic diminishing-returns knee (earliest point where remaining gain
- * to best <= tau or marginal slope drops < 25% of initial slope).
+ * Applies 3-point interior smoothing ([0.25, 0.5, 0.25] for n >= 4) + [0, 1]^2 Kneedle
+ * endpoint-chord difference (S = 1.0) with deterministic noise-floor/slope fallback and
+ * SE flat-within-noise gating.
  */
-export function analyzeMotionCurve({id, pointer, label, unit = '', betterDirection = 'higher', points = []} = {}) {
+export function analyzeMotionCurve({
+  id,
+  pointer,
+  label,
+  unit = '',
+  betterDirection = 'higher',
+  mode = null,
+  points = [],
+} = {}) {
   if (!id || typeof id !== 'string') throw Error('analyzeMotionCurve requires a non-empty string id.');
   if (!pointer || typeof pointer !== 'string') throw Error('analyzeMotionCurve requires a non-empty string pointer.');
   if (betterDirection !== 'higher' && betterDirection !== 'lower') {
@@ -33,17 +85,23 @@ export function analyzeMotionCurve({id, pointer, label, unit = '', betterDirecti
     throw Error(`Curve "${id}" requires at least one point.`);
   }
 
+  const resolvedMode = assertUnmixedCurveModes(points, {curveId: id, declaredMode: mode});
   const normalized = points.map(normalizePoint);
   // Order worse -> better along betterDirection.
   const ordered = [...normalized].sort((a, b) =>
     betterDirection === 'higher' ? a.value - b.value : b.value - a.value,
   );
 
+  const n = ordered.length;
   const firstMean = ordered[0].meanPts;
   const bestMean = Math.max(...ordered.map(p => p.meanPts));
   const totalGain = bestMean - firstMean;
   const maxSe = Math.max(0, ...ordered.map(p => p.sePts));
-  const tau = Math.max(1.5 * maxSe, 0.15 * Math.abs(totalGain), 1.5);
+  const tauPts = 1.5;
+  const isFlatWithinNoise = n < 2 || totalGain <= 0 || (maxSe > 0 && totalGain <= Math.max(1.5 * maxSe, tauPts));
+  const kneeStatus = isFlatWithinNoise ? 'flat_within_noise' : 'resolved';
+
+  const tau = Math.max(1.5 * maxSe, 0.15 * Math.abs(totalGain), tauPts);
 
   const slopeBetween = (a, b) => {
     const dx = Math.abs(b.value - a.value);
@@ -51,25 +109,69 @@ export function analyzeMotionCurve({id, pointer, label, unit = '', betterDirecti
     return dx > 1e-12 ? dy / dx : dy;
   };
 
-  const initialSlope = ordered.length >= 2 ? slopeBetween(ordered[0], ordered[1]) : 0;
-
-  let kneeIndex = ordered.length - 1;
-  for (let i = 0; i < ordered.length; i++) {
-    const remainingToBest = bestMean - ordered[i].meanPts;
-    if (remainingToBest <= tau + 1e-9) {
-      kneeIndex = i;
-      break;
+  let kneeIndex = 0;
+  if (!isFlatWithinNoise) {
+    // 3-point interior smoothing preserving endpoints when n >= 4.
+    const smoothY = smoothInterior3Pt(ordered.map(p => p.meanPts));
+    let kneedlePicked = -1;
+    if (n >= 3) {
+      const x0 = ordered[0].value;
+      const xSpan = Math.abs(ordered[n - 1].value - x0);
+      const yMin = Math.min(...smoothY);
+      const yMax = Math.max(...smoothY);
+      const ySpan = yMax - yMin;
+      if (ySpan > 1e-12) {
+        const xn = ordered.map((p, i) => (xSpan > 1e-12 ? Math.abs(p.value - x0) / xSpan : i / (n - 1)));
+        const yn = smoothY.map(y => (y - yMin) / ySpan);
+        const yStart = yn[0];
+        const yEnd = yn[n - 1];
+        let peakIdx = -1;
+        let peakDiff = -Infinity;
+        for (let i = 1; i < n - 1; i++) {
+          const chord = yStart + (yEnd - yStart) * xn[i];
+          const diff = yn[i] - chord;
+          if (diff > peakDiff) {
+            peakDiff = diff;
+            peakIdx = i;
+          }
+        }
+        // Kneedle S = 1.0 threshold: accept interior peak when chord difference exceeds sensitivity floor.
+        const S = 1.0;
+        const kneedleFloor = 0.05 * S;
+        if (peakIdx >= 1 && peakDiff > kneedleFloor) {
+          kneedlePicked = peakIdx;
+        }
+      }
     }
-    if (i >= 1 && i < ordered.length - 1 && initialSlope > 1e-9) {
-      const nextSlope = slopeBetween(ordered[i], ordered[i + 1]);
-      if (nextSlope < 0.25 * initialSlope) {
-        kneeIndex = i;
-        break;
+
+    if (kneedlePicked >= 1) {
+      kneeIndex = kneedlePicked;
+    } else {
+      // Deterministic noise-floor / slope fallback for monotone curves without a pronounced interior Kneedle peak.
+      const initialSlope = n >= 2 ? slopeBetween(ordered[0], ordered[1]) : 0;
+      kneeIndex = n - 1;
+      for (let i = 0; i < n; i++) {
+        const remainingToBest = bestMean - ordered[i].meanPts;
+        if (remainingToBest <= tau + 1e-9) {
+          kneeIndex = i;
+          break;
+        }
+        if (i >= 1 && i < n - 1 && initialSlope > 1e-9) {
+          const nextSlope = slopeBetween(ordered[i], ordered[i + 1]);
+          if (nextSlope < 0.25 * initialSlope) {
+            kneeIndex = i;
+            break;
+          }
+        }
       }
     }
   }
 
   const kneePt = ordered[kneeIndex];
+  const loIdx = Math.max(0, kneeIndex - 1);
+  const hiIdx = Math.min(n - 1, kneeIndex + 1);
+  const bandVals = [ordered[loIdx].value, kneePt.value, ordered[hiIdx].value];
+  const kneeBand = [round3(Math.min(...bandVals)), round3(Math.max(...bandVals))];
   const gainToKneePts = round3(kneePt.meanPts - firstMean);
   const marginalGainBeyondKneePts = round3(bestMean - kneePt.meanPts);
 
@@ -79,9 +181,12 @@ export function analyzeMotionCurve({id, pointer, label, unit = '', betterDirecti
     label: label ?? id,
     unit: String(unit ?? ''),
     betterDirection,
+    mode: resolvedMode,
     points: ordered,
     kneeValue: kneePt.value,
     kneeIndex,
+    kneeBand,
+    kneeStatus,
     gainToKneePts,
     marginalGainBeyondKneePts,
     dominantBottleneckAtKnee: kneePt.dominantBucket ?? null,
@@ -110,11 +215,12 @@ function inferUnitFromPointer(pointer) {
 
 /**
  * Extract analyzed curves from either:
- * 1) an agent-frc/concept-results@1 sweep document, or
- * 2) a concept-rehearsal study JSON containing `curves` or `sweeps`.
+ * 1) a concept-rehearsal study JSON containing `curves`, `sweeps`, or `results` (`study --sweep`), or
+ * 2) an agent-frc/concept-results@1 sweep document.
  */
 export function extractCurvesFromStudy(doc) {
   if (!doc || typeof doc !== 'object') throw Error('extractCurvesFromStudy expects a JSON object.');
+  const studyMode = doc.mode ?? doc.native?.mode ?? null;
 
   // Case 1: explicit curves or sweeps array (concept-rehearsal study format)
   if (Array.isArray(doc.curves) && doc.curves.length) {
@@ -125,6 +231,7 @@ export function extractCurvesFromStudy(doc) {
         label: c.label ?? c.id ?? `Curve ${idx + 1}`,
         unit: c.unit ?? inferUnitFromPointer(c.pointer),
         betterDirection: c.betterDirection ?? inferDirectionFromPointer(c.pointer),
+        mode: c.mode ?? studyMode,
         points: c.points ?? [],
       }),
     );
@@ -137,12 +244,36 @@ export function extractCurvesFromStudy(doc) {
         label: s.label ?? s.id ?? `Sweep ${idx + 1}`,
         unit: s.unit ?? inferUnitFromPointer(s.pointer),
         betterDirection: s.betterDirection ?? inferDirectionFromPointer(s.pointer),
+        mode: s.mode ?? studyMode,
         points: s.points ?? [],
       }),
     );
   }
 
-  // Case 2: agent-frc/concept-results@1 sweep output
+  // Case 2: direct concept_rehearsal.py study --sweep output ({axis, mode, results: [{value, meanBluePoints, seBluePoints}]})
+  if (Array.isArray(doc.results) && doc.results.length && typeof doc.axis === 'string') {
+    const rawAxis = doc.axis.includes(':') ? doc.axis.split(':').slice(1).join(':') : doc.axis;
+    const pointer = rawAxis.startsWith('/') ? rawAxis : '/' + rawAxis.replace(/\./g, '/');
+    return [
+      analyzeMotionCurve({
+        id: doc.axis,
+        pointer,
+        label: doc.label ?? doc.axis,
+        unit: doc.unit ?? inferUnitFromPointer(pointer),
+        betterDirection: doc.betterDirection ?? inferDirectionFromPointer(pointer),
+        mode: studyMode,
+        points: doc.results.map(r => ({
+          value: r.value,
+          meanPts: r.meanBluePoints ?? r.meanPts,
+          sePts: r.seBluePoints ?? r.sePts ?? 0,
+          ...(r.mode !== undefined ? {mode: r.mode} : {}),
+          ...(r.engine !== undefined ? {engine: r.engine} : {}),
+        })),
+      }),
+    ];
+  }
+
+  // Case 3: agent-frc/concept-results@1 sweep output
   if (doc.schema === 'agent-frc/concept-results@1' && Array.isArray(doc.competitiveRanges)) {
     const curves = [];
     for (const cr of doc.competitiveRanges) {
@@ -157,10 +288,13 @@ export function extractCurvesFromStudy(doc) {
           label: `${role} ${pointer}`,
           unit: inferUnitFromPointer(pointer),
           betterDirection: cr.betterDirection ?? inferDirectionFromPointer(pointer),
+          mode: cr.mode ?? studyMode,
           points: cr.margins.map(m => ({
             value: m.value,
             meanPts: m.meanMargin,
-            sePts: m.sePts ?? m.pairedSE ?? 0,
+            sePts: m.sePts ?? m.seBluePoints ?? m.pairedSE ?? 0,
+            ...(m.mode !== undefined ? {mode: m.mode} : {}),
+            ...(m.engine !== undefined ? {engine: m.engine} : {}),
             ...(m.dominantBucket !== undefined ? {dominantBucket: m.dominantBucket} : {}),
             ...(m.dominantShare !== undefined ? {dominantShare: m.dominantShare} : {}),
           })),
@@ -186,6 +320,15 @@ export function verifyMotionNarrative(studyEntry) {
   const curves = Array.isArray(studyEntry.curves) ? studyEntry.curves : [];
   if (!curves.length) {
     issues.push(`Motion "${studyEntry.motionId ?? 'unknown'}" has no analyzed curves.`);
+  }
+  for (const c of curves) {
+    try {
+      if (c && typeof c === 'object') {
+        assertUnmixedCurveModes(c.points, {curveId: c.id ?? 'unknown', declaredMode: c.mode ?? null});
+      }
+    } catch (err) {
+      issues.push(err.message);
+    }
   }
   const narrative = studyEntry.narrative;
   if (!narrative || typeof narrative !== 'object') {

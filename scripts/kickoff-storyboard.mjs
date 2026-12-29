@@ -30,6 +30,10 @@ a.cp-step:hover{border-color:var(--blue)}
 .cp-pill--next{background:#fff0e0;color:#8a4018;border-color:#e8a870}
 .cp-pill--upcoming{background:#edf2f5;color:var(--muted);border-color:#d0dce2}
 .cp-pill--tweak{background:#eaf2fb;color:var(--blue);border-color:#9fc0e6}
+.cp-pill--flat{background:#edf2f5;color:#3d5163;border-color:#c2d0da}
+.cp-engine-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:3px;font:700 .68rem var(--mono);letter-spacing:.03em;white-space:nowrap;border:1px solid transparent;cursor:help}
+.cp-engine-pill--kinematic{background:#eaf2fb;color:#14407a;border-color:#9fc0e6}
+.cp-engine-pill--physics3d{background:#e7f6ee;color:#0f5132;border-color:#8bc7a8}
 .cp-supply-box{background:#f3f7fa;border:1px solid #cddbe3;border-left:4px solid var(--blue);padding:11px 14px;border-radius:4px;margin:.7rem 0 1.2rem}
 .cp-supply-box h3{font-size:1.02rem;margin:0 0 6px}
 .cp-supply-list{margin:0;padding-left:1.15rem;display:grid;gap:4px;font-size:.88rem}
@@ -422,6 +426,25 @@ function pillClass(status) {
   return 'cp-pill cp-pill--next';
 }
 
+const ENGINE_META = {
+  kinematic: {
+    label: 'Kinematic · Solid-OBB',
+    cls: 'cp-engine-pill cp-engine-pill--kinematic',
+    tooltip: 'Cycle-clock screen (10 Hz 2D solid-OBB + piece conservation + native Referee); omits wheel slip, inertia, ramp pitch, and pushing — confirm cliffs in 3D',
+  },
+  physics3d: {
+    label: '3D Physics · MuJoCo',
+    cls: 'cp-engine-pill cp-engine-pill--physics3d',
+    tooltip: '250 Hz 3D rigid-body & contact dynamics; omits battery sag, thermal derating, and worn-carpet calibration unless coupled',
+  },
+};
+
+function renderEnginePill(mode) {
+  const key = String(mode ?? 'kinematic').toLowerCase() === 'physics3d' ? 'physics3d' : 'kinematic';
+  const meta = ENGINE_META[key];
+  return `<span class="${meta.cls}" data-engine="${key}" title="${esc(meta.tooltip)}">${esc(meta.label)}</span>`;
+}
+
 export function renderCurveSvg(curve) {
   if (!curve || typeof curve !== 'object') return '';
   const rawPts = Array.isArray(curve.points)
@@ -430,12 +453,18 @@ export function renderCurveSvg(curve) {
   const label = curve.label || curve.pointer || curve.id || 'Sensitivity curve';
   const unit = curve.unit ? String(curve.unit) : '';
   const paramKey = curve.pointer || curve.id || '';
+  const engineKey = String(curve.mode ?? 'kinematic').toLowerCase() === 'physics3d' ? 'physics3d' : 'kinematic';
+  const enginePillHtml = renderEnginePill(engineKey);
+  const isFlat = curve.kneeStatus === 'flat_within_noise';
 
   if (rawPts.length === 0) {
-    return `<div class="cp-curve-card" data-checkpoint="cp2" data-param="${esc(paramKey)}">
-      <strong>${esc(label)}</strong>
+    return `<figure class="cp-curve-card" style="margin:0" data-checkpoint="cp2" data-param="${esc(paramKey)}" data-engine="${engineKey}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong>${esc(label)}</strong>
+        ${enginePillHtml}
+      </div>
       <p class="muted" style="margin:0">No swept curve points recorded.</p>
-    </div>`;
+    </figure>`;
   }
 
   const pts = [...rawPts].sort((a, b) => Number(a.value) - Number(b.value));
@@ -478,7 +507,16 @@ export function renderCurveSvg(curve) {
     : null;
 
   let kneeSvg = '';
-  if (kneeVal != null && kneePt) {
+  if (isFlat) {
+    const pillText = 'Flat within noise (±SE)';
+    const pillW = 166;
+    const pillX = padL + (plotW - pillW) / 2;
+    const pillY = 5;
+    kneeSvg = `
+      <rect x="${pillX.toFixed(1)}" y="${pillY}" width="${pillW.toFixed(1)}" height="19" rx="3" fill="#edf2f5" stroke="#9eb1c0" stroke-width="1" />
+      <text x="${(pillX + pillW / 2).toFixed(1)}" y="${pillY + 13}" text-anchor="middle" fill="#3d5163" font-size="10.5" font-weight="700" font-family="IBM Plex Mono,ui-monospace,Consolas,monospace">${esc(pillText)}</text>
+    `;
+  } else if (kneeVal != null && kneePt) {
     const kx = sx(kneeVal);
     const ky = sy(Number(kneePt.meanPts));
     const pillText = `Knee: ${num(kneeVal, 2)}${unit ? ' ' + unit : ''}`;
@@ -535,10 +573,13 @@ export function renderCurveSvg(curve) {
     })),
   };
 
-  return `<figure class="cp-curve-card" style="margin:0" data-checkpoint="cp2" data-curve-id="${esc(curve.id || '')}" data-param="${esc(paramKey)}" data-curve-points="${esc(JSON.stringify(curvePayload))}">
-    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+  return `<figure class="cp-curve-card" style="margin:0" data-checkpoint="cp2" data-curve-id="${esc(curve.id || '')}" data-param="${esc(paramKey)}" data-engine="${engineKey}" data-knee-status="${isFlat ? 'flat_within_noise' : 'resolved'}" data-curve-points="${esc(JSON.stringify(curvePayload))}">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
       <strong style="font-size:.95rem;color:var(--navy)">${esc(label)}</strong>
-      <code class="cp-hash">${esc(paramKey || curve.id || '')}</code>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        ${enginePillHtml}
+        <code class="cp-hash">${esc(paramKey || curve.id || '')}</code>
+      </div>
     </div>
     <svg class="cp-curve-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(descText)}">
       <title>${esc(label)}</title>
@@ -554,8 +595,9 @@ export function renderCurveSvg(curve) {
       <text x="13" y="${padT + plotH / 2}" text-anchor="middle" fill="#182e49" font-size="10.5" font-weight="600" font-family="Source Sans 3,Segoe UI,sans-serif" transform="rotate(-90 13 ${padT + plotH / 2})">Mean pts (±SE)</text>
     </svg>
     <figcaption class="cp-curve-caption">
-      ${gainToKnee ? `<span><strong>${esc(gainToKnee)}</strong></span>` : ''}
-      ${marginalBeyond ? `<span>Marginal: <strong>${esc(marginalBeyond)}</strong></span>` : ''}
+      ${isFlat ? '<span class="cp-pill cp-pill--flat">Flat within noise (±SE)</span>' : ''}
+      ${!isFlat && gainToKnee ? `<span><strong>${esc(gainToKnee)}</strong></span>` : ''}
+      ${!isFlat && marginalBeyond ? `<span>Marginal: <strong>${esc(marginalBeyond)}</strong></span>` : ''}
       ${bottleneck ? `<span><strong>${esc(bottleneck)}</strong></span>` : ''}
     </figcaption>
   </figure>`;
@@ -872,8 +914,12 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix}) {
           const replayHtml = hasReplays && rc.replayRunId
             ? `<a class="cta cp-watch-btn" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(rc.replayRunId)}&bot=B1`)}" data-motion-title="${esc(rc.title || rc.id)}">▶ Watch 3D</a>`
             : '<span class="muted">—</span>';
-          return `<tr data-checkpoint="cp2" data-param="${esc(rc.id)}">
-            <td><strong>${esc(rc.title || rc.id)}</strong>${schedChips ? `<div class="cp-sched-list">${schedChips}</div>` : ''}</td>
+          const rcEngine = rc.mode
+            ? (String(rc.mode).toLowerCase() === 'physics3d' ? 'physics3d' : 'kinematic')
+            : (/physics3d|mujoco/i.test(String(rc.replayRunId || '')) ? 'physics3d' : null);
+          const rcEnginePill = rcEngine ? ` ${renderEnginePill(rcEngine)}` : '';
+          return `<tr data-checkpoint="cp2" data-param="${esc(rc.id)}"${rcEngine ? ` data-engine="${rcEngine}"` : ''}>
+            <td><strong>${esc(rc.title || rc.id)}</strong>${rcEnginePill}${schedChips ? `<div class="cp-sched-list">${schedChips}</div>` : ''}</td>
             <td class="n"><strong>${esc(num(rc.totalSoloPts))} pts</strong>${scoreParts.length ? `<br><small class="muted">${esc(scoreParts.join(' · '))}</small>` : ''}</td>
             <td style="min-width:190px">${clockHtml}</td>
             <td style="font-size:.82rem">${esc(rc.bottleneckHint || '—')}</td>

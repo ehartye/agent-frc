@@ -10,6 +10,7 @@ supports ``<2s`` ``inspect-behavior`` timelines, and packs the self-contained 3D
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import copy
 import inspect
 import json
@@ -3150,8 +3151,11 @@ def main(argv: list[str] | None = None) -> int:
     p_iso.add_argument("--text", action="store_true", help="Print concise human-readable stage isolation lines instead of JSON")
     p_iso.add_argument("--json-out", type=Path, default=None)
 
-    p_study = sub.add_parser("study", help="Run fast Tier-1 kinematic sweeps over parameter values or partner sets.")
+    p_study = sub.add_parser("study", help="Run Tier-1 kinematic or Tier-2 3D MuJoCo sweeps over parameter values or partner sets.")
     p_study.add_argument("--scenario", required=True, type=Path)
+    p_study.add_argument("--mode", choices=["kinematic", "physics3d"], default="kinematic", help="Simulation fidelity tier (default: kinematic)")
+    p_study.add_argument("--workers", type=int, default=1, help="Parallel worker processes for (value, seed) sweep tasks (default: 1)")
+    p_study.add_argument("--strict-qc", action="store_true", help="Exit non-zero when any focal run fails strict QC")
     p_study.add_argument("--sweep", default=None, help="Sweep spec: <botId|*>:<dot.path>=v1,v2,...")
     p_study.add_argument("--partners", action="append", default=[], help="Partner ecosystem/alliance JSON path(s), repeatable or comma-separated")
     p_study.add_argument("--focal-slot", default="B1", help="Focal robot ID held constant during --partners sweeps (default: B1)")
@@ -3159,6 +3163,7 @@ def main(argv: list[str] | None = None) -> int:
     p_study.add_argument("--seeds", type=int, default=1)
     p_study.add_argument("--seconds", type=float, default=None)
     p_study.add_argument("--isolate-solo", action="store_true", help="Run solo-cycle stage fault isolation on the focal slot for each evaluated case")
+    p_study.add_argument("--text", action="store_true", help="Print concise human-readable sweep summary instead of JSON")
     p_study.add_argument("--json-out", type=Path, default=None)
 
     p_insp = sub.add_parser("inspect-behavior", help="Run a fast (<2s) kinematic trace and print module switches, custom reasons and driver faults.")
@@ -3394,9 +3399,18 @@ def _dispatch(args: argparse.Namespace) -> int:
     if not args.sweep and not partner_paths:
         raise ValueError("study requires --sweep or --partners")
 
+    study_mode = str(getattr(args, "mode", "kinematic") or "kinematic")
+    study_workers = int(getattr(args, "workers", 1) or 1)
+    if study_workers < 1:
+        raise ValueError("--workers must be a positive integer")
+    study_strict_qc = bool(getattr(args, "strict_qc", False))
+    study_text = bool(getattr(args, "text", False))
+    seed_count = max(1, int(args.seeds))
+
     if partner_paths:
-        partner_rows = []
-        for p_path in partner_paths:
+        partner_specs: list[dict[str, Any]] = []
+        partner_tasks: list[dict[str, Any]] = []
+        for p_idx, p_path in enumerate(partner_paths):
             doc = json.loads(p_path.read_text(encoding="utf-8"))
             schema = doc.get("schema")
             p_id = str(doc.get("id") or p_path.stem)
@@ -3408,101 +3422,229 @@ def _dispatch(args: argparse.Namespace) -> int:
                 eco_p = p_path
             else:
                 raise ValueError(f"{p_path}: --partners expects agent-frc/concept-ecosystem@1 or agent-frc/concept-alliance@1")
-            margins = []
-            blue_pts = []
-            last_summary = None
-            for seed in range(1, max(1, args.seeds) + 1):
-                r = _load_scenario_and_run(
-                    args.scenario, "kinematic", args.seconds, args.overrides,
-                    args.swaps, seed, args.swap_behaviors, args.swap_drivers, eco_p,
-                    save_frames=False,
-                    focal_robot_id=args.focal_slot,
-                    **kw,
-                )
-                bp = float(r["summary"]["blueMatchPoints"])
-                rp = float(r["summary"]["redMatchPoints"])
-                blue_pts.append(bp)
-                margins.append(bp - rp)
-                last_summary = r["summary"]
-            mean_margin = sum(margins) / len(margins)
+            partner_specs.append({"partnerSet": p_id, "file": str(p_path)})
+            for seed in range(1, seed_count + 1):
+                partner_tasks.append({
+                    "kind": "partner",
+                    "idx": p_idx,
+                    "seed": seed,
+                    "scenario": args.scenario,
+                    "mode": study_mode,
+                    "seconds": args.seconds,
+                    "overrides": list(args.overrides),
+                    "swaps": list(args.swaps),
+                    "swap_behaviors": list(args.swap_behaviors),
+                    "swap_drivers": list(args.swap_drivers),
+                    "ecosystem": eco_p,
+                    "focal_slot": args.focal_slot,
+                    "common_kw": kw,
+                })
+        if study_workers > 1 and len(partner_tasks) > 1:
+            with ProcessPoolExecutor(max_workers=min(study_workers, len(partner_tasks))) as pool:
+                partner_outcomes = list(pool.map(_run_study_task, partner_tasks))
+        else:
+            partner_outcomes = [_run_study_task(t) for t in partner_tasks]
+        by_partner: dict[int, list[dict[str, Any]]] = {}
+        for out in partner_outcomes:
+            by_partner.setdefault(int(out["idx"]), []).append(out)
+        partner_rows = []
+        for p_idx, spec in enumerate(partner_specs):
+            outs = sorted(by_partner.get(p_idx, []), key=lambda o: int(o["seed"]))
+            blue_pts = [float(o["bluePoints"]) for o in outs]
+            margins = [float(o["margin"]) for o in outs]
+            qc_failures = sum(1 for o in outs if o.get("qcFailed"))
+            last_out = outs[-1] if outs else None
+            mean_margin = sum(margins) / len(margins) if margins else 0.0
             partner_rows.append({
-                "partnerSet": p_id,
-                "file": str(p_path),
-                "meanBluePoints": round(sum(blue_pts) / len(blue_pts), 2),
+                "partnerSet": spec["partnerSet"],
+                "file": spec["file"],
+                "meanBluePoints": round(sum(blue_pts) / len(blue_pts), 2) if blue_pts else 0.0,
+                "seBluePoints": round(_sample_se(blue_pts), 3),
+                "seedBlueScores": [round(s, 2) for s in blue_pts],
                 "meanMargin": round(mean_margin, 2),
                 "margins": [round(m, 2) for m in margins],
-                "violationCount": last_summary["violationCount"] if last_summary else 0,
+                "qcFailures": qc_failures,
+                "violationCount": last_out["violationCount"] if last_out else 0,
             })
         ms = [r["meanMargin"] for r in partner_rows]
+        strict_qc_passed = all(r["qcFailures"] == 0 for r in partner_rows)
         report = {
             "scenario": str(args.scenario),
+            "mode": study_mode,
             "focalSlot": args.focal_slot,
-            "seeds": args.seeds,
+            "seeds": seed_count,
+            "strictQcPassed": strict_qc_passed,
             "partnerResults": partner_rows,
             "spread": round(max(ms) - min(ms), 2) if ms else 0.0,
         }
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        print(json.dumps(report, indent=2))
+        if study_text:
+            print(f"Study partners: {args.scenario} (mode={study_mode}, focal={args.focal_slot}, seeds={seed_count}, strictQcPassed={strict_qc_passed})")
+            for r in partner_rows:
+                print(f"  {r['partnerSet']}: meanBlue={r['meanBluePoints']} ± {r['seBluePoints']} pts, meanMargin={r['meanMargin']} (qcFailures={r['qcFailures']})")
+        else:
+            print(json.dumps(report, indent=2))
+        if study_strict_qc and not strict_qc_passed:
+            return 1
         return 0
 
     lhs, raw_vals = args.sweep.split("=", 1)
     values = [v.strip() for v in raw_vals.split(",") if v.strip()]
-    rows = []
     isolate_solo = bool(getattr(args, "isolate_solo", False))
-    for raw_v in values:
-        run_scores = []
-        last_summary = None
-        last_iso = None
-        for seed in range(1, max(1, args.seeds) + 1):
-            if isolate_solo:
-                r, run_ctx = _load_scenario_and_run(
-                    args.scenario, "kinematic", args.seconds, [*args.overrides, f"{lhs}={raw_v}"],
-                    args.swaps, seed, args.swap_behaviors, args.swap_drivers, args.ecosystem,
-                    save_frames=True,
-                    solo_bot_id=args.focal_slot,
-                    return_context=True,
-                    **common_kw,
-                )
-            else:
-                r = _load_scenario_and_run(
-                    args.scenario, "kinematic", args.seconds, [*args.overrides, f"{lhs}={raw_v}"],
-                    args.swaps, seed, args.swap_behaviors, args.swap_drivers, args.ecosystem,
-                    save_frames=False,
-                    solo_bot_id=None,
-                    **common_kw,
-                )
-                run_ctx = None
-            run_scores.append(r["summary"]["blueMatchPoints"])
-            last_summary = r["summary"]
-            if isolate_solo and run_ctx is not None:
-                last_iso = run_solo_cycle_isolation(
-                    r,
-                    bot_id=args.focal_slot,
-                    mode="kinematic",
-                    seconds=float(r.get("durationS") or args.seconds or 166.0),
-                    seed=seed,
-                    scenario=run_ctx["scenario"],
-                    season=run_ctx["season"],
-                    field=run_ctx["field"],
-                )
+    sweep_tasks: list[dict[str, Any]] = []
+    for val_idx, raw_v in enumerate(values):
+        for seed in range(1, seed_count + 1):
+            sweep_tasks.append({
+                "kind": "sweep",
+                "idx": val_idx,
+                "raw_v": raw_v,
+                "seed": seed,
+                "scenario": args.scenario,
+                "mode": study_mode,
+                "seconds": args.seconds,
+                "overrides": [*args.overrides, f"{lhs}={raw_v}"],
+                "swaps": list(args.swaps),
+                "swap_behaviors": list(args.swap_behaviors),
+                "swap_drivers": list(args.swap_drivers),
+                "ecosystem": args.ecosystem,
+                "focal_slot": args.focal_slot,
+                "isolate_solo": isolate_solo,
+                "strict_qc": study_strict_qc,
+                "common_kw": dict(common_kw),
+            })
+    if study_workers > 1 and len(sweep_tasks) > 1:
+        with ProcessPoolExecutor(max_workers=min(study_workers, len(sweep_tasks))) as pool:
+            sweep_outcomes = list(pool.map(_run_study_task, sweep_tasks))
+    else:
+        sweep_outcomes = [_run_study_task(t) for t in sweep_tasks]
+    by_val: dict[int, list[dict[str, Any]]] = {}
+    for out in sweep_outcomes:
+        by_val.setdefault(int(out["idx"]), []).append(out)
+    rows = []
+    for val_idx, raw_v in enumerate(values):
+        outs = sorted(by_val.get(val_idx, []), key=lambda o: int(o["seed"]))
+        run_scores = [float(o["bluePoints"]) for o in outs]
+        qc_failures = sum(1 for o in outs if o.get("qcFailed"))
+        last_out = outs[-1] if outs else None
         row_entry: dict[str, Any] = {
             "axis": lhs,
             "value": parse_scalar(raw_v),
-            "meanBluePoints": round(sum(run_scores) / len(run_scores), 2),
-            "violationCount": last_summary["violationCount"] if last_summary else 0,
-            "timeDiagnostics": last_summary.get("timeDiagnostics", {}) if last_summary else {},
+            "meanBluePoints": round(sum(run_scores) / len(run_scores), 2) if run_scores else 0.0,
+            "seBluePoints": round(_sample_se(run_scores), 3),
+            "seedBlueScores": [round(s, 2) for s in run_scores],
+            "qcFailures": qc_failures,
+            "violationCount": last_out["violationCount"] if last_out else 0,
+            "timeDiagnostics": last_out["timeDiagnostics"] if last_out else {},
         }
-        if last_iso is not None:
-            row_entry["soloCycleReport"] = last_iso
+        if last_out is not None and last_out.get("soloCycleReport") is not None:
+            row_entry["soloCycleReport"] = last_out["soloCycleReport"]
         rows.append(row_entry)
-    report = {"scenario": str(args.scenario), "axis": lhs, "seeds": args.seeds, "results": rows}
+    strict_qc_passed = all(r["qcFailures"] == 0 for r in rows)
+    report = {
+        "scenario": str(args.scenario),
+        "mode": study_mode,
+        "axis": lhs,
+        "seeds": seed_count,
+        "strictQcPassed": strict_qc_passed,
+        "results": rows,
+    }
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report, indent=2))
+    if study_text:
+        print(f"Study sweep: {args.scenario} (axis={lhs}, mode={study_mode}, seeds={seed_count}, strictQcPassed={strict_qc_passed})")
+        for r in rows:
+            print(f"  {r['value']}: mean={r['meanBluePoints']} ± {r['seBluePoints']} pts (qcFailures={r['qcFailures']})")
+    else:
+        print(json.dumps(report, indent=2))
+    if study_strict_qc and not strict_qc_passed:
+        return 1
     return 0
+
+
+def _sample_se(values: list[float]) -> float:
+    n = len(values)
+    if n < 2:
+        return 0.0
+    mean = sum(values) / n
+    variance = sum((x - mean) ** 2 for x in values) / (n - 1)
+    return math.sqrt(variance / n)
+
+
+def _run_study_task(task: dict[str, Any]) -> dict[str, Any]:
+    """Top-level picklable worker for study --sweep and --partners (Windows-safe)."""
+    kind = task["kind"]
+    mode = str(task["mode"])
+    seed = int(task["seed"])
+    common_kw = dict(task.get("common_kw") or {})
+    if kind == "partner":
+        r = _load_scenario_and_run(
+            task["scenario"], mode, task["seconds"], task["overrides"],
+            task["swaps"], seed, task["swap_behaviors"], task["swap_drivers"], task["ecosystem"],
+            save_frames=False,
+            focal_robot_id=task["focal_slot"],
+            **common_kw,
+        )
+        summary = r.get("summary") or {}
+        bp = float(summary.get("blueMatchPoints", 0.0))
+        rp = float(summary.get("redMatchPoints", 0.0))
+        qc = summary.get("matchQc") or {}
+        return {
+            "idx": int(task["idx"]),
+            "seed": seed,
+            "bluePoints": bp,
+            "margin": bp - rp,
+            "qcFailed": bool(isinstance(qc, dict) and qc and not qc.get("passed", True)),
+            "violationCount": int(summary.get("violationCount", 0)),
+        }
+    isolate_solo = bool(task.get("isolate_solo", False))
+    last_iso = None
+    if isolate_solo:
+        r, run_ctx = _load_scenario_and_run(
+            task["scenario"], mode, task["seconds"], task["overrides"],
+            task["swaps"], seed, task["swap_behaviors"], task["swap_drivers"], task["ecosystem"],
+            save_frames=True,
+            solo_bot_id=task["focal_slot"],
+            return_context=True,
+            **common_kw,
+        )
+        last_iso = run_solo_cycle_isolation(
+            r,
+            bot_id=task["focal_slot"],
+            mode=mode,
+            seconds=float(r.get("durationS") or task["seconds"] or 166.0),
+            seed=seed,
+            scenario=run_ctx["scenario"],
+            season=run_ctx["season"],
+            field=run_ctx["field"],
+        )
+        r["soloCycleReport"] = last_iso
+        r.setdefault("summary", {})["soloCycleReport"] = last_iso
+        if isinstance(last_iso.get("soloAudit"), dict):
+            r["summary"]["soloAudit"] = last_iso["soloAudit"]
+        _surface_diagnostics(r)
+        _apply_strict_solo_audit_qc(r, task["focal_slot"], bool(task.get("strict_qc", False)))
+    else:
+        r = _load_scenario_and_run(
+            task["scenario"], mode, task["seconds"], task["overrides"],
+            task["swaps"], seed, task["swap_behaviors"], task["swap_drivers"], task["ecosystem"],
+            save_frames=False,
+            solo_bot_id=None,
+            **common_kw,
+        )
+    summary = r.get("summary") or {}
+    qc = summary.get("matchQc") or {}
+    return {
+        "idx": int(task["idx"]),
+        "seed": seed,
+        "bluePoints": float(summary.get("blueMatchPoints", 0.0)),
+        "qcFailed": bool(isinstance(qc, dict) and qc and not qc.get("passed", True)),
+        "violationCount": int(summary.get("violationCount", 0)),
+        "timeDiagnostics": summary.get("timeDiagnostics", {}),
+        "soloCycleReport": last_iso,
+    }
 
 
 if __name__ == "__main__":
