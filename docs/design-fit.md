@@ -64,6 +64,28 @@ Use motor speed and stall torque at the assumed supply, motor count, input turns
 
 Read each sample with its gaps. Range extrema may come from different combinations or infeasible cases. The assumed motor curve and efficiency yield candidate estimates only. Check actual current limits, voltage sag, braking and heat. Reaching a launch point at the apex or while rising cannot establish downward entry through an opening. Check the full path, angle and clearance. Test repeated loaded cycles against a numeric threshold, count failures and compare with the cycle budget. Carry the limiting case and unresolved risks into the judgement. Students decide after the required layout checks and trials.
 
+## Exchange a private study
+
+Use a compatible browser workbench to inspect the example across both stages. Exchange local JSON files. Keep candidate names, assumptions and results private. A shared link can expose its entire scenario.
+
+1. Export the conceptual report. Open the resulting file in the workbench, pin up to three references and export the edited study as `edited.json`.
+2. Import the study for a fresh conceptual comparison. A study started in the browser without a candidate needs the candidate name as a final argument, such as `node scripts/design-fit.mjs import edited.json roller-a`. Supply a four-digit cutoff before exporting from the browser.
+3. Refine the returned report. Export the preliminary report to explore adjustments to the model in the browser. Save the new study as `tuned.json`.
+4. Import that study alongside its original conceptual report. A change to the task, mechanism, candidate, tolerances or evidence scope requires a new conceptual comparison.
+
+```sh
+node scripts/design-fit.mjs export concept-report.json > study.json
+node scripts/design-fit.mjs import edited.json > reviewed.json
+node scripts/design-fit.mjs preliminary reviewed.json refinement.json > sizing-report.json
+node scripts/design-fit.mjs export sizing-report.json > sizing-study.json
+node scripts/design-fit.mjs import tuned.json reviewed.json > revised-sizing.json
+```
+
+A `workbench/v1` file carries a `design-fit/v1` scenario, optional study identity (candidate and stage), filters, pin IDs, optional HTTPS citations in `refs`, an optional zero-based sweep `caseIndex` and calculated `results`. Review files under 5 MiB. The adapter checks structure, units, combination coverage and ranges. It cannot authenticate a file or confirm a browser calculation from its shape. Treat all imported links and values as unverified leads. Open only trusted sources.
+
+The report keeps imported calculations and pins under `workbench`. Only the request goes to the configured provider. Inspect `result` for the fresh response. A missing provider leaves a gap even if the file contains results. Empty `providerSources` means the fresh response did not cite that pin. It may fall outside the returned list. Browser filters do not change the provider query. On export, a fresh envelope takes precedence over imported calculations. Keep the imported report to compare both. Refining a concept keeps references and drops the old model’s calculations.
+
+
 ## Optional local provider
 
 Set `FRC_EXAMPLE_PROVIDER` in the agent environment to an absolute path to an operator-approved Python 3.14+ script. The adapter runs `python -B -X utf8 SCRIPT fit --json` with just the request on standard input. It expects a UTF-8 JSON object with schema, exact request, mechanism, matches, gaps, tests and envelope. Each cited match needs a season-prefixed ID, season, grade, score, HTTP(S) sources, comparisons by field and missing field names. A task-only envelope is null. A model returns samples with inputs, outputs and gaps, numeric min/max ranges and limitations.

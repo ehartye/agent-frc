@@ -128,6 +128,10 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
     action:stage === 'conceptual'
     ? 'Compare alternatives and record unknowns before student selection.'
     : 'Verify the limiting case in a loaded trial against mission thresholds before committing geometry.'};
+  if (stage === 'preliminary' && plan.workbench) {
+    const {pins,filters,refs} = checkMetadata(plan.workbench,plan.request.model);
+    base.workbench = {pins,filters,refs,advisory:'Concept references only. Recheck against the revised model.'};
+  }
   const gap = reason => ({...base,status:'gap',reason,result:null});
   if (!provider || !isAbsolute(provider)) return gap('Set FRC_EXAMPLE_PROVIDER to a trusted absolute script path or continue from first principles.');
   const child = run('python',['-B','-X','utf8',provider,'fit','--json'],
@@ -147,19 +151,136 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
   }
 }
 
+const short = v => text(v) && v.length <= 128 && !/[\x00-\x1f\x7f]/.test(v);
+const only = (value, keys) => object(value) && Object.keys(value).every(k => keys.includes(k));
+const numeric = ('mass_kg distance_m rise_m throughput_per_s approach_m_s cycle_s drive_m_s travel_deg lift_m climb_s '+
+  'compression_mm opening_mm diameter_mm outer_diameter_mm inner_diameter_mm length_mm width_mm height_mm thickness_mm').split(' ');
+const properties = ['shape','compliance','material','orientation','contact'];
+const models = {
+  shooter:['radius_m angle_deg transfer inertia_kg_m2','distance_m rise_m mass_kg'],
+  intake:['radius_m gap_mm load_nm','diameter_mm approach_m_s'],
+  elevator:['radius_m carriage_kg travel_m','mass_kg'],
+  climber:['radius_m travel_m','mass_kg'],
+  arm:['length_m arm_kg','mass_kg'],
+  drive:['radius_m friction','mass_kg'],
+  turret:['inertia_kg_m2 sweep_deg latency_s','']
+};
+
+function dimension(k,v) {
+  return Number.isFinite(v) && v <= 1e9 &&
+    (v >= 1e-9 || (v === 0 && ['load_nm','latency_s','gap_mm','compression_mm'].includes(k)) ||
+      (k === 'rise_m' && v >= -1e9 && v <= 0)) &&
+    (k !== 'angle_deg' || v < 90) && (k !== 'motors' || Number.isInteger(v)) &&
+    (!['efficiency','transfer'].includes(k) || v <= 1);
+}
+
+function validateScenario(candidate,request) {
+  checkPlan({candidate,request});
+  const {task,model,tolerances} = request;
+  if (!short(candidate) || !Object.entries(task).every(([k,v]) =>
+      properties.includes(k) ? short(v) : numeric.includes(k) && dimension(k,v)) ||
+      !Object.values(tolerances ?? {}).every(v => dimension('tolerance',v))) {
+    throw Error('Check candidate, task fields, units and tolerances.');
+  }
+  if (!model) return;
+  const [extra,required] = models[request.mechanism];
+  const fields = ('free_rpm stall_nm motors reduction efficiency '+extra).split(' ');
+  if (fields.length !== Object.keys(model).length ||
+      !fields.every(k => [model[k]].flat().every(v => dimension(k,v))) ||
+      !required.split(' ').filter(Boolean).every(k => Object.hasOwn(task,k))) {
+    throw Error('Check required task and model inputs for this mechanism.');
+  }
+}
+
+function checkMetadata({pins=[],filters={},refs=[],caseIndex},model) {
+  const slug = s => short(s) && /^[a-z0-9-]+$/.test(s);
+  if (!strings(pins) || pins.length > 3 || new Set(pins).size !== pins.length ||
+      !pins.every(id => short(id) && /^\d{4}-\d+\/[a-z0-9-]+$/.test(id))) throw Error('Check the pinned reference IDs.');
+  const band = v => [v.target,v.margin].every(n=>Number.isFinite(n) && n>=0 && n<=1e9);
+  const groups = [['shot-distance','launch-speed','launch-angle'],['lift-travel','extension-time']];
+  const siblings = groups.find(group=>group.includes(filters?.metric)) ?? [];
+  if (!only(filters,['metric','target','margin','type','piece','basis','extra']) ||
+      ('extra' in filters && !(only(filters.extra,siblings) && Object.entries(filters.extra).every(([metric,v]) =>
+        metric !== filters.metric && only(v,['target','margin']) && band(v)))) ||
+      !['type','piece'].every(k => !(k in filters) || slug(filters[k])) ||
+      ('basis' in filters && !['team','observer','inference','record'].includes(filters.basis)) ||
+      (['metric','target','margin'].some(k => k in filters) &&
+       !(slug(filters.metric) && band(filters)))) {
+    throw Error('Check the evidence filters and absolute tolerance.');
+  }
+  if (!Array.isArray(refs) || refs.length > pins.length || !refs.every(r => only(r,['id','sources']) &&
+      pins.includes(r.id) && strings(r.sources) && r.sources.length && r.sources.every(link=>citation(link) && new URL(link).protocol === 'https:')) ||
+      new Set(refs.map(r=>r.id)).size !== refs.length) throw Error('Check reference citations.');
+  const count = model ? Object.values(model).reduce((n,v)=>n*[v].flat().length,1) : 0;
+  if (caseIndex !== undefined && (!Number.isInteger(caseIndex) || caseIndex < 0 || caseIndex >= count))
+    throw Error('Choose a case in this sweep.');
+  return {pins,filters,refs,...(caseIndex !== undefined && {caseIndex})};
+}
+
+function checkCalculations(results,model) {
+  if (results == null) return null;
+  if (!only(results,['samples','ranges','limitations']) || !validEnvelope(results,model) ||
+      !results.samples.every(row => only(row,['inputs','outputs','gaps']) &&
+        Object.keys(row.outputs).every(k => /^[a-z][a-z0-9_]{0,63}$/.test(k)))) {
+    throw Error('Check advisory calculations against the scenario inputs.');
+  }
+  return results;
+}
+
+export function exportStudy(report) {
+  const {request,candidate,stage,status,workbench={}} = report;
+  if (!['review','gap'].includes(status) || !['conceptual','preliminary'].includes(stage) ||
+      (stage === 'preliminary' && !request?.model)) throw Error('Expected a conceptual or preliminary review.');
+  validateScenario(candidate,request);
+  const metadata = checkMetadata(workbench,request.model);
+  const results = checkCalculations(report.result?.envelope ?? workbench.results,request.model);
+  return {schema:'workbench/v1',scenario:request,study:{candidate,stage},...metadata,results};
+}
+
+export function importStudy(doc,extra,provider,run) {
+  if (!only(doc,['schema','scenario','study','pins','filters','results','refs','caseIndex']) || doc.schema !== 'workbench/v1' ||
+      !object(doc.scenario) || (doc.study !== undefined && !only(doc.study,['candidate','stage']))) {
+    throw Error('Expected a workbench/v1 study.');
+  }
+  const {candidate,stage} = doc.study ?? {candidate:extra,stage:'conceptual'};
+  const request = {limit:3,grades:['A','B','C'],...doc.scenario};
+  validateScenario(candidate,request);
+  const metadata = checkMetadata(doc,request.model);
+  const results = checkCalculations(doc.results,request.model);
+  let report;
+  if (stage === 'preliminary') {
+    if (!object(extra) || !isDeepStrictEqual({...extra.request,model:request.model},request))
+      throw Error('Supply the original conceptual report. Revisit conceptual design if the task or evidence scope changed.');
+    report = review(stage,extra,{candidate,model:request.model},provider,run);
+  } else {
+    if (stage !== 'conceptual' || (doc.study && extra !== undefined)) throw Error('Check study stage and candidate.');
+    report = review(stage,{candidate,request},undefined,provider,run);
+  }
+  report.workbench = {...metadata,results,advisory:'Unverified browser calculations and reference leads. Use the separate provider result for a fresh comparison.',
+    references:metadata.pins.map(id => ({id,providerSources:report.result?.matches.find(row=>row.id===id)?.sources ?? []}))};
+  return report;
+}
+
 function read(file) {
   if (statSync(file).size > 5*1024*1024) throw Error('File exceeds 5 MiB.');
   return JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/,''));
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const usage = 'Usage: node scripts/design-fit.mjs conceptual PLAN.json | preliminary CONCEPT_REPORT.json REFINEMENT.json';
+  const usage = 'Usage: node scripts/design-fit.mjs conceptual PLAN.json | preliminary CONCEPT_REPORT.json REFINEMENT.json | export REPORT.json | import STUDY.json [CANDIDATE_OR_CONCEPT_REPORT]';
   try {
     const [stage,file,extra,...rest] = process.argv.slice(2);
     if (stage === '--help') console.log(usage);
     else {
-      if (!file || rest.length || Boolean(extra) !== (stage === 'preliminary')) throw Error(usage);
-      console.log(JSON.stringify(review(stage,read(file),extra ? read(extra) : undefined),null,2));
+      if (!file || rest.length || (stage !== 'import' && Boolean(extra) !== (stage === 'preliminary'))) throw Error(usage);
+      const doc = read(file);
+      let result;
+      if (stage === 'import') {
+        const context = doc?.study?.stage === 'preliminary' && extra ? read(extra) : extra;
+        result = importStudy(doc,context);
+      } else if (stage === 'export') result = exportStudy(doc);
+      else result = review(stage,doc,extra ? read(extra) : undefined);
+      console.log(JSON.stringify(result,null,2));
     }
   } catch (error) { console.error(error.message); process.exitCode = 2; }
 }

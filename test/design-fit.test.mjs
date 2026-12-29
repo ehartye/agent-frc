@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
-import {review} from '../scripts/design-fit.mjs';
+import {review,exportStudy,importStudy} from '../scripts/design-fit.mjs';
 
 const provider = resolve('synthetic.py');
 const plan = {candidate:'roller-a',request:{schema:'design-fit/v1',mechanism:'intake',
@@ -70,4 +70,40 @@ test('reject out-of-order, wrong candidate, scope changes and invalid tolerances
   for (const patch of [{before:null},{grades:[]},{task:{}},{tolerances:{shape:1}},{limit:0}]) {
     assert.throws(() => review('conceptual',{...plan,request:{...plan.request,...patch}}));
   }
+});
+
+test('private round trip preserves leads outside provider matches without granting evidence', () => {
+  const concept = review('conceptual',plan,undefined,'');
+  const study = exportStudy(concept);
+  study.pins = ['2998-123/sample'];
+  study.refs = [{id:study.pins[0],sources:['https://example.org/study']}];
+  study.filters = {metric:'lift-travel',target:1,margin:0,extra:{'extension-time':{target:2,margin:0.1}}};
+  const imported = importStudy(study,undefined,'');
+  assert.equal(imported.status,'gap');
+  assert.deepEqual(exportStudy(imported),study);
+  assert.deepEqual(imported.workbench.references[0].providerSources,[]);
+  const sizing = review('preliminary',imported,refinement,provider,mock());
+  const next = {...exportStudy(sizing),caseIndex:1};
+  assert.deepEqual(next.pins,study.pins);
+  next.results.samples[0].outputs.compression_mm = 42;
+  next.results.ranges.compression_mm[1] = 42;
+  const checked = importStudy(next,imported,provider,mock());
+  assert.equal(checked.result.envelope.samples[0].outputs.compression_mm,15);
+  assert.equal(checked.workbench.results.samples[0].outputs.compression_mm,42);
+  assert.equal(exportStudy(checked).caseIndex,1);
+  assert.throws(()=>importStudy(next,undefined,''),/original conceptual/);
+  assert.throws(()=>importStudy({...next,scenario:{...next.scenario,before:2999}},imported,''),/scope changed/);
+});
+
+test('reject malformed studies before executing a provider', () => {
+  const study = {schema:'workbench/v1',scenario:plan.request};
+  assert.equal(importStudy(study,plan.candidate,'').candidate,plan.candidate);
+  let calls = 0;
+  for (const patch of [{caseIndex:1},{pins:['../file']},{study:{}},{results:{}},
+    {scenario:{...plan.request,model:{bad:1}}},{scenario:{...plan.request,task:{mass_kg:-1}}},
+    {pins:['2999-123/item'],refs:[{id:'2999-123/item',sources:['javascript:example']} ]},
+    {filters:{metric:'lift-travel',target:1,margin:0,extra:{'shot-distance':{target:2,margin:1}}}},
+    {filters:{metric:'roller-speed',margin:-1,target:0}},{provider:'untrusted'}])
+    assert.throws(()=>importStudy({...study,...patch},plan.candidate,provider,()=>calls++));
+  assert.equal(calls,0);
 });
