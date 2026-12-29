@@ -125,7 +125,7 @@ const DEFAULT_GROUND_CLEARANCE_M = 0.0508;
 const DEFAULT_MAX_USABLE_FRACTION = 0.45;
 const DEFAULT_BULK_PACKING_FRACTION = 0.55;
 
-const normPiece = token => String(token ?? '').trim().toLowerCase().replace(/^piece\./, '').replace(/_/g, ' ');
+const normPiece = token => String(token ?? '').trim().toLowerCase().replace(/^piece\./, '').replace(/[\s_-]+/g, ' ').trim();
 
 function lookupMetrics(pieceMetrics, pieceKey) {
   if (!pieceMetrics || typeof pieceMetrics !== 'object') return null;

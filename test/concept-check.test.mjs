@@ -197,3 +197,115 @@ write_snapshot(Season([*facts, tile, tile_d, tile_sup]), root / "snap.json")
     assert.equal(failDoc.valid, true);
     assert.equal(failDoc.feasible, false);
   });
+
+test('screenCapacityLimits normalizes hyphenated piece keys against space-separated pieceMetrics', () => {
+  const pieceMetrics = {
+    'high disc': {
+      term: 'high disc',
+      shape: 'SPHERE',
+      narrowMm: 150,
+      dimensionsMm: [150, 150, 150],
+      solidVolumeM3: (4 / 3) * Math.PI * (0.075 ** 3),
+      theoreticalPackingFraction: 0.7405,
+    },
+  };
+  const discBot = structuredClone(turret);
+  discBot.storage.capacity = { 'high-disc': { value: 3, unit: 'pieces', label: 'assumed', basis: 'Hyphenated synthetic piece key.' } };
+  const ok = screenCapacityLimits(discBot, pieceMetrics);
+  assert.equal(ok.length, 1);
+  assert.equal(ok[0].piece, 'high-disc');
+  assert.equal(ok[0].status, 'pass');
+
+  const tooMany = structuredClone(discBot);
+  tooMany.storage.capacity['high-disc'].value = 120;
+  const bad = screenCapacityLimits(tooMany, pieceMetrics);
+  assert.equal(bad.length, 1);
+  assert.equal(bad[0].piece, 'high-disc');
+  assert.equal(bad[0].status, 'fail');
+});
+
+test('concept-check CLI handles heterogeneous multi-piece storage radii and rejects an oversized homogeneous control',
+  { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Requires frc_design_kernel Python runtime' }, t => {
+    const py = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+    const dir = mkdtempSync(path.join(tmpdir(), 'concept-hetero-cli-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const seedPy = `
+import sys
+from pathlib import Path
+import game_model.example_season as es
+from game_model import Band, Belonging, Blank, Choice, Count, Dimension, Exactness, Fact, Firmness, Gap, Length, Measure, NotStated, Piece, Season, Shape, Supply
+from game_model.snapshots import write_snapshot
+
+root = Path(sys.argv[1])
+facts = []
+for v in vars(es).values():
+    if isinstance(v, (Fact, NotStated, Gap)):
+        facts.append(v)
+    elif isinstance(v, tuple):
+        facts.extend(x for x in v if isinstance(x, (Fact, NotStated, Gap)))
+orb = Piece(id="piece.large-orb", label="large orb", term="large orb", sources=(es.X103,), shape=Shape.BALL, firmness=Firmness.RIGID, belongs=Belonging.EACH_ALLIANCE)
+orb_d = Dimension(id="dim.large-orb-d", label="large orb", sources=(es.X103,), of=orb, measure=Measure.DIAMETER,
+                  value=Band(nominal=Length(400, "mm"), least=Length(398, "mm"), most=Length(402, "mm"), exactness=Exactness.NOMINAL), reference=Blank.NOT_APPLICABLE)
+orb_sup = Supply(id="supply.large-orbs", label="large orbs", sources=(es.X103,), piece=orb, at=es.FIELD, whose=Belonging.EACH_ALLIANCE, least=Count(20), most=Count(20), chosen=Choice.FIXED, share_of=())
+rod = Piece(id="piece.slim-rod", label="slim rod", term="slim rod", sources=(es.X103,), shape=Shape.BALL, firmness=Firmness.RIGID, belongs=Belonging.EACH_ALLIANCE)
+rod_d = Dimension(id="dim.slim-rod-d", label="slim rod", sources=(es.X103,), of=rod, measure=Measure.DIAMETER,
+                  value=Band(nominal=Length(110, "mm"), least=Length(108, "mm"), most=Length(112, "mm"), exactness=Exactness.NOMINAL), reference=Blank.NOT_APPLICABLE)
+rod_sup = Supply(id="supply.slim-rods", label="slim rods", sources=(es.X103,), piece=rod, at=es.FIELD, whose=Belonging.EACH_ALLIANCE, least=Count(20), most=Count(20), chosen=Choice.FIXED, share_of=())
+write_snapshot(Season([*facts, orb, orb_d, orb_sup, rod, rod_d, rod_sup]), root / "snap.json")
+`;
+    const seedRun = spawnSync(py, ['-B', '-c', seedPy, dir], { encoding: 'utf8' });
+    assert.equal(seedRun.status, 0, seedRun.stderr);
+
+    const makePlacedBot = capacity => {
+      const pieceList = Object.keys(capacity);
+      const bot = structuredClone(turret);
+      bot.mass = { min: 30, max: 35, unit: 'kg', label: 'assumed', basis: 'Under 50 kg.' };
+      bot.inputs[0].pieces = pieceList;
+      bot.storage.capacity = capacity;
+      bot.outputs = [
+        {
+          id: 'placer',
+          face: 'front',
+          kind: 'place',
+          pieces: pieceList,
+          secondsPerPiece: { value: 0.6, unit: 's', label: 'assumed', basis: 'Synthetic placement interval.' },
+          requiresStop: false,
+          successFraction: { value: 0.9, unit: '1', label: 'assumed', basis: 'Synthetic placement success fraction.' },
+          place: {
+            standOff: { min: 2, max: 12, unit: 'in', label: 'assumed', basis: 'Synthetic placement standoff band.' },
+            headingTolerance: { value: 10, unit: 'deg', label: 'assumed', basis: 'Synthetic placement heading tolerance.' },
+            releaseHeight: { min: 12, max: 30, unit: 'in', label: 'assumed', basis: 'Synthetic placement height band.' },
+          },
+        },
+      ];
+      return bot;
+    };
+
+    const heteroBot = makePlacedBot({
+      'large-orb': { value: 1, unit: 'pieces', label: 'assumed', basis: 'One large synthetic orb.' },
+      'slim-rod': { value: 1, unit: 'pieces', label: 'assumed', basis: 'One slim synthetic rod.' },
+    });
+    writeFileSync(path.join(dir, 'hetero.json'), JSON.stringify(heteroBot, null, 2));
+    const heteroRes = spawnSync(process.execPath, [cli, 'hetero.json', '--snapshot', 'snap.json', '--kernel-revision', pinnedKernelRevision], {
+      cwd: dir, encoding: 'utf8',
+    });
+    assert.equal(heteroRes.status, 0, heteroRes.stderr);
+    const heteroDoc = JSON.parse(heteroRes.stdout);
+    assert.equal(heteroDoc.valid, true);
+    assert.equal(heteroDoc.feasible, true);
+    assert.equal(heteroDoc.limits.launcherClearance?.unobstructedCapacityOk, true);
+    assert.equal(heteroDoc.limits.launcherClearance?.packedSlotCount, 2);
+
+    const twoOrbsBot = makePlacedBot({
+      'large-orb': { value: 2, unit: 'pieces', label: 'assumed', basis: 'Two large synthetic orbs exceed hopper packing.' },
+    });
+    writeFileSync(path.join(dir, 'two-orbs.json'), JSON.stringify(twoOrbsBot, null, 2));
+    const twoOrbsRes = spawnSync(process.execPath, [cli, 'two-orbs.json', '--snapshot', 'snap.json', '--kernel-revision', pinnedKernelRevision], {
+      cwd: dir, encoding: 'utf8',
+    });
+    assert.equal(twoOrbsRes.status, 1, twoOrbsRes.stderr);
+    const twoOrbsDoc = JSON.parse(twoOrbsRes.stdout);
+    assert.equal(twoOrbsDoc.valid, true);
+    assert.equal(twoOrbsDoc.feasible, false);
+    assert.equal(twoOrbsDoc.limits.launcherClearance?.unobstructedCapacityOk, false);
+  });

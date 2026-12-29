@@ -2,6 +2,7 @@
 
 from fractions import Fraction
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -214,7 +215,7 @@ def _piece_metrics(model):
 
 
 def _norm_piece(token):
-    return str(token or "").strip().lower().removeprefix("piece.").replace("_", " ")
+    return re.sub(r"[\s_-]+", " ", str(token or "").strip().lower().removeprefix("piece.")).strip()
 
 
 def _launcher_clearance(concept_path, piece_metrics):
@@ -225,8 +226,28 @@ def _launcher_clearance(concept_path, piece_metrics):
     except ImportError:
         return None
     doc = json.loads(Path(concept_path).read_text(encoding="utf-8"))
-    radii_m = []
     norm_metrics = {_norm_piece(k): v for k, v in (piece_metrics or {}).items() if isinstance(v, dict)}
+    cap_map = (doc.get("storage") or {}).get("capacity")
+    storage_radii_m = []
+    all_storage_resolved = True
+    if isinstance(cap_map, dict):
+        for pk, cq in cap_map.items():
+            raw_cnt = cq["value"] if isinstance(cq, dict) and "value" in cq else cq
+            try:
+                cnt = int(round(float(raw_cnt)))
+            except (TypeError, ValueError):
+                all_storage_resolved = False
+                continue
+            if cnt <= 0:
+                continue
+            m = norm_metrics.get(_norm_piece(pk))
+            narrow_mm = m.get("narrowMm") if isinstance(m, dict) else None
+            if isinstance(narrow_mm, (int, float)) and narrow_mm > 0:
+                storage_radii_m.extend([float(narrow_mm) / 2000.0] * cnt)
+            else:
+                all_storage_resolved = False
+    piece_radii_arg = storage_radii_m if (storage_radii_m and all_storage_resolved) else None
+    ranged_radii_m = []
     for out_p in doc.get("outputs") or ():
         if not isinstance(out_p, dict) or out_p.get("kind") != "ranged":
             continue
@@ -234,14 +255,23 @@ def _launcher_clearance(concept_path, piece_metrics):
             m = norm_metrics.get(_norm_piece(piece_key))
             narrow_mm = m.get("narrowMm") if isinstance(m, dict) else None
             if isinstance(narrow_mm, (int, float)) and narrow_mm > 0:
-                radii_m.append(float(narrow_mm) / 2000.0)
-    if not radii_m:
-        for m in norm_metrics.values():
-            narrow_mm = m.get("narrowMm")
-            if isinstance(narrow_mm, (int, float)) and narrow_mm > 0:
-                radii_m.append(float(narrow_mm) / 2000.0)
-    piece_radius_m = max(radii_m) if radii_m else 0.075
-    return check_concept_launcher_clearance(doc, piece_radius_m=piece_radius_m)
+                ranged_radii_m.append(float(narrow_mm) / 2000.0)
+    if ranged_radii_m:
+        piece_radius_m = max(ranged_radii_m)
+    elif storage_radii_m:
+        piece_radius_m = max(storage_radii_m)
+    else:
+        all_radii_m = [
+            float(m["narrowMm"]) / 2000.0
+            for m in norm_metrics.values()
+            if isinstance(m.get("narrowMm"), (int, float)) and m["narrowMm"] > 0
+        ]
+        piece_radius_m = max(all_radii_m) if all_radii_m else 0.075
+    return check_concept_launcher_clearance(
+        doc,
+        piece_radius_m=piece_radius_m,
+        **({"piece_radii_m": piece_radii_arg} if piece_radii_arg is not None else {}),
+    )
 
 
 def query(request, claims_path, evidence_path):
