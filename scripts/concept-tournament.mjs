@@ -7,6 +7,7 @@ import {LABELS, toSI} from './concept-bot.mjs';
 import {expandConceptStudy} from './concept-study.mjs';
 import {STUDY_SCHEMA,compareKernelConcepts,KERNEL_CONCEPT_SCOPE} from './concept-study-kernel.mjs';
 import {resolveKernelCliPython} from './game-runtime.mjs';
+import {discoverKickoffDir,validateCheckpointChain} from './kickoff-checkpoints.mjs';
 
 export const RESULTS_SCHEMA='agent-frc/concept-results@1';
 export const SOLO_EXPECTATION_SCHEMA='agent-frc/solo-expectation@1';
@@ -661,7 +662,7 @@ export function evaluateSoloFoundation({baseCandidates=[],soloFoundationFiles=[]
 
 // Builds and plays the tournament. options: maxMatches, allowLong, now (milliseconds), log, outDir (the folder
 // result file references are relative to). Returns {status: 'ok', results} or {status: 'stopped', reason}.
-export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,workers,budgetSeconds,outPath,strictQc=false,soloFoundation=[],requireSoloFoundation=false,now=()=>performance.now(),log=()=>{},outDir,gameRuntime,projectRoot=process.cwd()}={}) {
+export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,allowLong=false,full=false,workers,budgetSeconds,outPath,strictQc=false,soloFoundation=[],requireSoloFoundation=false,candidatePool=null,roleSelection=null,requireCheckpoints=false,exploratory=false,isolateSolo=false,runIdPrefix='',now=()=>performance.now(),log=()=>{},outDir,gameRuntime,projectRoot=process.cwd()}={}) {
   const studyPath=path.resolve(studyFile), dir=path.dirname(studyPath), refer=file=>posix(path.relative(outDir??dir,file));
   const studyBytes=readFileSync(studyPath), study=decode(studyBytes);
   if(study?.schema!==STUDY_SCHEMA || study.profile!==undefined)
@@ -677,6 +678,65 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   }
   const expansion=expandConceptStudy(study,documents);
   if(documents.size!==expansion.baseRoles.length)throw Error('Pin a concept bot for each native candidate.');
+
+  // Kickoff CP1->CP2->CP3a->CP3b checkpoint gate for non-solo studies.
+  const isSoloStudy=Boolean(study.solo || isolateSolo || runIdPrefix==='solo-');
+  let checkpointStatus=null;
+  let checkpointChain=null;
+  if(!isSoloStudy){
+    const studyCp=study.checkpoints && typeof study.checkpoints==='object'?study.checkpoints:null;
+    const effPool=candidatePool ?? (studyCp?.candidatePool?path.resolve(dir,studyCp.candidatePool):null);
+    const effRole=roleSelection ?? (studyCp?.roleSelection?path.resolve(dir,studyCp.roleSelection):null);
+    let kickoffDir=effPool?path.dirname(path.resolve(effPool)):(effRole?path.dirname(path.resolve(effRole)):null);
+    if(!kickoffDir){
+      for(const cand of [dir,path.join(dir,'kickoff'),path.join(path.dirname(dir),'kickoff')]){
+        if(existsSync(path.join(cand,'motion-scope.json')) || existsSync(path.join(cand,'candidate-pool.json'))){
+          kickoffDir=cand;
+          break;
+        }
+      }
+    }
+    const shouldEnforce=Boolean(requireCheckpoints || effPool || effRole || studyCp || kickoffDir);
+    if(shouldEnforce){
+      const resolvedDir=kickoffDir ?? discoverKickoffDir(studyPath) ?? path.join(dir,'kickoff');
+      const cpCheck=validateCheckpointChain({
+        dir:resolvedDir,
+        upTo:'CP3b',
+        allowExploratory:Boolean(exploratory),
+        candidateConcepts:concepts,
+        roleSelectionPath:effRole,
+        candidatePoolPath:effPool,
+      });
+      if(!cpCheck.ok){
+        return {
+          status:'stopped',
+          reason:'checkpointsFailed',
+          checkpointCheck:cpCheck,
+          results:{
+            schema:RESULTS_SCHEMA,
+            status:'blocked',
+            reason:'Kickoff checkpoint gate failed.',
+            checkpointStatus:cpCheck.status,
+            checkpointIssues:cpCheck.issues,
+            ...(study.title?{title:study.title}:{}),
+            study:{file:refer(studyPath),sha256:hash(studyBytes)},
+            concepts,
+            side:study.side,
+          },
+        };
+      }
+      checkpointStatus=(exploratory || cpCheck.status==='exploratory')?'exploratory':'approved';
+      checkpointChain={
+        dir:refer(resolvedDir),
+        status:checkpointStatus,
+        checkpoints:Object.fromEntries(
+          Object.entries(cpCheck.checkpoints).map(([k,v])=>[k,{file:refer(v.file),sha256:v.sha256,status:v.status}]),
+        ),
+      };
+    } else if(exploratory){
+      checkpointStatus='exploratory';
+    }
+  }
   const studyFoundationPaths=(Array.isArray(study.soloFoundation)?study.soloFoundation:[]).map(p=>path.resolve(dir,p));
   const cliFoundationPaths=(Array.isArray(soloFoundation)?soloFoundation:[]).map(p=>path.resolve(p));
   const soloFoundationFiles=[...new Set([...studyFoundationPaths,...cliFoundationPaths])];
@@ -756,6 +816,8 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
     }
   }
   if(soloFoundationVerdict)results.soloFoundation=soloFoundationVerdict;
+  if(checkpointStatus)results.checkpointStatus=checkpointStatus;
+  if(checkpointChain)results.checkpointChain=checkpointChain;
   return {status:'ok',results};
 }
 
@@ -872,12 +934,12 @@ export function resolveDefaultReplayMode({replayMode,studyDoc,gameRuntime,probeF
   return studyDoc?.mode??'kinematic';
 }
 
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--pack-all-contexts] [--replay-mode kinematic|physics3d] [--run-id-prefix TEXT] [--isolate-solo] [--solo-expectation-out FILE] [--solo-foundation FILE]... [--require-solo-foundation] [--strict-qc] [--season-label TEXT] [--append] [--no-hydrate-field] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" STUDY.json --out RESULTS.json [--game-runtime DIRECTORY] [--html PAGE.html] [--pack-replays DIR] [--pack-all-contexts] [--replay-mode kinematic|physics3d] [--run-id-prefix TEXT] [--isolate-solo] [--solo-expectation-out FILE] [--solo-foundation FILE]... [--require-solo-foundation] [--candidate-pool FILE] [--role-selection FILE] [--require-checkpoints] [--exploratory] [--strict-qc] [--season-label TEXT] [--append] [--no-hydrate-field] [--workers N] [--budget-seconds N] [--allow-long] [--max-matches N] [--full]';
 
 // The command line. Returns the exit code; io injects the clock and output for tests.
 export async function main(args,{now,log=console.log,error=console.error}={}) {
   if(args.some(a=>a==='--help'||a==='-h')){log(USAGE);return 0;}
-  let study,out,html,packReplays,packAllContexts=false,replayMode,runIdPrefix='',isolateSolo=false,soloExpectationOut,requireSoloFoundation=false,strictQc=false,seasonLabel,appendReplays=false,noHydrateField=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
+  let study,out,html,packReplays,packAllContexts=false,replayMode,runIdPrefix='',isolateSolo=false,soloExpectationOut,requireSoloFoundation=false,candidatePool,roleSelection,requireCheckpoints=false,exploratory=false,strictQc=false,seasonLabel,appendReplays=false,noHydrateField=false,gameRuntime,workers,budgetSeconds,allowLong=false,full=false,maxMatches=DEFAULT_MAX_MATCHES;
   const soloFoundation=[];
   for(let i=0;i<args.length;i++){
     const arg=args[i], value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
@@ -895,6 +957,10 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
       else if(arg==='--solo-expectation-out' && soloExpectationOut===undefined)soloExpectationOut=value();
       else if(arg==='--solo-foundation')soloFoundation.push(value());
       else if(arg==='--require-solo-foundation')requireSoloFoundation=true;
+      else if(arg==='--candidate-pool' && candidatePool===undefined)candidatePool=value();
+      else if(arg==='--role-selection' && roleSelection===undefined)roleSelection=value();
+      else if(arg==='--require-checkpoints')requireCheckpoints=true;
+      else if(arg==='--exploratory')exploratory=true;
       else if(arg==='--strict-qc')strictQc=true;
       else if(arg==='--season-label' && seasonLabel===undefined)seasonLabel=value();
       else if(arg==='--append')appendReplays=true;
@@ -918,7 +984,12 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
   try{
     folder(out);if(html!==undefined)folder(html);if(soloExpectationOut!==undefined)folder(soloExpectationOut);
     const outPath=path.resolve(out);
-    const run=await runTournament(study,{maxMatches,allowLong,full,workers,budgetSeconds,outPath,strictQc,soloFoundation,requireSoloFoundation,log,gameRuntime,outDir:path.dirname(outPath),...(now?{now}:{})});
+    const run=await runTournament(study,{maxMatches,allowLong,full,workers,budgetSeconds,outPath,strictQc,soloFoundation,requireSoloFoundation,candidatePool,roleSelection,requireCheckpoints,exploratory,isolateSolo,runIdPrefix,log,gameRuntime,outDir:path.dirname(outPath),...(now?{now}:{})});
+    if(run.status==='stopped' && run.reason==='checkpointsFailed'){
+      const issues=run.checkpointCheck?.issues ?? [];
+      error(`Kickoff checkpoint gate failed (${run.checkpointCheck?.status ?? 'blocked'}): ${issues.join('; ')}`);
+      return 1;
+    }
     if(run.status==='stopped' && run.reason==='soloFoundationFailed'){
       if(run.results){
         try{writeFileSync(out,JSON.stringify(run.results)+'\n');}catch(e){throw Error('Cannot write '+out+': '+e.message);}
