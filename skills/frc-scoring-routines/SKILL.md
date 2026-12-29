@@ -11,6 +11,7 @@ Model how one robot completes each scoring, banking, or endgame routine as a clo
 - **Never pass `--exploratory`** (or `actor.kind: "agent-exploratory"`) unless the user explicitly asks for an exploratory dry run; exploratory outputs are stamped `exploratory` and hard-blocked at `concept:select`.
 - **Use native kernel rules and geometry** from the project's active season and revision. Keep project timing and physics assumptions separate from kernel facts.
 - **No unverified baselines:** Do not carry a solo baseline or archetype into CP3a until its 3D physics rehearsal passes `--strict-qc` and matches its first-principles cycle budget.
+- **Chat or live workbench:** Students can review and tweak CP1 motions, CP2 curve scrubbers, and archetype parameters (including **Snap to Knee** and `studentTweaks` provenance) either conversationally in chat or interactively in the local `showcase:serve` browser workbench (`npm run showcase:serve -- --dir docs/concept`, auto-discovering `kickoff/` or taking `--kickoff-dir DIR`; pass `--read-only` on shared classroom networks). GitHub Pages stays static read-only. After browser edits, run `npm run kickoff:checkpoint -- status --dir kickoff --diff` to rerun only stale downstream deltas.
 
 ## CP1 — Scope closed-loop scoring circuits (`kickoff/motion-scope.json`)
 

@@ -210,4 +210,37 @@ As checkpoints accumulate, `docs/concept/index.html` grows progressively:
 - **CP3 (`#cp3-role-candidates`):** `meta:discover` `±SE` leaderboard with `settled` / `unsettled` pills, chosen match role, fallback role, pattern narrative, and Candidate Concept Pool cards showing **Bets on / Gives up** and `concept:check` status badges.
 - **CP4:** full concept tournament rankings, partner versatility, break-even fragility, solo expectation audit, and selected concept handoff.
 
-Serve the living showcase locally or on the classroom LAN with `npm run showcase:serve -- --dir docs/concept`.
+---
+
+## Live Interactive Workbench (`showcase:serve`) vs. Static GitHub Pages
+
+The same `docs/concept/index.html` works in both modes—interactive locally during team reviews, and strictly static when published:
+
+| Mode | Command / host | `/__kickoff/*` API | Edit controls |
+| --- | --- | --- | --- |
+| **Live local workbench** | `npm run showcase:serve -- --dir docs/concept` | Enabled when `kickoff/` is auto-discovered or passed via `--kickoff-dir DIR` | Visible (`LIVE WORKBENCH` bar + CP1–CP3b editors + CP2 scrubber) |
+| **Classroom read-only** | `npm run showcase:serve -- --dir docs/concept --read-only` | Disabled (`404` on all `/__kickoff/*` routes) | Hidden |
+| **Static GitHub Pages** | Published `docs/concept/index.html` | None | Zero visible edit chrome, zero console errors |
+
+### What students can edit live in the browser
+
+`showcase:serve` auto-discovers a sibling or ancestor `kickoff/` folder (up to 3 levels up, or use `--kickoff-dir DIR` explicitly) and unlocks progressive-enhancement controls directly on `docs/concept/index.html`:
+
+- **CP1 (`#cp1-motions`):** inline `Analyze / Defer / Exclude` disposition toggles, editable reason text, optional `param=val` tweak chips, and section rationale saved via `POST ./__kickoff/cp1`.
+- **CP2 (`#cp2-archetypes`):** interactive SVG sensitivity curve scrubbing (live preview dot, interpolated score, and *below knee / at knee / past knee* feedback) plus an archetype **Tweak Parameters** drawer with one-click **Snap to Knee** chips, `driverTier` / `roleSummary` / `headline` edits, and automatic `studentTweaks` provenance saved via `POST ./__kickoff/cp2`.
+- **CP3a (`#cp3-role-candidates`):** match role selection and re-confirmation drawer (`role`, `title`, `fallbackRole`, `patternNarrative`, `rationale`) saved via `POST ./__kickoff/cp3a`.
+- **CP3b (`#cp3-role-candidates`):** candidate tradeoff (`Bets on` / `Gives up`) editor and numeric `concept@1` allocation tweaks for editable files under `kickoff/concepts/` (never `seeded-cast/`), with an optional **Re-run `concept:check` on save** toggle saved via `POST ./__kickoff/cp3b`. When that box is unchecked and a parameter changes, the stale `checkReceipt` is cleared so the card honestly shows `UNCHECKED` instead of a stale `PASS`.
+
+### Receipts, in-place refresh, and surgical delta banner
+
+Every save uses the exact same validation and SHA-256 chaining as the CLI—requiring a real `students` or `mentor` reviewer name, enforcing same-origin CSRF checks and project-root path confinement, and refusing machine paths in responses or HTML:
+
+1. Writes the updated `kickoff/*.json` receipt on disk.
+2. Refreshes the `<!--agent-frc:cp-stepper-->` and `<!--agent-frc:cp-sections-->` blocks inside `docs/concept/index.html` in place while preserving Section 4.
+3. Surfaces a collapsible **Surgical Delta Banner** whenever downstream checkpoints go stale, showing the stale pills, `diffNarrative`, `deltaActions`, and a one-click **"Copy Rerun Prompt for Agent"** button.
+
+After browser edits, the agent runs `npm run kickoff:checkpoint -- status --dir kickoff --diff` to rerun only the stale downstream deltas.
+
+### Static publication stays read-only
+
+All workbench controls carry the HTML `hidden` attribute by default, and generated HTML contains zero `href` or `src` references to `__kickoff/*`. On `file:` URLs, static GitHub Pages, or `--read-only` servers, the bootstrap probe stays inert with zero visible edit chrome and zero console errors.
