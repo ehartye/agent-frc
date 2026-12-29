@@ -23,7 +23,7 @@ Every physical number is one of two shapes:
 | --- | --- |
 | `schema`, `id`, `name`, `basis` | `frc-design-kernel/concept@1`. A lower-case slug ID, display name, and concept basis |
 | `body` | `frameLength`, `frameWidth`, `bumper`, `stowedHeight`, `maxHeight` (not below stowed height), `maxReach` beyond the frame perimeter, optional `groundClearance`, and optional `frameProfile` ([frame profile](frame-profile.md)) |
-| `mass` | An optional range or scalar (`lb` or `kg`). See [Mass is a range](#mass-is-a-range) |
+| `mass` | An optional range or scalar (`lb` or `kg`). See [Mass and physical design checks](#mass-and-physical-design-checks) |
 | `drive` | `type` (`swerve`, `tank`, or `other`) plus `topSpeed`, `accel`, and `rotation` |
 | `inputs[]` | Each has `id`, `face`, `width` (must fit the bumpered face), `extension` beyond the bumper, `pieces[]`, `headingTolerance`, `acquireHeight`, `secondsPerPiece`, and `requiresStop` |
 | `storage` | `capacity` (a `pieces` quantity per piece type) and `transferTime` (`s`). Every piece type a port handles needs a capacity |
