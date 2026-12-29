@@ -43,7 +43,7 @@ An installation from a Git source has no staging receipt. A [deferred native job
 
 ## Run plugin commands from an installation
 
-The guides write commands such as `npm run kickoff` and `node scripts/design.mjs` relative to the plugin root. That root is the installed copy or a checkout. The scripts use only Node.js built-in modules, so an installed copy needs no `npm install`. Use absolute paths for project files when the project is a different directory.
+The guides write commands such as `npm run kickoff:checkpoint` and `node scripts/design.mjs` relative to the plugin root. That root is the installed copy or a checkout. The scripts use only Node.js built-in modules, so an installed copy needs no `npm install`. Use absolute paths for project files when the project is a different directory.
 
 - **Claude Code:** `frc-setup` reports the root that the running session selected.
 - **Codex:** the plugin root is two directories above the `SKILL.md` file that Codex opened. The [runtime resolver](setup-health.md#resolve-the-plugin-used-by-this-check) confirms it against the host inventory.

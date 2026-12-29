@@ -91,6 +91,10 @@ An interaction whose outcome depends on small differences at the start, such as 
 
 The library records, per measure, how closely the planar and 3D engines agree on its calibration set: the largest relative difference between them over the calibration cases that exercise that measure. A planar pass whose margin to its pass limit is smaller than that agreement needs a 3D confirmation run, even when the screen says planar is enough. A comfortable pass needs none.
 
+### Kickoff and conceptual screening sweeps vs. 3D confirmation
+
+During Kickoff and Conceptual Design (CP2–CP4), the same context-of-use credibility boundary separates fast Tier-1 `kinematic` cycle-clock screening sweeps from authoritative Tier-2 `physics3d` rigid-body confirmation trials. Sweeps use paired common random numbers across swept values, SE-gated `kneeStatus` (`resolved` vs. `flat_within_noise`), explicit engine badges (`Kinematic · Solid-OBB` vs. `3D Physics · MuJoCo`), and strict non-pooling (never mixing Tier-1 and Tier-2 points on one curve or ranking table). See [Multi-fidelity simulation & curve credibility](kickoff-checkpoints.md#multi-fidelity-simulation--curve-credibility) for the full tier-assignment matrix and five operational guardrails.
+
 ## What must never fail quietly
 
 These four failures hurt. Their tests are the critical tier: they run whenever a relevant change is made, and each has a control that proves the check can fail.

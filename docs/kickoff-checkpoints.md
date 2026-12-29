@@ -52,10 +52,11 @@ Skill ownership flows cleanly from single-robot closed-loop circuits to 6-robot 
 
 ## CP2 — Measure motion curves, verify narratives, and approve Archetype Cards (`frc-scoring-routines`)
 
-1. **Sweep motion sensitivity and locate deterministic curve knees.** For every motion marked `analyze` in CP1, run fast sensitivity sweeps (`concept:rehearse study` or `concept:study`) across key capabilities (drive speed, storage capacity, intake/output cadence, climb duration) and inspect the deterministic curve analysis:
-   - `kneeValue` and `kneeIndex`: the earliest swept value where remaining gain to the best point falls inside the noise floor or where marginal slope drops below 25% of the initial slope.
+1. **Sweep motion sensitivity and locate SE-gated curve knees.** For every motion marked `analyze` in CP1, run sensitivity sweeps (`npm run concept:rehearse -- study --sweep <bot>:<dot.path>=v1,v2,... --mode {kinematic,physics3d} --workers N --strict-qc` or `concept:study`) following the [multi-fidelity tier policy](#multi-fidelity-simulation--curve-credibility) below (Tier-1 `kinematic` for cycle-clock throughput/cadence/capacity sweeps, paired with Tier-2 `physics3d` spot-checks for flat-carpet `drive.topSpeed` traction/braking and coupled full-load `hopper capacity` on ramps/raised terrain; Tier-2 `physics3d` natively for ramp/terrain traversal curves and whole-match `cp2-combo-*` routine combinations) and inspect the curve analysis:
+   - `kneeValue`, `kneeIndex`, and `kneeStatus`: paired common random numbers across swept values with Kneedle-style smoothed (`S >= 1`) curvature detection (excluding endpoints) and SE gating (`resolved` vs. `flat_within_noise` when the score gain does not clear `±SE`).
    - `gainToKneePts` vs. `marginalGainBeyondKneePts`: how much score is earned reaching the knee versus chasing diminishing returns past it.
    - `dominantBottleneckAtKnee` and `dominantBottleneckShare`: the leading `timeBuckets` bottleneck at the knee (travel, queue/window wait, acquisition, unload, or endgame latch).
+   - **Engine pills & non-pooling:** every curve card displays an explicit `Kinematic · Solid-OBB` or `3D Physics · MuJoCo` pill with a scope tooltip; never mix Tier-1 and Tier-2 points on one curve or ranking table.
 
 2. **Write and verify plain-English diminishing-returns narratives (`kickoff/motion-narratives.json`).**
 
@@ -102,7 +103,7 @@ Skill ownership flows cleanly from single-robot closed-loop circuits to 6-robot 
      --text
    ```
 
-   `meta:discover` reports per-cell standard errors (`cellSeMatrix`), leaderboard `meanSe` and `headToHeadSe` (`±SE`), and a `settled` boolean (`seeds >= 2` and deciding margin `> 1.96 * SE`). Any leader or matchup inside the noise band is flagged `unsettled-leader` or `unsettled` so students know when to add seeds rather than over-interpreting a single noisy draw.
+   `meta:discover` runs 6-seed paired Tier-1 `kinematic` alliance matrices anchored to 3D-verified CP2 archetypes (never pooling Tier-1 and Tier-2 scores on one curve or ranking table), reporting per-cell standard errors (`cellSeMatrix`), leaderboard `meanSe` and `headToHeadSe` (`±SE`), and a `settled` boolean (`seeds >= 2` and deciding margin `> 1.96 * SE`). Any leader or matchup inside the noise band is flagged `unsettled-leader` or `unsettled` so students know when to add seeds rather than over-interpreting a single noisy draw. Back selected ecosystems with packed Tier-2 `physics3d` consequential replays.
 
 2. **Review emergent patterns and commit to a match role (`kickoff/role-selection.json`).** Discuss which alliances win, which counter-picks hold up across driver tiers, and what happens if a partner stalls. Record a non-provisional role selection pinned to `archetype-approval.json`:
 
@@ -162,6 +163,36 @@ When `concept:study` runs on a non-solo study with `--candidate-pool` / `--requi
 
 ---
 
+## Multi-fidelity simulation & curve credibility
+
+Kickoff and Conceptual Design (CP1–CP4) use a **context-of-use two-tier simulation policy** so teams iterate quickly without mistaking a cycle-clock screen for rigid-body proof:
+
+- **Tier-1 `kinematic` (`--mode kinematic`):** `10 Hz` solver with 2D solid-OBB obstacle/robot rejection, 3D piece conservation, and the native `Referee`. Fast enough for wide parameter sweeps and multi-seed alliance matrices, but does not model wheel slip, suspension/ramp pitch, or coupled payload-CG tipping.
+- **Tier-2 `physics3d` (`--mode physics3d --workers N --strict-qc`):** Continuous 3D MuJoCo rigid-body physics (`250 Hz`) with articulated intakes, hoppers, ramps, contact dynamics, and native `Referee` parity. Authoritative for dynamic traversal, traction/braking, coupled payload-CG stability, solo baselines, whole-match routine combinations, and consequential replays.
+
+### Tier-assignment matrix (CP1–CP4)
+
+| Stage / Study | Default tier & command | Required confirmation / boundary |
+| --- | --- | --- |
+| **CP1** rough-cut circuit loops | Tier-2 `physics3d` (`kickoff:checkpoint catalog --pack-rough-cuts`) | Visual obstacle-free closed-loop verification on the 3D field (`?sketch=1`) |
+| **CP2** throughput, cadence, & clock curves | Tier-1 `kinematic` (`concept:rehearse study --sweep ... --mode kinematic`) | Valid for cycle-clock bottlenecks (`travel`, `window_wait`, `acquire`, `unload`, `endgame`); labeled `Kinematic · Solid-OBB` |
+| **CP2** flat-carpet `drive.topSpeed` | Tier-1 `kinematic` cruise-speed ceiling | Pair with a **Tier-2 `physics3d` spot-check at/above the knee** before traction, braking, or gearing claims (Guardrail 2) |
+| **CP2** `hopper capacity` | Tier-1 `kinematic` capacity sweep | Pair with **`concept:check`** volumetric packing/height-route feasibility **plus** a **Tier-2 `physics3d` coupled full-load confirmation** at knee & max capacity whenever routes cross ramps or raised terrain (Guardrail 3) |
+| **CP2** ramp/terrain traversal curves & `cp2-combo-*` | Tier-2 `physics3d` natively (`concept:rehearse study --sweep ... --mode physics3d --workers N --strict-qc`) | Paired seeds, Kneedle `S >= 1` curvature, SE-gated `kneeStatus`, `--strict-qc` |
+| **CP3a** `meta:discover` alliance matrices | Tier-1 `kinematic` (6-seed paired matrices, `settled` at margin `> 1.96 * SE`) | Anchored to 3D-verified CP2 archetypes; back selected ecosystems with packed Tier-2 `physics3d` consequential replays |
+| **CP3b** candidate pool (`candidate-pool.json`) | `concept:check` + CP2 knee anchoring | Carry `kneeStatus` and 3D confirmation spot-checks into candidate premises |
+| **CP4** `concept:study` multi-context tournament & break-even sweeps | Tier-1 `kinematic` sweeps; Tier-2 `physics3d --strict-qc` for `solo-scoring`, opportunity studies, ramp/coupled-load sweeps, and packed consequential 6-robot replays | Keep Tier-1 and Tier-2 tables/curves strictly separate; never pool engines |
+
+### Five operational guardrails
+
+1. **UI Engine Pills & Scope Tooltips:** Every rendered curve card and study summary displays an explicit engine badge—**`Kinematic · Solid-OBB`** or **`3D Physics · MuJoCo`**—paired with a scope tooltip stating what that engine models and what requires 3D confirmation.
+2. **Flat-carpet `drive.topSpeed` Ceiling:** Tier-1 `kinematic` speed sweeps serve *only* as a cycle-clock cruise-speed ceiling (using derated acceleration/deceleration). Before making traction, braking, or drivetrain-gearing claims, confirm the operating point with a Tier-2 `physics3d` spot-check at or above the knee.
+3. **Coupled Full-Load `hopper capacity` Confirmation:** Pair kinematic hopper-capacity sweeps with `concept:check` volumetric packing and height-route feasibility, **plus** a Tier-2 `physics3d` coupled full-load run (full payload mass and raised CG/inertia) at the knee and maximum capacity whenever routes cross ramps or raised terrain.
+4. **Noisy-Knee Detection & SE Gating (`kneeStatus`):** Sweeps use paired common random numbers across swept values, Kneedle-style smoothed (`S >= 1`) curvature detection with endpoint exclusion, and SE gating: curves report `kneeStatus: "resolved"` only when the gain clears `±SE`, and `kneeStatus: "flat_within_noise"` when the sweep stays inside the noise band so teams do not overfit noise.
+5. **Strict Non-Pooling:** Never mix Tier-1 `kinematic` points and Tier-2 `physics3d` points on the same curve, knee calculation, or ranking table. Compare like-for-like within each tier and use Tier-2 `physics3d` to confirm dynamic cliffs and consequential matches.
+
+---
+
 ## Actor authority and `--exploratory` dry runs
 
 Every checkpoint receipt records an `actor` object and a `status`:
@@ -206,7 +237,7 @@ npm run concept:showcase -- --kickoff-dir kickoff --replays docs/concept/replays
 As checkpoints accumulate, `docs/concept/index.html` grows progressively:
 - **Top 4-checkpoint progress stepper:** displays live badges (`APPROVED · <who>`, `EXPLORATORY`, `STALE — NEEDS RE-CONFIRM`, or `NEXT UP`) and short SHA-256 hashes computed directly on read.
 - **CP1 (`#cp1-motions`):** analyzed, deferred, and excluded closed-loop circuit cards with rule citations, points/RP, supply caps, ceiling clearances, round-trip geometry, student rationale, and `?sketch=1` links to the repeating 3D rough-cut circuit loops once `--pack-rough-cuts` runs.
-- **CP2 (`#cp2-archetypes`):** inline SVG sensitivity curves with `±SE` bands, dashed `kneeValue` markers, marginal-gain and dominant-bottleneck callouts, verified diminishing-returns bullets, and 4–6 Archetype Cards with `studentTweaks` badges and `?run=<replayRunId>` 3D replay links.
+- **CP2 (`#cp2-archetypes`):** inline SVG sensitivity curves with explicit engine pills (`Kinematic · Solid-OBB` or `3D Physics · MuJoCo`) and scope tooltips, `±SE` bands, dashed `kneeValue` markers with SE-gated `kneeStatus` (`resolved` vs. `flat_within_noise`), marginal-gain and dominant-bottleneck callouts, verified diminishing-returns bullets, and 4–6 Archetype Cards with `studentTweaks` badges and `?run=<replayRunId>` 3D replay links.
 - **CP3 (`#cp3-role-candidates`):** `meta:discover` `±SE` leaderboard with `settled` / `unsettled` pills, chosen match role, fallback role, pattern narrative, and Candidate Concept Pool cards showing **Bets on / Gives up** and `concept:check` status badges.
 - **CP4:** full concept tournament rankings, partner versatility, break-even fragility, solo expectation audit, and selected concept handoff.
 

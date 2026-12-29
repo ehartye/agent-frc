@@ -33,3 +33,14 @@ Before accepting any simulated solo baseline, pair the first-principles expected
 3. **Explain, gate, and carry forward:** If actual 3D points fall outside the expected range without a verified physical cause (for example, an exact window cutoff or finite supply limit), fix the underlying scenario, corridor graph, or behavior and re-run until expected and actual align (`soloAudit.allChecksPassed === true`). Running `concept:study` on a solo study with `--run-id-prefix solo- --pack-replays <dir> --strict-qc` automatically populates `results.soloExpectation` (and optional `--solo-expectation-out <file>`).
 
 Carry the verified solo results into the full-roster alliance study via `--solo-foundation <solo-results.json> --require-solo-foundation` (or `"soloFoundation"` / `"requireSoloFoundation"` in `STUDY.json`), where traffic, partners and opponents can change the result while the gate confirms every candidate has a passing solo foundation.
+
+## Multi-fidelity CP2 curves and 3D confirmation guardrails
+
+When sweeping solo capabilities for CP2 curves (`npm run concept:rehearse -- study --sweep <bot>:<dot.path>=v1,v2,... --mode {kinematic,physics3d} --workers N --strict-qc`), enforce the [multi-fidelity simulation & curve credibility policy](../../../docs/kickoff-checkpoints.md#multi-fidelity-simulation--curve-credibility) and all five guardrails:
+
+1. **Tier-1 `kinematic` (`--mode kinematic`)** (`10 Hz`, 2D solid-OBB obstacle rejection, 3D piece conservation, native `Referee`) covers throughput, cadence, capacity, and cycle-clock curves.
+2. **Flat-carpet `drive.topSpeed` (Guardrail 2):** treat `kinematic` strictly as a cycle-clock cruise-speed ceiling (with derated accel/decel); pair with a **Tier-2 `physics3d` confirmation spot-check** at or above the knee before making traction, braking, or gearing claims.
+3. **`hopper capacity` (Guardrail 3):** pair kinematic capacity sweeps with `concept:check` volumetric packing and height-route feasibility **plus** a **Tier-2 `physics3d` coupled full-load (payload mass + raised CG/inertia) confirmation** at knee and max capacity whenever routes cross ramps or raised terrain.
+4. **Tier-2 `physics3d` (`--mode physics3d --workers N --strict-qc`)** runs natively for ramp/terrain traversal curves and whole-match `cp2-combo-*` routine combinations.
+5. **Noisy-knee rule (Guardrail 4):** sweeps use paired common random numbers across swept values, Kneedle-style smoothed (`S >= 1`) curvature detection with endpoint exclusion, and SE-gated `kneeStatus` (`resolved` vs. `flat_within_noise` when the gain does not clear `±SE`).
+6. **UI Engine Pills & Non-Pooling (Guardrails 1 & 5):** every curve card carries an explicit `Kinematic · Solid-OBB` or `3D Physics · MuJoCo` pill with a scope tooltip; never mix Tier-1 and Tier-2 points on one curve or ranking table.
