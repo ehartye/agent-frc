@@ -766,8 +766,8 @@ export function renderConceptShowcaseHtml({
     ? `<section><h2>Concept study reports</h2><div class="cta-row">${studies.map(s => `<a class="cta secondary" href="${esc(s.href)}">${esc(s.label)}</a>`).join('')}</div></section>`
     : '';
 
-  const hasCp4Content = ordered.length > 0 || matchRuns.length > 0 || hasSelection || Boolean(oppSectionHtml) || Boolean(studiesHtml);
-  const stepperHtml = hasKickoff ? renderCheckpointStepperHtml(kickoffState, {hasCp4Section: hasCp4Content}) : '';
+  const hasCp4CandidatesOrMatches = ordered.length > 0 || matchRuns.length > 0 || hasSelection || Boolean(oppSectionHtml);
+  const stepperHtml = hasKickoff ? renderCheckpointStepperHtml(kickoffState, {hasCp4Section: hasCp4CandidatesOrMatches}) : '';
   const checkpointSectionsHtml = hasKickoff
     ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: replayHrefBase, allRuns: allRunsForLookup})
     : '';
@@ -803,8 +803,17 @@ export function renderConceptShowcaseHtml({
       ? 'Working team notebook for scoping game motions, testing sensitivity curves, choosing an alliance role, and co-designing robot concepts.'
       : 'Candidate pool under evaluation, linked directly to the consequential 3D matches and capability studies.');
 
-  const tournamentSectionHtml = (hasKickoff && !hasCp4Content)
-    ? ''
+  const tournamentSectionHtml = hasKickoff
+    ? [
+        (ordered.length > 0 || hasSelection)
+          ? `<h2>Candidate pool</h2>\n    <section class="candidate-grid" id="candidates" data-checkpoint="cp4">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section>`
+          : '',
+        oppSectionHtml,
+        studiesHtml,
+        matchRuns.length > 0
+          ? `<h2>Saved consequential matches (${matchRuns.length})</h2>\n    <section class="reel" id="match-reel">${reelHtml}</section>`
+          : '',
+      ].filter(Boolean).join('\n    ')
     : `<h2>Candidate pool</h2>
     <section class="candidate-grid" id="candidates" data-checkpoint="cp4">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section>
     ${oppSectionHtml}

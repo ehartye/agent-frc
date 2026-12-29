@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {buildConceptShowcase} from '../scripts/concept-showcase.mjs';
+import {buildConceptShowcase, renderConceptShowcaseHtml} from '../scripts/concept-showcase.mjs';
 import {loadKickoffCheckpoints, renderCurveSvg} from '../scripts/kickoff-storyboard.mjs';
 import {checkSite} from '../templates/project-ci/site-check.mjs';
 
@@ -754,6 +754,41 @@ test('kickoff-storyboard: CP2 routineCombinations renders comparison table, sche
     assert.match(html, /class="cp-tbar"/);
     assert.match(html, /class="cta cp-watch-btn" href="replays\/index\.html\?run=cp2-combo-hoard-perch&amp;bot=B1"/);
     assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('kickoff-storyboard: Kickoff page with studies but 0 candidates/matches renders studies without CP4 placeholders', () => {
+  // Catches standalone studies unlocking CP4 in the stepper or rendering empty #candidates / #match-reel sections during Kickoff.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-studies-only-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    seedCp1(kickoffDir);
+    const kickoffState = loadKickoffCheckpoints({kickoffDir});
+    const studyList = [{href: 'studies/solo-scoring.html', label: 'Solo scoring study'}];
+
+    const kickoffHtml = renderConceptShowcaseHtml({
+      kickoffState,
+      studies: studyList,
+      hasReplays: false,
+    });
+    assert.match(kickoffHtml, /Concept study reports/);
+    assert.match(kickoffHtml, /href="studies\/solo-scoring\.html"/);
+    assert.doesNotMatch(kickoffHtml, /id="candidates"/);
+    assert.doesNotMatch(kickoffHtml, /id="match-reel"/);
+    assert.doesNotMatch(kickoffHtml, /<a class="cp-step" href="#candidates" data-checkpoint="cp4"/);
+
+    // Control: non-Kickoff page preserves the unconditional #candidates and #match-reel layout.
+    const plainHtml = renderConceptShowcaseHtml({
+      kickoffState: null,
+      studies: studyList,
+      hasReplays: false,
+    });
+    assert.match(plainHtml, /Concept study reports/);
+    assert.match(plainHtml, /id="candidates"/);
+    assert.match(plainHtml, /id="match-reel"/);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

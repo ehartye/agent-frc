@@ -276,6 +276,7 @@ def _run_meta_match_task(task: dict[str, Any]) -> dict[str, Any]:
         Path(task["scenarioPath"]), "kinematic", task["seconds"], task["overrides"], [], task["seed"],
         [], task["swapDrivers"], None,
         blue_alliance_path=Path(task["bluePath"]), red_alliance_path=Path(task["redPath"]), save_frames=False,
+        reuse_static=True,
     )
     summary = r["summary"]
     return {

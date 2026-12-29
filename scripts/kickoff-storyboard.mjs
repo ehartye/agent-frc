@@ -937,8 +937,8 @@ function renderCp3Section(state) {
         <td>${roleClassHtml}</td>
       </tr>`;
     }).join('\n');
-    return `<article class="cp-meta-card" data-checkpoint="cp3a" data-param="${esc(pr.id || pr.name || '')}">
-      <h3 style="margin-bottom:6px">${esc(pr.title || pr.name || pr.id || 'Pressure scenario')}</h3>
+    return `<article class="cp-meta-card" data-checkpoint="cp3a" data-param="${esc(pr.id || pr.name || pr.pressure || '')}">
+      <h3 style="margin-bottom:6px">${esc(pr.title || pr.name || pr.id || pr.pressure || 'Pressure scenario')}</h3>
       <div style="overflow-x:auto">
         <table class="opp-table">
           <thead><tr><th>Rank</th><th>Archetype</th><th class="n">Mean (±SE)</th><th>Status</th><th>Class</th></tr></thead>

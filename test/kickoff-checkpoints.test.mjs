@@ -2,6 +2,7 @@
  * @subject scripts/kickoff_motions.py
  * @subject scripts/kickoff-knees.mjs
  * @subject scripts/kickoff-checkpoints.mjs
+ * @subject scripts/kickoff-storyboard.mjs
  * @subject scripts/meta_discover.py
  * @subject scripts/meta-discover.mjs
  * @subject scripts/role-select.mjs
@@ -32,6 +33,7 @@ import {
   writeMotionScope,
 } from '../scripts/kickoff-checkpoints.mjs';
 import {writeRoleSelection} from '../scripts/role-select.mjs';
+import {loadKickoffCheckpoints, renderCheckpointSectionsHtml} from '../scripts/kickoff-storyboard.mjs';
 import {runMetaDiscover} from '../scripts/meta-discover.mjs';
 import * as tournament from '../scripts/concept-tournament.mjs';
 import * as select from '../scripts/concept-select.mjs';
@@ -941,4 +943,42 @@ test('writeMotionNarratives persists routineCombinations via JS API and --combin
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('renderCp3Section uses pr.pressure label in data-param and heading when title/name/id are absent', t => {
+  // Catches meta_discover.py pressure slices collapsing to a generic "Pressure scenario" heading and empty data-param.
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-cp3-pressure-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const kdir = path.join(dir, 'kickoff');
+  mkdirSync(kdir, {recursive: true});
+  writeFileSync(path.join(kdir, 'meta-report.json'), JSON.stringify({
+    schema: 'agent-frc/meta-discovery-report@1',
+    pressures: [
+      {
+        pressure: 'driver=veteran',
+        leaderboard: [{rank: 1, id: 'alpha', name: 'Alpha', meanMargin: 12.5, meanSe: 1.5, settled: true, roleClass: 'meta-staple'}],
+      },
+      {
+        id: 'explicit-id',
+        title: 'Explicit Title',
+        pressure: 'ignored-pressure',
+        leaderboard: [{rank: 1, id: 'beta', name: 'Beta', meanMargin: 4.0, meanSe: 2.0, settled: false, roleClass: 'unsettled'}],
+      },
+      {
+        leaderboard: [],
+      },
+    ],
+  }, null, 2) + '\n', 'utf8');
+
+  const state = loadKickoffCheckpoints({kickoffDir: kdir});
+  const html = renderCheckpointSectionsHtml(state, {hasReplays: false});
+  assert.match(html, /id="cp3-role-candidates"/);
+  assert.match(html, /data-checkpoint="cp3a" data-param="driver=veteran"/);
+  assert.match(html, /<h3 style="margin-bottom:6px">driver=veteran<\/h3>/);
+  // Control 1: explicit id/title take precedence over pressure.
+  assert.match(html, /data-checkpoint="cp3a" data-param="explicit-id"/);
+  assert.match(html, /<h3 style="margin-bottom:6px">Explicit Title<\/h3>/);
+  // Control 2: when id/name/title/pressure are all absent, falls back to generic heading.
+  assert.match(html, /data-checkpoint="cp3a" data-param=""/);
+  assert.match(html, /<h3 style="margin-bottom:6px">Pressure scenario<\/h3>/);
 });
