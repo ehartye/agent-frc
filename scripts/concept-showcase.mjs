@@ -13,6 +13,14 @@ import {
   renderCheckpointStepperHtml,
   STORYBOARD_STYLE,
 } from './kickoff-storyboard.mjs';
+import {
+  renderKickoffWorkbenchBootstrapHtml,
+  SECTIONS_MARKER_END,
+  SECTIONS_MARKER_START,
+  STEPPER_MARKER_END,
+  STEPPER_MARKER_START,
+  WORKBENCH_STYLE,
+} from './kickoff-workbench-client.mjs';
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const num = n => Number.isFinite(n) ? String(Number(n.toFixed(1))) : '—';
@@ -771,6 +779,13 @@ export function renderConceptShowcaseHtml({
   const checkpointSectionsHtml = hasKickoff
     ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: replayHrefBase, allRuns: allRunsForLookup})
     : '';
+  const stepperBlockHtml = hasKickoff
+    ? `${STEPPER_MARKER_START}${stepperHtml}${STEPPER_MARKER_END}`
+    : '';
+  const checkpointSectionsBlockHtml = hasKickoff
+    ? `${SECTIONS_MARKER_START}${checkpointSectionsHtml}${SECTIONS_MARKER_END}`
+    : '';
+  const workbenchBootstrapHtml = hasKickoff ? renderKickoffWorkbenchBootstrapHtml() : '';
 
   const jumpLinks = [];
   if (hasKickoff && (kickoffState.motionCatalog || kickoffState.motionScope)) {
@@ -829,7 +844,7 @@ export function renderConceptShowcaseHtml({
   <meta name="theme-color" content="#142f63">
   <link rel="icon" href="data:,">
   <title>${esc(effectiveTitle)} · Agent FRC</title>
-  <style>${inlineThemeFonts()}${STYLE}${STORYBOARD_STYLE}</style>
+  <style>${inlineThemeFonts()}${STYLE}${STORYBOARD_STYLE}${hasKickoff ? WORKBENCH_STYLE : ''}</style>
 </head>
 <body>
   <header class="site-header">
@@ -843,15 +858,107 @@ export function renderConceptShowcaseHtml({
     <h1>${esc(effectiveTitle)}</h1>
     <p class="lead">${esc(leadText)}</p>
     ${bannerHtml}
-    ${stepperHtml}
+    ${workbenchBootstrapHtml}
+    ${stepperBlockHtml}
     ${jumpNavHtml}
-    ${checkpointSectionsHtml}
+    ${checkpointSectionsBlockHtml}
     ${soloSectionHtml}
     ${tournamentSectionHtml}
   </main>
 </body>
 </html>
 `;
+}
+
+const KICKOFF_SENTINELS = [
+  'motions-catalog.json',
+  'motion-scope.json',
+  'motion-narratives.json',
+  'archetype-approval.json',
+  'role-selection.json',
+  'candidate-pool.json',
+  'meta-matrix.json',
+  'concept-selection.json',
+];
+
+function discoverKickoffDirForShowcase(outDir) {
+  let cur = path.resolve(outDir);
+  for (let depth = 0; depth < 4; depth++) {
+    const candidate = path.join(cur, 'kickoff');
+    if (existsSync(candidate) && KICKOFF_SENTINELS.some(name => existsSync(path.join(candidate, name)))) {
+      return candidate;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+function replaceMarkerBlock(html, startMarker, endMarker, innerHtml) {
+  const startIdx = html.indexOf(startMarker);
+  if (startIdx < 0) return {found: false, html};
+  const endIdx = html.indexOf(endMarker, startIdx + startMarker.length);
+  if (endIdx < 0) return {found: false, html};
+  const updated =
+    html.slice(0, startIdx + startMarker.length) +
+    innerHtml +
+    html.slice(endIdx);
+  return {found: true, html: updated};
+}
+
+export function refreshShowcaseStoryboardHtml(indexPath, {kickoffDir = null} = {}) {
+  const absIndex = path.resolve(indexPath);
+  if (!existsSync(absIndex)) {
+    return {updated: false, reason: 'missing-index', indexPath: absIndex};
+  }
+  const existing = readFileSync(absIndex, 'utf8');
+  const hasStepper = existing.includes(STEPPER_MARKER_START) && existing.includes(STEPPER_MARKER_END);
+  const hasSections = existing.includes(SECTIONS_MARKER_START) && existing.includes(SECTIONS_MARKER_END);
+  if (!hasStepper || !hasSections) {
+    return {updated: false, reason: 'missing-markers', indexPath: absIndex};
+  }
+
+  const outDir = path.dirname(absIndex);
+  const resolvedKickoffDir = kickoffDir ? path.resolve(kickoffDir) : discoverKickoffDirForShowcase(outDir);
+  if (!resolvedKickoffDir || !existsSync(resolvedKickoffDir)) {
+    return {updated: false, reason: 'missing-kickoff-dir', indexPath: absIndex};
+  }
+
+  const kickoffState = loadKickoffCheckpoints({kickoffDir: resolvedKickoffDir});
+  const replaysIndex = path.join(outDir, 'replays', 'index.html');
+  const hasReplays = existsSync(replaysIndex);
+  let allRuns = [];
+  const manifestPath = path.join(outDir, 'replays', 'manifest.json');
+  if (existsSync(manifestPath)) {
+    try {
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      if (Array.isArray(manifest?.runs)) allRuns = manifest.runs;
+    } catch { /* ignore unreadable manifest */ }
+  }
+
+  // Preserve whether Section 4 (#candidates) exists outside the marker blocks.
+  const withoutSections = replaceMarkerBlock(existing, SECTIONS_MARKER_START, SECTIONS_MARKER_END, '').html;
+  const hasCp4Section = /\bid="candidates"/.test(withoutSections);
+
+  const stepperHtml = kickoffState.hasAnyCheckpoints
+    ? renderCheckpointStepperHtml(kickoffState, {hasCp4Section})
+    : '';
+  const sectionsHtml = kickoffState.hasAnyCheckpoints
+    ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: 'replays/index.html', allRuns})
+    : '';
+
+  let next = replaceMarkerBlock(existing, STEPPER_MARKER_START, STEPPER_MARKER_END, stepperHtml).html;
+  next = replaceMarkerBlock(next, SECTIONS_MARKER_START, SECTIONS_MARKER_END, sectionsHtml).html;
+  writeFileSync(absIndex, next, 'utf8');
+  return {
+    updated: true,
+    indexPath: absIndex,
+    hasKickoffCheckpoints: kickoffState.hasAnyCheckpoints,
+    checkpointStatuses: Object.fromEntries(kickoffState.steps.map(s => [s.id, s.status])),
+    stepperHtml,
+    sectionsHtml,
+  };
 }
 
 export function synthesizeSoloExpectation({manifestRuns = [], soloStudies = [], opportunityStudies = []} = {}) {

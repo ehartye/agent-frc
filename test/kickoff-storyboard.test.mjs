@@ -7,9 +7,10 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {buildConceptShowcase, renderConceptShowcaseHtml} from '../scripts/concept-showcase.mjs';
+import {buildConceptShowcase, refreshShowcaseStoryboardHtml, renderConceptShowcaseHtml} from '../scripts/concept-showcase.mjs';
 import {loadKickoffCheckpoints, renderCurveSvg} from '../scripts/kickoff-storyboard.mjs';
-import {checkSite} from '../templates/project-ci/site-check.mjs';
+import {scanText} from '../scripts/branch-scan.mjs';
+import {checkSite, relativeLinks} from '../templates/project-ci/site-check.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -789,7 +790,120 @@ test('kickoff-storyboard: Kickoff page with studies but 0 candidates/matches ren
     assert.match(plainHtml, /Concept study reports/);
     assert.match(plainHtml, /id="candidates"/);
     assert.match(plainHtml, /id="match-reel"/);
+    assert.doesNotMatch(plainHtml, /<!--agent-frc:cp-stepper-->/);
+    assert.doesNotMatch(plainHtml, /<!--agent-frc:cp-sections-->/);
+    assert.doesNotMatch(plainHtml, /id="cp-workbench-bar"/);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('kickoff-storyboard: Phase C markers, hidden static workbench chrome, site-check, and branch-scan', () => {
+  // Catches missing refresh markers, visible workbench controls on static builds, broken __kickoff href/src, or personal paths in HTML.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-wb-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {scopeSha} = seedCp1(kickoffDir);
+    const {archetypesSha} = seedCp2(kickoffDir, scopeSha);
+    seedCp3(kickoffDir, archetypesSha);
+
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const res = buildConceptShowcase({kickoffDir, outDir});
+    const html = readFileSync(res.indexPath, 'utf8');
+
+    assert.match(html, /<!--agent-frc:cp-stepper-->[\s\S]*data-checkpoint-stepper="true"[\s\S]*<!--\/agent-frc:cp-stepper-->/);
+    assert.match(html, /<!--agent-frc:cp-sections-->[\s\S]*id="cp1-motions"[\s\S]*<!--\/agent-frc:cp-sections-->/);
+    assert.match(html, /\.cp-wb-only\[hidden\]\{display:none!important\}/);
+    assert.match(html, /<div id="cp-workbench-bar" class="cp-wb-only" data-wb-only="true" hidden><\/div>/);
+    assert.match(html, /fetch\('\.\/__kickoff\/state'/);
+
+    // No HTML href/src attribute may point at __kickoff/* (would break static site-check).
+    const links = relativeLinks(html);
+    assert.equal(links.some(l => l.includes('__kickoff')), false, `unexpected __kickoff link in: ${links.join(', ')}`);
+    assert.deepEqual(checkSite(docsDir), []);
+    assert.deepEqual(scanText(html), []);
+
+    // Verify every inline executable <script> parses cleanly as JS.
+    const scriptMatches = [...html.matchAll(/<script(?:\s+type="([^"]*)")?>([\s\S]*?)<\/script>/gi)];
+    assert.ok(scriptMatches.length >= 1, 'expected inline bootstrap script');
+    for (const [, type, body] of scriptMatches) {
+      if (type && type !== 'text/javascript') continue;
+      assert.doesNotThrow(() => new Function(body), 'inline script syntax error');
+    }
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('kickoff-storyboard: refreshShowcaseStoryboardHtml updates marker blocks and preserves Section 4', () => {
+  // Catches in-place storyboard refreshes dropping Section 4 (#candidates) or failing to propagate downstream staleness.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-refresh-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {scopeFile, scopeSha} = seedCp1(kickoffDir);
+    const {archetypesSha} = seedCp2(kickoffDir, scopeSha);
+    seedCp3(kickoffDir, archetypesSha);
+
+    const studyFile = path.join(dir, 'study-results.json');
+    writeJsonWithSha(studyFile, {
+      ranking: [{rank: 1, id: 'alpha-turret', meanMargin: 21.0, worstMargin: 12.0, costSignals: {massLbMax: 110}}],
+    });
+
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const res = buildConceptShowcase({kickoffDir, studyFiles: [studyFile], outDir});
+    const beforeHtml = readFileSync(res.indexPath, 'utf8');
+    const section4Marker = '<section class="candidate-grid" id="candidates"';
+    const beforeTail = beforeHtml.slice(beforeHtml.indexOf(section4Marker));
+    assert.ok(beforeTail.includes('alpha-turret'));
+    assert.doesNotMatch(beforeHtml, /STALE — NEEDS RE-CONFIRM/);
+
+    // Mutate CP1 motion-scope.json -> CP2/CP3 become stale.
+    const scopeDoc = JSON.parse(readFileSync(scopeFile, 'utf8'));
+    scopeDoc.rationale = 'Revised scope rationale triggering surgical delta.';
+    writeFileSync(scopeFile, JSON.stringify(scopeDoc, null, 2) + '\n', 'utf8');
+
+    const refreshed = refreshShowcaseStoryboardHtml(res.indexPath, {kickoffDir});
+    assert.equal(refreshed.updated, true);
+    assert.equal(refreshed.checkpointStatuses.cp1, 'approved');
+    assert.equal(refreshed.checkpointStatuses.cp2, 'stale');
+    assert.equal(refreshed.checkpointStatuses.cp3, 'stale');
+    assert.equal(refreshed.checkpointStatuses.cp4, 'next-up');
+
+    const afterHtml = readFileSync(res.indexPath, 'utf8');
+    assert.match(afterHtml, /STALE — NEEDS RE-CONFIRM/);
+    assert.match(afterHtml, /Revised scope rationale triggering surgical delta\./);
+    assert.equal(afterHtml.slice(afterHtml.indexOf(section4Marker)), beforeTail);
+    assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('kickoff-storyboard: renderCurveSvg emits sorted data-curve-points JSON with kneeValue and plot bounds', () => {
+  // Catches unsorted or missing data-curve-points JSON that would break the live CP2 sensitivity curve scrubber.
+  const html = renderCurveSvg({
+    id: 'drive-speed',
+    pointer: 'bot.drivetrain.maxSpeedMps',
+    label: 'Top Drive Speed',
+    unit: 'm/s',
+    kneeValue: 4.5,
+    points: [
+      {value: 5.5, meanPts: 65.2, sePts: 2.0},
+      {value: 3.0, meanPts: 42.0, sePts: 1.8},
+      {value: 4.5, meanPts: 63.0, sePts: 1.7},
+    ],
+  });
+  const m = /data-curve-points="([^"]+)"/.exec(html);
+  assert.ok(m, 'expected data-curve-points attribute on figure.cp-curve-card');
+  const decoded = m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  const payload = JSON.parse(decoded);
+  assert.equal(payload.kneeValue, 4.5);
+  assert.equal(payload.unit, 'm/s');
+  assert.equal(payload.pointer, 'bot.drivetrain.maxSpeedMps');
+  assert.deepEqual(payload.points.map(p => p.value), [3.0, 4.5, 5.5]);
+  assert.ok(payload.plot && payload.plot.W > 0 && payload.plot.H > 0);
 });
