@@ -76,9 +76,9 @@ function makeResponse(normalized, patch = () => {}) {
             patterns: ['bulk-hopper'],
             metrics: {drive_m_s: 4.6},
             tradeoffs: {
-              bet: {text: 'Fast pickup', basis: 'observer', sources: ['https://example.org/bet']},
-              gave_up: {text: 'Climb height', basis: 'inference', sources: ['https://example.org/gave']},
-              fallback: {text: 'Park', basis: 'record', sources: ['https://example.org/fb']},
+              bet: [{text: 'Fast pickup', basis: 'observer', sources: ['https://example.org/bet']}],
+              gave_up: [{text: 'Climb height', basis: 'inference', sources: ['https://example.org/gave']}],
+              fallback: [],
             },
             sources: ['https://example.org/ex'],
           },
@@ -161,7 +161,8 @@ test('response validation rejects leaked seasons, bad citation URLs, invalid enu
     r => { r.corpus.seasons_matched = [3000]; },
     r => { r.families[0].metric_bands.drive_m_s.sources = ['file:///local/path']; },
     r => { r.families[0].exemplars[0].sources = ['https://user:pass@example.org/secret']; },
-    r => { r.families[0].exemplars[0].tradeoffs.bet.sources = ['javascript:alert(1)']; },
+    r => { r.families[0].exemplars[0].tradeoffs.bet = {text: 'Not array', basis: 'observer', sources: ['https://example.org/bet']}; },
+    r => { r.families[0].exemplars[0].tradeoffs.bet[0].sources = ['javascript:alert(1)']; },
     r => { r.proposal_checks[0].supporting_robots[0].sources = []; },
     r => { r.proposal_checks[0].co_packaging_status = 'invented_status'; },
     r => { r.families[0].knee_comparisons.drive_m_s.status = 'invalid_cmp'; },
@@ -287,6 +288,7 @@ test('--from-kickoff synthesizes normalized request, skips flat_within_noise kne
         {
           motionId: 'score-high',
           curves: [
+            {id: 'lift-rate', pointer: '/outputs/0/place/liftRate/value', kneeValue: 1.3, unit: 'm/s', kneeStatus: 'resolved'},
             {id: 'top-speed', pointer: '/drive/topSpeed/value', kneeValue: 4.4, unit: 'm/s', kneeStatus: 'resolved'},
             {id: 'intake-cadence', pointer: '/inputs/0/secondsPerPiece/value', kneeValue: 0.35, unit: 's'},
             {id: 'noisy-lift', pointer: '/lift/travel/value', kneeValue: 1.2, unit: 'm', kneeStatus: 'flat_within_noise'},

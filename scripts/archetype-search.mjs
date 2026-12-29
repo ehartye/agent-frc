@@ -322,10 +322,12 @@ function validExemplar(ex, before) {
   }
   if (ex.tradeoffs !== undefined) {
     if (!isObject(ex.tradeoffs)) return false;
-    for (const item of Object.values(ex.tradeoffs)) {
-      if (item === null) continue;
-      if (!isObject(item) || !isText(item.text) || !isText(item.basis) || !hasValidSources(item.sources)) {
-        return false;
+    for (const entries of Object.values(ex.tradeoffs)) {
+      if (!Array.isArray(entries)) return false;
+      for (const item of entries) {
+        if (!isObject(item) || !isText(item.text) || !isText(item.basis) || !hasValidSources(item.sources)) {
+          return false;
+        }
       }
     }
   }
@@ -594,8 +596,9 @@ function mapCurveToKneeKey(curve) {
   if (/mass|weight|robot[\s_-]?kg/.test(hint)) {
     return 'mass_kg';
   }
-  if (/\/drive\/topspeed|drive.*speed|top[\s_-]?speed|max[\s_-]?speed|cruise[\s_-]?speed|chassis[\s_-]?speed|linear[\s_-]?speed/.test(hint) ||
-      unit === 'm/s' || unit === 'ft/s' || unit === 'fps') {
+  const isExplicitDrive = /\/drive\/topspeed|drive.*speed|top[\s_-]?speed|max[\s_-]?speed|cruise[\s_-]?speed|chassis[\s_-]?speed|linear[\s_-]?speed/.test(hint);
+  const isNonDriveVelocity = /\/(?:outputs|inputs|place)\/|\bliftrate\b|lift[\s_/-]*rate|elevator|shooter|flywheel|roller|surface/.test(hint);
+  if (isExplicitDrive || (!isNonDriveVelocity && ['m/s', 'ft/s', 'fps'].includes(unit))) {
     return 'drive_m_s';
   }
   return null;
