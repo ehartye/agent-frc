@@ -611,3 +611,79 @@ print("META_SE_CHECKS_OK")
   assert.equal(blocked.status, 1, 'exploratory CP2 must block meta:discover without --exploratory');
   assert.match(blocked.stderr, /CP1->CP2 checkpoint gate/i);
 });
+
+test('kickoff_motions.py handles Blank dicts, merges conditional phase awards, and filters floor walls and staff routes', () => {
+  const pyCode = `
+import json, sys
+from types import SimpleNamespace
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from kickoff_motions import extract_motions_catalog
+
+blank = {"not_stated": "the manual prints no name for it"}
+doc = {
+    "identity": {"season": "synth-blank-filter"},
+    "clock": {
+        "robots_per_alliance": {"si": 3},
+        "match_end": {"si": 160},
+        "phases": [
+            {"control": "AUTONOMOUS", "start": {"si": 0}, "end": {"si": 20}},
+            {"control": "DRIVER_OPERATED", "start": {"si": 20}, "end": {"si": 160}},
+        ],
+        "windows": [{"term": "ENDGAME", "start": {"si": 130}, "end": {"si": 160}}],
+    },
+    "limits": {"mass": [], "envelope": []},
+    "field": {
+        "things": [
+            {"term": "GOAL BOX", "kind": "FIXED_STRUCTURE", "trace": {"rows": ["thing.goal-box"]}},
+            {"term": "RAMP", "kind": "FIXED_STRUCTURE", "trace": {"rows": ["thing.ramp"]}},
+            {"term": blank, "kind": "FIXED_STRUCTURE", "trace": {"rows": ["thing.guardrail"]}},
+            {"term": blank, "kind": "SENSING_TARGET", "trace": {"rows": ["thing.apriltag-arch"]}},
+        ],
+        "zones": [
+            {"term": "BUMPER ZONE", "top": {"si": 0.146}, "trace": {"rows": ["zone.bumper-zone"], "labels": ["BUMPER ZONE"]}},
+            {"term": blank, "top": {"si": 0.565}, "trace": {"rows": ["zone.under-arch"], "labels": ["space under arch"]}},
+        ],
+    },
+    "supply": {
+        "pieces": [{"term": "ORB", "shape": "BALL", "sizes": [{"measure": "DIAMETER", "value": {"nominal": {"si": 0.15}}}]}],
+        "supplies": [{"total": True, "most": {"si": 100}, "pieces": [{"term": "ORB"}]}],
+        "routes": [
+            {"pieces": [{"term": "ORB"}], "from": {"term": blank}, "to": {"term": "FIELD"}, "moved_by": {"term": "FIELD STAFF"}, "trace": {"rows": ["route.staff-return"], "labels": ["returned by staff"]}},
+            {"pieces": [{"term": "ORB"}], "from": {"term": "FIELD"}, "to": {"term": "BIN"}, "moved_by": {"term": "ROBOT"}, "trace": {"rows": ["route.robot-bank"], "labels": ["ORB pushed into BIN"]}},
+            {"pieces": [{"term": "ORB"}], "from": {"term": "FIELD"}, "to": {"term": blank}, "through": [{"term": "GOAL BOX"}], "moved_by": {"term": "ROBOT"}, "trace": {"rows": ["route.goal-exit"]}},
+        ],
+    },
+    "scoring": {
+        "awards": [
+            {"term": "ORB in GOAL BOX", "value": {"q": "Points", "si": 1}, "pieces": [{"term": "ORB"}], "targets": [{"term": blank}], "periods": ["teleop"], "achievement": {"kind": "EVENT", "term": "ORB in GOAL BOX"}, "trace": {"rows": ["award.phase-a"]}},
+            {"term": "ORB in GOAL BOX", "value": {"q": "Points", "si": 1}, "pieces": [{"term": "ORB"}], "targets": [{"term": blank}], "periods": ["teleop"], "achievement": {"kind": "EVENT", "term": "ORB in GOAL BOX"}, "trace": {"rows": ["award.phase-b"]}},
+            {"term": "CLIMB L1", "value": {"q": "Points", "si": 15}, "pieces": [], "targets": [], "periods": ["auto"], "achievement": {"kind": "STATE", "actor": "ROBOT", "term": "CLIMB L1"}, "trace": {"rows": ["award.climb-auto"]}},
+        ],
+    },
+}
+fake_field = SimpleNamespace(items=[
+    SimpleNamespace(of="thing.guardrail", pieces=[SimpleNamespace(band=(0.0, 0.525))]),
+    SimpleNamespace(of="thing.apriltag-arch", pieces=[SimpleNamespace(band=(0.55, 0.70))]),
+    SimpleNamespace(of="thing.overhead-bridge", pieces=[SimpleNamespace(band=(0.62, 0.78))]),
+])
+cat = extract_motions_catalog(doc, season_id="synth-blank-filter", field=fake_field)
+raw = json.dumps(cat)
+assert "not_stated" not in raw and "not-stated" not in raw, raw
+ids = [m["id"] for m in cat["motions"]]
+scoring = [m for m in cat["motions"] if m["kind"] == "scoring"]
+assert len(scoring) == 1, scoring
+assert scoring[0]["targetKey"] == "goal-box", scoring[0]
+assert set(scoring[0]["ruleCitations"]) == {"award.phase-a", "award.phase-b"}, scoring[0]
+endgame = [m for m in cat["motions"] if m["kind"] == "endgame"]
+assert len(endgame) == 1 and endgame[0]["period"] == "auto" and "auto" in endgame[0]["windowNote"].lower(), endgame[0]
+feeds = [m for m in cat["motions"] if m["kind"] == "feed_route"]
+assert len(feeds) == 1 and feeds[0]["title"].startswith("Robot route: FIELD -> BIN"), feeds
+trav_keys = {m["targetKey"] for m in cat["motions"] if m["kind"] == "traversal"}
+assert "under-arch" in trav_keys and "ramp" in trav_keys and "overhead-bridge" in trav_keys, trav_keys
+assert "bumper-zone" not in trav_keys and "guardrail" not in trav_keys and "apriltag-arch" not in trav_keys, trav_keys
+print("BLANK_FILTER_OK")
+`;
+  const res = spawnSync(PYTHON, ['-B', '-c', pyCode], {encoding: 'utf8'});
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /BLANK_FILTER_OK/);
+});
