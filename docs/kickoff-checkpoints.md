@@ -99,7 +99,7 @@ Skill ownership flows cleanly from single-robot closed-loop circuits to 6-robot 
      --archetypes kickoff/archetype-approval.json \
      --pressures driver=rookie,veteran,elite \
      --export-ecosystems kickoff/ecosystems \
-     --out kickoff/meta-matrix.json \
+     --json-out kickoff/meta-matrix.json \
      --text
    ```
 
@@ -174,7 +174,7 @@ Kickoff and Conceptual Design (CP1–CP4) use a **context-of-use two-tier simula
 
 | Stage / Study | Default tier & command | Required confirmation / boundary |
 | --- | --- | --- |
-| **CP1** rough-cut circuit loops | Tier-2 `physics3d` (`kickoff:checkpoint catalog --pack-rough-cuts`) | Visual obstacle-free closed-loop verification on the 3D field (`?sketch=1`) |
+| **CP1** rough-cut circuit loops | Tier-0 Zero-Sim (`kickoff:checkpoint catalog --pack-rough-cuts`) | Zero physics claims; geometry/rules extraction and visual obstacle-free closed-loop verification on the 3D field (`?sketch=1`) |
 | **CP2** throughput, cadence, & clock curves | Tier-1 `kinematic` (`concept:rehearse study --sweep ... --mode kinematic`) | Valid for cycle-clock bottlenecks (`travel`, `window_wait`, `acquire`, `unload`, `endgame`); labeled `Kinematic · Solid-OBB` |
 | **CP2** flat-carpet `drive.topSpeed` | Tier-1 `kinematic` cruise-speed ceiling | Pair with a **Tier-2 `physics3d` spot-check at/above the knee** before traction, braking, or gearing claims (Guardrail 2) |
 | **CP2** `hopper capacity` | Tier-1 `kinematic` capacity sweep | Pair with **`concept:check`** volumetric packing/height-route feasibility **plus** a **Tier-2 `physics3d` coupled full-load confirmation** at knee & max capacity whenever routes cross ramps or raised terrain (Guardrail 3) |
