@@ -289,6 +289,8 @@ test('kickoff-storyboard: progressive CP1-only build succeeds with zero replays 
     assert.doesNotMatch(html, /href="replays\/index\.html"/);
     assert.doesNotMatch(html, /id="cp2-archetypes"/);
     assert.doesNotMatch(html, /id="cp3-role-candidates"/);
+    assert.doesNotMatch(html, /<h2>4\. Tournament &amp; Selection<\/h2>|id="candidates"/);
+    assert.doesNotMatch(html, /href="#candidates"/);
 
     assert.deepEqual(checkSite(docsDir), []);
   } finally {
