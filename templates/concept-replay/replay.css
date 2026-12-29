@@ -757,3 +757,50 @@ body.is-maximized .arena { aspect-ratio: auto; height: 100%; min-height: 0; }
   body:not(.site-embedded) .wrap { width: calc(100% - 28px); }
   .arena { aspect-ratio: 1.55; }
 }
+
+/* CP1 Rough-Cut Sketch mode (?sketch=1): full-bleed 3D field canvas + compact transport only. */
+html.sketch-mode,
+html.sketch-mode body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #102342;
+}
+html.sketch-mode .standalone-bar,
+html.sketch-mode .heading,
+html.sketch-mode .scope,
+html.sketch-mode .run-why,
+html.sketch-mode .run-candidates,
+html.sketch-mode .viewer-caption,
+html.sketch-mode .evidence,
+html.sketch-mode .basis,
+html.sketch-mode .phases,
+html.sketch-mode .overlay-toggles {
+  display: none !important;
+}
+html.sketch-mode .wrap {
+  width: 100% !important;
+  max-width: none !important;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+html.sketch-mode .layout {
+  display: block;
+  height: 100%;
+}
+html.sketch-mode .player {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border: 0;
+  background: #102342;
+}
+html.sketch-mode .arena {
+  flex: 1 1 auto;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+html.sketch-mode .transport {
+  flex: 0 0 auto;
+}

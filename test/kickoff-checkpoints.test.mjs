@@ -692,3 +692,58 @@ print("BLANK_FILTER_OK")
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /BLANK_FILTER_OK/);
 });
+
+test('kickoff_motions.py pack_rough_cut_traces emits zero-phase ROUGH-BOT traces and manifest for real-field viewer', () => {
+  // Catches regressions in --pack-rough-cuts trace schema, ROUGH-BOT roughBoxOnly spec, or replayRunId stamping.
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-rough-pack-'));
+  try {
+    const pyCode = `
+import json, sys
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from kickoff_motions import extract_motions_catalog, pack_rough_cut_traces
+
+doc = {
+    "clock": {"robots_per_alliance": {"si": 3}, "match_end": {"si": 150}, "phases": [], "windows": []},
+    "limits": {"mass": [], "envelope": []},
+    "field": {
+        "things": [{"term": "GOAL", "kind": "FIXED_STRUCTURE", "trace": {"rows": ["thing.goal"]}}],
+        "zones": [{"term": "UNDER ARCH", "top": {"si": 0.60}, "trace": {"rows": ["zone.under-arch"]}}],
+    },
+    "supply": {
+        "pieces": [{"term": "ORB", "shape": "BALL", "sizes": [{"measure": "DIAMETER", "value": {"nominal": {"si": 0.15}}}]}],
+        "supplies": [],
+        "routes": [],
+    },
+    "scoring": {
+        "awards": [
+            {"term": "ORB in GOAL", "value": {"q": "Points", "si": 2}, "pieces": [{"term": "ORB"}], "targets": [{"term": "GOAL"}], "periods": ["teleop"], "achievement": {"kind": "EVENT", "term": "ORB in GOAL"}, "trace": {"rows": ["award.orb-goal"]}},
+            {"term": "CLIMB L1", "value": {"q": "Points", "si": 10}, "pieces": [], "targets": [], "periods": ["endgame"], "achievement": {"kind": "STATE", "actor": "ROBOT", "term": "CLIMB L1"}, "trace": {"rows": ["award.climb"]}},
+        ],
+    },
+}
+cat = extract_motions_catalog(doc, season_id="synth-pack")
+out_dir = Path(${JSON.stringify(tmpDir)})
+res = pack_rough_cut_traces(cat, season_ref="synth-pack", out_dir=out_dir, hydrate_field=False)
+assert res["runCount"] == len(cat["motions"]) >= 3, res
+assert (out_dir / "index.html").is_file() and (out_dir / "replay.js").is_file()
+manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+assert manifest["schema"] == "agent-frc/concept-replay-manifest@1"
+assert len(manifest["runs"]) == res["runCount"]
+for m in cat["motions"]:
+    assert m.get("replayRunId") == f"cp1-{m['id']}", m
+    tr = json.loads((out_dir / f"cp1-{m['id']}.trace.json").read_text(encoding="utf-8"))
+    assert tr["phases"] == [], tr["phases"]
+    assert tr["robotSpecs"]["ROUGH-BOT"]["roughBoxOnly"] is True
+    assert len(tr["frames"]) > 20
+    if m["kind"] == "scoring":
+        assert len(tr["frames"][0]["centersM"]) == 1
+print("ROUGH_PACK_OK")
+`;
+    const res = spawnSync(PYTHON, ['-B', '-c', pyCode], {encoding: 'utf8'});
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /ROUGH_PACK_OK/);
+  } finally {
+    rmSync(tmpDir, {recursive: true, force: true});
+  }
+});

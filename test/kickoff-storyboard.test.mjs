@@ -558,7 +558,7 @@ test('kickoff-storyboard: unapproved CP1 marks only CP1 active (others upcoming)
     assert.match(html, /ACTIVE · IN REVIEW/);
     assert.match(html, /UPCOMING/);
     assert.match(html, /Field Supply &amp; Human Feed Context/);
-    assert.match(html, /class="cta cp-watch-btn" href="replays\/index\.html\?run=cp1-score-orb-goal&amp;bot=B1"/);
+    assert.match(html, /class="cta cp-watch-btn" href="replays\/index\.html\?run=cp1-score-orb-goal&amp;bot=ROUGH-BOT&amp;sketch=1"/);
     assert.match(html, /id="cp-replay-modal"/);
     assert.match(html, /Watch Rough-Cut 3D Motion/);
     assert.deepEqual(checkSite(docsDir), []);

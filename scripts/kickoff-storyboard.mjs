@@ -641,14 +641,14 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
       : '';
     const resolvedRunId = m.replayRunId || (runIdSet.has(`cp1-${m.id}`) ? `cp1-${m.id}` : null);
     let animHtml = '';
-    if (m.roughCut && typeof m.roughCut === 'object') {
-      animHtml = `<div class="cp-anim-actions">
-        <button type="button" class="cta cp-sketch-btn" data-sketch-motion="${esc(m.id)}">▶ Watch Rough-Cut Sketch</button>
-      </div>`;
-    } else if (hasReplays && resolvedRunId) {
-      const runHref = `${replayHrefPrefix}?run=${encodeURIComponent(resolvedRunId)}&bot=B1`;
+    if (hasReplays && resolvedRunId) {
+      const runHref = `${replayHrefPrefix}?run=${encodeURIComponent(resolvedRunId)}&bot=ROUGH-BOT&sketch=1`;
       animHtml = `<div class="cp-anim-actions">
         <a class="cta cp-watch-btn" href="${esc(runHref)}" data-motion-title="${esc(m.title || m.id)}">▶ Watch Rough-Cut 3D Motion</a>
+      </div>`;
+    } else if (m.roughCut && typeof m.roughCut === 'object') {
+      animHtml = `<div class="cp-anim-actions">
+        <button type="button" class="cta cp-sketch-btn" data-sketch-motion="${esc(m.id)}">▶ Watch Rough-Cut Sketch</button>
       </div>`;
     }
 
@@ -980,11 +980,11 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
           var cyaw=Math.cos(cam.yaw), syaw=Math.sin(cam.yaw);
           var rx=px*cyaw - py*syaw, ry=px*syaw + py*cyaw;
           var cp=Math.cos(cam.pitch), sp=Math.sin(cam.pitch);
-          var ry2=ry*sp - pz*cp, rz2=ry*cp + pz*sp;
+          var ry2=ry*sp + pz*cp, camDepth=Math.max(2, Math.max(spanX,spanY)*1.45 + ry*cp - pz*sp);
           var dist=Math.max(spanX,spanY)*1.45;
-          var persp=dist/Math.max(2, dist-rz2);
+          var persp=dist/camDepth;
           var scale=Math.min(W,H)*0.056*cam.zoom*persp;
-          return [W/2+rx*scale, H/2-ry2*scale, rz2];
+          return [W/2+rx*scale, H/2-ry2*scale, camDepth];
         }
         function drawPoly(pts,fill,stroke,lw){
           if(pts.length<2)return;
@@ -1048,7 +1048,7 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
             sx/=s.plan.length;sy/=s.plan.length;
             var pr=project(sx,sy,(s.z0+s.z1)/2,W,H,b);
             return {s:s,depth:pr[2],cx:sx,cy:sy};
-          }).sort(function(a,b2){return a.depth-b2.depth;});
+          }).sort(function(a,b2){return b2.depth-a.depth;});
           for(var si=0;si<structs.length;si++){
             var st=structs[si].s;
             var colTop=st.alliance==='blue'?'rgba(62,135,235,0.34)':(st.alliance==='red'?'rgba(220,78,78,0.28)':'rgba(148,175,202,0.30)');

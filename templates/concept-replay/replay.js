@@ -5,6 +5,8 @@
   'use strict';
 
   const HAS_DOM = typeof document !== 'undefined' && typeof window !== 'undefined';
+  const IS_SKETCH_MODE = HAS_DOM && new URLSearchParams(window.location.search).get('sketch') === '1';
+  if (IS_SKETCH_MODE) document.documentElement.classList.add('sketch-mode');
   const scriptSrc = HAS_DOM ? document.currentScript?.src : undefined;
   const BASE_URL = new URL('.', scriptSrc || (HAS_DOM ? window.location.href : 'http://localhost/'));
   const assetUrl = rel => new URL(rel, BASE_URL).toString();
@@ -1734,31 +1736,33 @@
         { role: 'hopper', tint: COLOR.hopper, buf: track(makeBuf(hopperV)), count: hopperV.length / 6 },
       ];
 
-      // Multi-face intake ports
-      const inputs = Array.isArray(spec.inputs) && spec.inputs.length ? spec.inputs : [{ axis: [1, 0, 0], widthM: hy * 1.5 }];
-      inputs.forEach((inp, idx) => {
-        const rawAx = Array.isArray(inp.axis) ? inp.axis : [1, 0, 0];
-        const mag = Math.hypot(rawAx[0] || 0, rawAx[1] || 0) || 1;
-        const nx = (rawAx[0] || 0) / mag, ny = (rawAx[1] || 0) / mag;
-        const intakeV = [];
-        if (Math.abs(nx) >= Math.abs(ny)) {
-          const sign = nx < 0 ? -1 : 1;
-          const halfW = Math.min(hy * 0.88, Math.max(0.14, (Number(inp.widthM) || hy * 1.5) * 0.5));
-          pushExtrudedBox(intakeV, sign * (hx + bmp + 0.05), 0, 0.14, 0.05, halfW, 0.05);
-        } else {
-          const sign = ny < 0 ? -1 : 1;
-          const halfW = Math.min(hx * 0.88, Math.max(0.14, (Number(inp.widthM) || hx * 1.5) * 0.5));
-          pushExtrudedBox(intakeV, 0, sign * (hy + bmp + 0.05), 0.14, halfW, 0.05, 0.05);
-        }
-        parts.push({
-          role: 'intake',
-          index: idx,
-          axis: [nx, ny, 0],
-          tint: COLOR.intake,
-          buf: track(makeBuf(intakeV)),
-          count: intakeV.length / 6,
+      // Multi-face intake ports (omitted for Day-1 rough-cut placeholder boxes)
+      if (!spec.roughBoxOnly) {
+        const inputs = Array.isArray(spec.inputs) && spec.inputs.length ? spec.inputs : [{ axis: [1, 0, 0], widthM: hy * 1.5 }];
+        inputs.forEach((inp, idx) => {
+          const rawAx = Array.isArray(inp.axis) ? inp.axis : [1, 0, 0];
+          const mag = Math.hypot(rawAx[0] || 0, rawAx[1] || 0) || 1;
+          const nx = (rawAx[0] || 0) / mag, ny = (rawAx[1] || 0) / mag;
+          const intakeV = [];
+          if (Math.abs(nx) >= Math.abs(ny)) {
+            const sign = nx < 0 ? -1 : 1;
+            const halfW = Math.min(hy * 0.88, Math.max(0.14, (Number(inp.widthM) || hy * 1.5) * 0.5));
+            pushExtrudedBox(intakeV, sign * (hx + bmp + 0.05), 0, 0.14, 0.05, halfW, 0.05);
+          } else {
+            const sign = ny < 0 ? -1 : 1;
+            const halfW = Math.min(hx * 0.88, Math.max(0.14, (Number(inp.widthM) || hx * 1.5) * 0.5));
+            pushExtrudedBox(intakeV, 0, sign * (hy + bmp + 0.05), 0.14, halfW, 0.05, 0.05);
+          }
+          parts.push({
+            role: 'intake',
+            index: idx,
+            axis: [nx, ny, 0],
+            tint: COLOR.intake,
+            buf: track(makeBuf(intakeV)),
+            count: intakeV.length / 6,
+          });
         });
-      });
+      }
 
       // Compact turret or fixed ranged launcher using exact turretMountM / releaseHeightM
       if (spec.hasRanged !== false) {
@@ -3412,6 +3416,7 @@
       const url = new URL(window.location.href);
       if (runId) url.searchParams.set('run', runId);
       if (botId) url.searchParams.set('bot', botId);
+      if (IS_SKETCH_MODE) url.searchParams.set('sketch', '1');
       window.history.replaceState(null, '', url.toString());
     } catch {
       // Ignore in sandboxed/file origins.
@@ -3436,6 +3441,14 @@
     const speed = Number($('speed')?.value || 1);
     const nextS = playStartS + ((now - playOriginMs) / 1000) * speed;
     if (nextS >= durationS) {
+      if (IS_SKETCH_MODE && durationS > 0) {
+        clockS = 0;
+        playStartS = 0;
+        playOriginMs = now;
+        draw();
+        rafId = requestAnimationFrame(animate);
+        return;
+      }
       clockS = durationS;
       draw();
       pause();
@@ -3669,6 +3682,7 @@
       if (seq === activeLoadSeq) {
         hideLoadOverlay();
         if (HAS_DOM) window.__replayReady = true;
+        if (IS_SKETCH_MODE && !playing && durationS > 0) togglePlay();
       }
     } catch (err) {
       if (err?.name === 'AbortError' || seq !== activeLoadSeq) return;
@@ -3924,6 +3938,11 @@
       window.addEventListener('resize', draw);
 
       // Honor ?run=<id|idx>&bot=<slot> deep-links
+      if (IS_SKETCH_MODE) {
+        if ($('toggle-ai')) $('toggle-ai').checked = true;
+        if ($('toggle-zone')) $('toggle-zone').checked = false;
+        if ($('toggle-rules')) $('toggle-rules').checked = false;
+      }
       const params = new URLSearchParams(window.location.search);
       const reqRun = params.get('run');
       const reqBot = params.get('bot');
