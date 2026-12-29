@@ -747,3 +747,124 @@ print("ROUGH_PACK_OK")
     rmSync(tmpDir, {recursive: true, force: true});
   }
 });
+
+test('kickoff_motions.py decomposes walled-field circuits, ignores outer carpet, splits corridor vs ramp, and loops seamlessly', () => {
+  // Catches playable bounds leaking into outer carpet, missing low-ceiling vs over-ramp split, obstacle clipping, missing ramp Z lift, or non-looping frames[0]!=frames[-1].
+  const pyCode = `
+import math, sys
+from types import SimpleNamespace
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from kickoff_motions import extract_motions_catalog, _synthesize_rough_cut_trace, _build_sketch_viewer_meshes
+
+def rect(x0, x1, y0, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+doc = {
+    "identity": {"season": "synth-walled-circuits"},
+    "clock": {"robots_per_alliance": {"si": 3}, "match_end": {"si": 150}, "phases": [], "windows": []},
+    "limits": {
+        "mass": [],
+        "envelope": [
+            {"measure": "HEIGHT", "stage": "IN_PLAY", "limits": [{"most": {"si": 0.90}}]},
+        ],
+    },
+    "field": {
+        "size": {"depth": [{"value": {"nominal": {"si": 16.0}}}]},
+        "things": [
+            {"term": "GOAL BOX", "kind": "FIXED_STRUCTURE", "trace": {"rows": ["thing.goal-box"]}},
+            {"term": "UNDER ARCH", "kind": "FIXED_STRUCTURE", "trace": {"rows": ["thing.under-arch"]}},
+            {"term": "LOW RIDGE", "kind": "FIXED_STRUCTURE", "trace": {"rows": ["thing.low-ridge"]}},
+            {"term": "MID WALL", "kind": "FIXED_STRUCTURE", "trace": {"rows": ["thing.mid-wall"]}},
+            {"term": "PERCH POST", "kind": "FIXED_STRUCTURE", "trace": {"rows": ["thing.perch-post"]}},
+        ],
+        "zones": [
+            {"term": "UNDER ARCH", "top": {"si": 0.56}, "trace": {"rows": ["zone.under-arch"]}},
+        ],
+    },
+    "supply": {
+        "pieces": [{"term": "ORB", "shape": "BALL", "sizes": [{"measure": "DIAMETER", "value": {"nominal": {"si": 0.15}}}]}],
+        "supplies": [
+            {"total": True, "most": {"si": 80}, "pieces": [{"term": "ORB"}]},
+            {"at": {"term": "MIDFIELD STAGING"}, "most": {"si": 40}, "pieces": [{"term": "ORB"}]},
+            {"at": {"term": "ALLIANCE BIN"}, "most": {"si": 24}, "pieces": [{"term": "ORB"}]},
+        ],
+        "routes": [],
+    },
+    "scoring": {
+        "awards": [
+            {"term": "ORB in GOAL BOX", "value": {"q": "Points", "si": 2}, "pieces": [{"term": "ORB"}], "targets": [{"term": "GOAL BOX"}], "periods": ["teleop"], "achievement": {"kind": "EVENT", "term": "ORB in GOAL BOX"}, "trace": {"rows": ["award.orb-goal"]}},
+            {"term": "PERCH CLIMB", "value": {"q": "Points", "si": 10}, "pieces": [], "targets": [{"term": "PERCH POST"}], "periods": ["endgame"], "achievement": {"kind": "STATE", "actor": "ROBOT", "term": "PERCH CLIMB"}, "trace": {"rows": ["award.perch"]}},
+        ],
+    },
+}
+
+# Outer carpet extends to +/-11.28 m and MUST be ignored in favor of zone.field-space [-8, 8] x [-4, 4]
+field = SimpleNamespace(items=[
+    SimpleNamespace(of="thing.carpet", alliance="NEUTRAL", pieces=[SimpleNamespace(plan=rect(-11.28, 11.28, -5.5, 5.5), band=(0.0, 0.01))]),
+    SimpleNamespace(of="zone.field-space", alliance="NEUTRAL", pieces=[SimpleNamespace(plan=rect(-8.0, 8.0, -4.0, 4.0), band=(0.0, 3.0))]),
+    SimpleNamespace(of="zone.alliance-zone", alliance="BLUE", pieces=[SimpleNamespace(plan=rect(2.0, 8.0, -4.0, 4.0), band=(0.0, 3.0))]),
+    SimpleNamespace(of="zone.midfield-staging", alliance="NEUTRAL", pieces=[SimpleNamespace(plan=rect(-3.0, -1.5, -1.0, 1.0), band=(0.0, 0.2))]),
+    SimpleNamespace(of="zone.alliance-bin", alliance="BLUE", pieces=[SimpleNamespace(plan=rect(6.2, 7.2, -3.2, -2.2), band=(0.0, 0.2))]),
+    SimpleNamespace(of="thing.goal-box", alliance="BLUE", pieces=[SimpleNamespace(plan=rect(4.2, 5.2, -0.5, 0.5), band=(0.0, 1.5))]),
+    # Full-width barrier at x in [1.2, 1.8]: under-arch on +Y, solid mid-wall in center, traversable low-ridge on -Y
+    SimpleNamespace(of="thing.under-arch", alliance="BLUE", pieces=[SimpleNamespace(plan=rect(1.2, 1.8, 1.8, 4.0), band=(0.56, 0.72))]),
+    SimpleNamespace(of="thing.mid-wall", alliance="BLUE", pieces=[SimpleNamespace(plan=rect(1.2, 1.8, -1.6, 1.8), band=(0.0, 1.5))]),
+    SimpleNamespace(of="thing.low-ridge", alliance="BLUE", traversable=True, pieces=[SimpleNamespace(plan=rect(1.2, 1.8, -4.0, -1.6), band=(0.0, 0.16))]),
+    SimpleNamespace(of="thing.perch-post", alliance="BLUE", pieces=[SimpleNamespace(plan=rect(6.8, 7.2, 1.8, 2.2), band=(0.0, 1.4))]),
+])
+
+cat = extract_motions_catalog(doc, season_id="synth-walled-circuits", field=field)
+b = cat["fieldSketch"]["bounds"]
+assert b["xMin"] == -8.0 and b["xMax"] == 8.0 and b["yMin"] == -4.0 and b["yMax"] == 4.0, f"carpet leaked into bounds: {b}"
+
+scoring = [m for m in cat["motions"] if m["kind"] == "scoring"]
+midfield_circuits = [m for m in scoring if "midfield" in m["id"]]
+local_circuits = [m for m in scoring if "alliance-bin" in m["id"]]
+assert len(midfield_circuits) == 2, f"expected 2 midfield circuits (low-ceiling + over-ramp), got {midfield_circuits}"
+assert len(local_circuits) == 1, f"expected 1 local open-floor circuit, got {local_circuits}"
+
+low_c = [m for m in midfield_circuits if m.get("clearanceHeightM") is not None]
+ramp_c = [m for m in midfield_circuits if m.get("clearanceHeightM") is None]
+assert len(low_c) == 1 and abs(low_c[0]["clearanceHeightM"] - 0.56) < 1e-3, low_c
+assert len(ramp_c) == 1, ramp_c
+
+# Standalone traversal cards exercised by circuits must be suppressed
+travs = [m for m in cat["motions"] if m["kind"] == "traversal"]
+assert len(travs) == 0, f"exercised traversals should be suppressed: {travs}"
+
+meshes = _build_sketch_viewer_meshes(cat["fieldSketch"])
+ramp_max_z = 0.0
+for m in scoring:
+    assert m.get("isCircuit") is True and m.get("circuitDistanceM", 0) > 2.0, m
+    tr = _synthesize_rough_cut_trace(m, meshes)
+    frames = tr["frames"]
+    assert frames[0]["robotPoses"]["ROUGH-BOT"] == frames[-1]["robotPoses"]["ROUGH-BOT"], f"non-looping pose for {m['id']}"
+    assert frames[0]["centersM"] == frames[-1]["centersM"], f"non-looping piece for {m['id']}"
+    for fr in frames:
+        bx, by, bz = fr["robotPoses"]["ROUGH-BOT"][:3]
+        assert -8.0 + 0.34 <= bx <= 8.0 - 0.34 and -4.0 + 0.34 <= by <= 4.0 - 0.34, f"out of playable bounds: {(bx, by)}"
+        # Must stay safely clear of mid-wall [1.2, 1.8] x [-1.6, 1.8] and goal-box [4.2, 5.2] x [-0.5, 0.5]
+        dx_w = max(1.2 - bx, 0.0, bx - 1.8)
+        dy_w = max(-1.6 - by, 0.0, by - 1.8)
+        assert math.hypot(dx_w, dy_w) >= 0.34, f"clipped mid-wall at {(bx, by)}"
+        dx_g = max(4.2 - bx, 0.0, bx - 5.2)
+        dy_g = max(-0.5 - by, 0.0, by - 0.5)
+        assert math.hypot(dx_g, dy_g) >= 0.34, f"clipped goal-box at {(bx, by)}"
+        if m is ramp_c[0]:
+            ramp_max_z = max(ramp_max_z, bz)
+
+assert ramp_max_z > 0.10, f"expected ramp crossing to lift z > 0.10, got {ramp_max_z}"
+
+# Verify climb docks clear of perch-post [6.8, 7.2] x [1.8, 2.2]
+climbs = [m for m in cat["motions"] if m["kind"] == "endgame"]
+assert len(climbs) == 1
+dk = climbs[0]["roughCut"]["dock"]["xyz"]
+dx_p = max(6.8 - dk[0], 0.0, dk[0] - 7.2)
+dy_p = max(1.8 - dk[1], 0.0, dk[1] - 2.2)
+assert math.hypot(dx_p, dy_p) >= 0.34, f"climb dock clipped perch-post: {dk}"
+print("WALLED_CIRCUITS_OK")
+`;
+  const res = spawnSync(PYTHON, ['-B', '-c', pyCode], {encoding: 'utf8'});
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /WALLED_CIRCUITS_OK/);
+});

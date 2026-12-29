@@ -6,27 +6,33 @@ The **4-Checkpoint (5-artifact)** workflow keeps students and mentors in charge 
 
 ## Overview of the four checkpoints
 
-| Checkpoint | Artifact(s) under `kickoff/` | Schema | Student & mentor decision |
-| --- | --- | --- | --- |
-| **CP1** | `motions-catalog.json` → `motion-scope.json` | `agent-frc/kickoff-motions-catalog@1` → `agent-frc/kickoff-motion-scope@1` | Which scoring motions, feed routes, traversals, and endgame levels to `analyze`, `defer`, or `exclude` |
-| **CP2** | `motion-narratives.json` + `archetype-approval.json` | `agent-frc/kickoff-motion-narratives@1` + `agent-frc/kickoff-archetype-approval@1` | Verified diminishing-returns curves, curve knees, bottlenecks, and 4–6 paired Hardware + Behavior + Driver Archetype Cards |
-| **CP3a** | `role-selection.json` | `agent-frc/role-selection@1` | Non-provisional match role and fallback chosen from settled `meta:discover` alliance evidence |
-| **CP3b** | `candidate-pool.json` | `agent-frc/kickoff-candidate-pool@1` | 3–4 competing `concept@1` allocations anchored to CP2 knees, pre-screened with `concept:check`, with explicit **Bets on / Gives up** narratives |
-| **CP4** | `selection/concept-selection.json` → Preliminary Design | `agent-frc/concept-selection@1` | Final concept selection after `concept:study` rankings, partner versatility, 3D replays, and break-even fragility, followed by `concept:promote` |
+Skill ownership flows cleanly from single-robot closed-loop circuits to 6-robot alliance meta to candidate robot concepts: **`frc-scoring-routines` (CP1–CP2) → `frc-season-meta` (CP3a) → `frc-conceptual-design` (CP3b–CP4)**.
+
+| Checkpoint | Owning skill | Artifact(s) under `kickoff/` | Schema | Student & mentor decision |
+| --- | --- | --- | --- | --- |
+| **CP1** | `frc-scoring-routines` | `motions-catalog.json` → `motion-scope.json` | `agent-frc/kickoff-motions-catalog@1` → `agent-frc/kickoff-motion-scope@1` | Which closed-loop scoring circuits, feed/banking routes, traversals, and endgame levels to `analyze`, `defer`, or `exclude` |
+| **CP2** | `frc-scoring-routines` | `motion-narratives.json` + `archetype-approval.json` | `agent-frc/kickoff-motion-narratives@1` + `agent-frc/kickoff-archetype-approval@1` | Verified diminishing-returns curves, curve knees, bottlenecks, and 4–6 paired Hardware + Behavior + Driver Archetype Cards |
+| **CP3a** | `frc-season-meta` | `role-selection.json` | `agent-frc/role-selection@1` | Non-provisional match role and fallback chosen from settled `meta:discover` alliance evidence |
+| **CP3b** | `frc-conceptual-design` | `candidate-pool.json` | `agent-frc/kickoff-candidate-pool@1` | 3–4 competing `concept@1` allocations anchored to CP2 knees, pre-screened with `concept:check`, with explicit **Bets on / Gives up** narratives |
+| **CP4** | `frc-conceptual-design` | `selection/concept-selection.json` → Preliminary Design | `agent-frc/concept-selection@1` | Final concept selection after `concept:study` rankings, partner versatility, 3D replays, and break-even fragility, followed by `concept:promote` |
 
 ---
 
-## CP1 — Scope the game's motions and rules
+## CP1 — Scope the game's closed-loop circuits and rules (`frc-scoring-routines`)
 
-1. **Extract the native motion catalog.** Read the active season's `game_model` rules and field geometry into a structured catalog:
+1. **Extract the native motion catalog and pack 3D rough-cut circuit loops.** Read the active season's `game_model` rules and field geometry into a structured catalog and emit repeating 3D rough-cut replays for every scoring and banking circuit:
 
    ```sh
-   npm run kickoff:checkpoint -- catalog --season <season-or-snapshot> --out kickoff/motions-catalog.json
+   npm run kickoff:checkpoint -- catalog \
+     --season <season-or-snapshot> \
+     --pack-rough-cuts docs/concept/replays \
+     --out kickoff/motions-catalog.json
+   npm run concept:showcase -- --kickoff-dir kickoff --replays docs/concept/replays --out docs/concept
    ```
 
-   `motions-catalog.json` lists every candidate scoring motion, feed/banking route, low-ceiling or ramp traversal regime, and endgame level alongside its period, piece types, target key, points, ranking-point contribution, active window notes, supply cap, clearance height, rough geometric cycle-time bounds, and rule citations.
+   `motions-catalog.json` models each candidate scoring or banking routine as an obstacle-free closed-loop field circuit (`Pickup <-> Outbound Corridor <-> Target <-> Return Corridor <-> Pickup`), alongside low-ceiling or ramp traversal regimes and endgame levels, with period, piece types, target key, points, ranking-point contribution, active window notes, supply cap, clearance height, round-trip distance, rough geometric cycle-time bounds, and rule citations.
 
-2. **Review the catalog and 3D field with students.** Walk the room through the catalog and open the 3D field explorer (or run zero-bot `proposal:check` box-score sanity checks on student whiteboard ideas). Ask which motions are core to the team's goals, which should be deferred until later, and which should be excluded with a clear rule or physical reason.
+2. **Review the closed-loop circuits and 3D field with students.** Walk the room through the catalog and open each packed rough-cut replay in sketch mode (`?sketch=1`) so students can watch the repeating 3D circuit loop on the real field (or run zero-bot `proposal:check` box-score sanity checks on student whiteboard ideas). Ask which circuits are core to the team's goals, which should be deferred until later, and which should be excluded with a clear rule or physical reason.
 
 3. **Record the CP1 scope approval (`kickoff/motion-scope.json`).**
 
@@ -44,7 +50,7 @@ The **4-Checkpoint (5-artifact)** workflow keeps students and mentors in charge 
 
 ---
 
-## CP2 — Measure motion curves, verify narratives, and approve Archetype Cards
+## CP2 — Measure motion curves, verify narratives, and approve Archetype Cards (`frc-scoring-routines`)
 
 1. **Sweep motion sensitivity and locate deterministic curve knees.** For every motion marked `analyze` in CP1, run fast sensitivity sweeps (`concept:rehearse study` or `concept:study`) across key capabilities (drive speed, storage capacity, intake/output cadence, climb duration) and inspect the deterministic curve analysis:
    - `kneeValue` and `kneeIndex`: the earliest swept value where remaining gain to the best point falls inside the noise floor or where marginal slope drops below 25% of the initial slope.
@@ -80,7 +86,7 @@ The **4-Checkpoint (5-artifact)** workflow keeps students and mentors in charge 
 
 ---
 
-## CP3a — Discover emergent alliance roles and select a match role
+## CP3a — Discover emergent alliance roles and select a match role (`frc-season-meta`)
 
 1. **Run the empirical meta matrix (`meta:discover`) pinned to CP2.** Pass `--archetypes kickoff/archetype-approval.json` (and optionally `--require-checkpoints`) so `meta:discover` verifies an approved, non-stale CP1 → CP2 chain before simulating:
 
@@ -114,7 +120,7 @@ The **4-Checkpoint (5-artifact)** workflow keeps students and mentors in charge 
 
 ---
 
-## CP3b — Co-design and pre-screen the candidate concept pool
+## CP3b — Co-design and pre-screen the candidate concept pool (`frc-conceptual-design`)
 
 Before running a full concept tournament, students and mentors co-design **3–4 competing `frc-design-kernel/concept@1` allocations** for the chosen role:
 
@@ -137,7 +143,7 @@ When `concept:study` runs on a non-solo study with `--candidate-pool` / `--requi
 
 ---
 
-## CP4 — Tournament rankings, selection, and handoff to Preliminary Design
+## CP4 — Tournament rankings, selection, and handoff to Preliminary Design (`frc-conceptual-design`)
 
 1. **Run `concept:study` and review the full evidence.** Compare candidate rankings, `partnerVersatility`, break-even fragility (`breakEvenInterval`), official limit screens, and packed 3D replays.
 2. **Record the team's selection with `concept:select`.**
@@ -190,15 +196,15 @@ npm run kickoff:checkpoint -- status --dir kickoff --diff
 
 ## Progressive living showcase (`concept:showcase --kickoff-dir`)
 
-You do not have to wait until CP4 to show students a clean visual dashboard. Run `concept:showcase` with `--kickoff-dir kickoff` right after CP1 (even with zero replays packed yet) and re-run it after each checkpoint:
+You do not have to wait until CP4 to show students a clean visual dashboard. Run `concept:showcase` with `--kickoff-dir kickoff` (and `--replays docs/concept/replays` once `--pack-rough-cuts` has generated CP1 circuit loops) right after CP1 and re-run it after each checkpoint:
 
 ```sh
-npm run concept:showcase -- --kickoff-dir kickoff --out docs/concept
+npm run concept:showcase -- --kickoff-dir kickoff --replays docs/concept/replays --out docs/concept
 ```
 
 As checkpoints accumulate, `docs/concept/index.html` grows progressively:
 - **Top 4-checkpoint progress stepper:** displays live badges (`APPROVED · <who>`, `EXPLORATORY`, `STALE — NEEDS RE-CONFIRM`, or `NEXT UP`) and short SHA-256 hashes computed directly on read.
-- **CP1 (`#cp1-motions`):** analyzed, deferred, and excluded motion cards with rule citations, points/RP, supply caps, ceiling clearances, student rationale, and a link to the 3D Field Explorer once replays exist.
+- **CP1 (`#cp1-motions`):** analyzed, deferred, and excluded closed-loop circuit cards with rule citations, points/RP, supply caps, ceiling clearances, round-trip geometry, student rationale, and `?sketch=1` links to the repeating 3D rough-cut circuit loops once `--pack-rough-cuts` runs.
 - **CP2 (`#cp2-archetypes`):** inline SVG sensitivity curves with `±SE` bands, dashed `kneeValue` markers, marginal-gain and dominant-bottleneck callouts, verified diminishing-returns bullets, and 4–6 Archetype Cards with `studentTweaks` badges and `?run=<replayRunId>` 3D replay links.
 - **CP3 (`#cp3-role-candidates`):** `meta:discover` `±SE` leaderboard with `settled` / `unsettled` pills, chosen match role, fallback role, pattern narrative, and Candidate Concept Pool cards showing **Bets on / Gives up** and `concept:check` status badges.
 - **CP4:** full concept tournament rankings, partner versatility, break-even fragility, solo expectation audit, and selected concept handoff.

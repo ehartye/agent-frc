@@ -12,7 +12,7 @@ At Kickoff, [select the game from the prepared design kernel](docs/project-rules
 
 | Milestone | What the team works through | What it carries forward |
 | --- | --- | --- |
-| **Kickoff to Conceptual** | [Compare match roles](skills/frc-season-meta/SKILL.md), then [rehearse candidate robots](skills/frc-conceptual-design/SKILL.md) for the chosen role in matched conditions. | The role decision, selected concept, and accepted premises. |
+| **Kickoff to Conceptual** | [Model closed-loop scoring routines](skills/frc-scoring-routines/SKILL.md) (CP1–CP2), [compare 6-robot match roles](skills/frc-season-meta/SKILL.md) (CP3a), then [rehearse candidate robots](skills/frc-conceptual-design/SKILL.md) (CP3b–CP4) for the chosen role in matched conditions. | The role decision, selected concept, and accepted premises. |
 | **Conceptual to Preliminary** | [Block out the whole robot](skills/frc-preliminary-design/SKILL.md). Check mission clearance, mass, and loaded voltage. Run trials that could change the layout. | An effective, versioned preliminary design with its handoff. |
 | **Preliminary to Detailed** | Start from that release. [Model the parts and joints in Fusion](skills/frc-detailed-design/SKILL.md) and [review mechanical readiness](skills/frc-mechanical-readiness/SKILL.md) before accepting the design. | An effective detailed revision with fabrication information and a bench-test record. |
 

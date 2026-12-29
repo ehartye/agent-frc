@@ -18,7 +18,7 @@ export const stages = [
   },
   {
     id: 'strategy', name: 'Strategy',
-    skills: ['frc-strategic-narrative', 'frc-season-meta', 'frc-modes'],
+    skills: ['frc-scoring-routines', 'frc-strategic-narrative', 'frc-season-meta', 'frc-modes'],
     docs: [
       ['Student-in-the-loop Kickoff checkpoints, curve knees, and progressive showcase', 'docs/kickoff-checkpoints.md'],
       ['Find roles and run a matched alliance study', 'docs/season-meta-lab.md'],
@@ -177,7 +177,8 @@ export const stages = [
 export const purpose = {
   'frc-training': 'Open the coding workshop to diagnose one failing Java case and verify the fix with JUnit.',
   'frc-mechanical-readiness': 'Review the reopened Fusion file in five steps: part identity, interference and attachment, shop and service, loads and the verdict that lets a design become effective.',
-  'frc-season-meta': 'Find possible match roles and compare what each adds to the alliance.',
+  'frc-scoring-routines': 'Model single-robot scoring and banking routines as closed-loop field circuits (CP1 rough-cut 3D loops, solo cycle budgets, capability sweeps for diminishing-returns knees, strict-QC physics audits, and calibrated CP2 Archetype Cards) before alliance meta or CAD.',
+  'frc-season-meta': 'Run 6-robot alliance meta discovery (meta:discover), evaluate partner/opponent interactions and counter-defense across driver pressures, and record match-role selection (CP3a).',
   'frc-start-over': 'Archive the evidence, open a fresh design and justify individual imports.',
   'frc-preliminary-design': 'Block out the whole robot, check it through the match cycle, run the deciding trials and publish one versioned design.',
   'frc-mechanism-hardening': 'Find where a mechanism stops working in three stages: alone, installed in the robot, and after a fault and repair.',
