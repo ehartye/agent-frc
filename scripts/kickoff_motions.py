@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -893,6 +894,15 @@ def extract_motions_catalog(
             )
             m["designQuestion"] = "How many seconds of piece scoring can we trade for this climb, and how much mass and height budget does the mechanism take?"
 
+    field_sketch = _build_field_sketch_and_rough_cuts(
+        answers_doc=answers_doc,
+        field=field,
+        motions=motions,
+        pieces=pieces,
+        robot_limits=robot_limits,
+        field_len=field_len,
+    )
+
     return {
         "schema": SCHEMA,
         "season": resolved_season,
@@ -902,8 +912,277 @@ def extract_motions_catalog(
         "robotLimits": robot_limits,
         "pieces": pieces,
         "supplyContext": supply_context,
+        "fieldSketch": field_sketch,
         "motions": motions,
     }
+
+
+_SKETCH_SKIP_TOKENS = (
+    "apriltag", "tape", "driver-station", "outlet", "ethernet", "e-stop", "a-stop",
+    "sensor", "emitter", "reflector", "carpet", "outside-field", "bumper-zone",
+    "above-", "arena-control", "guardrail", "gate", "field-space", "starting-line",
+    "center-line", "divider", "window", "shelf", "sponsor", "media-area", "queue-area",
+    "technician-area", "perimeter", "net",
+)
+
+
+def _finite_xy(pts: list[tuple[float, float]]) -> list[list[float]]:
+    out: list[list[float]] = []
+    for p in pts:
+        if len(p) >= 2 and math.isfinite(float(p[0])) and math.isfinite(float(p[1])):
+            out.append([round(float(p[0]), 2), round(float(p[1]), 2)])
+    return out
+
+
+def _build_field_sketch_and_rough_cuts(
+    *,
+    answers_doc: dict[str, Any],
+    field: Any,
+    motions: list[dict[str, Any]],
+    pieces: list[dict[str, Any]],
+    robot_limits: dict[str, Any],
+    field_len: float,
+) -> dict[str, Any]:
+    """Build a lightweight 3D architectural field sketch and zero-physics roughCut keyframes for every motion."""
+    half_x = round(max(4.0, field_len / 2.0), 2)
+    bounds = {"xMin": -half_x, "xMax": half_x, "yMin": -4.05, "yMax": 4.05}
+    structures: list[dict[str, Any]] = []
+    # Index BLUE-preferred item locations by slug -> {xy, z0, z1, through, alliance}
+    loc_index: dict[str, dict[str, Any]] = {}
+    traversal_corridors: list[tuple[float, float]] = []
+
+    if field is not None:
+        xs_field: list[float] = []
+        ys_field: list[float] = []
+        for it in getattr(field, "items", ()):
+            of_str = str(getattr(it, "of", ""))
+            slug = _slug(of_str.replace("thing.", "").replace("zone.", ""), "")
+            if not slug:
+                continue
+            al_raw = str(getattr(it, "alliance", ""))
+            alliance = "blue" if "BLUE" in al_raw.upper() else ("red" if "RED" in al_raw.upper() else "neutral")
+            pts: list[tuple[float, float]] = []
+            z0, z1 = 0.0, 0.0
+            it_pieces = getattr(it, "pieces", ()) or ()
+            it_outline = getattr(it, "outline", ()) or ()
+            it_at = getattr(it, "at", ()) or ()
+            if it_pieces:
+                z0s, z1s = [], []
+                for pc in it_pieces:
+                    for pt in getattr(pc, "plan", ()) or ():
+                        if len(pt) >= 2 and math.isfinite(float(pt[0])) and math.isfinite(float(pt[1])):
+                            pts.append((float(pt[0]), float(pt[1])))
+                    b = getattr(pc, "band", None)
+                    if b and len(b) >= 2:
+                        if math.isfinite(float(b[0])):
+                            z0s.append(float(b[0]))
+                        if math.isfinite(float(b[1])):
+                            z1s.append(float(b[1]))
+                z0 = min(z0s) if z0s else 0.0
+                z1 = max(z1s) if z1s else z0
+            elif it_outline:
+                zs = []
+                for pt in it_outline:
+                    if len(pt) >= 2 and math.isfinite(float(pt[0])) and math.isfinite(float(pt[1])):
+                        pts.append((float(pt[0]), float(pt[1])))
+                    if len(pt) >= 3 and pt[2] is not None and math.isfinite(float(pt[2])):
+                        zs.append(float(pt[2]))
+                z0 = min(zs) if zs else 0.0
+                z1 = max(zs) if zs else z0
+            elif it_at and len(it_at) >= 2 and math.isfinite(float(it_at[0])) and math.isfinite(float(it_at[1])):
+                pts.append((float(it_at[0]), float(it_at[1])))
+                z0 = z1 = float(it_at[2]) if len(it_at) >= 3 and math.isfinite(float(it_at[2])) else 0.0
+
+            if not pts:
+                continue
+            if slug in ("field-space", "field", "carpet"):
+                xs_field.extend(p[0] for p in pts)
+                ys_field.extend(p[1] for p in pts)
+
+            cx = sum(p[0] for p in pts) / len(pts)
+            cy = sum(p[1] for p in pts) / len(pts)
+            thr_raw = getattr(it, "through", ()) or ()
+            thr = [round(float(v), 3) for v in thr_raw[:3]] if len(thr_raw) >= 3 and all(math.isfinite(float(v)) for v in thr_raw[:3]) else []
+
+            # Prefer BLUE copy 1, then neutral copy 1
+            copy_n = int(getattr(it, "copy", 1) or 1)
+            rank = (0 if alliance == "blue" else (1 if alliance == "neutral" else 2), copy_n)
+            prev = loc_index.get(slug)
+            if prev is None or rank < prev["_rank"]:
+                loc_index[slug] = {"xy": [round(cx, 2), round(cy, 2)], "z0": round(z0, 2), "z1": round(z1, 2), "through": thr, "alliance": alliance, "_rank": rank}
+            if alliance != "red" and _TRAVERSAL_RE.search(slug):
+                traversal_corridors.append((cx, cy))
+
+            # Add structural 3D prisms for the field diagram
+            if of_str.startswith("thing.") and it_pieces and not any(tok in slug for tok in _SKETCH_SKIP_TOKENS) and len(structures) < 72:
+                best_pc = max(it_pieces, key=lambda pc: len(getattr(pc, "plan", ()) or ()))
+                poly = _finite_xy(list(getattr(best_pc, "plan", ()) or ()))
+                b = getattr(best_pc, "band", (0.0, 0.2))
+                bz0 = round(float(b[0]), 2) if len(b) >= 1 and math.isfinite(float(b[0])) else 0.0
+                bz1 = round(float(b[1]), 2) if len(b) >= 2 and math.isfinite(float(b[1])) else round(bz0 + 0.25, 2)
+                if len(poly) >= 3 and bz1 > bz0 + 0.01:
+                    structures.append({
+                        "of": slug,
+                        "label": slug.replace("-", " ").upper(),
+                        "alliance": alliance,
+                        "z0": bz0,
+                        "z1": min(bz1, 2.6),
+                        "plan": poly,
+                    })
+
+        if xs_field and ys_field:
+            bounds = {
+                "xMin": round(min(xs_field), 2),
+                "xMax": round(max(xs_field), 2),
+                "yMin": round(min(ys_field), 2),
+                "yMax": round(max(ys_field), 2),
+            }
+
+    def _find_loc(slug: str, prefer_opening: bool = False) -> dict[str, Any] | None:
+        if not slug:
+            return None
+        cands = [f"{slug}-opening", f"{slug}-pocket", f"{slug}-center", f"{slug}-tape-plane", slug] if prefer_opening else [slug, f"{slug}-opening", f"{slug}-center"]
+        for c in cands:
+            if c in loc_index:
+                return loc_index[c]
+        for k, v in loc_index.items():
+            if slug in k or k in slug:
+                return v
+        return None
+
+    def _clamp_xy(x: float, y: float, margin: float = 0.72) -> list[float]:
+        return [
+            round(max(bounds["xMin"] + margin, min(bounds["xMax"] - margin, x)), 2),
+            round(max(bounds["yMin"] + margin, min(bounds["yMax"] - margin, y)), 2),
+        ]
+
+    # Pick a clean default pickup location on the playable field
+    pickup_loc = (
+        _find_loc("neutral-zone-fuel-staging")
+        or _find_loc("neutral-zone")
+        or _find_loc("coral-station")
+        or _find_loc("source-zone")
+        or _find_loc("depot")
+    )
+    default_pickup_xy = _clamp_xy(pickup_loc["xy"][0], pickup_loc["xy"][1]) if pickup_loc else [0.0, 0.0]
+
+    p0 = pieces[0] if pieces else {"term": "PIECE", "shape": "BALL", "narrowMm": 150.0}
+    piece_r = round(max(0.06, min(0.16, float(p0.get("narrowMm") or 150.0) / 2000.0)), 3)
+    piece_meta = {"term": str(p0.get("term") or "PIECE"), "shape": str(p0.get("shape") or "BALL"), "radiusM": piece_r}
+    in_play_h = float(robot_limits.get("inPlayHeightM") or robot_limits.get("startHeightM") or 0.76)
+
+    for m in motions:
+        kind = m.get("kind")
+        tkey = str(m.get("targetKey") or "")
+        if kind in ("scoring", "feed_route"):
+            gloc = _find_loc(tkey, prefer_opening=True)
+            if gloc:
+                gx, gy = gloc["xy"]
+                gz = max(piece_r, round((gloc["z0"] + gloc["z1"]) / 2.0, 2))
+                thr = gloc.get("through") or []
+            else:
+                gx, gy, gz, thr = round(bounds["xMax"] * 0.55, 2), 0.0, 1.35, []
+
+            px, py = default_pickup_xy
+            if math.hypot(px - gx, py - gy) < 1.8:
+                px, py = _clamp_xy(0.0, -1.6 if gy >= 0 else 1.6)
+
+            # Compute clean robot standoff spot ~1.55 m from goal on playable approach side
+            standoff_d = 1.65 if gz > 0.6 else 1.25
+            if len(thr) >= 2 and math.hypot(thr[0], thr[1]) > 0.35:
+                # Approach opposite the pass-through direction (or into field if out-of-bounds)
+                sx1, sy1 = gx - thr[0] * standoff_d, gy - thr[1] * standoff_d
+                sx2, sy2 = gx + thr[0] * standoff_d, gy + thr[1] * standoff_d
+                in1 = bounds["xMin"] + 0.5 <= sx1 <= bounds["xMax"] - 0.5 and bounds["yMin"] + 0.5 <= sy1 <= bounds["yMax"] - 0.5
+                sx, sy = _clamp_xy(sx1, sy1) if in1 else _clamp_xy(sx2, sy2)
+            else:
+                # Stand on alliance-interior side of goal (toward +x alliance zone if goal is midfield, else toward pickup)
+                az = _find_loc("alliance-zone")
+                ref_x, ref_y = (az["xy"][0], az["xy"][1]) if az and math.hypot(az["xy"][0] - gx, az["xy"][1] - gy) > 1.2 else (px, py)
+                dx, dy = ref_x - gx, ref_y - gy
+                dist = math.hypot(dx, dy) or 1.0
+                sx, sy = _clamp_xy(gx + (dx / dist) * standoff_d, gy + (dy / dist) * standoff_d)
+
+            path_pts = [[px, py, 0.0]]
+            # If line pickup->standoff crosses directly through goal XY (e.g. midfield barrier), route via nearest corridor
+            if (px - gx) * (sx - gx) < 0 and abs(py - gy) < 1.2 and abs(sy - gy) < 1.2:
+                if traversal_corridors:
+                    cx, cy = min(traversal_corridors, key=lambda c: abs(c[0] - gx) + abs(c[1] - py))
+                    path_pts.append([round(cx, 2), round(cy, 2), 0.0])
+                else:
+                    path_pts.append(_clamp_xy(gx, gy + (2.0 if gy <= 0 else -2.0)))
+            path_pts.append([sx, sy, 0.0])
+
+            m["roughCut"] = {
+                "mode": "piece-cycle",
+                "botBoxM": [0.74, 0.74, 0.50],
+                "piece": piece_meta,
+                "pickup": {"label": str(m.get("fromLocation") or "Pickup"), "xyz": [px, py, piece_r]},
+                "path": path_pts,
+                "goal": {"label": str(m.get("toLocation") or tkey.upper()), "xyz": [gx, gy, gz], "arcZ": round(max(gz, 0.5) + (0.48 if gz > 0.6 else 0.22), 2)},
+                "steps": [
+                    f"1. Piece at pickup ({m.get('fromLocation') or 'Pickup'})",
+                    "2. Piece moves onto rough robot",
+                    f"3. Rough robot moves to {m.get('toLocation') or tkey.upper()}",
+                    f"4. Piece moves into {m.get('toLocation') or tkey.upper()}",
+                ],
+            }
+        elif kind == "endgame":
+            title_low = str(m.get("title") or "").lower()
+            cloc = None
+            if "level 1" in title_low or "low" in title_low or "shallow" in title_low:
+                cloc = _find_loc("rung-low", prefer_opening=True) or _find_loc("cage") or _find_loc(tkey)
+            elif "level 2" in title_low or "mid" in title_low:
+                cloc = _find_loc("rung-mid", prefer_opening=True) or _find_loc(tkey)
+            elif "level 3" in title_low or "high" in title_low or "deep" in title_low:
+                cloc = _find_loc("rung-high", prefer_opening=True) or _find_loc("cage") or _find_loc(tkey)
+            else:
+                cloc = _find_loc(tkey, prefer_opening=True)
+            if cloc:
+                cx, cy = _clamp_xy(cloc["xy"][0], cloc["xy"][1], 0.55)
+                cz = round(max(0.0, (cloc["z0"] + cloc["z1"]) / 2.0), 2)
+            else:
+                cx, cy, cz = round(bounds["xMax"] * 0.78, 2), 0.3, 0.9
+            if "park" in title_low or "leave" in title_low:
+                cz = 0.0
+            ax, ay = _clamp_xy(cx - 2.0 if cx > 0 else cx + 2.0, cy)
+            m["roughCut"] = {
+                "mode": "climb",
+                "botBoxM": [0.74, 0.74, 0.52],
+                "start": {"label": "Field play", "xyz": [ax, ay, 0.0]},
+                "dock": {"label": str(m.get("toLocation") or m.get("title")), "xyz": [cx, cy, 0.0]},
+                "climbZ": cz,
+                "steps": [
+                    "1. Rough robot leaves field play",
+                    f"2. Aligns at {m.get('toLocation') or tkey.upper()}",
+                    f"3. Lifts to {cz:.2f} m ({m.get('title')})" if cz > 0.05 else f"3. Completes {m.get('title')}",
+                ],
+            }
+        elif kind == "traversal":
+            tloc = _find_loc(tkey)
+            if tloc:
+                tx, ty = tloc["xy"]
+                ramp_z = round(max(0.0, tloc["z1"]), 2) if m.get("clearanceHeightM") is None else 0.0
+            else:
+                tx, ty, ramp_z = round(bounds["xMax"] * 0.44, 2), 2.2, 0.16
+            clr = m.get("clearanceHeightM")
+            bot_h = round(max(0.32, min(0.48, float(clr) - 0.07)), 2) if clr is not None else round(max(0.55, min(0.74, in_play_h - 0.02)), 2)
+            s_xy = _clamp_xy(tx + 2.0, ty)
+            e_xy = _clamp_xy(tx - 2.0, ty)
+            m["roughCut"] = {
+                "mode": "traversal",
+                "botBoxM": [0.74, 0.74, bot_h],
+                "start": {"label": "Alliance side", "xyz": [s_xy[0], s_xy[1], 0.0]},
+                "crossing": {"label": str(m.get("toLocation") or tkey.upper()), "xyz": [round(tx, 2), round(ty, 2), ramp_z], "ceilingZ": clr},
+                "end": {"label": "Midfield side", "xyz": [e_xy[0], e_xy[1], 0.0]},
+                "steps": [
+                    "1. Approach route from Alliance side",
+                    f"2. Pass under {clr} m ceiling ({bot_h} m low box)" if clr is not None else f"2. Drive over barrier ({bot_h} m full-height box)",
+                    "3. Reach midfield pickup area",
+                ],
+            }
+
+    return {"bounds": bounds, "structures": structures}
 
 
 def _load_field_geometry(season: Any, field_dir: Path | None) -> Any:

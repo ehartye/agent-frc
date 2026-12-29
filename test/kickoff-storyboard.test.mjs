@@ -566,3 +566,57 @@ test('kickoff-storyboard: unapproved CP1 marks only CP1 active (others upcoming)
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('kickoff-storyboard: zero-sim roughCut sketches render interactive canvas modal with zero replays directory', () => {
+  // Catches regressions where CP1 rough-cut sketches require pre-existing replays/ or fail site-check without replays.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-sketch-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    writeJsonWithSha(path.join(kickoffDir, 'motions-catalog.json'), {
+      schema: 'agent-frc/kickoff-motions-catalog@1',
+      season: 'Synthetic Day-1 Season',
+      kernelRevision: '0000000',
+      clock: {autoS: 15, teleopS: 135, endgameWindowS: 20, robotsPerAlliance: 3},
+      robotLimits: {maxMassKg: 54.4, massRule: 'R102', maxPerimeterM: 3.05, startHeightM: 1.05, inPlayHeightM: 1.2},
+      pieces: [{id: 'orb', term: 'ORB', shape: 'BALL', narrowMm: 150, massKg: 0.2}],
+      fieldSketch: {bounds: {xMin: -8.2, xMax: 8.2, yMin: -4.0, yMax: 4.0}, structures: []},
+      motions: [
+        {
+          id: 'score-orb-goal',
+          kind: 'scoring',
+          title: 'ORB scored in GOAL',
+          period: 'auto+teleop',
+          pieces: ['orb'],
+          targetKey: 'goal',
+          points: 2,
+          pointsSummary: 'Auto: 2 pts · Teleop: 1 pt',
+          fromLocation: 'Midfield',
+          toLocation: 'GOAL',
+          plainDescription: 'Pick up ORB from midfield and move into GOAL.',
+          roughCut: {
+            mode: 'piece-cycle',
+            botBoxM: [0.74, 0.74, 0.5],
+            piece: {term: 'ORB', shape: 'BALL', radiusM: 0.075},
+            pickup: {label: 'Midfield', xyz: [0, 0, 0.075]},
+            path: [[0, 0, 0], [3.0, 0, 0]],
+            goal: {label: 'GOAL', xyz: [4.5, 0, 1.4], arcZ: 1.9},
+            steps: ['1. Pickup', '2. Load', '3. Move', '4. Score'],
+          },
+          ruleCitations: ['G201'],
+        },
+      ],
+    });
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const res = buildConceptShowcase({kickoffDir, outDir});
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /class="cta cp-sketch-btn" data-sketch-motion="score-orb-goal"/);
+    assert.match(html, /id="cp-sketch-modal"/);
+    assert.match(html, /ZERO-PHYSICS ROUGH SKETCH/);
+    assert.doesNotMatch(html, /href="replays\/index\.html"/);
+    assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
