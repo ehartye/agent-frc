@@ -620,3 +620,60 @@ test('kickoff-storyboard: zero-sim roughCut sketches render interactive canvas m
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('kickoff-storyboard: closed-loop circuits render loop route bar, circuitDistanceM kv, and returnPath in sketch payload', () => {
+  // Catches missing closed-loop route markers (↔ + ↻), omitted Circuit loop distance, or stripped returnPath in 2D sketch fallback.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-circuit-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    writeJsonWithSha(path.join(kickoffDir, 'motions-catalog.json'), {
+      schema: 'agent-frc/kickoff-motions-catalog@1',
+      season: 'Synthetic Circuit Season',
+      kernelRevision: '0000000',
+      clock: {autoS: 15, teleopS: 135, endgameWindowS: 20, robotsPerAlliance: 3},
+      robotLimits: {maxMassKg: 54.4, massRule: 'R102', maxPerimeterM: 3.05, startHeightM: 1.05, inPlayHeightM: 1.2},
+      pieces: [{id: 'orb', term: 'ORB', shape: 'BALL', narrowMm: 150, massKg: 0.2}],
+      fieldSketch: {bounds: {xMin: -8.0, xMax: 8.0, yMin: -4.0, yMax: 4.0}, structures: []},
+      motions: [
+        {
+          id: 'score-orb-midfield-over-ridge',
+          kind: 'scoring',
+          title: 'ORB in GOAL BOX (Midfield <-> Over Low Ridge)',
+          period: 'teleop',
+          pieces: ['orb'],
+          targetKey: 'goal-box',
+          points: 2,
+          pointsSummary: 'Teleop: 2 pts',
+          isCircuit: true,
+          circuitDistanceM: 14.2,
+          fromLocation: 'Midfield Staging',
+          toLocation: 'Over Low Ridge <-> GOAL BOX',
+          plainDescription: 'Closed-loop full-height circuit over Low Ridge.',
+          roughCut: {
+            mode: 'piece-cycle',
+            isCircuit: true,
+            botBoxM: [0.74, 0.74, 0.72],
+            piece: {term: 'ORB', shape: 'BALL', radiusM: 0.075},
+            pickup: {label: 'Midfield Staging', xyz: [-2.0, 0.0, 0.075]},
+            path: [[-2.0, 0.0, 0.0], [1.5, -2.5, 0.16], [3.2, 0.0, 0.0]],
+            returnPath: [[3.2, 0.0, 0.0], [1.5, -2.8, 0.16], [-2.0, 0.0, 0.0]],
+            goal: {label: 'GOAL BOX', xyz: [4.5, 0.0, 1.2], arcZ: 1.7},
+            steps: ['1. Acquire', '2. Outbound', '3. Deliver', '4. Return'],
+          },
+          ruleCitations: ['G201'],
+        },
+      ],
+    });
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const res = buildConceptShowcase({kickoffDir, outDir});
+    const html = readFileSync(res.indexPath, 'utf8');
+    assert.match(html, /<span>Midfield Staging<\/span><span>↔<\/span><span>Over Low Ridge &lt;-&gt; GOAL BOX<\/span><span title="Closed-loop circuit">↻<\/span>/);
+    assert.match(html, /<div><dt>Circuit loop<\/dt><dd>14\.2 m<\/dd><\/div>/);
+    assert.match(html, /"returnPath":\[\[3\.2,0,0\]/);
+    assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

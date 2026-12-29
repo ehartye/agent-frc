@@ -1,0 +1,79 @@
+---
+name: frc-scoring-routines
+description: "Model single-robot FRC scoring and banking routines as closed-loop field circuits before alliance meta or CAD. Use when asked to identify or scope Kickoff scoring motions and circuits (CP1), generate or inspect repeating 3D rough-cut circuit loops, estimate a solo scoring baseline or round-trip cycle budget, sweep drive speed, intake rate, hopper capacity or unload cadence for diminishing-returns knees, verify motion narratives, or approve calibrated simulation archetypes (CP2). Use frc-season-meta for 6-robot alliance meta and role selection (CP3a), and frc-conceptual-design for candidate robot concepts (CP3b-CP4)."
+---
+
+# Model single-robot scoring and banking routines (CP1 → CP2)
+
+Model how one robot completes each scoring, banking, or endgame routine as a closed-loop field circuit before running 6-robot alliance meta (`frc-season-meta`) or authoring candidate concept bots (`frc-conceptual-design`). Follow the [student-in-the-loop Kickoff checkpoints guide](../../docs/kickoff-checkpoints.md) and **stop to engage students and mentors at CP1 and CP2** instead of running on autopilot.
+
+**Hard rules:**
+- **Never pass `--exploratory`** (or `actor.kind: "agent-exploratory"`) unless the user explicitly asks for an exploratory dry run; exploratory outputs are stamped `exploratory` and hard-blocked at `concept:select`.
+- **Use native kernel rules and geometry** from the project's active season and revision. Keep project timing and physics assumptions separate from kernel facts.
+- **No unverified baselines:** Do not carry a solo baseline or archetype into CP3a until its 3D physics rehearsal passes `--strict-qc` and matches its first-principles cycle budget.
+
+## CP1 — Scope closed-loop scoring circuits (`kickoff/motion-scope.json`)
+
+1. **Extract the native motion catalog and pack 3D rough-cut circuit loops:**
+   ```sh
+   npm run kickoff:checkpoint -- catalog --season <ID> --pack-rough-cuts docs/concept/replays --out kickoff/motions-catalog.json
+   npm run concept:showcase -- --kickoff-dir kickoff --replays docs/concept/replays --out docs/concept
+   ```
+2. **Verify every routine is an obstacle-free closed loop on the real 3D field:**
+   - Open the packed rough-cut replays in sketch mode (`?sketch=1`) and inspect each repeating circuit: `Pickup <-> Outbound Corridor <-> Target <-> Return Corridor <-> Pickup`.
+   - Confirm exact copy-qualified `game_model` identifiers (`thing.*`, `zone.*`), supply pools, active scoring windows, and clearance envelopes.
+   - Review round-trip distance, low-ceiling vs. ramp/open-lane trade-offs, and endgame timing with students. For blocked routes, [test alternate routes around, under, and over obstacles](../../docs/field-rehearsal.md#test-routes-around-under-and-over-obstacles) before dropping a routine.
+3. **Record student scope decisions (`analyze` / `defer` / `exclude`):**
+   ```sh
+   npm run kickoff:checkpoint -- motions \
+     --catalog kickoff/motions-catalog.json \
+     --actor-kind students \
+     --who "<names or subteam>" \
+     --rationale "<plain-English scope rationale>" \
+     --decisions kickoff/cp1-decisions.json \
+     --out kickoff/motion-scope.json
+   ```
+   Use `--actor-kind students` or `--actor-kind mentor` naming the real reviewers.
+
+## CP2 — Solo cycle budgets, capability sweeps, and Archetype Cards (`kickoff/motion-narratives.json` + `kickoff/archetype-approval.json`)
+
+1. **Predict a first-principles round-trip cycle budget (`expectedSolo`):**
+   - Follow [Establish a solo scoring baseline](../frc-season-meta/references/solo-scoring-baseline.md) and [check the field and piece flow](../../docs/kickoff-field-lab.md#check-the-field-and-piece-flow).
+   - Compute expected points by period, cycle count, `minPhysicalAcquireSPerPiece`, and `primaryCorridorTag` from drivetrain speed, braking/grade cost, usable storage capacity, serial intake/output rates, active scoring windows, and endgame duration.
+2. **Sweep capability axes for diminishing-returns knees:**
+   - For every CP1 routine marked `analyze`, run Tier-1 kinematic sweeps with `concept-rehearsal.mjs study --sweep <bot>:<dot.path>=v1,v2,...` across drive speed, intake rate, hopper capacity, unload cadence, and climb time.
+   - Identify each deterministic `kneeValue`, `gainToKneePts` vs. `marginalGainBeyondKneePts`, and `dominantBottleneckAtKnee` (travel, queue/window wait, acquisition, unload, or endgame latch).
+3. **Audit solo 3D physics runs with `--strict-qc`:**
+   - Run `node "<plugin>/scripts/concept-rehearsal.mjs" isolate --scenario <file> --mode physics3d --bot B1 --strict-qc --text` (and pack 3D replays for student inspection).
+   - Confirm zero `robot_path_oscillation` (no frequent back-and-forth movement or uncommanded `>125°` moving reversals), zero `launcher_self_obstruction` (`selfHitCount === 0`), `peakPitchDeg < 35°`, serial port cadence, intended corridor lane and climb docking, and valid same-alliance human-player inward facing (`summary.matchQc.humanPlayers`, `minInwardFacingDot >= 0.25`).
+   - Whenever actual 3D scores diverge from `expectedSolo` or fail QC without a verified physical explanation, fix the scenario, corridor graph, or behavior hysteresis and re-run until `allChecksPassed === true`.
+4. **Verify deterministic diminishing-returns narratives (`kickoff/motion-narratives.json`):**
+   ```sh
+   npm run kickoff:checkpoint -- narratives \
+     --motion-scope kickoff/motion-scope.json \
+     --input kickoff/cp2-studies.json \
+     --out kickoff/motion-narratives.json
+   ```
+   Every claimed `thresholdValue` is checked programmatically against the actual swept bracket containing `kneeValue`.
+5. **Present 4–6 Archetype Cards, apply `--tweak` edits, and record CP2 approval:**
+   - Pair a calibrated reference concept bot, composable behavior, and driver tier into 4–6 contrasting Hardware + Behavior + Driver Archetype Cards citing verified `kneeCitations` and 3D replays (`?run=<replayRunId>`).
+   - Apply student parameter adjustments with repeatable `--tweak <id>:<param>=<val>` flags and approve CP2:
+   ```sh
+   npm run kickoff:checkpoint -- archetypes \
+     --motion-scope kickoff/motion-scope.json \
+     --motion-narratives kickoff/motion-narratives.json \
+     --input kickoff/cp2-archetypes.json \
+     --actor-kind students \
+     --who "<names or subteam>" \
+     --rationale "<plain-English approval rationale>" \
+     --out kickoff/archetype-approval.json
+   ```
+
+## Handoff to `frc-season-meta` (CP3a)
+
+1. Refresh the progressive living showcase so students can review CP1 circuits, CP2 sensitivity curves, and approved Archetype Cards together:
+   ```sh
+   npm run concept:showcase -- --kickoff-dir kickoff --replays docs/concept/replays --out docs/concept
+   ```
+2. Hand the approved, SHA-256-chained `kickoff/archetype-approval.json` (and verified solo foundation results) to `frc-season-meta` for 6-robot alliance meta discovery (`meta:discover`) and match-role selection (`role:select`, CP3a).
+3. Whenever an upstream CP1 or CP2 choice changes later, run `npm run kickoff:checkpoint -- status --dir kickoff --diff` to identify surgical delta reruns.

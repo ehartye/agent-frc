@@ -633,7 +633,12 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
       ? `<div class="cp-tags">${Object.entries(d.tweaks).map(([k, v]) => `<span class="cp-pill cp-pill--tweak" data-param="${esc(`${m.id}.${k}`)}">${esc(k)}=${esc(v)}</span>`).join('')}</div>`
       : '';
     const routeBar = (m.fromLocation || m.toLocation)
-      ? `<div class="cp-route-bar"><span>${esc(m.fromLocation || 'Start')}</span><span>→</span><span>${esc(m.toLocation || 'Target')}</span></div>`
+      ? (m.isCircuit
+          ? `<div class="cp-route-bar"><span>${esc(m.fromLocation || 'Start')}</span><span>↔</span><span>${esc(m.toLocation || 'Target')}</span><span title="Closed-loop circuit">↻</span></div>`
+          : `<div class="cp-route-bar"><span>${esc(m.fromLocation || 'Start')}</span><span>→</span><span>${esc(m.toLocation || 'Target')}</span></div>`)
+      : '';
+    const circuitKv = (m.circuitDistanceM != null && Number.isFinite(Number(m.circuitDistanceM)))
+      ? `<div><dt>Circuit loop</dt><dd>${esc(num(m.circuitDistanceM, 1))} m</dd></div>`
       : '';
     const bodyText = m.plainDescription || m.summary || '';
     const designQ = m.designQuestion
@@ -667,6 +672,7 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
         <div><dt>Points</dt><dd>${esc(m.pointsSummary || (m.points != null ? m.points : '—'))}</dd></div>
         <div><dt>RP</dt><dd>${m.rpContribution ? esc(m.rpContribution) : '—'}</dd></div>
         <div><dt>Clearance</dt><dd>${m.clearanceHeightM != null ? `${esc(num(m.clearanceHeightM, 2))} m` : '—'}</dd></div>
+        ${circuitKv}
         <div><dt>Est. cycle</dt><dd>${esc(cycleTxt)}</dd></div>
       </dl>
       ${m.windowNote ? `<p class="muted" style="margin:0;font-size:.82rem"><strong>Window / rule note:</strong> ${esc(m.windowNote)}</p>` : ''}
@@ -966,6 +972,7 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
         var cam={yaw:-0.55,pitch:0.62,zoom:1.0};
         var drag=null;
         function lerp(a,b,t){return a+(b-a)*t;}
+        function lerpAngle(a0,a1,t){var d=((a1-a0+Math.PI)%(2*Math.PI));if(d<0)d+=2*Math.PI;return a0+(d-Math.PI)*t;}
         function clamp01(t){return t<0?0:(t>1?1:t);}
         function smooth(t){t=clamp01(t);return t*t*(3-2*t);}
         function resize(){var r=canvas.getBoundingClientRect();var dpr=window.devicePixelRatio||1;canvas.width=Math.max(300,Math.floor(r.width*dpr));canvas.height=Math.max(200,Math.floor(r.height*dpr));ctx.setTransform(dpr,0,0,dpr,0,0);}
@@ -1010,17 +1017,17 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
           return [[-hx,-hy],[hx,-hy],[hx,hy],[-hx,hy]].map(function(c){return [cx+c[0]*ca-c[1]*sa, cy+c[0]*sa+c[1]*ca];});
         }
         function evalPath(pts,t){
-          if(!pts||pts.length===0)return {x:0,y:0,ang:0};
-          if(pts.length===1)return {x:pts[0][0],y:pts[0][1],ang:0};
+          if(!pts||pts.length===0)return {x:0,y:0,z:0,ang:0};
+          if(pts.length===1)return {x:pts[0][0],y:pts[0][1],z:pts[0][2]||0,ang:0};
           var segs=[],tot=0;
           for(var i=0;i<pts.length-1;i++){var d=Math.hypot(pts[i+1][0]-pts[i][0],pts[i+1][1]-pts[i][1]);segs.push(d);tot+=d;}
-          if(tot<1e-4)return {x:pts[0][0],y:pts[0][1],ang:0};
+          if(tot<1e-4)return {x:pts[0][0],y:pts[0][1],z:pts[0][2]||0,ang:0};
           var target=clamp01(t)*tot, acc=0;
           for(var j=0;j<segs.length;j++){
             if(acc+segs[j]>=target||j===segs.length-1){
               var lt=segs[j]>1e-4?(target-acc)/segs[j]:0;
               var p0=pts[j], p1=pts[j+1];
-              return {x:lerp(p0[0],p1[0],lt), y:lerp(p0[1],p1[1],lt), ang:Math.atan2(p1[1]-p0[1],p1[0]-p0[0])};
+              return {x:lerp(p0[0],p1[0],lt), y:lerp(p0[1],p1[1],lt), z:lerp(p0[2]||0,p1[2]||0,lt), ang:Math.atan2(p1[1]-p0[1],p1[0]-p0[0])};
             }
             acc+=segs[j];
           }
@@ -1063,11 +1070,18 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
           var piecePos=null;
           if(rc.mode==='piece-cycle'){
             var pathPts=rc.path||[[rc.pickup.xyz[0],rc.pickup.xyz[1],0]];
-            // Dashed floor path
+            var retPts=Array.isArray(rc.returnPath)&&rc.returnPath.length>=2?rc.returnPath:null;
+            // Dashed floor path (outbound + return loop if present)
             ctx.strokeStyle='rgba(255,178,130,0.75)';ctx.lineWidth=2.4;ctx.setLineDash([7,5]);
             ctx.beginPath();
-            for(var pi=0;pi<pathPts.length;pi++){var pp=project(pathPts[pi][0],pathPts[pi][1],0.04,W,H,b);if(pi===0)ctx.moveTo(pp[0],pp[1]);else ctx.lineTo(pp[0],pp[1]);}
+            for(var pi=0;pi<pathPts.length;pi++){var pp=project(pathPts[pi][0],pathPts[pi][1],(pathPts[pi][2]||0)+0.04,W,H,b);if(pi===0)ctx.moveTo(pp[0],pp[1]);else ctx.lineTo(pp[0],pp[1]);}
             ctx.stroke();ctx.setLineDash([]);
+            if(retPts){
+              ctx.strokeStyle='rgba(125,211,252,0.65)';ctx.lineWidth=2.0;ctx.setLineDash([5,5]);
+              ctx.beginPath();
+              for(var ri=0;ri<retPts.length;ri++){var rp=project(retPts[ri][0],retPts[ri][1],(retPts[ri][2]||0)+0.04,W,H,b);if(ri===0)ctx.moveTo(rp[0],rp[1]);else ctx.lineTo(rp[0],rp[1]);}
+              ctx.stroke();ctx.setLineDash([]);
+            }
             // Pickup & Goal markers
             var pk=project(rc.pickup.xyz[0],rc.pickup.xyz[1],0.05,W,H,b);
             var gl=project(rc.goal.xyz[0],rc.goal.xyz[1],rc.goal.xyz[2],W,H,b);
@@ -1075,9 +1089,46 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
             ctx.fillStyle='#ff8f40';ctx.beginPath();ctx.arc(gl[0],gl[1],8,0,Math.PI*2);ctx.fill();
             ctx.font='700 12px "IBM Plex Mono",monospace';ctx.fillStyle='#c4f5df';ctx.fillText('PICKUP',pk[0]+10,pk[1]+4);
             ctx.fillStyle='#ffd2b0';ctx.fillText('GOAL: '+rc.goal.label,gl[0]+11,gl[1]+4);
-            // 4 phases: [0..0.18] approach/pickup, [0.18..0.32] piece->bot, [0.32..0.72] bot->goal, [0.72..0.92] piece->goal, [0.92..1] hold
             var startPos=pathPts[0], endPos=pathPts[pathPts.length-1];
-            if(u<0.18){
+            if(retPts){
+              var outStartYaw=pathPts.length>=2?Math.atan2(pathPts[1][1]-startPos[1],pathPts[1][0]-startPos[0]):0;
+              var pkDx=rc.pickup.xyz[0]-startPos[0], pkDy=rc.pickup.xyz[1]-startPos[1];
+              var pkYaw=Math.hypot(pkDx,pkDy)>1e-3?Math.atan2(pkDy,pkDx):outStartYaw;
+              var outEndYaw=pathPts.length>=2?Math.atan2(endPos[1]-pathPts[pathPts.length-2][1],endPos[0]-pathPts[pathPts.length-2][0]):outStartYaw;
+              var glYaw=Math.atan2(rc.goal.xyz[1]-endPos[1],rc.goal.xyz[0]-endPos[0]);
+              var retEndYaw=Math.atan2(retPts[retPts.length-1][1]-retPts[retPts.length-2][1],retPts[retPts.length-1][0]-retPts[retPts.length-2][0]);
+              if(u<0.14){
+                stepIdx=0;
+                var tc0=smooth(u/0.14);
+                botX=startPos[0]; botY=startPos[1]; botZ=startPos[2]||0; botAng=lerpAngle(pkYaw,outStartYaw,tc0);
+                piecePos=[lerp(rc.pickup.xyz[0],botX,tc0),lerp(rc.pickup.xyz[1],botY,tc0),lerp(rc.pickup.xyz[2],botZ+botH+rc.piece.radiusM,tc0)];
+              }else if(u<0.48){
+                stepIdx=1;
+                var epOut=evalPath(pathPts,smooth((u-0.14)/0.34));
+                botX=epOut.x; botY=epOut.y; botZ=epOut.z; botAng=epOut.ang;
+                piecePos=[botX,botY,botZ+botH+rc.piece.radiusM];
+              }else if(u<0.64){
+                stepIdx=2;
+                var tc2=smooth((u-0.48)/0.16);
+                botX=endPos[0]; botY=endPos[1]; botZ=endPos[2]||0; botAng=lerpAngle(outEndYaw,glYaw,Math.min(1,tc2*3));
+                var zS=botZ+botH+rc.piece.radiusM, zE=rc.goal.xyz[2], zP=rc.goal.arcZ||Math.max(zS,zE)+0.5;
+                var zA=(1-tc2)*(1-tc2)*zS + 2*(1-tc2)*tc2*zP + tc2*tc2*zE;
+                piecePos=[lerp(botX,rc.goal.xyz[0],tc2), lerp(botY,rc.goal.xyz[1],tc2), zA];
+                ctx.strokeStyle='rgba(255,210,120,0.65)';ctx.lineWidth=1.8;ctx.setLineDash([4,4]);ctx.beginPath();
+                for(var k=0;k<=14;k++){var tk=k/14;var zk=(1-tk)*(1-tk)*zS+2*(1-tk)*tk*zP+tk*tk*zE;var kp=project(lerp(botX,rc.goal.xyz[0],tk),lerp(botY,rc.goal.xyz[1],tk),zk,W,H,b);if(k===0)ctx.moveTo(kp[0],kp[1]);else ctx.lineTo(kp[0],kp[1]);}
+                ctx.stroke();ctx.setLineDash([]);
+              }else if(u<0.95){
+                stepIdx=3;
+                var epRet=evalPath(retPts,smooth((u-0.64)/0.31));
+                botX=epRet.x; botY=epRet.y; botZ=epRet.z; botAng=epRet.ang;
+                piecePos=[rc.pickup.xyz[0],rc.pickup.xyz[1],rc.pickup.xyz[2]];
+              }else{
+                stepIdx=3;
+                var tc4=smooth((u-0.95)/0.05);
+                botX=startPos[0]; botY=startPos[1]; botZ=startPos[2]||0; botAng=lerpAngle(retEndYaw,pkYaw,tc4);
+                piecePos=[rc.pickup.xyz[0],rc.pickup.xyz[1],rc.pickup.xyz[2]];
+              }
+            }else if(u<0.18){
               stepIdx=0;
               var t0=smooth(u/0.18);
               botX=lerp(startPos[0]-0.75,startPos[0],t0); botY=startPos[1]; botAng=0;
@@ -1090,8 +1141,8 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
             }else if(u<0.72){
               stepIdx=2;
               var ep=evalPath(pathPts,smooth((u-0.32)/0.40));
-              botX=ep.x; botY=ep.y; botAng=ep.ang;
-              piecePos=[botX,botY,botH+rc.piece.radiusM];
+              botX=ep.x; botY=ep.y; botZ=ep.z; botAng=ep.ang;
+              piecePos=[botX,botY,botZ+botH+rc.piece.radiusM];
             }else if(u<0.92){
               stepIdx=3;
               var t3=smooth((u-0.72)/0.20);
