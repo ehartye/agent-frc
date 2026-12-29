@@ -766,7 +766,8 @@ export function renderConceptShowcaseHtml({
     ? `<section><h2>Concept study reports</h2><div class="cta-row">${studies.map(s => `<a class="cta secondary" href="${esc(s.href)}">${esc(s.label)}</a>`).join('')}</div></section>`
     : '';
 
-  const stepperHtml = hasKickoff ? renderCheckpointStepperHtml(kickoffState) : '';
+  const hasCp4Content = ordered.length > 0 || matchRuns.length > 0 || hasSelection || Boolean(oppSectionHtml) || Boolean(studiesHtml);
+  const stepperHtml = hasKickoff ? renderCheckpointStepperHtml(kickoffState, {hasCp4Section: hasCp4Content}) : '';
   const checkpointSectionsHtml = hasKickoff
     ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: replayHrefBase, allRuns: allRunsForLookup})
     : '';
@@ -802,12 +803,8 @@ export function renderConceptShowcaseHtml({
       ? 'Working team notebook for scoping game motions, testing sensitivity curves, choosing an alliance role, and co-designing robot concepts.'
       : 'Candidate pool under evaluation, linked directly to the consequential 3D matches and capability studies.');
 
-  const tournamentSectionHtml = (hasKickoff && ordered.length === 0 && matchRuns.length === 0)
-    ? `<section class="cp-section" id="candidates" data-checkpoint="cp4">
-        <p class="eyebrow">Checkpoint 4 · Tournament &amp; Concept Selection</p>
-        <h2>4. Tournament &amp; Selection</h2>
-        <p class="muted">Tournament rankings, consequential 3D replays, and team selection will appear here once <code>concept:study</code> and <code>concept:select</code> run.</p>
-      </section>`
+  const tournamentSectionHtml = (hasKickoff && !hasCp4Content)
+    ? ''
     : `<h2>Candidate pool</h2>
     <section class="candidate-grid" id="candidates" data-checkpoint="cp4">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section>
     ${oppSectionHtml}

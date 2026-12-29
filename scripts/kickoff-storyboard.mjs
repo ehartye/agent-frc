@@ -13,7 +13,7 @@ const shortHash = h => (typeof h === 'string' && h.length >= 8 ? h.slice(0, 8) :
 export const STORYBOARD_STYLE = `
 .cp-stepper{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;margin:1.1rem 0 1.5rem}
 .cp-step{display:flex;flex-direction:column;gap:6px;padding:11px 13px;background:var(--card);border:1px solid var(--line);border-top:4px solid var(--line);border-radius:4px;text-decoration:none;color:var(--ink)}
-.cp-step:hover{border-color:var(--blue)}
+a.cp-step:hover{border-color:var(--blue)}
 .cp-step[data-status="approved"]{border-top-color:var(--good)}
 .cp-step[data-status="exploratory"]{border-top-color:#c96d27}
 .cp-step[data-status="stale"]{border-top-color:#b3261e;background:#fff7f6}
@@ -527,8 +527,14 @@ export function renderCurveSvg(curve) {
   </figure>`;
 }
 
-export function renderCheckpointStepperHtml(state) {
+export function renderCheckpointStepperHtml(state, {hasCp4Section = null} = {}) {
   if (!state || !Array.isArray(state.steps)) return '';
+  const sectionPresent = {
+    cp1: Boolean(state.motionCatalog || state.motionScope),
+    cp2: Boolean(state.motionNarratives || state.archetypes),
+    cp3: Boolean(state.metaReport || state.roleSelection || state.candidatePool),
+    cp4: hasCp4Section != null ? Boolean(hasCp4Section) : Boolean(state.selection),
+  };
   const items = state.steps.map(step => {
     const hashes = step.subHashes?.length
       ? step.subHashes.map(h => `<span class="cp-hash">${esc(h)}</span>`).join('')
@@ -536,7 +542,7 @@ export function renderCheckpointStepperHtml(state) {
     const staleHint = step.stale && step.staleReasons?.length
       ? `<span class="muted" style="font-size:.76rem;color:#932917">${esc(step.staleReasons[0])}</span>`
       : '';
-    return `<a class="cp-step" href="${esc(step.href)}" data-checkpoint="${esc(step.id)}" data-status="${esc(step.status)}">
+    const inner = `
       <div class="cp-step-head">
         <span class="cp-step-num">Checkpoint ${esc(step.number)}</span>
         ${hashes}
@@ -545,8 +551,12 @@ export function renderCheckpointStepperHtml(state) {
       <div class="cp-step-meta">
         <span class="${pillClass(step.status)}">${esc(step.label)}</span>
       </div>
-      ${staleHint}
-    </a>`;
+      ${staleHint}`;
+    return sectionPresent[step.id]
+      ? `<a class="cp-step" href="${esc(step.href)}" data-checkpoint="${esc(step.id)}" data-status="${esc(step.status)}">${inner}
+    </a>`
+      : `<div class="cp-step" data-checkpoint="${esc(step.id)}" data-status="${esc(step.status)}">${inner}
+    </div>`;
   }).join('\n');
 
   return `<nav class="cp-stepper" aria-label="Kickoff checkpoint progress" data-checkpoint-stepper="true">
