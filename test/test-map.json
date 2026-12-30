@@ -30,6 +30,7 @@
       "concept-bot.test.mjs",
       "concept-check.test.mjs",
       "concept-collision-parity.test.mjs",
+      "concept-drivetrains.test.mjs",
       "concept-examples.test.mjs",
       "concept-launcher-clearance.test.mjs",
       "concept-promote.test.mjs",

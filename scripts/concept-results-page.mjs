@@ -48,6 +48,11 @@ svg{display:block;width:100%;height:auto}svg text{fill:var(--muted);font:11px va
 .cp-engine-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:3px;font:700 .72rem var(--mono);letter-spacing:.03em;white-space:nowrap;border:1px solid transparent;cursor:help;vertical-align:middle}
 .cp-engine-pill--kinematic{background:#eaf2fb;color:#14407a;border-color:#9fc0e6}
 .cp-engine-pill--physics3d{background:#e7f6ee;color:#0f5132;border-color:#8bc7a8}
+.drive-label{color:var(--muted);font:500 .86rem var(--mono);white-space:nowrap}
+.drive-pill{display:inline-block;padding:1px 6px;border-radius:3px;font:700 .74rem var(--mono);letter-spacing:.02em;white-space:nowrap;border:1px solid transparent}
+.drive-pill--differential,.drive-pill--tank{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-edge)}
+.drive-pill--mecanum{background:var(--blue-bg);color:var(--blue);border-color:#9fc0e6}
+.drive-pill--other{background:#f1eef7;color:#4f357a;border-color:#c6b6df}
 .rp-pills{display:flex;flex-wrap:wrap;gap:4px}.rp-pill{display:inline-block;padding:1px 6px;border-radius:3px;font:600 .78rem var(--mono);background:var(--good-bg);color:var(--good);border:1px solid #96ccb4}
 .verdict-allowed{color:var(--good);font-weight:600}.verdict-unresolved{color:var(--warn);font-weight:600}.verdict-violation{color:var(--bad);font-weight:600}
 .limits-link{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:4px;font:700 .76rem var(--mono);text-decoration:none;white-space:nowrap;border:1px solid var(--line)}
@@ -85,6 +90,12 @@ const renderEnginePill=mode=>{
   const key=resolveEngineKey(mode);
   const meta=ENGINE_META[key];
   return `<span class="${meta.cls}" data-engine="${key}" title="${esc(meta.tooltip)}">${esc(meta.label)}</span>`;
+};
+const renderDriveBadge=driveType=>{
+  const raw=typeof driveType==='string'&&driveType.trim()?driveType.trim().toLowerCase():'swerve';
+  if(raw==='swerve')return `<span class="drive-label">swerve</span>`;
+  const cls=['differential','tank','mecanum','other'].includes(raw)?raw:'other';
+  return `<span class="drive-pill drive-pill--${cls}" data-drive="${esc(raw)}">${esc(raw)}</span>`;
 };
 
 const screenId=id=>'robot-limits-'+encodeURIComponent(id);
@@ -217,7 +228,7 @@ export function resultsPage(results,{backHref=null,backLabel='← Back to Concep
   const screens=results.officialLimits;
   const rows=ranking.map(r=>{
     const lim=screens?.[r.id]?officialStatus(screens[r.id]):null;
-    return `<tr><td class="n">${r.rank}</td><th scope="row">${esc(r.id)}</th><td>${esc(r.concept??'—')}</td>
+    return `<tr><td class="n">${r.rank}</td><th scope="row">${esc(r.id)}</th><td>${esc(r.concept??'—')}</td><td>${renderDriveBadge(s(r).driveType)}</td>
 <td class="n">${num(r.meanMargin)}</td><td class="n">${num(r.worstMargin)}</td><td class="n">${num(r.maximumRegret)}</td>${hasRp?`<td class="n">${num(r.meanRp)}</td>`:''}
 <td class="n">${num(s(r).massLbMax)}</td><td class="n">${num(s(r).inputPorts)}</td><td class="n">${num(s(r).outputPorts)}</td>
 <td>${yes(s(r).ranged)}</td><td>${yes(s(r).turret)}</td><td>${yes(s(r).adjustableElevation)}</td><td>${yes(s(r).firesWhileMoving)}</td>
@@ -289,7 +300,7 @@ ${rateLimitLine}
 ${heading}
 ${banner}
 <h2>Ranking</h2>
-<div class="scroll"><table id="ranking"><thead><tr><th>Rank</th><th>Candidate</th><th>Concept</th><th>Mean margin</th><th>Worst margin</th><th>Max regret</th>${hasRp?'<th>Mean RP</th>':''}
+<div class="scroll"><table id="ranking"><thead><tr><th>Rank</th><th>Candidate</th><th>Concept</th><th>Drive</th><th>Mean margin</th><th>Worst margin</th><th>Max regret</th>${hasRp?'<th>Mean RP</th>':''}
 <th>Mass max (lb)</th><th>Input ports</th><th>Output ports</th><th>Ranged</th><th>Turret</th><th>Adjustable elevation</th><th>Fires moving</th><th>Assumed</th><th>Features</th><th>Pareto</th><th>Limits</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
 <p class="muted">Margins are alliance points minus opponent points in paid match points, averaged over the contexts. Regret is against the best base candidate in each context. Pareto: no other candidate has an equal or higher mean margin with an equal or lower maximum mass and feature count and is better in one of them.</p>

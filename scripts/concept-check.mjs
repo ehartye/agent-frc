@@ -10,7 +10,7 @@ import { resolveGameRuntime } from './game-runtime.mjs';
 
 const usage = 'Usage: node "' + fileURLToPath(import.meta.url) + '" concept.json '+
   '(--season ID | --snapshot FILE.json) --kernel-revision SHA '+
-  '[--game-runtime DIR] [--event ID] [--reading ID] [--claims FILE.json] [--coverage FILE.json] ' +
+  '[--game-runtime DIR] [--event ID] [--reading ID] [--claims FILE.json] [--coverage FILE.json] [--text] ' +
   '(exits 0 when valid & feasible, 1 when physically infeasible, 2 on invalid input)';
 
 export function isConceptFeasible(limits) {
@@ -45,6 +45,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if(process.argv.includes('--profile')) throw Error('Use the project’s installed kernel season and native Claims.');
       const {values, positionals}=parseArgs({allowPositionals:true,options:{
         help:{type:'boolean',short:'h'},
+        text:{type:'boolean'},
         season:{type:'string'},snapshot:{type:'string'},'kernel-revision':{type:'string'},
         'game-runtime':{type:'string'},event:{type:'string',multiple:true},reading:{type:'string'},
         claims:{type:'string'},coverage:{type:'string'}}});
@@ -62,7 +63,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const limits=screenConceptLimits(document,{runtime,selection,edition,reading:values.reading,
           root:process.cwd(),claimInput:values.claims,limitEvidence:values.coverage});
       const feasible=isConceptFeasible(limits);
-      console.log(JSON.stringify({valid:true,feasible,concept,digest,labels,limits},null,2));
+      const drivetrainAdvisories=limits.drivetrainAdvisories??[];
+      if(values.text){
+        console.log(`[${feasible?'PASS':'FAIL'}] ${concept} (valid=true, feasible=${feasible})`);
+        for(const adv of drivetrainAdvisories)console.log(`  [ADVISORY] ${adv.code}: ${adv.message}`);
+      } else {
+        console.log(JSON.stringify({valid:true,feasible,concept,digest,labels,drivetrainAdvisories,limits},null,2));
+      }
       if(!feasible) process.exitCode = 1;
     }
   } catch (error) {

@@ -9,6 +9,8 @@ import { framePlan } from './frame-profile.mjs';
 export const CONCEPT_SCHEMA='frc-design-kernel/concept@1';
 export const LABELS=Object.freeze(['required','assumed','observed']);
 export const FACES=Object.freeze(['front','back','left','right']);
+export const DRIVE_TYPES=Object.freeze(['swerve','differential','tank','mecanum','other']);
+export const canonicalDriveType=type=>type==='tank'?'differential':type;
 export const UNIT_FACTORS=Object.freeze({
   length: Object.freeze({ m: 1, mm: 0.001, in: 0.0254, ft: 0.3048 }),
   mass: Object.freeze({ kg: 1, lb: 0.45359237 }),
@@ -31,7 +33,7 @@ export const VALIDITY=Object.freeze({
   'body.stowedHeight':[0.0254,7.62],'body.maxHeight':[0.0254,7.62],'body.maxReach':[0,7.62],
   'body.groundClearance':[0,1.0],
   'mass':[0,226.796185],
-  'drive.topSpeed':[0.0254,12.7],'drive.accel':[0.0254,50.8],'drive.rotation':[1,2000],
+  'drive.topSpeed':[0.0254,12.7],'drive.strafeSpeed':[0.0254,12.7],'drive.accel':[0.0254,50.8],'drive.rotation':[1,2000],
   'inputs[].width':[0.0254,7.62],'inputs[].extension':[0,7.62],'inputs[].headingTolerance':[0,180],
   'inputs[].acquireHeight':[0,7.62],'inputs[].secondsPerPiece':[0.01,60],
   'storage.capacity.*':[1,200],'storage.transferTime':[0,60],
@@ -50,7 +52,7 @@ export const FIELD_KIND=Object.freeze({
   'body.frameLength':'length','body.frameWidth':'length','body.bumper':'length',
   'body.stowedHeight':'length','body.maxHeight':'length','body.maxReach':'length','body.groundClearance':'length',
   'mass':'mass',
-  'drive.topSpeed':'speed','drive.accel':'accel','drive.rotation':'angular_speed',
+  'drive.topSpeed':'speed','drive.strafeSpeed':'speed','drive.accel':'accel','drive.rotation':'angular_speed',
   'inputs[].width':'length','inputs[].extension':'length','inputs[].headingTolerance':'angle',
   'inputs[].acquireHeight':'length','inputs[].secondsPerPiece':'time',
   'storage.capacity.*':'count','storage.transferTime':'time',
@@ -175,9 +177,21 @@ function parse(doc) {
       authoredMin:doc.mass.min??doc.mass.value,authoredMax:doc.mass.max??doc.mass.value};
   }
 
-  const d=fields(doc.drive,'drive',['type','topSpeed','accel','rotation']);
-  if(!['swerve','tank','other'].includes(d.type))fail('drive.type','use swerve, tank or other.');
-  const drive={type:d.type,topSpeed:quantity(d.topSpeed,'drive.topSpeed'),
+  const d=fields(doc.drive,'drive',['topSpeed','accel','rotation'],['type','strafeSpeed']);
+  const driveType=d.type===undefined?'swerve':d.type;
+  if(!DRIVE_TYPES.includes(driveType))fail('drive.type','use swerve, differential, tank, mecanum or other.');
+  const canonDrive=canonicalDriveType(driveType);
+  if(d.strafeSpeed!==undefined&&canonDrive!=='mecanum'&&canonDrive!=='other')
+    fail('drive.strafeSpeed','is only allowed when drive.type is mecanum or other (got '+driveType+').');
+  const topSpeed=quantity(d.topSpeed,'drive.topSpeed');
+  const strafeSpeed=d.strafeSpeed!==undefined
+    ? quantity(d.strafeSpeed,'drive.strafeSpeed')
+    : canonDrive==='mecanum'
+      ? tidy(0.8*topSpeed)
+      : canonDrive==='differential'
+        ? 0
+        : topSpeed;
+  const drive={type:driveType,topSpeed,strafeSpeed,
     accel:quantity(d.accel,'drive.accel'),rotation:quantity(d.rotation,'drive.rotation')};
 
   const span=f=>(f==='front'||f==='back'?body.frameWidth:body.frameLength)+2*body.bumper;

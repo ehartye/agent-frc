@@ -299,6 +299,82 @@ def attach_coaching_hints(
     return out
 
 
+def drivetrain_advisories_for_raw(raw_bot: dict[str, Any], robot_id: str | None = None) -> list[dict[str, Any]]:
+    """Return non-blocking drivetrain advisories for one ``frc-design-kernel/concept@1`` document."""
+    drive_raw = raw_bot.get("drive") if isinstance(raw_bot, dict) else None
+    drive_type = str((drive_raw or {}).get("type") or "swerve")
+    canon = "differential" if drive_type == "tank" else drive_type
+    advisories: list[dict[str, Any]] = []
+    prefix = {"robot": robot_id} if robot_id else {}
+    if canon == "differential":
+        for inp in (raw_bot.get("inputs") or ()):
+            if not isinstance(inp, dict):
+                continue
+            face = inp.get("face")
+            if face in ("left", "right"):
+                pid = str(inp.get("id") or "")
+                advisories.append({
+                    **prefix,
+                    "code": "nonholonomic_side_input",
+                    "severity": "advisory",
+                    "driveType": drive_type,
+                    "portId": pid,
+                    "face": face,
+                    "message": (
+                        f'Differential/tank chassis declares {face}-face input port "{pid}": '
+                        "nonholonomic drivetrain cannot strafe into a side face and must pivot on approach."
+                    ),
+                })
+        for out in (raw_bot.get("outputs") or ()):
+            if not isinstance(out, dict):
+                continue
+            face = out.get("face")
+            ranged = out.get("ranged") if isinstance(out.get("ranged"), dict) else None
+            has_turret = bool(ranged and ranged.get("turret") is not None)
+            if face in ("left", "right") and not has_turret:
+                pid = str(out.get("id") or "")
+                advisories.append({
+                    **prefix,
+                    "code": "nonholonomic_side_output",
+                    "severity": "advisory",
+                    "driveType": drive_type,
+                    "portId": pid,
+                    "face": face,
+                    "message": (
+                        f'Differential/tank chassis declares fixed {face}-face output port "{pid}" without a turret: '
+                        "nonholonomic drivetrain cannot strafe into a side face and must pivot on approach."
+                    ),
+                })
+    elif canon == "mecanum":
+        advisories.append({
+            **prefix,
+            "code": "mecanum_physics3d_check",
+            "severity": "advisory",
+            "driveType": drive_type,
+            "message": "Mecanum drivetrain: verify crabbed-ramp slip and lateral defense pushing resistance in physics3d.",
+        })
+    elif canon == "other":
+        advisories.append({
+            **prefix,
+            "code": "other_drive_holonomic_fallback",
+            "severity": "advisory",
+            "driveType": drive_type,
+            "message": (
+                'drive.type "other" falls back to holonomic swerve kinematics/dynamics during simulation; '
+                "interpret mobility limits accordingly."
+            ),
+        })
+    return advisories
+
+
+def drivetrain_advisories_for_robots(raw_bots_by_id: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collect non-blocking drivetrain advisories across resolved scenario robots."""
+    out: list[dict[str, Any]] = []
+    for rid, raw_bot in raw_bots_by_id.items():
+        out.extend(drivetrain_advisories_for_raw(raw_bot, robot_id=rid))
+    return out
+
+
 def concept_bot_to_si_spec(raw: dict[str, Any], source: str = "<dict>"):
     """Convert a ``frc-design-kernel/concept@1`` JSON dict into a kernel SI ``ConceptRobotSpec``."""
     from frc_design_kernel.source.concept import parse_concept
@@ -2604,6 +2680,7 @@ def _load_scenario_and_run(
     skipped_modules: list[dict[str, Any]] = []
     robots: list[RobotEntry] = []
     resolved_raw: dict[str, tuple[dict[str, Any], Path]] = {}
+    raw_bots_by_id: dict[str, dict[str, Any]] = {}
     for row in cfg["robots"]:
         rid = str(row["id"])
         alliance_name = row["alliance"].upper()
@@ -2627,6 +2704,7 @@ def _load_scenario_and_run(
             if target_id in ("*", rid, raw_bot.get("id")):
                 raw_bot = apply_dot_override(raw_bot, dot_path, val)
         spec = concept_bot_to_si_spec(raw_bot, str(bot_path))
+        raw_bots_by_id[rid] = raw_bot
 
         if rid in beh_swaps:
             beh_path = Path(beh_swaps[rid])
@@ -2689,6 +2767,7 @@ def _load_scenario_and_run(
                         id=r.id, alliance=r.alliance, slot=r.slot, spec=focal_ref.spec, policy=cloned_pol,
                         start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=eco_drv, preload_ids=r.preload_ids,
                     ))
+                    raw_bots_by_id[r.id] = raw_bots_by_id[focal_ref.id]
                 else:
                     cloned.append(r)
             robots = cloned
@@ -2711,6 +2790,7 @@ def _load_scenario_and_run(
                     id=r.id, alliance=r.alliance, slot=r.slot, spec=src.spec, policy=mirrored_pol,
                     start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=src.driver, preload_ids=r.preload_ids,
                 ))
+                raw_bots_by_id[r.id] = raw_bots_by_id[src_id]
             else:
                 mirrored.append(r)
         robots = mirrored
@@ -2951,6 +3031,10 @@ def _load_scenario_and_run(
         res["summary"]["defenderWarnings"] = defender_warnings
     if skipped_modules:
         res["summary"]["skippedModules"] = skipped_modules
+    active_raw_bots = {r.id: raw_bots_by_id[r.id] for r in robots if r.id in raw_bots_by_id}
+    dt_advisories = drivetrain_advisories_for_robots(active_raw_bots)
+    if dt_advisories:
+        res["summary"]["drivetrainAdvisories"] = dt_advisories
 
     # Attach swap-aware title, per-robot 3D specs, candidate map, and enriched 3D replay trace data.
     if save_frames:
@@ -3041,12 +3125,16 @@ def build_behavior_timeline(res: dict[str, Any], robot_filter: str | None = None
         "faultCounts": fault_counts,
         "timeline": timeline,
         "timeDiagnostics": summary.get("timeDiagnostics", {}),
+        **({"drivetrainAdvisories": summary["drivetrainAdvisories"]} if summary.get("drivetrainAdvisories") else {}),
     }
 
 
 def format_behavior_timeline_text(report: dict[str, Any]) -> str:
     """Format an ``inspect-behavior`` report into concise human-readable lines."""
     lines = [f"Scenario: {report.get('scenarioId')} ({report.get('durationS')}s)"]
+    for adv in report.get("drivetrainAdvisories") or ():
+        rid_lbl = f"{adv['robot']} " if adv.get("robot") else ""
+        lines.append(f"  [ADVISORY] {rid_lbl}{adv.get('code')}: {adv.get('message')}")
     for cb in report.get("customBehaviors") or ():
         lines.append(f"  custom:{cb['name']} ({cb['file']}, sha256={cb['sha256'][:10]}) - {cb['reason']}")
     for ev in report.get("timeline") or ():
@@ -3337,6 +3425,9 @@ def _dispatch(args: argparse.Namespace) -> int:
             args.json_out.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
         if args.text:
             print(f"Solo cycle isolation: {res['scenarioId']} ({args.bot}, {report['mode']}, BLUE={(res.get('summary') or {}).get('blueMatchPoints', 0.0)})")
+            for adv in (res.get("summary") or {}).get("drivetrainAdvisories") or ():
+                rid_lbl = f"{adv['robot']} " if adv.get("robot") else ""
+                print(f"  [ADVISORY] {rid_lbl}{adv.get('code')}: {adv.get('message')}")
             print(format_solo_cycle_report_text(iso_report))
         else:
             print(json.dumps(report, indent=2))
@@ -3360,7 +3451,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             "redMatchPoints": summary.get("redMatchPoints", 0.0),
             "matchQc": qc,
         }
-        for key in ("peakPitchDeg", "missedShots", "areaCoverage"):
+        for key in ("peakPitchDeg", "missedShots", "areaCoverage", "drivetrainAdvisories"):
             if key in summary:
                 report[key] = summary[key]
         if args.json_out is not None:
@@ -3372,6 +3463,9 @@ def _dispatch(args: argparse.Namespace) -> int:
                 print(f"  peakPitchDeg={summary['peakPitchDeg']}")
             if "missedShots" in summary:
                 print(f"  missedShots={json.dumps(summary['missedShots'])}")
+            for adv in summary.get("drivetrainAdvisories") or ():
+                rid_lbl = f"{adv['robot']} " if adv.get("robot") else ""
+                print(f"  [ADVISORY] {rid_lbl}{adv.get('code')}: {adv.get('message')}")
             for fail in qc.get("failures") or ():
                 print(f"  FAIL {fail.get('code')}: {fail.get('detail')}")
         else:
