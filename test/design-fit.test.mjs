@@ -107,3 +107,35 @@ test('reject malformed studies before executing a provider', () => {
     assert.throws(()=>importStudy({...study,...patch},plan.candidate,provider,()=>calls++));
   assert.equal(calls,0);
 });
+
+test('a trade uses fresh samples, preserves student intent across refinement and never trusts a browser ranking', () => {
+  const model = {...refinement.model,gap_mm:90,reduction:[2,4]};
+  const trade = {schema:'trade-study/v1',limit:2,weight:75,
+    choice:{motors:1,reduction:2,reason:'More surface speed at contact'}};
+  const doc = {schema:'workbench/v1',scenario:{...plan.request,model},trade};
+  const run = mock(r => {});
+  const reply = (python,args,options) => {
+    const seed = run(python,args,{input:JSON.stringify({...doc.scenario,model:refinement.model})});
+    const result = JSON.parse(seed.stdout);
+    result.request = JSON.parse(options.input);
+    result.envelope = {limitations:['Idealized'],ranges:{approach_ratio:[1,3]},
+      samples:model.reduction.map((reduction,i)=>({inputs:{...model,reduction},
+        outputs:{approach_ratio:3-2*i},gaps:[]}))};
+    return {status:0,stdout:JSON.stringify(result)};
+  };
+  const concept = importStudy(doc,plan.candidate,provider,reply);
+  assert.equal(concept.comparison.chosen.margin,1);
+  assert.equal(concept.comparison.eligible,1);
+  assert.equal(concept.comparison.rows[1].status,'rejected');
+  const file = exportStudy(concept);
+  assert.deepEqual(file.trade,trade);
+  assert.equal(importStudy(file,undefined,'').comparison,null);
+  assert.throws(()=>importStudy({...file,trade:{...trade,winner:2}},undefined,provider,reply));
+  assert.throws(()=>importStudy({...file,trade:{...trade,limit:4}},undefined,provider,reply));
+  const refined = review('preliminary',concept,{candidate:plan.candidate,model,trade},provider,reply);
+  assert.deepEqual(refined.conceptTrade.trade,trade);
+  assert.deepEqual(importStudy(exportStudy(refined),concept,provider,reply).trade,trade);
+  const single = review('preliminary',concept,refinement,provider,mock());
+  assert.equal(single.trade,undefined);
+  assert.deepEqual(single.conceptTrade.model,model);
+});
