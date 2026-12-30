@@ -158,6 +158,21 @@ test('guided hardware uses paired profiles, rejects incomplete batches and prese
   assert.equal(concept.search.taskLeads[0].grade,'B');
   assert.equal(importStudy(exportStudy(concept),undefined,'').search,null);
   assert.throws(()=>review('conceptual',{...plan,project:{...project,maxMotors:9}},undefined,provider,reply));
+  const robustness={schema:'robustness/v1',voltage:15,efficiency:5,control:3,wear:5,tolerance:2,load:20};
+  const stressed=review('conceptual',{...plan,project:{...project,robustness}},undefined,provider,reply);
+  assert.equal(stressed.search.robustness.samplesPerCase,144);
+  assert.equal(stressed.search.rows[0].stress.status,'fragile');
+  const forged=structuredClone(stressed);
+  forged.search.rows[0].stress.status='screened';
+  const study=exportStudy(forged);
+  assert.equal(importStudy(study,undefined,provider,reply).search.rows[0].stress.status,'fragile');
+  assert.equal(importStudy(study,undefined,'').search,null);
+  const repeat=review('preliminary',stressed,{...refinement,project:study.project},provider,reply);
+  assert.deepEqual(repeat.search.robustness,stressed.search.robustness);
+  assert.deepEqual(repeat.conceptProject.project.robustness,robustness);
+  assert.equal(review('preliminary',stressed,refinement,provider,mock()).search,undefined);
+  study.project.robustness.voltage=51;
+  assert.throws(()=>importStudy(study,undefined,provider,reply));
   const partial=review('conceptual',{...plan,project},undefined,provider,(...args)=>
     JSON.parse(args[2].input).model?.free_rpm===6000 ? {status:1}:reply(...args));
   assert.equal(partial.search,null);

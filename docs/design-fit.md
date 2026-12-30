@@ -138,3 +138,21 @@ Review `search.rows`, rejection reasons, margins, conditional checks and Pareto 
 In a compatible workbench define the task, research precedents, design alternatives and compare cases. Select an eligible scalar model with a reason, plan a prototype test and record trial evidence and remaining risks. An optional `choice.reason` requires that exact model in the fresh eligible set. Private `plan`, `evidence`, `risk` and reason each allow 1–360 characters. Keep the study private. No imported notes count as a passing test.
 
 Review `conceptProject` in preliminary design. Supply the replacement model and explicitly include revised `project` inputs in the refinement to repeat the search. Remove the old choice and measurements before evaluating new hardware. Preserve the approved task and evidence scope. Export the sizing report and import the edited study with the original selected report. Return to conceptual design for a changed mission.
+
+## Robustness and sensitivity
+
+`suggest` adds this optional object to `project.robustness`. Remove it for nominal review. Omit `load` for a turret. Keep every other key. Enter relative percentages from 0 to 50 with at least one nonzero value. Record who supplied each bound and the conditions in your private plan. Example bounds are synthetic.
+
+```json
+{"schema":"robustness/v1","voltage":15,"efficiency":5,"load":5,"tolerance":2,"wear":5,"control":3}
+```
+
+- Supply loss scales free speed and stall torque together. Efficiency loss scales transmission efficiency. Command shortfall scales free speed. Losses multiply.
+- Load varies piece diameter for intake and mass otherwise. Build tolerance varies intake gap, arm length, turret inertia or effective radius. Both span positive and negative deviations.
+- Wear reduces drive friction, shooter transfer or available motor torque elsewhere. Traction affects push and leaves unloaded drive speed unchanged. Check secondary output ranges too. These proxies omit dynamic supply, thermal, material and controller behavior.
+
+Run the conceptual command above. Each complete provider search supplies nominal samples. The adapter recomputes the full grid of nominal values and endpoints locally from each candidate’s scalar inputs. A missing provider or partial search leaves a gap. Review `search.robustness` for zero-based nominal leader and largest minimum reserve indices. Find matching `search.rows[].index` even when ranks differ. The nominal score remains unchanged. Inspect each row’s `stress` for counts, available output ranges, minimum finite signed margin, worst scenario and reasons. Rejection takes priority over unknowns, conditional cases and smaller margins. A positive margin cannot override a separate failure. Fragile means nominal eligibility with a sampled failure. Only fully screened rows compete for reserve.
+
+Ranked `sensitivity` isolates each factor at nominal, ordering adverse status before maximum absolute margin shift. A null impact means an unavailable endpoint. A small shift can hide a combined failure. Counts describe a deterministic sample, never a probability or continuous guarantee.
+
+For preliminary review supply the revised project alongside the replacement model. Set each axis to the actual dimension for a single design, include its motor pair, set the cap and inspect the exact matching row. Rerun conceptual inputs to compare reserves. `conceptProject` retains original intent only. Clear previous decisions and trial evidence before reassessment. Test the worst combination, vary the leading driver separately and log measurements, repeat count and residual risks. A missing check remains open even with favorable margins.
