@@ -43,6 +43,7 @@ export const stages = [
     docs: [
       ['Conceptual design and field rehearsal', 'docs/design-phase-detail.md'],
       ['Live Kickoff workbench (showcase:serve) vs. static GitHub Pages', 'docs/kickoff-checkpoints.md#live-interactive-workbench-showcaseserve-vs-static-github-pages'],
+      ['Capture a private concept decision and lesson', 'docs/design-fit.md#engineering-record'],
       ['Assemble cases and budget simultaneous operation', 'docs/design-fit.md#whole-robot-review'],
       ['Compare the task before choosing a motor', 'docs/design-fit.md#conceptual-design'],
       ['Compare nominal and stressed alternatives', 'docs/design-fit.md#robustness-and-sensitivity'],
@@ -64,6 +65,7 @@ export const stages = [
     skills: ['frc-preliminary-design', 'frc-swerve', 'frc-start-over'],
     docs: [
       ['Three design phases and their exit criteria', 'docs/design-phase-detail.md'],
+      ['Reopen the engineering record and append a review', 'docs/design-fit.md#engineering-record'],
       ['Compare the revised assembly with its concept', 'docs/design-fit.md#whole-robot-review'],
       ['Sweep candidate gearing and geometry against the original task', 'docs/design-fit.md#preliminary-design'],
       ['Repeat the stress screen with measured tolerances', 'docs/design-fit.md#robustness-and-sensitivity'],

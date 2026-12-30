@@ -24,6 +24,8 @@ Before alliance meta at CP2, [compare whole-robot archetypes](docs/archetype-sea
 
 [Stress-test the search](docs/design-fit.md#robustness-and-sensitivity) across seven mechanism families. Compare the nominal leader with the greatest remaining performance margin under combined losses. Use the leading sensitivity to choose a trial. Rerun with measured tolerances in preliminary design.
 
+[Keep a private engineering record](docs/design-fit.md#engineering-record) from concept through preliminary review. Recompute assumptions and measured discrepancies, explain the decision and carry the next test into the next revision.
+
 [Record prototype trials](docs/design-fit.md#prototype-trials) in a private study. Compare each run with its predicted value, sampled range and requirement. Carry observations into preliminary sizing and check a proposed offset on fresh runs.
 
 [Search hardware from requirements](docs/design-fit.md#guided-hardware-search) with `node scripts/design-fit.mjs suggest plan.json`. Edit the synthetic motor profiles and geometry, screen alternatives at conceptual design and reconsider them against the preliminary blockout. Keep the prototype rationale, test evidence and risks private.

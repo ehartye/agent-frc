@@ -1,3 +1,4 @@
+import {inspect,appendRecord,markdown} from "./engineering.mjs";
 import {integrate,proposal} from './robot.mjs';
 import {searchArchetypes} from './archetype-search.mjs';
 import {analyze} from './trials.mjs';
@@ -355,21 +356,53 @@ export function reviewRobot(robot,concept,provider,run) {
     robot,summary,baseline,history,caution:'Check design types together across all earlier robots. Leads only, independent of piece and evidence grade.'};
 }
 
+const recordChecks={
+  request:(request,candidate,before)=>validateScenario(candidate,{before,limit:3,grades:['A','B','C'],...request}),
+  study(study) {
+    this.request(study.scenario,study.study.candidate);
+    checkMetadata(study,study.scenario.model);
+  }
+};
+
+export function recordMarkdown(record) {
+  return markdown(record,inspect(record,recordChecks));
+}
+
+export function captureRecord(report,reflection,prior) {
+  if (!only(reflection,['notes','robot'])) throw Error('Supply notes and optionally a robot.');
+  if (prior!==undefined) inspect(prior,recordChecks);
+  // Capture the review inputs only. Ignore all supplied calculations and provider verdicts.
+  const {workbench={},...plan}=report;
+  const {results,...study}=exportStudy({...plan,result:null,workbench:{...workbench,results:null}});
+  return appendRecord(prior,study,reflection.notes,reflection.robot,recordChecks);
+}
+
+export function resumeRecord(record,provider,run) {
+  inspect(record,recordChecks);
+  const latest=record.revisions.at(-1).study;
+  const concept=record.revisions.findLast(r=>r.study.study.stage==='conceptual').study;
+  const baseline=importStudy(concept,undefined,provider,run);
+  return latest===concept?baseline:importStudy(latest,baseline,provider,run);
+}
+
 function read(file) {
   if (statSync(file).size > 5*1024*1024) throw Error('File exceeds 5 MiB.');
   return JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/,''));
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const usage = 'Usage: node scripts/design-fit.mjs robot STUDY.json [CONCEPT_REVIEW.json] | suggest PLAN.json | conceptual PLAN.json | preliminary CONCEPT_REPORT.json REFINEMENT.json | export REPORT.json | import STUDY.json [CANDIDATE_OR_CONCEPT_REPORT]';
+  const usage = 'Usage: node scripts/design-fit.mjs record REPORT.json REFLECTION.json [PRIOR.json] | read RECORD.json | resume RECORD.json | robot STUDY.json [CONCEPT_REVIEW.json] | suggest PLAN.json | conceptual PLAN.json | preliminary CONCEPT_REPORT.json REFINEMENT.json | export REPORT.json | import STUDY.json [CANDIDATE_OR_CONCEPT_REPORT]';
   try {
     const [stage,file,extra,...rest] = process.argv.slice(2);
     if (stage === '--help') console.log(usage);
     else {
-      if (!file || rest.length || (!['import','robot'].includes(stage) && Boolean(extra) !== (stage === 'preliminary'))) throw Error(usage);
+      if (!file || (stage==='record' ? !extra || rest.length>1 : rest.length || (!['import','robot'].includes(stage) && Boolean(extra) !== (stage === 'preliminary')))) throw Error(usage);
       const doc = read(file);
       let result;
-      if (stage === 'robot') result=reviewRobot(doc,extra ? read(extra) : undefined);
+      if (stage === 'read') process.stdout.write(recordMarkdown(doc));
+      else if (stage === 'record') result=captureRecord(doc,read(extra),rest.length?read(rest[0]):undefined);
+      else if (stage === 'resume') result=resumeRecord(doc);
+      else if (stage === 'robot') result=reviewRobot(doc,extra ? read(extra) : undefined);
       else if (stage === 'export' && doc?.schema==='robot-review/v1') {
         screen(doc.robot);
         result=doc.robot;
@@ -384,7 +417,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         result = importStudy(doc,context);
       } else if (stage === 'export') result = exportStudy(doc);
       else result = review(stage,doc,extra ? read(extra) : undefined);
-      console.log(JSON.stringify(result,null,2));
+      if (stage !== 'read') console.log(JSON.stringify(result,null,2));
     }
   } catch (error) { console.error(error.message); process.exitCode = 2; }
 }
