@@ -43,6 +43,7 @@ These quantities can be swept. Each is a JSON Pointer to a quantity's `value`. R
 | Pointer | Quantity |
 | --- | --- |
 | `/drive/topSpeed/value`, `/drive/accel/value`, `/drive/rotation/value` | Drive speed, acceleration and rotation |
+| `/drive/strafeSpeed/value` | Lateral strafe speed (when `drive.strafeSpeed` is authored on `mecanum` or `other`) |
 | `/inputs/<i>/secondsPerPiece/value` | An input's time per piece |
 | `/storage/capacity/<type>/value` | The capacity for one piece type |
 | `/storage/transferTime/value` | The transfer time |
@@ -106,10 +107,11 @@ Margin is paid alliance points minus opponent points. A variant produces a physi
 
 The ranking covers the base candidates only. It orders them by mean margin across the contexts, then by worst margin, then by ID. `leaderDecidedBy` says which of the three put the leader first. Each row also gives the margin in every context and the maximum regret: the largest gap to the best base candidate in the same context.
 
-Each candidate carries eight cost signals, read from its document :
+Each candidate carries nine cost signals, read from its document:
 
 | Signal | Meaning |
 | --- | --- |
+| `driveType` | Authored `drive.type` (defaults to `"swerve"`; displayed in the results page `Drive` column to highlight `differential`/`tank`, `mecanum`, or `other` alongside `swerve`) |
 | `massLbMax` | The upper end of its mass range, including the 75–95% default |
 | `inputPorts`, `outputPorts` | How many ports of each kind |
 | `ranged` | Whether any output is ranged |
@@ -147,7 +149,7 @@ A study can also sweep scenario-level assumptions and alliance partner casts nat
 ## The results page
 
 `--html` writes a static page that works offline. It shows:
-- the ranking table with the cost signals, feature count and Pareto flag;
+- the ranking table with the `Drive` column, cost signals, feature count and Pareto flag;
 - a fragility banner when the ranking is fragile;
 - the margin in each context;
 - one curve per swept quantity: the mean margin at each value, the base value, the runner-up's mean as a dashed line, the competitive range shaded, each break-even marked, and whether higher or lower is better;
@@ -187,4 +189,4 @@ The Preliminary Review page displays the **Conceptual North Star** scorecard and
 - One quantity at a time. No interaction between swept quantities, no full-factorial grid and no generated feature combinations. Candidates are whole, hand-authored concepts.
 - Seeded stochastic draws: `seeds` (`[1, 2, ...]`) vary shot outcomes and piece returns across matched plays. Each cell records `marginSpread` (`min`, `max`, `range`, `stdDev`) and each ranking row carries `seedSpread` (`meanRange`, `maxRange`). A single-seed sweep step smaller than the observed seed spread is noise; use multiple seeds when candidates are close.
 - No weighted single score, and no automatic selection or promotion.
-- Swerve only, and every limit of the rehearsal itself. [What the model leaves out](concept-bots.md#what-the-model-leaves-out)
+- Rehearsal drivetrain and modeling limits: `swerve` (default), `differential`/`tank`, and `mecanum` are simulated in both tiers, while `other` falls back to holonomic swerve with an advisory (`drivetrainAdvisories[]`); check remaining limits such as battery sag, worn-carpet slip, side-face pivot dwell on `differential`/`tank`, and crabbed-ramp slip on `mecanum`. [What the model leaves out](concept-bots.md#what-the-model-leaves-out)
