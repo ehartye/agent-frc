@@ -3,6 +3,8 @@ import {integrate,proposal} from './robot.mjs';
 import {searchArchetypes} from './archetype-search.mjs';
 import {analyze} from './trials.mjs';
 /** Optional, read-only task comparison and candidate physics for two design stages. */
+import {createHash} from 'node:crypto';
+import {calculate} from './envelope.mjs';
 import {spawnSync} from 'node:child_process';
 import {readFileSync, statSync} from 'node:fs';
 import {isAbsolute} from 'node:path';
@@ -114,6 +116,34 @@ function observations(notebook,candidate,request) {
   }));
 }
 
+// Bind private exchanges to the decision inputs, independent of key order,
+// provider availability and saved outputs. This is not authentication.
+export function revision({candidate,request,project,trade,notebook,workbench={}}) {
+  const inputs={candidate,request,project,trade,notebook,...checkMetadata(workbench,request.model)};
+  const canonical=JSON.stringify(inputs,(_,v)=>object(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v);
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+export function refinementTemplate(concept) {
+  const {candidate,request,project}=concept;
+  if (concept.stage!=='conceptual' || !project) throw Error('Start with a guided conceptual report.');
+  validateScenario(candidate,request);
+  grids(request,project);
+  const {choice,plan,risk,evidence,shortlist,...grid}=project;
+  const model=project.choice ? request.model : synthesis(request,project,calculate).rows[0].inputs;
+  return {candidate,model,project:grid};
+}
+
+function decision(request,project) {
+  const row=project.choice ? synthesis(request,project,calculate).chosen : undefined;
+  return {selection:row ? 'Case '+(row.index+1) : 'Unselected',model:request.model,
+    axes:project.axes,profiles:project.profiles,maxMotors:project.maxMotors,
+    limit:project.limit,weight:project.weight,bounds:project.robustness,
+    rationale:project.choice?.reason,nominalMargin:row?.margin??null,
+    minimumSampledMargin:row?.stress?.minimum??null};
+}
+
 export function review(stage, plan, refinement, provider = process.env.FRC_EXAMPLE_PROVIDER, run = spawnSync) {
   if (!object(plan) || (stage === 'conceptual' && Object.keys(plan).some(k => !['candidate','request','trade','project','notebook'].includes(k)))) {
     throw Error('Expected a candidate and request in the plan.');
@@ -168,8 +198,12 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
     base.trials=observations(notebook,candidate,request);
     base.cautions.push('Each comparison belongs only to its recorded setup and conditions. Retest revised hardware. No readiness credit.');
   }
+  if (stage==='preliminary') base.conceptRevision=revision(plan);
   if (stage==='preliminary' && plan.project!==undefined) {
     grids(plan.request,plan.project);
+    base.decisionReview={original:decision(plan.request,plan.project),
+      revised:project ? decision(request,project) : null,
+      advisory:'Local estimates only. Null means unselected or untested. Verify with loaded trials.'};
     base.conceptProject = {project:plan.project,model:plan.request.model,
       advisory:'Original student intent only. Review changes against the prototype threshold.'};
   }
@@ -304,12 +338,12 @@ export function exportStudy(report) {
   const results = checkCalculations(report.result?.envelope ?? workbench.results,request.model);
   if (report.project!==undefined) grids(request,report.project);
   if (report.notebook!==undefined) observations(report.notebook,candidate,request);
-  return {schema:'workbench/v1',scenario:request,...(report.notebook && {notebook:report.notebook}),...(report.project && {project:report.project}),study:{candidate,stage},...metadata,results,...(report.trade && {trade:report.trade})};
+  return {schema:'workbench/v1',scenario:request,...(report.notebook && {notebook:report.notebook}),...(report.project && {project:report.project}),study:{candidate,stage,...(stage==='preliminary' && report.conceptRevision && {conceptRevision:report.conceptRevision})},...metadata,results,...(report.trade && {trade:report.trade})};
 }
 
 export function importStudy(doc,extra,provider,run) {
   if (!only(doc,['schema','scenario','study','pins','filters','results','refs','caseIndex','trade','project','notebook']) || doc.schema !== 'workbench/v1' ||
-      !object(doc.scenario) || (doc.study !== undefined && !only(doc.study,['candidate','stage']))) {
+      !object(doc.scenario) || (doc.study !== undefined && (!only(doc.study,['candidate','stage','conceptRevision']) || ('conceptRevision' in doc.study && doc.study.stage!=='preliminary')))) {
     throw Error('Expected a workbench/v1 study.');
   }
   const {candidate,stage} = doc.study ?? {candidate:extra,stage:'conceptual'};
@@ -320,8 +354,18 @@ export function importStudy(doc,extra,provider,run) {
   const results = checkCalculations(doc.results,request.model);
   let report;
   if (stage === 'preliminary') {
-    if (!object(extra) || !isDeepStrictEqual({...extra.request,model:request.model},request))
-      throw Error('Supply the original conceptual report. Revisit conceptual design if the task or evidence scope changed.');
+    if (!object(extra) || extra.stage!=='conceptual' || !object(extra.request))
+      throw Error('Missing original conceptual report. Run import STUDY.json CONCEPT_REPORT.json.');
+    const original={...extra.request,model:request.model};
+    const changes=[...new Set([...Object.keys(original),...Object.keys(request)])]
+      .filter(k=>!isDeepStrictEqual(original[k],request[k]))
+      .map(k=>k+' '+JSON.stringify(original[k])+' → '+JSON.stringify(request[k]));
+    if (candidate!==extra.candidate) changes.unshift('candidate '+extra.candidate+' → '+candidate);
+    if (changes.length) throw Error('Task or evidence scope changed. '+changes.join(', ')+'. Restart conceptual design.');
+    if (!('conceptRevision' in doc.study))
+      throw Error('Legacy preliminary study. Verify the original choice and notes manually, then run recover STUDY.json CONCEPT_REPORT.json.');
+    if (doc.study.conceptRevision!==revision(extra))
+      throw Error('Conceptual revision mismatch. Use the exact original conceptual report, including its selection, notes and references.');
     report = review(stage,extra,{candidate,model:request.model,trade:doc.trade,project:doc.project,notebook:doc.notebook},provider,run);
   } else {
     if (stage !== 'conceptual' || (doc.study && extra !== undefined)) throw Error('Check study stage and candidate.');
@@ -374,6 +418,13 @@ export function captureRecord(report,reflection,prior) {
   // Capture the review inputs only. Ignore all supplied calculations and provider verdicts.
   const {workbench={},...plan}=report;
   const {results,...study}=exportStudy({...plan,result:null,workbench:{...workbench,results:null}});
+  // Records embed their actual baseline instead of relying on a detached file.
+  if (study.study.stage==='preliminary' && study.study.conceptRevision) {
+    const original=prior?.revisions.findLast(r=>r.study.study.stage==='conceptual')?.study;
+    if (!original || revision(importStudy(original,undefined,''))!==study.study.conceptRevision)
+      throw Error('Begin with a concept. Record does not contain the original conceptual revision.');
+    delete study.study.conceptRevision;
+  }
   return appendRecord(prior,study,reflection.notes,reflection.robot,recordChecks);
 }
 
@@ -382,7 +433,7 @@ export function resumeRecord(record,provider,run) {
   const latest=record.revisions.at(-1).study;
   const concept=record.revisions.findLast(r=>r.study.study.stage==='conceptual').study;
   const baseline=importStudy(concept,undefined,provider,run);
-  return latest===concept?baseline:importStudy(latest,baseline,provider,run);
+  return latest===concept?baseline:importStudy({...latest,study:{...latest.study,conceptRevision:revision(baseline)}},baseline,provider,run);
 }
 
 function read(file) {
@@ -391,15 +442,28 @@ function read(file) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const usage = 'Usage: node scripts/design-fit.mjs record REPORT.json REFLECTION.json [PRIOR.json] | read RECORD.json | resume RECORD.json | robot STUDY.json [CONCEPT_REVIEW.json] | suggest PLAN.json | conceptual PLAN.json | preliminary CONCEPT_REPORT.json REFINEMENT.json | export REPORT.json | import STUDY.json [CANDIDATE_OR_CONCEPT_REPORT]';
+  const usage = 'Usage: node scripts/design-fit.mjs capabilities | template CONCEPT_REPORT.json | recover LEGACY_STUDY.json CONCEPT_REPORT.json | record REPORT.json REFLECTION.json [PRIOR.json] | read RECORD.json | resume RECORD.json | robot STUDY.json [CONCEPT_REVIEW.json] | suggest PLAN.json | conceptual PLAN.json | preliminary CONCEPT_REPORT.json REFINEMENT.json | export REPORT.json | import STUDY.json [CANDIDATE_OR_CONCEPT_REPORT]';
   try {
     const [stage,file,extra,...rest] = process.argv.slice(2);
-    if (stage === '--help') console.log(usage);
+    if (stage==='capabilities' && !file) console.log(JSON.stringify({
+      version:read(new URL('../plugin.json',import.meta.url)).version,
+      supports:['guided-project/v1','concept-revision','shortlist','template','recover']
+    }));
+    else if (stage === '--help') console.log(usage);
     else {
-      if (!file || (stage==='record' ? !extra || rest.length>1 : rest.length || (!['import','robot'].includes(stage) && Boolean(extra) !== (stage === 'preliminary')))) throw Error(usage);
+      if (!file || (stage==='record' ? !extra || rest.length>1 : rest.length || (!['import','robot'].includes(stage) && Boolean(extra) !== ['preliminary','recover'].includes(stage)))) throw Error(usage);
       const doc = read(file);
       let result;
       if (stage === 'read') process.stdout.write(recordMarkdown(doc));
+      else if (stage === 'template') result=refinementTemplate(doc);
+      else if (stage === 'recover') {
+        if (doc.study?.stage!=='preliminary' || 'conceptRevision' in doc.study)
+          throw Error('Recover only an unbound legacy preliminary study.');
+        const original=read(extra);
+        doc.study.conceptRevision=revision(original);
+        result=importStudy(doc,original);
+        result.cautions.push('Legacy baseline supplied manually. Original revision cannot be verified.');
+      }
       else if (stage === 'record') result=captureRecord(doc,read(extra),rest.length?read(rest[0]):undefined);
       else if (stage === 'resume') result=resumeRecord(doc);
       else if (stage === 'robot') result=reviewRobot(doc,extra ? read(extra) : undefined);

@@ -24,7 +24,7 @@ export function exampleProject({mechanism:k,task:t}) {
 
 export function grids(s,p) {
   const keys = Object.keys(exampleProject(s).axes);
-  if (!only(p,['schema','limit','weight','profiles','axes','maxMotors','choice','plan','risk','evidence','robustness']) ||
+  if (!only(p,['schema','limit','weight','profiles','axes','maxMotors','choice','plan','risk','evidence','robustness','shortlist']) ||
       p.schema!=='guided-project/v1' || !valid(p.limit) || !Number.isFinite(p.weight) || p.weight<0 || p.weight>100 ||
       !Number.isInteger(p.maxMotors) || p.maxMotors<1 || p.maxMotors>8 ||
       !only(p.axes,keys) || !Array.isArray(p.profiles) || p.profiles.length<1 || p.profiles.length>4 ||
@@ -44,6 +44,16 @@ export function grids(s,p) {
   if (size>256) throw Error(size+' combinations. Trim the lists or motor cap to 256 cases or fewer.');
   for (const k of ['plan','risk','evidence']) if (k in p && !note(p[k])) throw Error('Use 1–360 characters per note.');
   if ('choice' in p && (!only(p.choice,['reason']) || !note(p.choice.reason))) throw Error('Record the prototype rationale.');
+  // Case numbers change when the grid is edited. Only complete hardware travels.
+  if ('shortlist' in p) {
+    const list=p.shortlist, dimensions=[...keys,'free_rpm','stall_nm','motors'];
+    if (!Array.isArray(list) || list.length>3 || list.some(m=>
+      !only(m,dimensions) || !keys.every(k=>p.axes[k].includes(m[k])) ||
+      !Number.isInteger(m.motors) || m.motors<1 || m.motors>p.maxMotors ||
+      !p.profiles.some(([rpm,nm])=>rpm===m.free_rpm && nm===m.stall_nm)) ||
+      new Set(list.map(m=>dimensions.map(k=>m[k]).join(','))).size!==list.length)
+      throw Error('Shortlist up to three distinct cases from this grid by exact hardware.');
+  }
   return p.profiles.map(([free_rpm,stall_nm])=>({...p.axes,free_rpm,stall_nm,
     motors:Array.from({length:p.maxMotors},(_,i)=>i+1)}));
 }
