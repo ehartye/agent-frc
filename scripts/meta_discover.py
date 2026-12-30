@@ -213,7 +213,7 @@ def _materialize_alliances(
                     if d_ref is not None:
                         member["driver"] = d_ref.as_posix()
         dst = tmp_dir / f"alliance_{idx}.json"
-        dst.write_text(json.dumps(mat), encoding="utf-8")
+        dst.write_text(json.dumps(mat), encoding="utf-8", newline="\n")
         out_paths[aid] = dst
     return out_paths
 
