@@ -351,3 +351,52 @@ test('showcase-serve gzips large .glb responses from /__field-cache and static d
     assert.deepEqual(rawRes.body, largeGlb);
   }
 });
+
+test('showcase-serve streams .trace.json.gz raw without double-encoding and scanTree skips it as binary', async t => {
+  // Catches double-gzipping or missing application/gzip MIME on pre-compressed .trace.json.gz files, or scanTree choking on .gz.
+  const {gzipSync, gunzipSync} = await import('node:zlib');
+  const work = mkdtempSync(path.join(tmpdir(), 'showcase-trace-gz-'));
+  t.after(() => rmSync(work, {recursive: true, force: true}));
+
+  const payload = JSON.stringify({frames: Array.from({length: 400}, (_, i) => ({t: i * 0.1, x: i}))});
+  const rawBytes = Buffer.from(payload, 'utf8');
+  const gzBytes = gzipSync(rawBytes, {level: 6});
+  assert.ok(gzBytes.length > 0 && gzBytes[0] === 0x1f && gzBytes[1] === 0x8b);
+  writeFileSync(path.join(work, 'sample.trace.json.gz'), gzBytes);
+  writeFileSync(path.join(work, 'sample.trace.json'), rawBytes);
+
+  const server = createShowcaseServer(work);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const {port} = server.address();
+
+  const getWithGz = reqPath => new Promise((resolve, reject) => {
+    const req = http.request({host: '127.0.0.1', port, path: reqPath, headers: {'Accept-Encoding': 'gzip'}}, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks)}));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+
+  const preGzRes = await getWithGz('/sample.trace.json.gz');
+  assert.equal(preGzRes.status, 200);
+  assert.equal(preGzRes.headers['content-type'], 'application/gzip');
+  assert.equal(preGzRes.headers['content-encoding'], undefined, 'must NOT double-gzip .trace.json.gz');
+  assert.equal(Number(preGzRes.headers['content-length']), gzBytes.length);
+  assert.equal(preGzRes.headers['x-raw-content-length'], undefined);
+  assert.deepEqual(preGzRes.body, gzBytes);
+  assert.deepEqual(gunzipSync(preGzRes.body), rawBytes);
+
+  // Negative control: plain .trace.json >= 4 KB IS compressed on the fly with Content-Encoding: gzip
+  const plainRes = await getWithGz('/sample.trace.json');
+  assert.equal(plainRes.status, 200);
+  assert.equal(plainRes.headers['content-encoding'], 'gzip');
+  assert.deepEqual(gunzipSync(plainRes.body), rawBytes);
+
+  // scanTree cleanly skips .trace.json.gz as binary
+  const scanRes = scanTree(work);
+  assert.equal(scanRes.findings.length, 0);
+  assert.equal(scanRes.skippedBinary, 1);
+});

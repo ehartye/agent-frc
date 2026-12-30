@@ -354,7 +354,7 @@ test('pack_replay_viewer writes enriched soloAudit to both trace and manifest, a
   const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   const scriptsDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../scripts');
   const pyCode = `
-import json, sys
+import gzip, json, sys
 from pathlib import Path
 sys.path.insert(0, ${JSON.stringify(scriptsDir)})
 from concept_rehearsal import pack_replay_viewer, format_solo_cycle_report_text
@@ -395,7 +395,7 @@ out = pack_replay_viewer(
     hydrate_field=False,
 )
 man = json.loads((Path(out) / "manifest.json").read_text(encoding="utf-8"))
-packed_trace = json.loads((Path(out) / "solo-alpha-s1.trace.json").read_text(encoding="utf-8"))
+packed_trace = json.loads(gzip.decompress((Path(out) / "solo-alpha-s1.trace.json.gz").read_bytes()).decode("utf-8"))
 txt_pass = format_solo_cycle_report_text({"soloAudit": orig_audit, "stages": [{"stage": "acquire", "status": "ok", "count": 10, "timeS": 12.0}]})
 txt_fail = format_solo_cycle_report_text({
     "soloAudit": {**orig_audit, "actualTotalPts": 20.0, "deltaPts": -64.0, "allChecksPassed": False, "failureCodes": ["lane_fidelity_failed"]},
@@ -422,6 +422,78 @@ print(json.dumps({
   assert.equal(data.traceAudit.candidateId, 'alpha');
   assert.match(data.txtPass, /SOLO AUDIT PASS.*Expected 84\.0 \[64\.0-104\.0\] vs Actual 80\.0 \(delta -4\.0\)/);
   assert.match(data.txtFail, /SOLO AUDIT FAIL.*failures=\[lane_fidelity_failed\]/);
+});
+
+test('pack_replay_viewer emits .trace.json.gz, deduplicates identical traces safely, and cleans stale .trace.json', async t => {
+  // Catches uncompressed .trace.json writes, duplicate cp2-combo-*.trace.json.gz copies, or overwriting a shared trace file when one run changes.
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'concept-pack-dedupe-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const scriptsDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../scripts');
+  const pyCode = `
+import gzip, json, sys
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(scriptsDir)})
+from concept_rehearsal import pack_replay_viewer
+
+out_dir = Path(${JSON.stringify(tmp)}) / "replays"
+out_dir.mkdir(parents=True, exist_ok=True)
+(out_dir / "cp2-combo-a.trace.json").write_text("{}", encoding="utf-8")
+
+def make_trace(score):
+    return {
+        "schema": "agent-frc/concept-match@2",
+        "scenarioId": "combo-synth",
+        "title": "Combo Synth",
+        "durationS": 10.0,
+        "frames": [{"t": i * 0.1, "x": i} for i in range(100)],
+        "robotSpecs": {"B1": {"id": "a", "name": "A", "alliance": "BLUE"}},
+        "summary": {"mode": "physics3d", "blueMatchPoints": score, "redMatchPoints": 0.0},
+    }
+
+t1 = make_trace(50.0)
+pack_replay_viewer(out_dir, [t1], "Synthetic", run_id="cp2-combo-a", hydrate_field=False)
+pack_replay_viewer(out_dir, [t1], "Synthetic", run_id="cp2-combo-b", hydrate_field=False)
+man1 = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+by_id1 = {r["id"]: r for r in man1["runs"]}
+assert by_id1["cp2-combo-a"]["trace"] == "cp2-combo-a.trace.json.gz"
+assert by_id1["cp2-combo-b"]["trace"] == "cp2-combo-a.trace.json.gz"
+assert not (out_dir / "cp2-combo-b.trace.json.gz").exists()
+assert not (out_dir / "cp2-combo-a.trace.json").exists()
+raw_a = (out_dir / "cp2-combo-a.trace.json.gz").read_bytes()
+assert raw_a[:2] == b"\\x1f\\x8b"
+decoded_a = json.loads(gzip.decompress(raw_a).decode("utf-8"))
+assert decoded_a["summary"]["blueMatchPoints"] == 50.0
+assert decoded_a["frames"] == t1["frames"]
+
+# Negative control: non-identical trace gets its own file
+t2 = make_trace(75.0)
+pack_replay_viewer(out_dir, [t2], "Synthetic", run_id="cp2-combo-c", hydrate_field=False)
+man2 = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+by_id2 = {r["id"]: r for r in man2["runs"]}
+assert by_id2["cp2-combo-c"]["trace"] == "cp2-combo-c.trace.json.gz"
+assert (out_dir / "cp2-combo-c.trace.json.gz").is_file()
+
+# Negative control: re-packing cp2-combo-a with different bytes must NOT corrupt cp2-combo-b
+t3 = make_trace(90.0)
+pack_replay_viewer(out_dir, [t3], "Synthetic", run_id="cp2-combo-a", hydrate_field=False)
+man3 = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+by_id3 = {r["id"]: r for r in man3["runs"]}
+assert by_id3["cp2-combo-b"]["trace"] == "cp2-combo-a.trace.json.gz"
+assert by_id3["cp2-combo-a"]["trace"] != by_id3["cp2-combo-b"]["trace"]
+assert json.loads(gzip.decompress((out_dir / by_id3["cp2-combo-b"]["trace"]).read_bytes()).decode("utf-8"))["summary"]["blueMatchPoints"] == 50.0
+assert json.loads(gzip.decompress((out_dir / by_id3["cp2-combo-a"]["trace"]).read_bytes()).decode("utf-8"))["summary"]["blueMatchPoints"] == 90.0
+
+# Compact --json-out check in concept_rehearsal.py match and isolate handlers
+src = (Path(${JSON.stringify(scriptsDir)}) / "concept_rehearsal.py").read_text(encoding="utf-8")
+assert src.count('args.json_out.write_text(json.dumps(res, separators=(",", ":")) + "\\\\n"') == 2
+assert 'json.dumps(res, indent=2)' not in src
+print("PACK_DEDUPE_OK")
+`;
+  const { spawnSync } = await import('node:child_process');
+  const out = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
+  assert.equal(out.status, 0, out.stderr || out.stdout);
+  assert.match(out.stdout, /PACK_DEDUPE_OK/);
 });
 
 test('isolate attaches expectedSolo and soloAudit without re-simulating and fails --strict-qc when soloAudit fails',
@@ -654,7 +726,7 @@ test('pack_replay_viewer upserts/merges runs by ID by default without clobbering
   const scriptsDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../scripts');
 
   const pyCode = `
-import json, sys
+import gzip, json, sys
 from pathlib import Path
 sys.path.insert(0, ${JSON.stringify(scriptsDir)})
 from concept_rehearsal import pack_replay_viewer

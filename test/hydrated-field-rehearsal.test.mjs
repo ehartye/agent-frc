@@ -453,9 +453,9 @@ test('refresh-viewer updates viewer assets and stamps fieldCadSha256 without tou
     writeFileSync(path.join(replaysDir, 'index.html'), '<!-- stale-html -->\n');
     writeFileSync(path.join(replaysDir, 'replay.js'), '// stale-js\n');
 
-    const traceFiles = readdirSync(replaysDir).filter(f => f.endsWith('.trace.json') || f.endsWith('.native.json'));
+    const traceFiles = readdirSync(replaysDir).filter(f => f.endsWith('.trace.json.gz') || f.endsWith('.trace.json') || f.endsWith('.native.json'));
     assert.ok(traceFiles.length >= 2, 'expected trace and native JSON files');
-    const beforeTraces = new Map(traceFiles.map(f => [f, readFileSync(path.join(replaysDir, f), 'utf8')]));
+    const beforeTraces = new Map(traceFiles.map(f => [f, readFileSync(path.join(replaysDir, f))]));
     const beforeMtimes = new Map(traceFiles.map(f => [f, statSync(path.join(replaysDir, f)).mtimeMs]));
 
     const refRes = runConceptRehearsal(
@@ -482,7 +482,7 @@ test('refresh-viewer updates viewer assets and stamps fieldCadSha256 without tou
 
     // Existing trace JSON files completely untouched
     for (const f of traceFiles) {
-      assert.equal(readFileSync(path.join(replaysDir, f), 'utf8'), beforeTraces.get(f));
+      assert.deepEqual(readFileSync(path.join(replaysDir, f)), beforeTraces.get(f));
       assert.equal(statSync(path.join(replaysDir, f)).mtimeMs, beforeMtimes.get(f));
     }
 
