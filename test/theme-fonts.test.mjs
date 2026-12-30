@@ -2,8 +2,8 @@
  * @lane scheduled
  * @subject scripts/launch-training.mjs
  * @subject scripts/workflow-frame.mjs
- * @subject templates/training/
- * @subject templates/workflow-guide/
+ * @subject templates/training/content.html
+ * @subject templates/workflow-guide/frame.html
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

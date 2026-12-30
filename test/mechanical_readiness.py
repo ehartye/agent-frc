@@ -31,70 +31,38 @@ from compression_trial_pin import CompressionTrialPin
 
 
 class Readiness(unittest.TestCase):
-    def test_named_pair_cache_is_bound_to_independent_registration(self):
+    def test_named_pair_measurement_always_reads_canonical_step(self):
         from copy import deepcopy
-        from hashlib import sha256
         from unittest.mock import patch
-        from OCP.gp import gp_Trsf, gp_Vec
-        from OCP.TopLoc import TopLoc_Location
         import placed_pair_cache as cache
         from showcase_contacts import load_solids
 
         identities = {}
-        solids, _ = load_solids(self.root/self.s["step"]["file"], identities)
+        load_solids(self.root/self.s["step"]["file"], identities)
         left, right = sorted(identities)
         plan = {"schema":"agent-frc/placed-pairs@1","lineage":self.s["lineage"],
                 "leaves":identities,"pairs":[[left,right]]}
-        folder = self.root/"cache"
         pin = cache.run("register", self.root, plan)["indexSha256"]
-        self.assertEqual(cache.run("prepare", self.root, plan, folder)["indexSha256"], pin)
-        with self.assertRaises(FileExistsError):
-            cache.run("prepare", self.root, plan, folder)
-        with patch("placed_pair_cache.load_solids", side_effect=AssertionError("Unexpected full import")):
-            measured = cache.run("measure", self.root, plan, folder, pin)
-        self.assertEqual(measured["readFrom"], "placed-cache")
+        measured = cache.run("measure", self.root, plan, pin)
+        self.assertEqual(measured["readFrom"], "canonical-step")
+        self.assertEqual(measured["indexSha256"], pin)
         self.assertEqual(measured["pairs"][0]["status"], "measured")
         self.assertAlmostEqual(measured["pairs"][0]["opposedPlanarAreaMm2"], 100.)
-        path = folder/"index.json"
-        saved = path.read_bytes()
-        index = json.loads(saved)
-        moved = gp_Trsf()
-        moved.SetTranslation(gp_Vec(1,2,0))
-        wrong = cache.binary_solid(solids[left].Moved(TopLoc_Location(moved)))
-        changed = deepcopy(index)
-        changed["leaves"][left]["sha256"] = sha256(wrong).hexdigest()
-        (folder/(changed["leaves"][left]["sha256"]+".brep")).write_bytes(wrong)
-        path.write_bytes(cache.encoded(changed))
-        with self.assertRaisesRegex(ValueError, "independent full-source"):
-            cache.run("measure", self.root, plan, folder, pin)
-        changed["leaves"].pop(right)
-        path.write_bytes(cache.encoded(changed))
         with self.assertRaisesRegex(ValueError, "independent index"):
-            cache.run("measure", self.root, plan, folder, sha256(path.read_bytes()).hexdigest(), True)
-        path.write_bytes(saved)
-        blob = folder/(index["leaves"][left]["sha256"]+".brep")
-        blob.write_bytes(wrong)
-        with self.assertRaisesRegex(ValueError, "Cached"):
-            cache.run("measure", self.root, plan, folder, pin)
-        recovered = cache.run("measure", self.root, plan, folder, pin, True)
-        self.assertEqual(recovered["readFrom"], "canonical-step")
-        self.assertTrue(recovered["cacheFinding"])
-        self.assertEqual(recovered["pairs"], measured["pairs"])
+            cache.run("measure", self.root, plan, "0"*64)
+        with self.assertRaisesRegex(ValueError, "64-character"):
+            cache.run("measure", self.root, plan, "bad-pin")
         with self.assertRaises(ValueError):
-            cache.run("measure", self.root, {**plan,"wholeRobot":True}, folder, pin, True)
+            cache.run("measure", self.root, {**plan,"wholeRobot":True}, pin)
         other = deepcopy(plan)
         other["leaves"][right]["instance"] = "unrelated"
         with self.assertRaisesRegex(ValueError, "Missing or different"):
-            cache.run("measure", self.root, other, folder, pin, True)
-        pending = self.root/"new-cache"
-        with self.assertRaisesRegex(ValueError, "Missing or different"):
-            cache.run("prepare", self.root, other, pending)
-        self.assertFalse(pending.exists())
-        self.assertFalse(list(self.root.glob(".placed-pairs-*")))
-        self.assertEqual(cache.run("prepare", self.root, plan, pending)["indexSha256"], pin)
+            cache.run("measure", self.root, other, pin)
+        with self.assertRaisesRegex(ValueError, "Unsupported action"):
+            cache.run("prepare", self.root, plan)
         for impossible in (-1., 1001.):
             with patch("placed_pair_cache.boolean_measure", return_value=(impossible,True)):
-                contradiction = cache.run("measure", self.root, plan, pending, pin)["pairs"][0]
+                contradiction = cache.run("measure", self.root, plan, pin)["pairs"][0]
             self.assertEqual(contradiction["rawCommonMm3"], impossible)
             self.assertEqual(contradiction["status"], "open")
         def replace_during_import(path, found):
@@ -106,7 +74,7 @@ class Readiness(unittest.TestCase):
                 cache.run("register", self.root, plan)
         (self.root/self.s["step"]["file"]).write_bytes(b"another issue")
         with self.assertRaisesRegex(ValueError, "authority evidence"):
-            cache.run("measure", self.root, plan, folder, pin, True)
+            cache.run("measure", self.root, plan, pin)
 
     def test_bounded_source_comparison_retains_finished_rows_and_retries_partial_writes(self):
         from unittest.mock import patch
@@ -254,6 +222,9 @@ class Readiness(unittest.TestCase):
         try:
             from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
         except ImportError:
+            import os
+            if os.environ.get("FRC_TEST_REQUIRE_LIBRARY") == "1":
+                raise
             self.skipTest("Requires OpenCascade")
         from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
         from OCP.gp import gp_Pnt
@@ -974,6 +945,9 @@ class Readiness(unittest.TestCase):
             from OCP.gp import gp_Pnt
             from OCP.STEPControl import STEPControl_AsIs,STEPControl_Writer
         except ImportError:
+            import os
+            if os.environ.get("FRC_TEST_REQUIRE_LIBRARY") == "1":
+                raise
             self.skipTest("Install OCP to exercise the native measurement lane")
         from showcase_release import verify_candidate
         for x,expected in [(10,"pass"),(8,"fail")]:
@@ -1060,6 +1034,9 @@ class Readiness(unittest.TestCase):
             from OCP.gp import gp_Pnt,gp_Ax2,gp_Dir
             from OCP.STEPControl import STEPControl_AsIs,STEPControl_Writer
         except ImportError:
+            import os
+            if os.environ.get("FRC_TEST_REQUIRE_LIBRARY") == "1":
+                raise
             self.skipTest("Install OCP to exercise the native comparison")
         from component_shape import compare_components
         from showcase_contacts import load_solids

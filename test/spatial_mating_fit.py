@@ -12,7 +12,7 @@ import json
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-portable = os.environ.get("FRC_TEST_PROFILE") == "portable"
+portable = os.environ.get("FRC_TEST_PROFILE") == "portable" and os.environ.get("FRC_TEST_REQUIRE_LIBRARY") != "1"
 cad_test = unittest.skipIf(portable, "Run placed BRep controls in the qualified CAD test environment")
 if not portable:
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut

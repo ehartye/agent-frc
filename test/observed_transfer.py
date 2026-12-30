@@ -17,7 +17,10 @@ class ObservedTransfer(unittest.TestCase):
     def test_observed_delivery_reset_and_disconnected_guidance(self):
         try:
             from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-        except ImportError:self.skipTest("Requires OpenCascade")
+        except ImportError:
+            if os.environ.get("FRC_TEST_REQUIRE_LIBRARY") == "1":
+                raise
+            self.skipTest("Requires OpenCascade")
         import importlib.util
         from mechanical_fixture import SCRIPTS
         from loaded_transfer import replay
@@ -40,7 +43,10 @@ class ObservedTransfer(unittest.TestCase):
     def test_a_study_names_its_execution_inventory_as_a_project_file_with_no_variable(self):
         try:
             from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-        except ImportError:self.skipTest("Requires OpenCascade")
+        except ImportError:
+            if os.environ.get("FRC_TEST_REQUIRE_LIBRARY") == "1":
+                raise
+            self.skipTest("Requires OpenCascade")
         import importlib.util
         from mechanical_fixture import SCRIPTS
         from loaded_transfer import replay

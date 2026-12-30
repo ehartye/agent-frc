@@ -38,7 +38,7 @@ function runPy(code, envExtra = {}) {
 }
 
 test('enrich_replay_trace produces clean floor markings, sloped ramps, targetAlliance, scoringRing, scoreTimeline, orderedStock parity, replayEvents, robotSpecs, and aiFrames', {
-  skip: !KERNEL_OK && 'installed frc_design_kernel + game_model not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !KERNEL_OK && 'installed frc_design_kernel + game_model not available',
 }, () => {
   const pyScript = `
 import copy, hashlib, json, math, tempfile
@@ -454,7 +454,7 @@ with tempfile.TemporaryDirectory() as td:
 });
 
 test('concept_rehearsal.py match accepts --same-as-focal and --focal-slot and clones focal bot onto alliance partners', {
-  skip: !KERNEL_OK && 'installed frc_design_kernel + game_model not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !KERNEL_OK && 'installed frc_design_kernel + game_model not available',
 }, () => {
   const help = execFileSync(PYTHON, [REHEARSAL_PY, 'match', '--help'], {
     cwd: ROOT,
@@ -602,7 +602,7 @@ def mk_bot(cid, name, fx_in):
 });
 
 test('enrich_replay_trace reads native violation begin timestamps, deduplicates against liveViolations, and withholds penalty points until t >= begin', {
-  skip: !KERNEL_OK && 'installed frc_design_kernel + game_model not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !KERNEL_OK && 'installed frc_design_kernel + game_model not available',
 }, () => {
   const pyScript = `
 import hashlib, json

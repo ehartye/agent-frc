@@ -63,7 +63,11 @@ test('a colored export record binds the resolved palette, source assignment and 
 
 test('native STEP still agrees with the export record on repeated solid roles', {skip:process.env.FRC_TEST_PROFILE==='portable' && 'Run the CAD kernel and rendering controls at the qualified station'}, async t => {
   const available=spawnSync(python,['-c','import OCP, vtk, numpy'],{encoding:'utf8'});
-  if(available.status!==0){t.skip('Optional OCP, VTK and NumPy are required for native rendering');return;}
+  if(available.status!==0){
+    if(process.env.FRC_TEST_REQUIRE_LIBRARY==='1') assert.fail('Optional OCP, VTK and NumPy are required where FRC_TEST_REQUIRE_LIBRARY=1');
+    t.skip('Optional OCP, VTK and NumPy are required for native rendering');
+    return;
+  }
   const root=await mkdtemp(path.join(tmpdir(),'cad-native-colors-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   const fixture=fileURLToPath(new URL('./cad_appearance_fixture.py',import.meta.url));

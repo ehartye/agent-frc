@@ -191,13 +191,10 @@ Commission the current project's export lineage and copy the exact solid keys, i
 ```
 
 ```sh
-python PLUGIN/scripts/placed_pair_cache.py prepare PROJECT plan.json NEW_CACHE
 python PLUGIN/scripts/placed_pair_cache.py register PROJECT plan.json
-python PLUGIN/scripts/placed_pair_cache.py measure PROJECT plan.json NEW_CACHE --index-sha256 REGISTERED_DIGEST --fallback
+python PLUGIN/scripts/placed_pair_cache.py measure PROJECT plan.json --expected-index-sha256 REGISTERED_DIGEST
 ```
 
-Run `register` against the canonical files in a separate process. Keep its `indexSha256` in the commissioning record, independently of the cache. Use that value for `measure`. Prepare only in a fresh directory. Preparation publishes a complete directory in one rename. A failed preparation can be retried at the same unused destination. Keep source files and cache quiescent during a run.
-
-Every read verifies the active Fusion source, export lineage, method bytes and selected pairs. Each cached solid must match the commissioned pose and reproduce its entire mesh-free binary BRep after decoding. Some legitimate solids change encoding on this round trip. With `--fallback`, a fresh canonical import must reproduce the independent index before the tool measures the pairs. The receipt records the failed cache check and which geometry it used.
+Every `register` and `measure` call reads the canonical Fusion STEP directly—no intermediate `.brep` disk cache is retained. Optionally pass `--expected-index-sha256` from an independent `register` call to confirm the canonical read matches the commissioned index digest. Every read verifies the active Fusion source, export lineage, method bytes and selected pairs. Keep source files quiescent during a run.
 
 Each row gives minimum distance in mm, raw common volume in mm³ with its topology validity, and coincident opposed planar face area in mm². A positive area can help locate a seat; check its load direction, contact and retention separately. Read `measured` as a completed measurement. An invalid Boolean, negative common volume or common volume above the integrated volume of either member leaves its row open. The recorded volume ceiling includes an estimated integration error. Results cover the listed pairs at this saved pose; run the full census and commissioned motion studies for release.

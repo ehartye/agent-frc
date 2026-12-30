@@ -415,7 +415,7 @@ function hasKernelRuntime() {
 }
 
 test('concept-tournament CLI enforces --solo-foundation / --require-solo-foundation gate (failing controls + passing control)', {
-  skip: !hasKernelRuntime() && 'installed frc_design_kernel + game_model not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !hasKernelRuntime() && 'installed frc_design_kernel + game_model not available',
 }, async t => {
   const root = mkdtempSync(path.join(tmpdir(), 'agent-frc-solo-gate-cli-'));
   t.after(() => rmSync(root, {recursive: true, force: true}));

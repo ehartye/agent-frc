@@ -1,5 +1,5 @@
 /**
- * @lane merge
+ * @lane scheduled
  * @subject examples/swerve/check-encoders.mjs
  */
 import test from 'node:test';

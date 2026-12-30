@@ -64,10 +64,12 @@ test('robot-limit-scope.py normalizes dict excludes and derives extension/mass c
   assert.ok(scopeSrc.includes('e["ref"] if isinstance(e, dict)'));
 });
 
-test('concept_study_eval.py supports inspect-basis and JSONL checkpoint resume', () => {
+test('concept_study_eval.py supports inspect-basis and removes partial checkpoint resume', () => {
   const evalSrc = readFileSync(path.join(REPO, 'scripts', 'concept_study_eval.py'), 'utf8');
   assert.ok(evalSrc.includes('inspect-basis'));
-  assert.ok(evalSrc.includes('checkpointPath'));
+  assert.ok(!evalSrc.includes('checkpointPath'));
+  assert.ok(!evalSrc.includes('studyKey'));
+  assert.ok(!evalSrc.includes('.partial.jsonl'));
   assert.ok(evalSrc.includes('as_completed'));
   assert.ok(!evalSrc.includes('imap_unordered'));
 });

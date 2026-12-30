@@ -17,7 +17,7 @@ export function validateWitnessReceipt(r) {
   const errors=[];
   if (!exact(r,['schema','id','basis','pins','coverage','method','witnesses'],'receipt',errors)) return {valid:false,errors};
   const v2=r.schema==='agent-frc/native-witness@2';
-  if (!v2&&r.schema!=='agent-frc/native-witness@1') errors.push('unsupported schema');
+  if (!v2) errors.push('unsupported schema (use agent-frc/native-witness@2)');
   if (!text(r.id)) errors.push('id required');
   if (!['synthetic-test','native-execution'].includes(r.basis)) errors.push('basis unsupported');
   pins(r.pins,'pins',errors);
@@ -79,7 +79,7 @@ export function validateWitnessManifest(m) {
   const errors=[];
   if(!exact(m,['schema','pins','methodPolicy','witnesses'],'manifest',errors))return {valid:false,errors};
   const v2=m.schema==='agent-frc/native-witness-manifest@2';
-  if(!v2&&m.schema!=='agent-frc/native-witness-manifest@1')errors.push('unsupported manifest schema');
+  if(!v2)errors.push('unsupported manifest schema (use agent-frc/native-witness-manifest@2)');
   pins(m.pins,'manifest.pins',errors);
   if(!Array.isArray(m.witnesses)||!m.witnesses.length||m.witnesses.length>10000)errors.push('manifest witnesses must be nonempty bounded array');
   const rows=[];
@@ -87,7 +87,7 @@ export function validateWitnessManifest(m) {
     if(!exact(w,['id','stateHash','pair','rotating','phase',...(v2?['representations','transformRegistrationHash']:[])],'manifest.witness',errors))continue;
     rows.push({...w,conservativeContact:false,solidValid:false,booleanStatus:'not-run',overlapVolume:null});
   }
-  const derived={schema:v2?'agent-frc/native-witness@2':'agent-frc/native-witness@1',id:'manifest-validation',basis:'synthetic-test',pins:m.pins,coverage:{expectedWitnessIds:rows.map(w=>w.id),complete:true},method:m.methodPolicy,witnesses:rows};
+  const derived={schema:'agent-frc/native-witness@2',id:'manifest-validation',basis:'synthetic-test',pins:m.pins,coverage:{expectedWitnessIds:rows.map(w=>w.id),complete:true},method:m.methodPolicy,witnesses:rows};
   errors.push(...validateWitnessReceipt(derived).errors);
   return {valid:errors.length===0,errors};
 }
@@ -107,5 +107,5 @@ export function assessWitnessManifest(r,m) {
       return {status:'unknown',reason:'witness-state-mismatch',witnessId:w.id,witnesses:[]};
   }
   const result=assessWitnessReceipt(r,m.pins);
-  return {...result,expectationScope:r.schema==='agent-frc/native-witness@2'?'independent-inventory-state-phase-method-representation-registration':'independent-inventory-state-phase-method',limitations:[...(result.limitations??[]),'The manifest must be independently prepared and verified, not generated from the receipt being checked.','Finite registered witnesses and declared native results remain producer evidence, not continuous clearance or authenticity proof.','Physical contact, compliant forces and supported physics remain unknown. Version 1 does not declare operand representation or installed-transform registration.']};
+  return {...result,expectationScope:'independent-inventory-state-phase-method-representation-registration',limitations:[...(result.limitations??[]),'The manifest must be independently prepared and verified, not generated from the receipt being checked.','Finite registered witnesses and declared native results remain producer evidence, not continuous clearance or authenticity proof.','Physical contact, compliant forces and supported physics remain unknown.']};
 }

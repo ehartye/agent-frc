@@ -118,6 +118,13 @@ test('CLI retains manifest schema, subtitle and compatibility checks', t => {
   assert.match(run().stderr, /\.codex-plugin\/plugin\.json: version-mismatch/);
 });
 
+test('oversized SKILL.md body is rejected for cross-host truncation safety', () => {
+  const oversized = valid + 'x'.repeat(24001);
+  assert.deepEqual(codes(oversized), ['body-too-large']);
+  const exact = valid + 'x'.repeat(24000 - Buffer.byteLength('# Example\n', 'utf8'));
+  assert.deepEqual(codes(exact), []);
+});
+
 test('packaged SKILL.md files pass metadata, description-budget, and substitution checks; conceptual skill links storage-regime guidance', () => {
   const skillsDir = path.join(root, 'skills');
   const entries = fs.readdirSync(skillsDir, { withFileTypes: true })

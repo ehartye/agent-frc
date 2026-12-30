@@ -120,7 +120,7 @@ export function computeEvalTimeoutMs({planned = 1, mode = 'kinematic', budgetSec
   return Math.max(300_000, budgetMs);
 }
 
-async function invokeEval(python, cmd, request, {timeoutMs = 300000, planned = 0, mode = 'kinematic', allowLong = false, checkpointPath = null, log = () => {}} = {}) {
+async function invokeEval(python, cmd, request, {timeoutMs = 300000, planned = 0, mode = 'kinematic', allowLong = false, log = () => {}} = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-study-eval-'));
   const reqFile = path.join(dir, 'request.json');
   try {
@@ -164,9 +164,8 @@ async function invokeEval(python, cmd, request, {timeoutMs = 300000, planned = 0
       const advice = allowLong
         ? 'increase --workers or --budget-seconds'
         : 'increase --workers, --budget-seconds, or pass --allow-long';
-      const resume = checkpointPath ? ` Completed trials were saved to ${checkpointPath}; rerun to resume.` : '';
       throw Error(
-        `concept_study_eval timed out after ${Math.round(timeoutMs / 1000)}s while running ${planned} ${mode} matches (${advice}).${resume}`,
+        `concept_study_eval timed out after ${Math.round(timeoutMs / 1000)}s while running ${planned} ${mode} matches (${advice}).`,
       );
     }
     if (res.error || res.status !== 0) {
@@ -230,7 +229,7 @@ export async function compareKernelConcepts(
   study,
   expansion,
   documents,
-  {dir, projectRoot, gameRuntime, maxMatches, allowLong, workers, budgetSeconds, outPath, strictQc, kickoffDir = null, log = () => {}, runtimeResolver = resolveGameRuntime} = {},
+  {dir, projectRoot, gameRuntime, maxMatches, allowLong, workers, budgetSeconds, strictQc, strictQcAllBots, kickoffDir = null, log = () => {}, runtimeResolver = resolveGameRuntime} = {},
 ) {
   if (study?.schema !== STUDY_SCHEMA || study.profile !== undefined || !label(study.id) || !['blue', 'red'].includes(study.side)) {
     throw Error('Supply an agent-frc/concept-study@2 concept study with an ID and focal side (blue or red).');
@@ -510,26 +509,23 @@ export async function compareKernelConcepts(
   ];
 
   const effWorkers = workers ?? study.workers ?? 4;
-  const checkpointPath = outPath ? `${outPath}.partial.jsonl` : null;
-  const studyKey = createHash('sha256')
-    .update(JSON.stringify({id: study.id, revision: preRules.kernelRevision, mode, seconds: study.seconds ?? null, seeds, contexts: contexts.map(c => c.id), candidates: activeCandidates.map(c => c.id)}))
-    .digest('hex')
-    .slice(0, 16);
+  const effStrictQc = Boolean(strictQc || study.strictQc);
+  const effStrictQcAllBots = Boolean(strictQcAllBots || study.strictQcAllBots);
   const timeoutMs = computeEvalTimeoutMs({planned, mode, budgetSeconds: budgetSeconds ?? 300, allowLong: Boolean(allowLong), workers: effWorkers});
   const evalOut = await invokeEval(python, 'evaluate', {
     studyId: study.id,
     side: study.side,
     mode,
+    solo: Boolean(study.solo),
     seconds: study.seconds ?? null,
     seeds,
     workers: workers ?? study.workers ?? null,
     allowLong: Boolean(allowLong),
-    strictQc: Boolean(strictQc ?? study.strictQc ?? false),
+    strictQc: effStrictQc,
+    strictQcAllBots: effStrictQcAllBots,
     allowViolations: Boolean(study.allowViolations ?? false),
     budgetSeconds: budgetSeconds ?? 300,
     rateLimits: study.rateLimits ?? null,
-    checkpointPath,
-    studyKey,
     contexts,
     candidates: activeCandidates.map(role => {
       const baseId = role.id.split('@')[0];
@@ -542,14 +538,11 @@ export async function compareKernelConcepts(
         overrides: overridesByRole.has(role.id) ? baseOv : variantOverridesFor(baseOv, role.id),
       };
     }),
-  }, {timeoutMs, planned, mode, allowLong: Boolean(allowLong), checkpointPath, log});
+  }, {timeoutMs, planned, mode, allowLong: Boolean(allowLong), log});
 
   if (evalOut.status === 'stopped') {
     log('Stopped after probe batch: projected ' + evalOut.projectedSeconds + 's exceeds budget (use --allow-long or --budget-seconds to continue).');
     return {status: 'stopped', reason: evalOut.reason ?? 'time-budget', projectedSeconds: evalOut.projectedSeconds, planned};
-  }
-  if (checkpointPath) {
-    rmSync(checkpointPath, {force: true});
   }
 
   const rules = {...evalOut.rules, kernelRevision: revision ?? study.kernelRevision ?? null};
@@ -569,11 +562,14 @@ export async function compareKernelConcepts(
       ...(complete ? {} : {reason: evalOut.openReason || 'At least one kernel trial has an incomplete match-point score.'}),
       plannedMatches: evalOut.plannedMatches,
       workers: evalOut.workers ?? 1,
-      strictQc: Boolean(evalOut.strictQc ?? strictQc ?? study.strictQc ?? false),
+      strictQc: Boolean(evalOut.strictQc ?? effStrictQc),
+      strictQcAllBots: Boolean(evalOut.strictQcAllBots ?? effStrictQcAllBots),
       allowViolations: Boolean(evalOut.allowViolations ?? study.allowViolations ?? false),
       qcPassed: evalOut.qcPassed ?? true,
       qcFailureCount: evalOut.qcFailureCount ?? 0,
       totalViolations: evalOut.totalViolations ?? 0,
+      ...(evalOut.ecosystemQcWarnings?.length ? {ecosystemQcWarnings: evalOut.ecosystemQcWarnings} : {}),
+      ...(evalOut.foulMarkers?.length ? {foulMarkers: evalOut.foulMarkers} : {}),
       ...(evalOut.summary ? {summary: evalOut.summary} : {}),
       ...(evalOut.rateLimitsInEffect ? {rateLimitsInEffect: evalOut.rateLimitsInEffect} : {}),
       ...(evalOut.rateLimitedCandidates?.length ? {rateLimitedCandidates: evalOut.rateLimitedCandidates} : {}),

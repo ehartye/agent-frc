@@ -13,6 +13,7 @@ import {fileURLToPath} from 'node:url';
 test('resolve inherited, overridden and project-specific CAD colors', async t => {
   const python = process.platform === 'win32' ? 'python' : 'python3';
   if (spawnSync(python, ['--version']).error?.code === 'ENOENT') {
+    if (process.env.FRC_TEST_REQUIRE_LIBRARY === '1') assert.fail('Python is required where FRC_TEST_REQUIRE_LIBRARY=1');
     return t.skip('Python is required for the CAD palette tool.');
   }
   const root = await mkdtemp(path.join(tmpdir(), 'component-palette-'));

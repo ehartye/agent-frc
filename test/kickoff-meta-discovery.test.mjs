@@ -1,6 +1,6 @@
 /** @lane merge
  * @subject scripts/meta_discover.py
- * @subject examples/concept-rehearsal/
+ * @subject examples/concept-rehearsal/scenario.json
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -161,7 +161,7 @@ test('shipped kickoff proposal and student-pod alliance examples and CLI --help 
 });
 
 test('end-to-end proposal:check, kickoff:seed-cast, folder-driven meta:discover tournament, ecosystem export and --mirror-slot work with installed kernel', {
-  skip: !hasKernel() && 'installed frc_design_kernel / game_model not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !hasKernel() && 'installed frc_design_kernel / game_model not available',
 }, () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-meta-'));
   try {
@@ -406,7 +406,7 @@ print("WAVE1_UNIT_CHECKS_OK")
 });
 
 test('shipped example concept-rehearsal scenario runs cleanly and invalid proposals/scenarios exit 2 without traceback', {
-  skip: !hasKernel() && 'installed frc_design_kernel + game_model not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !hasKernel() && 'installed frc_design_kernel + game_model not available',
 }, t => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-wave1-cli-'));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));

@@ -112,7 +112,7 @@ print("DECLINE_REASONS_OK")
 });
 
 test('Wave 10: ProcessPoolExecutor workers=2 and proposal_check real-Season scoring work against pinned kernel', {
-  skip: !hasKernel() && 'installed frc_design_kernel / game_model not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !hasKernel() && 'installed frc_design_kernel / game_model not available',
 }, () => {
   const script = `
 import inspect, sys

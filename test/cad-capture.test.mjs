@@ -14,7 +14,11 @@ const script=name=>fileURLToPath(new URL('../scripts/'+name,import.meta.url));
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const json=(file,data)=>writeFile(file,JSON.stringify(data));
 test('rehashed blank views and same-area mirrored marks fail the capture review',async t=>{
-  if(spawnSync(python,['-c','from PIL import Image']).status!==0){t.skip('Pillow is required for optional pixel evidence');return;}
+  if(spawnSync(python,['-c','from PIL import Image']).status!==0){
+    if(process.env.FRC_TEST_REQUIRE_LIBRARY==='1') assert.fail('Pillow is required where FRC_TEST_REQUIRE_LIBRARY=1');
+    t.skip('Pillow is required for optional pixel evidence');
+    return;
+  }
   const sample=spawnSync(python,[script('cad_capture.py'),'.','examples/swerve/capture-review.json'],{encoding:'utf8'});
   assert.equal(sample.status,0,sample.stderr);assert.equal(JSON.parse(sample.stdout).exactReferenceBytes,true);
   const dir=await mkdtemp(path.join(tmpdir(),'cad-capture-'));

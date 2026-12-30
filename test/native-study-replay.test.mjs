@@ -108,5 +108,6 @@ test('Fusion adapter verifies a reused source and executes temporary queries aga
     assert.equal(result.status, 0, result.stderr);
     return;
   }
+  if (process.env.FRC_TEST_REQUIRE_LIBRARY === '1') assert.fail('Python 3 is required where FRC_TEST_REQUIRE_LIBRARY=1');
   t.skip('Python 3 is required to run the synthetic Fusion host tests');
 });

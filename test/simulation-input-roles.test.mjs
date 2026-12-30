@@ -1,5 +1,5 @@
 /**
- * @lane merge
+ * @lane scheduled
  * @subject examples/simulation-input-roles/produce.mjs
  */
 import test from 'node:test';

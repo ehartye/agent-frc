@@ -56,7 +56,8 @@ export const stages = [
       ['Describe and rehearse a concept bot (swerve default, differential/tank, mecanum, other)', 'docs/concept-bots.md'],
       ['Composable behaviors, driver profiles and custom escape hatch', 'docs/concept-behaviors.md'],
       ['Screen a concept against official robot limits', 'docs/concept-bots.md#screen-a-concept-against-native-robot-limits'],
-      ['Rank concept bots in a concept study', 'docs/concept-study.md'],
+      ['Rank concept bots in a concept study (focal-scoped strictQc & visible foul markers)', 'docs/concept-study.md'],
+      ['CP4 tournament, retrievalSweep, and off-focal foul markers', 'docs/kickoff-checkpoints.md#cp4--tournament-rankings-selection-and-handoff-to-preliminary-design-frc-conceptual-design'],
       ['Promote a concept to Preliminary Design, or retest/waive an outgrown bound', 'docs/concept-study.md#hand-off-to-preliminary-design'],
       ['Trace partner custody through the final reset', 'docs/alliance-completion.md']
     ]

@@ -158,6 +158,8 @@ When `concept:study` runs on a non-solo study with `--candidate-pool` / `--requi
 ## CP4 — Tournament rankings, selection, and handoff to Preliminary Design (`frc-conceptual-design`)
 
 1. **Run `concept:study` and review the full evidence.** Compare candidate rankings, `partnerVersatility`, break-even fragility (`breakEvenInterval`), official limit screens, and packed 3D replays.
+   - **Focal-scoped `strictQc` & off-focal foul markers:** Under `--strict-qc` (or `study.strictQc: true`), `qcFailureCount` / `qcPassed` gate on the **focal** robot's `matchQc` failures, focal native rule violations (unless `allowViolations: true`), and `soloAudit` failures. Off-focal robot/human/alliance incidents populate `ecosystemQcWarnings` without failing a focal-scoped run (pass `--strict-qc-all-bots` or set `study.strictQcAllBots: true` to fail on all 6 bots). Every trial, packed replay `manifest.json` entry, study HTML report, showcase card/reel, and replay HUD always renders visible foul badges for both focal and off-focal bots (e.g. `Foul · B1 (focal)` vs. `Foul · R2 (off-focal)`).
+   - **Retrieval sweep (`retrievalSweep`):** Concept studies can opt into `retrievalSweep` curves when evaluating pickup robustness across approach geometry and piece placement. Keep sweep curves matched to a single simulation fidelity tier (`kinematic` or `physics3d`).
 2. **Record the team's selection with `concept:select`.**
 
    ```sh

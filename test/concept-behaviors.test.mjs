@@ -71,7 +71,7 @@ test('shipped concept behavior, driver and ecosystem teaching examples exist and
 });
 
 test('concept_rehearsal.py inspect-behavior, ecosystems, custom behaviors and failing controls work with installed kernel', {
-  skip: !hasKernelTrials() && 'installed frc_design_kernel trials/driver_profile not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !hasKernelTrials() && 'installed frc_design_kernel trials/driver_profile not available',
 }, () => {
   // 1. Validate shipped examples through kernel loaders + failing control for unsafe custom behavior
   const checkScript = `
@@ -217,7 +217,7 @@ function hasKernelMujoco() {
 }
 
 test('public 3D Field Lab generator produces 4 physics3d runs with world meshes, foul, custom provenance and native receipts', {
-  skip: !hasKernelMujoco() && 'installed frc_design_kernel + mujoco not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !hasKernelMujoco() && 'installed frc_design_kernel + mujoco not available',
 }, () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-public-3d-lab-'));
   try {

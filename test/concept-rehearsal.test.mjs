@@ -274,7 +274,14 @@ cse._collect_study_basis = lambda req: (
     {"season": "synthetic", "game": "Synthetic", "documents": [], "gameInput": {}, "eventContext": {"level": "QUALIFICATION", "events": []}, "reading": None, "modelVersion": 1},
 )
 cse._load_scenario_and_run = lambda *a, **kw: {
-    "nativeOutcome": {"readings": [{"score": {"alliances": {"BLUE": {"match_points": {"si": 30}}, "RED": {"match_points": {"si": 10}}}}, "undecided": []}]},
+    "nativeOutcome": {"readings": [{
+        "score": {"alliances": {"BLUE": {"match_points": {"si": 30}}, "RED": {"match_points": {"si": 10}}}},
+        "undecided": [],
+        "violations": [
+            {"rule": "G401", "robot": "B1", "alliance": "BLUE", "begin": 10.0, "cost": {"opponent_points": 5}},
+            {"rule": "G401", "robot": "B1", "alliance": "BLUE", "begin": 20.0, "cost": {"opponent_points": 5}},
+        ],
+    }]},
     "summary": {
         "violationCount": 2,
         "capturedCounts": {"B1": 4},
@@ -331,7 +338,7 @@ print(json.dumps({
   assert.equal(data.strictFail.qcPassed, false);
   assert.equal(data.strictFail.qcFailureCount, 1);
   assert.equal(data.strictFail.totalViolations, 2);
-  assert.ok(data.strictFail.warnings.some(w => /2 native rule violation/.test(w)));
+  assert.ok(data.strictFail.warnings.some(w => /2 focal native rule violation/.test(w)));
   assert.equal(data.strictAllowed.qcPassed, true);
   assert.equal(data.strictAllowed.qcFailureCount, 0);
   assert.equal(data.run.roleId, 'bot-a');

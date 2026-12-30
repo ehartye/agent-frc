@@ -81,7 +81,8 @@ test('the stock page keeps the reference region order, control placement, labels
   assert.ok(fitted.inside && fitted.share >= 0.35 && fitted.share <= 0.85, 'robot framed on load: ' + JSON.stringify(fitted));
   assert.equal(fitted.fieldOutside, true, 'the fit excludes the field fixture, which lies beyond the robot');
   for (const width of [1280, 1600, 1920, 961]) {
-    const g = await probePage(dir, url, structure, {width, height: 1000});
+    const waitStatus = `for(let i=0;i<40&&!/·/.test(document.querySelector('#state').textContent);i++)await new Promise(r=>setTimeout(r,50));`;
+    const g = await probePage(dir, url, waitStatus + structure, {width, height: 1000});
     assert.ok(!g.probeError, g.probeError);
     const at = width + ' px: ';
     assert.deepEqual([...g.regions].sort((a, b) => a - b), g.regions, at + 'regions in reference order: header, viewer row, resources, ledgers, checks, evidence, decision, notes');

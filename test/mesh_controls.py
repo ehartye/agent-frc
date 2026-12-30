@@ -13,6 +13,9 @@ class MeshComparisons(unittest.TestCase):
         try:
             from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
         except ImportError:
+            import os
+            if os.environ.get("FRC_TEST_REQUIRE_LIBRARY") == "1":
+                raise
             self.skipTest("Requires OpenCascade")
         from OCP.BRepMesh import BRepMesh_IncrementalMesh
         from OCP.StlAPI import StlAPI_Writer
@@ -138,7 +141,11 @@ class MeshComparisons(unittest.TestCase):
     def test_different_diagonal_complete_surface_and_shift(self):
         try:
             import vtk
-        except ImportError:self.skipTest("Requires VTK surface locator")
+        except ImportError:
+            import os
+            if os.environ.get("FRC_TEST_REQUIRE_LIBRARY") == "1":
+                raise
+            self.skipTest("Requires VTK surface locator")
         from mesh_surface import compare_parts
         a=(0,0,0);b=(2,0,0);c=(2,2,0);d=(0,2,0)
         front=[(a,b,c),(a,c,d)];reverse=[(a,b,d),(b,c,d)]

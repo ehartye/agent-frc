@@ -1,5 +1,7 @@
+# @lane merge
+# @subject scripts/impact-load-envelope.py
 import importlib.util,pathlib,unittest,math,json
-s=importlib.util.spec_from_file_location('impact',pathlib.Path(__file__).with_name('impact-load-envelope.py'));m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+s=importlib.util.spec_from_file_location('impact',pathlib.Path(__file__).resolve().parents[1]/'scripts'/'impact-load-envelope.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
 class Tests(unittest.TestCase):
  def test_equal_mass(self):
   a=m.scenario(50,50,4,.05);self.assertEqual(a['reducedMassKg'],25);self.assertEqual(a['relativeEnergyJ'],200);self.assertEqual(a['centralInelasticImpulseNs'],100);self.assertEqual(a['averageCompressionForceN'],4000);self.assertEqual(a['ownDeltaVMps'],2)

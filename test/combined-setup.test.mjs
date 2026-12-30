@@ -34,7 +34,10 @@ test('mixed tasks require both bindings and retain the stronger shared NumPy req
 
 test('the actual Python process preserves project and fallback precedence and reports import exceptions',t=>{
   const python=['python','python3'].find(exe=>spawnSync(exe,['-S','-c','import importlib.metadata']).status===0);
-  if(!python)return t.skip('Requires a Python interpreter with importlib.metadata');
+  if(!python){
+    if(process.env.FRC_TEST_REQUIRE_LIBRARY==='1') assert.fail('Requires a Python interpreter with importlib.metadata where FRC_TEST_REQUIRE_LIBRARY=1');
+    return t.skip('Requires a Python interpreter with importlib.metadata');
+  }
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'paired-libraries-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const project=path.join(root,'project'),fallback=path.join(root,'fallback');

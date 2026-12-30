@@ -77,12 +77,13 @@ test('deep ancestry resolves iteratively and instance IDs remain distinct',()=>{
   o.bodies[1].occurrenceId='node-2999';e.bodies[0].occurrenceId='node-2999';
   assert.equal(compareNativeIdentity(e,o).status,'matched');
 });
+import {fileURLToPath} from 'node:url';
 test('CLI distinguishes match, mismatch and malformed input without modifying evidence',t=>{
   const base=fs.realpathSync(os.tmpdir()),dir=fs.mkdtempSync(path.join(base,'frc-identity-'));
   t.after(()=>{assert.equal(path.dirname(dir),base);fs.rmSync(dir,{recursive:true});});
   const [e,o]=fixture(),ef=path.join(dir,'expected.json'),of=path.join(dir,'observed.json');
   fs.writeFileSync(ef,JSON.stringify(e));fs.writeFileSync(of,JSON.stringify(o));
-  const command=path.resolve('scripts/check-native-identity.mjs');
+  const command=fileURLToPath(new URL('../scripts/check-native-identity.mjs',import.meta.url));
   const run=()=>spawnSync(process.execPath,[command,ef,of],{encoding:'utf8',shell:false});
   assert.equal(run().status,0);assert.equal(fs.readFileSync(of,'utf8'),JSON.stringify(o));
   o.bodies.pop();fs.writeFileSync(of,JSON.stringify(o));assert.equal(run().status,1);

@@ -33,7 +33,7 @@ jobs:
       - name: Fetch pinned design kernel for portable kernel tests and import checks
         run: |
           git init -q "$RUNNER_TEMP/frc-design-kernel"
-          git -C "$RUNNER_TEMP/frc-design-kernel" fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git d21d849997b21cbc4c5d8d1eb9e70ba7f335753c
+          git -C "$RUNNER_TEMP/frc-design-kernel" fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git d6e284e168d8b565cd6dd21269761994dd2dfe0c
           git -C "$RUNNER_TEMP/frc-design-kernel" checkout -q FETCH_HEAD
           echo "PYTHONPATH=$RUNNER_TEMP/frc-design-kernel" >> "$GITHUB_ENV"
       - name: Verify Python kernel imports against pinned design kernel
@@ -94,12 +94,19 @@ jobs:
           python-version: '3.14'
           cache: pip
           cache-dependency-path: .github/workflows/workflow-guide.yml # the pinned versions are in this file
-      # The same interpreter and kernel versions as the defaults of .github/workflows/design-publication.yml, so that install is exercised here.
+      # The same interpreter and kernel versions used for the layout check and audit jobs below.
       - if: steps.reach.outputs.run == 'true' || steps.reach.outputs.library == 'true' || steps.reach.outputs.audit == 'true'
         run: python -m pip install "cadquery-ocp==8.0.1.0.0" "numpy==2.5.3"
-      # Install the exact design library commit pinned in scripts/game-runtime.mjs.
-      - if: steps.reach.outputs.library == 'true' || steps.reach.outputs.audit == 'true'
-        run: python -m pip install "git+https://github.com/ehartye/frc-design-kernel@d21d849997b21cbc4c5d8d1eb9e70ba7f335753c"
+      # Fetch the exact design kernel commit pinned in scripts/game-runtime.mjs (unified with check and build).
+      # Register it via a site-packages .pth file so isolated `python -I` subprocesses can import it.
+      - if: steps.reach.outputs.run == 'true' || steps.reach.outputs.library == 'true' || steps.reach.outputs.audit == 'true'
+        name: Fetch pinned design kernel
+        run: |
+          git init -q "$RUNNER_TEMP/frc-design-kernel"
+          git -C "$RUNNER_TEMP/frc-design-kernel" fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git d6e284e168d8b565cd6dd21269761994dd2dfe0c
+          git -C "$RUNNER_TEMP/frc-design-kernel" checkout -q FETCH_HEAD
+          python -c "import os, pathlib, site; p = pathlib.Path(site.getsitepackages()[0]) / 'frc-design-kernel.pth'; p.write_text(os.environ['RUNNER_TEMP'] + '/frc-design-kernel\n', encoding='utf-8')"
+          echo "PYTHONPATH=$RUNNER_TEMP/frc-design-kernel" >> "$GITHUB_ENV"
       # Checks an invented design source with the design library and rejects interference, a floating solid, an
       # overweight ledger and stale generated solids.
       - if: steps.reach.outputs.library == 'true'
@@ -129,12 +136,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ehartye/frc-design-kernel
-          ref: d21d849997b21cbc4c5d8d1eb9e70ba7f335753c
-          path: .kernel-practice-source
-          persist-credentials: false
+      - name: Fetch pinned design kernel source for guide build
+        run: |
+          git init -q .kernel-practice-source
+          git -C .kernel-practice-source fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git d6e284e168d8b565cd6dd21269761994dd2dfe0c
+          git -C .kernel-practice-source checkout -q FETCH_HEAD
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
@@ -148,6 +154,37 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: artifacts/workflow-guide
+  kernel-main-canary:
+    name: Kernel main HEAD canary
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
+    env:
+      KERNEL_CANARY_REPO: https://github.com/ehartye/frc-design-kernel.git
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: .github/workflows/workflow-guide.yml
+      - run: python -m pip install "cadquery-ocp==8.0.1.0.0" "numpy==2.5.3"
+      - name: Fetch latest frc-design-kernel main HEAD
+        run: |
+          git init -q "$RUNNER_TEMP/frc-design-kernel-main"
+          git -C "$RUNNER_TEMP/frc-design-kernel-main" fetch --quiet --depth=1 "$KERNEL_CANARY_REPO" main
+          git -C "$RUNNER_TEMP/frc-design-kernel-main" checkout -q FETCH_HEAD
+          echo "PYTHONPATH=$RUNNER_TEMP/frc-design-kernel-main" >> "$GITHUB_ENV"
+      - name: Verify Python kernel imports against frc-design-kernel main HEAD
+        run: |
+          node --input-type=module -e "import {verifyPythonKernelImports} from './scripts/check-version-pins.mjs'; const r = verifyPythonKernelImports('.', 'python'); if (r.issues.length) { for (const i of r.issues) console.error(i.path + ': ' + i.code + ': ' + i.reason); process.exit(1); } console.log(JSON.stringify(r));"
+      - name: Run kernel integration smoke tests against main HEAD
+        env:
+          FRC_TEST_REQUIRE_LIBRARY: '1'
+        run: node --test test/concept-tournament.test.mjs test/concept-rehearsal-score-timeline.test.mjs test/design-audit-library.test.mjs
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     needs: build

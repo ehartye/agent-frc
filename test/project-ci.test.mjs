@@ -5,7 +5,7 @@
  * @subject templates/project-ci/site-check.mjs
  * @subject scripts/project-ci-audit.mjs
  * @subject scripts/published-content.mjs
- * @subject examples/sample-project
+ * @subject examples/sample-project/ABOUT.md
  */
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';

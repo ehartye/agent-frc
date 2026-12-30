@@ -25,6 +25,16 @@ Start a new Codex session. In the desktop app, restart the app if the marketplac
 
 To follow a release instead of the default branch, add `--ref TAG` to the Codex marketplace command or use `ehartye/agent-frc#TAG` as the Claude Code source.
 
+### Antigravity
+
+```sh
+git clone https://github.com/ehartye/agent-frc.git
+agy plugin install ./agent-frc
+agy plugin list
+```
+
+Alternatively, clone directly into `~/.gemini/config/plugins/agent-frc` (Windows: `%USERPROFILE%\.gemini\config\plugins\agent-frc`) and validate with `agy plugin validate .`.
+
 ## Update an installation
 
 Each host installs the version declared in the plugin manifest. Refresh the marketplace, then install that version and start a new session.
@@ -35,6 +45,10 @@ claude plugin update agent-frc@agent-frc-marketplace
 
 codex plugin marketplace upgrade agent-frc-marketplace
 codex plugin add agent-frc@agent-frc-marketplace
+
+# Antigravity (pull and reinstall, or git pull inside ~/.gemini/config/plugins/agent-frc)
+git -C ./agent-frc pull
+agy plugin install ./agent-frc
 ```
 
 Do not edit an installed cache. A deferred native job can still be reading the previous copy. Check for a running job before replacing a cache.
@@ -47,6 +61,7 @@ The guides write commands such as `npm run kickoff:checkpoint` and `node scripts
 
 - **Claude Code:** `frc-setup` reports the root that the running session selected.
 - **Codex:** the plugin root is two directories above the `SKILL.md` file that Codex opened. The [runtime resolver](setup-health.md#resolve-the-plugin-used-by-this-check) confirms it against the host inventory.
+- **Antigravity:** the installed plugin lives under `~/.gemini/config/plugins/agent-frc` (Windows: `%USERPROFILE%\.gemini\config\plugins\agent-frc`).
 
 ## Try the commands
 
@@ -72,7 +87,7 @@ The project configuration in `.codex/config.toml` enables `agent-frc@agent-frc-m
 
 `npm run validate` compares both host manifests and both marketplace entries with the root `plugin.json`. It fails when a file is missing or malformed, when a name, version or description differs, when a marketplace source is not a committed plugin directory, or when a skill links to a file that a clean clone does not contain. Change the version in `package.json`, `plugin.json`, `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` together. The marketplace entries omit a version so the manifest stays the single declaration.
 
-Run `claude plugin validate . --strict` for the Claude Code schema. Then install into a temporary host configuration to exercise both hosts without changing your own:
+Run `claude plugin validate . --strict` for the Claude Code schema and `agy plugin validate . --strict` for Antigravity. Then install into a temporary host configuration to exercise both hosts without changing your own:
 
 ```sh
 CLAUDE_CONFIG_DIR=EMPTY_DIRECTORY claude plugin marketplace add PATH_TO_CLEAN_CLONE

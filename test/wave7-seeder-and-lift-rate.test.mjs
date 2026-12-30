@@ -110,6 +110,7 @@ test('seed_cast aligns shootPosesXY along inward opening_normal for low side-wal
   const pyExe = process.env.PYTHON || 'python';
   const probe = spawnSync(pyExe, ['-c', 'import game_model, frc_design_kernel'], { encoding: 'utf8', windowsHide: true });
   if (probe.status !== 0) {
+    if (process.env.FRC_TEST_REQUIRE_LIBRARY === '1') assert.fail('Prepared kernel runtime must be available where FRC_TEST_REQUIRE_LIBRARY=1');
     t.skip('Prepared kernel runtime not available on PYTHON');
     return;
   }

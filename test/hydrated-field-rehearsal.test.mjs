@@ -316,7 +316,7 @@ print(json.dumps({
 }
 
 test('match --pack-viewer stamps fieldCadSha256, writes 0 GLBs in replay dir, hydrates cache, and honors skip flags', {
-  skip: !RUNTIME_OK && 'WP1 kernel runtime with ensure_cached_viewer_glb and OCP not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !RUNTIME_OK && 'WP1 kernel runtime with ensure_cached_viewer_glb and OCP not available',
 }, () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'hydrated-field-rehearsal-'));
   try {
@@ -380,7 +380,7 @@ test('match --pack-viewer stamps fieldCadSha256, writes 0 GLBs in replay dir, hy
 });
 
 test('match --pack-viewer degrades gracefully on offline CAD URL and omits fieldCadSha256 without cad.json', {
-  skip: !RUNTIME_OK && 'WP1 kernel runtime with ensure_cached_viewer_glb and OCP not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !RUNTIME_OK && 'WP1 kernel runtime with ensure_cached_viewer_glb and OCP not available',
 }, () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'hydrated-field-offline-'));
   try {
@@ -426,7 +426,7 @@ test('match --pack-viewer degrades gracefully on offline CAD URL and omits field
 });
 
 test('refresh-viewer updates viewer assets and stamps fieldCadSha256 without touching traces, and rejects missing manifest', {
-  skip: !RUNTIME_OK && 'WP1 kernel runtime with ensure_cached_viewer_glb and OCP not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !RUNTIME_OK && 'WP1 kernel runtime with ensure_cached_viewer_glb and OCP not available',
 }, () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), 'hydrated-field-refresh-'));
   try {
@@ -508,7 +508,7 @@ test('refresh-viewer updates viewer assets and stamps fieldCadSha256 without tou
 });
 
 test('concept-tournament.mjs exposes --no-hydrate-field and field-hydrate.mjs forwards viewer-cache and --combined-only', {
-  skip: !RUNTIME_OK && 'WP1 kernel runtime with ensure_cached_viewer_glb and OCP not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !RUNTIME_OK && 'WP1 kernel runtime with ensure_cached_viewer_glb and OCP not available',
 }, async () => {
   // 1. concept-tournament.mjs accepts and documents --no-hydrate-field
   const logs = [];

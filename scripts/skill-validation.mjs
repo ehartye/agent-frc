@@ -1,3 +1,5 @@
+export const MAX_SKILL_BODY_BYTES = 24000;
+
 // The supported metadata format is deliberately two ordered fields, not general YAML.
 // Normalize line endings only in memory; callers retain the original source bytes.
 export function validateSkills(entries) {
@@ -50,6 +52,11 @@ export function validateSkills(entries) {
     if (names.has(name)) issue('duplicate-name', `Name ${name} is already declared in ${names.get(name)}.`);
     else names.set(name, entry.path);
     if (name !== entry.folder) issue('name-folder-mismatch', `Name ${name} must match folder ${entry.folder}.`);
+    const bodyText = lines.slice(end + 1).join('\n');
+    const bodyBytes = Buffer.byteLength(bodyText, 'utf8');
+    if (bodyBytes > MAX_SKILL_BODY_BYTES) {
+      issue('body-too-large', `Skill body is ${bodyBytes} bytes, exceeding the ${MAX_SKILL_BODY_BYTES}-byte cross-host limit. Move detailed matrices/examples into references/.`);
+    }
     if (issues.length === countBefore) skills.push({ path: entry.path, name, description });
   }
   issues.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : a.code < b.code ? -1 : a.code > b.code ? 1 : 0);

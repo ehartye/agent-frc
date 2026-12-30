@@ -72,6 +72,14 @@ codex plugin marketplace add ehartye/agent-frc
 codex plugin add agent-frc@agent-frc-marketplace
 ```
 
+**Antigravity**
+
+```sh
+git clone https://github.com/ehartye/agent-frc.git
+agy plugin install ./agent-frc
+agy plugin list
+```
+
 Start a new session and ask Agent FRC to set up your project. The game tools use Node 22 or later and Python 3.14 or later. [Prepare the kernel and select a game](docs/project-rules-model.md) · [Install, update, or develop from a checkout](docs/local-plugin.md)
 
 Robot Code can discover a robot and read its logs. Deployment requires an owner request that names the team number and commit. [Robot operations guardrail](docs/robot-code.md#robot-operations)

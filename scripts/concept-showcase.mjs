@@ -83,6 +83,10 @@ h3{font-size:1.3rem}
 .opp-pill{display:inline-block;padding:2px 7px;border-radius:3px;font:600 .74rem var(--mono);background:var(--good-bg);color:var(--good);border:1px solid #96ccb4}
 .opp-pill.warn{background:#fae3ce;color:#8a4018;border-color:#d79b68}
 .opp-pill.bad{background:#fbe1dc;color:#932917;border-color:#d98b7c}
+.foul-badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.foul-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:3px;font:700 .72rem var(--mono);white-space:nowrap;border:1px solid #d79b68;background:#fae3ce;color:#8a4018}
+.foul-badge--focal{border-color:#d98b7c;background:#fbe1dc;color:#932917}
+.foul-badge--off-focal{border-color:#d79b68;background:#fae3ce;color:#8a4018}
 .opp-table{width:100%;border-collapse:collapse;font-size:.86rem;font-variant-numeric:tabular-nums}
 .opp-table th,.opp-table td{padding:6px 8px;border-bottom:1px solid #e4ecef;text-align:left;vertical-align:top}
 .opp-table th{background:#f0f5f8;font:700 .72rem var(--mono);text-transform:uppercase;color:var(--navy)}
@@ -90,6 +94,46 @@ h3{font-size:1.3rem}
 .opp-table a{color:var(--blue);font-weight:700;text-decoration:none}
 .opp-table a:hover{text-decoration:underline}
 `;
+
+function formatRunFoulBadges(run) {
+  const markers = Array.isArray(run?.foulMarkers) ? run.foulMarkers : [];
+  if (!markers.length) {
+    const total = Number(run?.violationCount ?? 0);
+    if (total > 0) {
+      return `<div class="foul-badges"><span class="foul-badge foul-badge--off-focal" data-foul-scope="off-focal">Foul · ${total}</span></div>`;
+    }
+    return '';
+  }
+  const deduped = new Map();
+  for (const m of markers) {
+    if (!m || typeof m !== 'object') continue;
+    const robotId = String(m.robotId || m.robot || (m.side ? String(m.side).toUpperCase() : 'bot'));
+    const isFocal = Boolean(m.isFocal);
+    const rule = String(m.rule || 'foul');
+    const key = `${robotId}|${isFocal ? 1 : 0}|${rule}`;
+    const prev = deduped.get(key);
+    if (!prev) {
+      deduped.set(key, {
+        robotId,
+        isFocal,
+        rule,
+        count: Number(m.count) || 1,
+        points: Number(m.points) || 0,
+        firstTimeS: m.firstTimeS ?? null,
+      });
+    } else {
+      prev.count += Number(m.count) || 1;
+      prev.points += Number(m.points) || 0;
+    }
+  }
+  const items = [...deduped.values()].sort((a, b) => (a.isFocal === b.isFocal ? a.robotId.localeCompare(b.robotId) : (a.isFocal ? -1 : 1)));
+  return `<div class="foul-badges">${items.map(m => {
+    const scope = m.isFocal ? 'focal' : 'off-focal';
+    const cls = m.isFocal ? 'foul-badge foul-badge--focal' : 'foul-badge foul-badge--off-focal';
+    const title = `${m.rule}${m.count > 1 ? ` ×${m.count}` : ''}${m.points ? ` (+${num(m.points)} pts)` : ''}${m.firstTimeS != null ? ` @ ${num(m.firstTimeS)}s` : ''}`;
+    return `<span class="${cls}" data-foul-scope="${scope}" title="${esc(title)}">Foul · ${esc(m.robotId)} (${scope})</span>`;
+  }).join('')}</div>`;
+}
 
 export function extractStorageCapacity(obj) {
   if (!obj || typeof obj !== 'object') return null;
@@ -564,7 +608,7 @@ export function renderConceptShowcaseHtml({
       const slot = focalSlotForRun(r, c.id, 'blue');
       const href = `${replayHrefBase}?run=${encodeURIComponent(r.id)}&bot=${encodeURIComponent(slot)}`;
       const label = formatReplayTitle(r);
-      return `<li><a class="match-link" href="${esc(href)}"><strong>Watch: ${esc(label)}</strong>${r.why ? `<small>${esc(r.why)}</small>` : ''}</a></li>`;
+      return `<li><a class="match-link" href="${esc(href)}"><strong>Watch: ${esc(label)}</strong>${formatRunFoulBadges(r)}${r.why ? `<small>${esc(r.why)}</small>` : ''}</a></li>`;
     }).join('\n');
 
     const soloFoundationPill = c.soloFoundationStatus === 'pass'
@@ -606,7 +650,7 @@ export function renderConceptShowcaseHtml({
       const slot = focalSlotForRun(r, c.id, 'blue');
       const href = `${replayHrefBase}?run=${encodeURIComponent(r.id)}&bot=${encodeURIComponent(slot)}`;
       const label = formatReplayTitle(r);
-      return `<li><a class="match-link" href="${esc(href)}"><strong>Watch 3D solo: ${esc(label)}</strong>${r.why ? `<small>${esc(r.why)}</small>` : ''}</a></li>`;
+      return `<li><a class="match-link" href="${esc(href)}"><strong>Watch 3D solo: ${esc(label)}</strong>${formatRunFoulBadges(r)}${r.why ? `<small>${esc(r.why)}</small>` : ''}</a></li>`;
     }).join('\n');
     const expStrip = expMatch
       ? (() => {
@@ -725,7 +769,7 @@ export function renderConceptShowcaseHtml({
       const meanPts = row.score ? row.score[opp.side || 'blue'] : row.meanMargin;
       const linkRun = matchedRuns.find(r => runMatchesOpportunityCell(opp, r, candId, ctxId));
       const slot = linkRun ? focalSlotForRun(linkRun, candId, opp.side || 'blue') : 'B1';
-      const replayAnchor = linkRun ? `<a href="${esc(`${replayHrefBase}?run=${encodeURIComponent(linkRun.id)}&bot=${encodeURIComponent(slot)}`)}">Watch 3D</a>` : '<span class="muted">—</span>';
+      const replayAnchor = linkRun ? `<a href="${esc(`${replayHrefBase}?run=${encodeURIComponent(linkRun.id)}&bot=${encodeURIComponent(slot)}`)}">Watch 3D</a>${formatRunFoulBadges(linkRun)}` : '<span class="muted">—</span>';
       return `<tr>
         <td><strong>${esc(candId)}</strong>${ctxId ? `<br><small class="muted"><code>${esc(ctxId)}</code></small>` : ''}</td>
         <td class="n">${num(meanPts)}</td>
@@ -770,6 +814,7 @@ export function renderConceptShowcaseHtml({
     return `<article class="reel-card">
       <a href="${esc(href)}">${esc(r.title)}</a>
       <span class="muted">${esc(scoreTxt + rpTxt)}</span>
+      ${formatRunFoulBadges(r)}
       ${r.why ? `<p style="margin:0;font-size:.88rem">${esc(r.why)}</p>` : ''}
     </article>`;
   }).join('\n');

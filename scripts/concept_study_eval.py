@@ -25,7 +25,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from concept_rehearsal import _load_scenario_and_run  # noqa: E402
+from concept_rehearsal import _load_scenario_and_run, attribute_match_incidents  # noqa: E402
 
 
 def _sha256(path: Path) -> str:
@@ -195,6 +195,17 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
         else None
     )
 
+    raw_violations = (chosen or {}).get("violations")
+    if not isinstance(raw_violations, list):
+        raw_violations = res.get("liveViolations") if isinstance(res.get("liveViolations"), list) else []
+    incidents = attribute_match_incidents(
+        summary.get("matchQc") if isinstance(summary.get("matchQc"), dict) else None,
+        raw_violations,
+        fid,
+        task.get("side") or "blue",
+        is_solo=bool(task.get("isSolo", False)),
+    )
+
     return {
         "ctxId": task["ctxId"],
         "cid": task["cid"],
@@ -213,7 +224,14 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
         "humanShots": int(summary.get("humanShots", 0)),
         "humanScored": int(summary.get("humanScored", 0)),
         "matchQc": summary.get("matchQc"),
-        "violationCount": int(summary.get("violationCount", 0)),
+        "violationCount": int(incidents["violationCount"] if raw_violations else summary.get("violationCount", 0)),
+        "focalViolationCount": incidents["focalViolationCount"],
+        "offFocalViolationCount": incidents["offFocalViolationCount"],
+        "foulMarkers": incidents["foulMarkers"],
+        "focalQcPassed": incidents["focalQcPassed"],
+        "fleetQcPassed": incidents["fleetQcPassed"],
+        "focalQcFailures": incidents["focalQcFailures"],
+        "offFocalQcFailures": incidents["offFocalQcFailures"],
         "scoreError": str(score_error) if score_error else None,
         "incompleteRows": incomplete_rows,
         "undecidedSummary": [[k[0], k[1], k[2], v] for k, v in undecided_counts.items()],
@@ -347,13 +365,12 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
     candidates = req["candidates"]
     allow_long = bool(req.get("allowLong", False))
     strict_qc = bool(req.get("strictQc", False))
+    strict_qc_all_bots = bool(req.get("strictQcAllBots", False))
     allow_violations = bool(req.get("allowViolations", False))
+    is_solo_study = bool(req.get("solo", False))
     budget_s = float(req.get("budgetSeconds") or 300.0)
     requested_workers = req.get("workers")
     rate_limits = req.get("rateLimits") if isinstance(req.get("rateLimits"), dict) else None
-    checkpoint_raw = req.get("checkpointPath")
-    checkpoint_path = Path(checkpoint_raw).resolve() if checkpoint_raw else None
-    study_key = str(req.get("studyKey") or "")
 
     bases, focal_by_ctx, rules = _collect_study_basis(req)
     first_basis = bases[0]
@@ -401,10 +418,12 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                 )
                 for seed in seeds:
                     tasks.append({
-                        "studyId": req.get("studyId") or study_key or None,
+                        "studyId": req.get("studyId") or None,
                         "ctxId": ctx_id,
                         "cid": cid,
                         "seed": seed,
+                        "side": side,
+                        "isSolo": is_solo_study,
                         "scenarioPath": sc_path,
                         "mode": mode,
                         "seconds": seconds,
@@ -425,51 +444,45 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                     })
 
         results_list: list[dict[str, Any]] = []
-        done_keys: set[tuple[str, str, int]] = set()
-        if checkpoint_path is not None and checkpoint_path.is_file():
-            for line in checkpoint_path.read_text(encoding="utf-8").splitlines():
-                if not line.strip():
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if study_key and entry.get("studyKey") != study_key:
-                    continue
-                trial = entry.get("trial")
-                if isinstance(trial, dict) and {"ctxId", "cid", "seed"} <= set(trial.keys()):
-                    t_key = (str(trial["ctxId"]), str(trial["cid"]), int(trial["seed"]))
-                    if t_key not in done_keys:
-                        done_keys.add(t_key)
-                        results_list.append(trial)
-
-        remaining_tasks = [t for t in tasks if (str(t["ctxId"]), str(t["cid"]), int(t["seed"])) not in done_keys]
         default_workers = min(os.cpu_count() or 4, 8)
-        workers = max(1, min(int(requested_workers) if requested_workers is not None else default_workers, max(1, len(remaining_tasks))))
-
-        ckpt_fh = None
-        if checkpoint_path is not None:
-            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-            ckpt_fh = checkpoint_path.open("a", encoding="utf-8", newline="\n")
+        workers = max(1, min(int(requested_workers) if requested_workers is not None else default_workers, max(1, len(tasks))))
 
         def _record_trial(row: dict[str, Any]) -> None:
             results_list.append(row)
-            if ckpt_fh is not None:
-                ckpt_fh.write(json.dumps({"studyKey": study_key, "trial": row}) + "\n")
-                ckpt_fh.flush()
             print(f"[concept:study] {len(results_list)}/{len(tasks)} matches complete", file=sys.stderr, flush=True)
 
-        try:
-            t0 = perf_counter()
-            if not remaining_tasks:
-                pass
-            elif workers == 1 or len(remaining_tasks) <= 1:
-                probe_n = min(3, len(remaining_tasks))
-                for task in remaining_tasks[:probe_n]:
-                    _record_trial(_run_single_trial_task(task))
-                if probe_n < len(remaining_tasks) and not allow_long:
+        t0 = perf_counter()
+        if not tasks:
+            pass
+        elif workers == 1 or len(tasks) <= 1:
+            probe_n = min(3, len(tasks))
+            for task in tasks[:probe_n]:
+                _record_trial(_run_single_trial_task(task))
+            if probe_n < len(tasks) and not allow_long:
+                elapsed = perf_counter() - t0
+                projected = (elapsed / probe_n) * len(tasks)
+                if projected > budget_s:
+                    return {
+                        "status": "stopped",
+                        "reason": "time-budget",
+                        "projectedSeconds": round(projected, 1),
+                        "plannedMatches": len(tasks),
+                    }
+            for task in tasks[probe_n:]:
+                _record_trial(_run_single_trial_task(task))
+        else:
+            probe_n = min(max(workers, 3), len(tasks))
+            pool = ProcessPoolExecutor(max_workers=workers)
+            probe_futs: list[Any] = []
+            rest_futs: list[Any] = []
+            aborted = False
+            try:
+                probe_futs = [pool.submit(_run_single_trial_task, t) for t in tasks[:probe_n]]
+                for fut in as_completed(probe_futs):
+                    _record_trial(fut.result())
+                if probe_n < len(tasks) and not allow_long:
                     elapsed = perf_counter() - t0
-                    projected = (elapsed / probe_n) * len(remaining_tasks)
+                    projected = (elapsed / probe_n) * len(tasks)
                     if projected > budget_s:
                         return {
                             "status": "stopped",
@@ -477,53 +490,28 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                             "projectedSeconds": round(projected, 1),
                             "plannedMatches": len(tasks),
                         }
-                for task in remaining_tasks[probe_n:]:
-                    _record_trial(_run_single_trial_task(task))
-            else:
-                probe_n = min(max(workers, 3), len(remaining_tasks))
-                pool = ProcessPoolExecutor(max_workers=workers)
-                probe_futs: list[Any] = []
-                rest_futs: list[Any] = []
-                aborted = False
-                try:
-                    probe_futs = [pool.submit(_run_single_trial_task, t) for t in remaining_tasks[:probe_n]]
-                    for fut in as_completed(probe_futs):
+                if probe_n < len(tasks):
+                    rest_futs = [pool.submit(_run_single_trial_task, t) for t in tasks[probe_n:]]
+                    for fut in as_completed(rest_futs):
                         _record_trial(fut.result())
-                    if probe_n < len(remaining_tasks) and not allow_long:
-                        elapsed = perf_counter() - t0
-                        projected = (elapsed / probe_n) * len(remaining_tasks)
-                        if projected > budget_s:
-                            return {
-                                "status": "stopped",
-                                "reason": "time-budget",
-                                "projectedSeconds": round(projected, 1),
-                                "plannedMatches": len(tasks),
-                            }
-                    if probe_n < len(remaining_tasks):
-                        rest_futs = [pool.submit(_run_single_trial_task, t) for t in remaining_tasks[probe_n:]]
-                        for fut in as_completed(rest_futs):
-                            _record_trial(fut.result())
-                except BaseException:
-                    aborted = True
-                    for fut in (*probe_futs, *rest_futs):
-                        fut.cancel()
-                    pool.shutdown(wait=False, cancel_futures=True)
-                    for proc in list((getattr(pool, "_processes", None) or {}).values()):
-                        if proc.is_alive():
-                            proc.terminate()
-                    for proc in list((getattr(pool, "_processes", None) or {}).values()):
-                        proc.join(timeout=2.0)
-                        if proc.is_alive():
-                            proc.kill()
-                            proc.join(timeout=1.0)
+            except BaseException:
+                aborted = True
+                for fut in (*probe_futs, *rest_futs):
+                    fut.cancel()
+                pool.shutdown(wait=False, cancel_futures=True)
+                for proc in list((getattr(pool, "_processes", None) or {}).values()):
+                    if proc.is_alive():
+                        proc.terminate()
+                for proc in list((getattr(pool, "_processes", None) or {}).values()):
+                    proc.join(timeout=2.0)
+                    if proc.is_alive():
+                        proc.kill()
+                        proc.join(timeout=1.0)
+                pool.shutdown(wait=True, cancel_futures=True)
+                raise
+            finally:
+                if not aborted:
                     pool.shutdown(wait=True, cancel_futures=True)
-                    raise
-                finally:
-                    if not aborted:
-                        pool.shutdown(wait=True, cancel_futures=True)
-        finally:
-            if ckpt_fh is not None:
-                ckpt_fh.close()
 
     by_cell: dict[tuple[str, str], list[dict[str, Any]]] = {}
     open_tests: dict[tuple[str, str, str], list[int]] = {}
@@ -545,6 +533,8 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
 
     cells: list[dict[str, Any]] = []
     qc_failure_count = 0
+    ecosystem_qc_warnings: list[str] = []
+    study_foul_markers: list[dict[str, Any]] = []
     for ctx in contexts:
         ctx_id = str(ctx["id"])
         focal_id, focal_slot = focal_by_ctx[ctx_id]
@@ -558,7 +548,12 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                     "seed": r["seed"],
                     "status": r["status"],
                     "score": r["score"],
-                    "violationCount": r["violationCount"],
+                    "violationCount": int(r.get("violationCount", 0)),
+                    "focalViolationCount": int(r.get("focalViolationCount", 0)),
+                    "offFocalViolationCount": int(r.get("offFocalViolationCount", 0)),
+                    "focalQcPassed": bool(r.get("focalQcPassed", True)),
+                    "fleetQcPassed": bool(r.get("fleetQcPassed", True)),
+                    **({"foulMarkers": r["foulMarkers"]} if r.get("foulMarkers") else {}),
                     **({"rankingPoints": r["rankingPoints"], "blueRankingPoints": r["blueRankingPoints"], "redRankingPoints": r["redRankingPoints"]} if r.get("rankingPoints") is not None else {}),
                     **({"bonusRankingPoints": r["bonusRankingPoints"]} if r.get("bonusRankingPoints") is not None else {}),
                     **({"awardLines": r["awardLines"]} if r.get("awardLines") is not None else {}),
@@ -574,14 +569,26 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                 for r in raw_trials
             ]
             cell_warnings: list[str] = []
+            cell_foul_markers: list[dict[str, Any]] = []
             tot_timeouts = sum(int((t.get("focalSummary") or {}).get("confirmTimeouts", 0)) for t in trials)
             if tot_timeouts > 0:
                 cell_warnings.append(f"confirmTimeouts ({tot_timeouts} across {len(trials)} trial(s))")
             for r, t in zip(raw_trials, trials):
                 qc = t.get("matchQc")
-                qc_bad = isinstance(qc, dict) and not qc.get("passed", True)
+                focal_qc_fails = list(r.get("focalQcFailures") or ())
+                off_focal_qc_fails = list(r.get("offFocalQcFailures") or ())
+                fleet_qc_bad = isinstance(qc, dict) and not qc.get("passed", True)
+                focal_qc_bad = not bool(t.get("focalQcPassed", True))
+                focal_viol_cnt = int(t.get("focalViolationCount", 0))
+                off_focal_viol_cnt = int(t.get("offFocalViolationCount", 0))
                 viol_cnt = int(t.get("violationCount", 0))
-                viol_bad = strict_qc and (not allow_violations) and viol_cnt > 0
+
+                qc_bad = fleet_qc_bad if strict_qc_all_bots else focal_qc_bad
+                viol_bad = (
+                    strict_qc
+                    and (not allow_violations)
+                    and ((viol_cnt > 0) if strict_qc_all_bots else (focal_viol_cnt > 0))
+                )
                 sa = t.get("soloAudit")
                 trial_dur = float(r.get("durationS") if r.get("durationS") is not None else (seconds if seconds is not None else 166.0))
                 solo_bad = (
@@ -590,15 +597,31 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                     and isinstance(sa, dict)
                     and sa.get("allChecksPassed") is False
                 )
-                if qc_bad or viol_bad or solo_bad:
+                if (strict_qc and qc_bad) or viol_bad or solo_bad:
                     qc_failure_count += 1
-                if strict_qc and qc_bad:
-                    cell_warnings.append(f"seed {t['seed']} matchQc failed: {'; '.join(str(x.get('message') or x.get('code') or x) for x in (qc.get('failures') or ())[:2])}")
+
+                if focal_qc_bad:
+                    detail = "; ".join(str(x.get("detail") or x.get("code") or x) for x in focal_qc_fails[:2])
+                    cell_warnings.append(f"seed {t['seed']} focal matchQc failed: {detail or 'matchQc failed'}")
+                if off_focal_qc_fails:
+                    off_detail = "; ".join(str(x.get("detail") or x.get("code") or x) for x in off_focal_qc_fails[:2])
+                    msg = f"{cid} @ {ctx_id} seed {t['seed']} off-focal matchQc: {off_detail or 'matchQc failed'}"
+                    ecosystem_qc_warnings.append(msg)
+                    cell_warnings.append(f"seed {t['seed']} off-focal matchQc: {off_detail or 'matchQc failed'}")
                 if viol_bad:
-                    cell_warnings.append(f"seed {t['seed']} recorded {viol_cnt} native rule violation(s)")
+                    scope_lbl = "all-bot" if strict_qc_all_bots else "focal"
+                    cell_warnings.append(f"seed {t['seed']} recorded {viol_cnt if strict_qc_all_bots else focal_viol_cnt} {scope_lbl} native rule violation(s)")
+                if off_focal_viol_cnt > 0:
+                    msg = f"{cid} @ {ctx_id} seed {t['seed']} recorded {off_focal_viol_cnt} off-focal native rule violation(s)"
+                    ecosystem_qc_warnings.append(msg)
+                    if not strict_qc_all_bots:
+                        cell_warnings.append(f"seed {t['seed']} off-focal foul(s): {off_focal_viol_cnt}")
                 if solo_bad and not qc_bad:
                     detail = sa.get("explanation") or ", ".join(str(c) for c in (sa.get("failureCodes") or ())) or "solo expectation audit failed"
                     cell_warnings.append(f"seed {t['seed']} soloAudit failed: {detail}")
+                for fm in (t.get("foulMarkers") or ()):
+                    cell_foul_markers.append(fm)
+                    study_foul_markers.append({**fm, "context": ctx_id, "role": cid, "seed": t["seed"]})
             cell_total_violations = sum(int(t.get("violationCount", 0)) for t in trials)
             if trials and all(
                 int((t.get("focalSummary") or {}).get("captured", 0)) == 0
@@ -634,6 +657,11 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                 "margin": margin,
                 "marginSpread": margin_spread,
                 "totalViolations": cell_total_violations,
+                "focalViolationCount": sum(int(t.get("focalViolationCount", 0)) for t in trials),
+                "offFocalViolationCount": sum(int(t.get("offFocalViolationCount", 0)) for t in trials),
+                "focalQcPassed": all(bool(t.get("focalQcPassed", True)) for t in trials) if trials else True,
+                "fleetQcPassed": all(bool(t.get("fleetQcPassed", True)) for t in trials) if trials else True,
+                **({"foulMarkers": cell_foul_markers} if cell_foul_markers else {}),
                 **opp_agg,
                 "trials": trials,
                 **({"warnings": cell_warnings} if cell_warnings else {}),
@@ -654,10 +682,13 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
         "status": "complete" if all_complete else "open",
         "openReason": "; ".join(open_reasons) if open_reasons else None,
         "strictQc": strict_qc,
+        "strictQcAllBots": strict_qc_all_bots,
         "allowViolations": allow_violations,
         "qcPassed": qc_failure_count == 0,
         "qcFailureCount": qc_failure_count,
         "totalViolations": overall_total_violations,
+        **({"ecosystemQcWarnings": ecosystem_qc_warnings} if ecosystem_qc_warnings else {}),
+        **({"foulMarkers": study_foul_markers} if study_foul_markers else {}),
         "rules": rules,
         "firstSnapshotPath": first_basis["snapshotPath"],
         "contexts": [

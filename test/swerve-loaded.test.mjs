@@ -1,5 +1,5 @@
 /**
- * @lane merge
+ * @lane scheduled
  * @subject examples/swerve/author_module.py
  * @subject examples/swerve/check-encoders.mjs
  * @subject examples/swerve/check_four_corners.py
