@@ -339,8 +339,8 @@ def stage(season, inputs, release, design=None, refresh=False, site_folder="docs
     try:
         from kernel_layout import field_cad
         field_cad.ensure_viewer_glb_for_judgement(season, plan)
-    except Exception:
-        pass
+    except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+        print(f"Note: could not prepare viewer field CAD GLB ({exc})", file=sys.stderr)
     source_ref = (plan.get("source") or {}).get("file")
     req_ref = (plan.get("requirements") or {}).get("file")
     if not isinstance(source_ref, str) or not isinstance(req_ref, str):

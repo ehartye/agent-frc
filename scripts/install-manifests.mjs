@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import {posix} from './lib/io-utils.mjs';
+
 export const INSTALL_FILES = Object.freeze({
   reference: 'plugin.json',
   package: 'package.json',
@@ -18,7 +20,6 @@ const INSTALLATION = ['AVAILABLE', 'INSTALLED_BY_DEFAULT', 'NOT_AVAILABLE'];
 const AUTHENTICATION = ['ON_INSTALL', 'ON_USE'];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const text = value => typeof value === 'string' && value.trim() !== '';
-const posix = file => file.split(path.sep).join('/');
 const outside = offset => offset === '..' || offset.startsWith('..' + path.sep) || path.isAbsolute(offset);
 
 function inside(root, relative) {

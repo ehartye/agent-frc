@@ -9,9 +9,9 @@ from pathlib import Path
 import struct
 import sys
 from tempfile import TemporaryDirectory
-from mechanical_readiness import digest, named, number, pinned, project_path, read, require
+from evidence_io import digest, named, number, pinned, project_path, read, require
 from showcase_geometry import Glb, IDENTITY, indexed, multiply, transform
-from showcase_contacts import load_solids
+from solid_primitives import load_solids
 
 
 def stl_triangles(raw):
@@ -78,7 +78,7 @@ def glb_triangles(glb, pose, registration):
     nodes=pose_nodes(glb,pose);seen=set()
     require(len(registration)==16 and all(number(x) for x in registration) and list(registration[12:])==[0,0,0,1],
         "Use a row-major rigid transform from glTF axes to the STEP frame, after units conversion")
-    from component_shape import proper_rotation
+    from solid_primitives import proper_rotation
     proper_rotation(registration)
     def visit(i,parent):
         require(i not in seen,"Repeated/cyclic occurrence in the selected scene")

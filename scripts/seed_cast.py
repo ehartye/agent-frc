@@ -21,50 +21,7 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 
-def _si(obj: Any, default: float | None = None) -> float | None:
-    if isinstance(obj, dict) and isinstance(obj.get("si"), (int, float)):
-        return float(obj["si"])
-    return default
-
-
-def _slug(text: str, fallback: str = "piece") -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
-    return s or fallback
-
-
-def _roles(obj: Any) -> set[str]:
-    if not isinstance(obj, dict):
-        return set()
-    return {str(r) for r in (obj.get("roles") or ()) if isinstance(r, str)}
-
-
-def _excluded_roles(row: dict[str, Any]) -> set[str]:
-    out: set[str] = set()
-    for ex in row.get("excludes") or ():
-        out.update(_roles(ex))
-    return out
-
-
-def _select_robot_mass_limit(mass_rows: list[dict[str, Any]]) -> tuple[float, str]:
-    valid = [(r, _si(r.get("most"))) for r in mass_rows if _si(r.get("most")) is not None]
-    if not valid:
-        return 52.0, "assumed default"
-
-    tiers = [
-        [(r, m) for r, m in valid if "ROBOT" in _roles(r.get("subject")) and "BUMPERS" in _excluded_roles(r)],
-        [(r, m) for r, m in valid if "ROBOT" in _roles(r.get("subject"))],
-        [(r, m) for r, m in valid if _roles(r.get("subject")).isdisjoint({"BATTERY", "BUMPERS"}) and m > 15.0],
-        valid,
-    ]
-    for tier in tiers:
-        if tier:
-            chosen, kg = min(tier, key=lambda pair: pair[1])
-            trace = chosen.get("trace") or {}
-            rows = [str(x) for x in (trace.get("rows") or ()) if isinstance(x, str)]
-            sources = [str(x) for x in (trace.get("sources") or ()) if isinstance(x, str)]
-            rule = rows[0] if rows else (sources[0] if sources else "native mass limit")
-            return float(kg), rule
-    return 52.0, "assumed default"
+from _kickoff_common import _excluded_roles, _roles, _select_robot_mass_limit, _si, _slug
 
 
 def _extract_limits(answers_doc: dict[str, Any], field: Any = None) -> dict[str, Any]:
@@ -371,9 +328,9 @@ def _extract_floor_area_keys(field: Any, answers_doc: dict[str, Any]) -> list[st
     if field is not None:
         from game_model.geometry_types import GeometryKind
         from game_model.vocab import Alliance
-        from frc_design_kernel.trials.concept_geometry import _overlapping_rule_zone_ids
+        from frc_design_kernel.geometry import overlapping_rule_zone_ids
 
-        skip_rule_zones = _overlapping_rule_zone_ids(field)
+        skip_rule_zones = overlapping_rule_zone_ids(field)
         seen_a: set[str] = set()
         field_wide: list[str] = []
         for it in getattr(field, "items", ()):
@@ -479,7 +436,7 @@ def seed_cast_from_answers(
             from frc_design_kernel.trials.concept_season_env import extract_traversable_ramps
             if any(r.height_m >= 0.10 for r in extract_traversable_ramps(field)):
                 lim = {**lim, "ground_clearance_m": 0.063, "ground_clearance_basis": "Seeded bumper-zone high clearance for traversable interior ramps"}
-        except Exception:
+        except (ImportError, ValueError, TypeError, AttributeError, KeyError):
             pass
     endgame_mod = {"module": "endgame_climb", "priority": 4.0, "params": {"start_remaining_s": 16.0, "expected_points": 10.0, "cycle_points": 2.0}}
 
@@ -955,7 +912,7 @@ def build_starter_scenario_and_graph(
         key = f"{it.of} {side} {it.copy}"
         try:
             info = passage_stage_roles(season, key, geometry=field)
-        except Exception:
+        except (ValueError, TypeError, KeyError, AttributeError):
             continue
         for st in info.get("stages") or ():
             if st["role"] == "DETECTOR":
@@ -969,7 +926,7 @@ def build_starter_scenario_and_graph(
                     sk = detectors_by_asm.get((st["assembly"], al, copy_idx))
                     if sk:
                         return sk
-        except Exception:
+        except (ValueError, TypeError, KeyError, AttributeError):
             pass
         return None
 

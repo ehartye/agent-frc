@@ -21,6 +21,7 @@ import {
   renderCheckpointSectionsHtml,
   renderCheckpointStepperHtml,
 } from './kickoff-storyboard.mjs';
+import {posix, sha256 as sha256Bytes} from './lib/io-utils.mjs';
 import {writeRoleSelection} from './role-select.mjs';
 
 export const KICKOFF_LIVE_STATE_SCHEMA = 'agent-frc/kickoff-live-state@1';
@@ -59,9 +60,6 @@ class HttpError extends Error {
     this.status = status;
   }
 }
-
-const posix = p => String(p).split(path.sep).join('/');
-const sha256Bytes = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function normForCompare(absPath) {
   const resolved = path.resolve(absPath);
@@ -267,8 +265,11 @@ function readConceptEntry(id, absPath, projectRoot, kickoffAbs) {
       editable: isEditableConceptFile(absPath, kickoffAbs),
       params,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err instanceof SyntaxError) {
+      return null;
+    }
+    throw err;
   }
 }
 
@@ -583,8 +584,11 @@ function runConceptCheckIfAvailable({conceptAbs, kickoffAbs, projectRoot, candId
   let report;
   try {
     report = JSON.parse(String(res.stdout || '').trim());
-  } catch {
-    return null;
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      return null;
+    }
+    throw err;
   }
   if (!report || report.valid !== true || typeof report.feasible !== 'boolean') return null;
 

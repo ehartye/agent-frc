@@ -2,9 +2,9 @@
 from math import pi
 from pathlib import Path
 import numpy as np
-from mechanical_readiness import digest, number, pinned, read, require
+from evidence_io import digest, number, pinned, read, require
 from source_joint_roster import joint_key
-from release_animation import rotation_vector
+from kinematic_math import rotation_vector
 
 
 def matrix(axis, distance):
@@ -277,8 +277,9 @@ def duty_sweep(root,study,model,intent):
 
 def fault_contacts(root,ref,linked,raw):
     """Separate an admissible coupled pose from a forced obstruction in the same installed STEP."""
-    from mechanical_motion import common,distance,transform
-    from showcase_contacts import load_solids
+    from solid_primitives import common, distance
+    from mechanical_motion import transform
+    from solid_primitives import load_solids
     spec=read(pinned(root,ref)); step=pinned(root,spec["step"])
     require(spec["step"]["sha256"]==raw["stepSha256"],"Obstruction uses another STEP issue")
     names={};solids,_=load_solids(step,names)
@@ -318,7 +319,7 @@ def diagnostic(root,study):
     require(pinned(root,study["authority"])==register_path(root).resolve() and
             archive["archiveSha256"]==raw["archiveSha256"]==study["archive"]["sha256"] and
             archive["stepSha256"]==raw["stepSha256"]==study["step"]["sha256"],"Linked diagnostic is registered to a different authority")
-    from mechanical_readiness import inspect_archive
+    from evidence_io import inspect_archive
     inspect_archive(pinned(root,study["archive"]))
     pinned(root,study["linkCalibration"])
     plan=read(pinned(root,study["commissioning"]))

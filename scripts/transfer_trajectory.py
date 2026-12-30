@@ -3,10 +3,11 @@ from bisect import bisect_right
 import math
 import numpy as np
 
-from mechanical_motion import vec
-from mechanical_readiness import number,read,pinned,require
+from solid_primitives import vec
+from evidence_io import number, read, pinned, require
 from release_onset import rigid
 from transfer_mission import identity
+from kinematic_math import keys
 
 SCHEMA="agent-frc/executed-trajectory@1"
 SERIES="agent-frc/trajectory-observations@1"
@@ -16,11 +17,6 @@ EVENT=set("timeS accelerationMmS2 velocityMmS angularVelocityRadS articlePose ac
 FRAME=set("timeS custody nativeCoordinates offsetsMm articlePose installedTransforms".split())
 CONTACT=set("body pointMm forceOnPieceN nextPointMm".split())
 WITNESS=set("origin observer producer basis missionSha256 releaseOnsets trajectorySha256 impulseSources terminalObservation".split())
-
-
-def keys(data,allowed,kind):
-    require(isinstance(data,dict) and data.keys()<=allowed,
-            "Unsupported or unregistered "+kind+" fields: "+str(sorted(set(data)-allowed) if isinstance(data,dict) else type(data).__name__))
 
 
 def vector_matches(observed,expected,label):
@@ -77,7 +73,7 @@ def verify(root,mission,trace,raw,witness,article,gravity,installed_at,rotates):
         matrix=article.matrix(i,fraction).copy();matrix[:3,3]=center-matrix[:3,:3]@article.center
         if "endBoundsMm" in s or "donorGapMm" in s:
             from release_onset import position
-            from mechanical_motion import bounds,distance
+            from solid_primitives import bounds, distance
             placed=position(article.shape,matrix)
             if "endBoundsMm" in s:
                 box=s["endBoundsMm"];require(isinstance(box,list) and len(box)==6 and all(number(x) for x in box)

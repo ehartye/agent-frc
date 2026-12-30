@@ -9,6 +9,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {fromSI} from './concept-bot.mjs';
 import {extractGameRuntimeArg, resolveKernelCliPython, withPythonImportHint} from './game-runtime.mjs';
 import {analyzeMotionCurve, assertUnmixedCurveModes, normalizeCurveMode, verifyMotionNarrative} from './kickoff-knees.mjs';
+import {checkPin, posix, readJson, sha256 as sha256Bytes} from './lib/io-utils.mjs';
 import {ROLE_SELECTION_SCHEMA, writeRoleSelection} from './role-select.mjs';
 
 export const MOTIONS_CATALOG_SCHEMA = 'agent-frc/kickoff-motions-catalog@1';
@@ -24,33 +25,12 @@ const VALID_DISPOSITIONS = new Set(['analyze', 'defer', 'exclude']);
 const PLACEHOLDER_WHO = /^(agent|ai|bot|llm|assistant|auto|placeholder|tbd|n\/a|none|unknown|agent-exploratory)$/i;
 const CP_ORDER = ['CP1', 'CP2', 'CP3a', 'CP3b', 'CP4'];
 
-const sha256Bytes = bytes => createHash('sha256').update(bytes).digest('hex');
-const posix = p => p.split(path.sep).join('/');
 const relPosix = (fromDir, targetAbs) => posix(path.relative(fromDir, targetAbs));
 
 function pinFile(absFile, relativeToDir) {
   const resolved = path.resolve(absFile);
   const bytes = readFileSync(resolved);
   return {file: relPosix(relativeToDir, resolved), sha256: sha256Bytes(bytes)};
-}
-
-function readJson(file) {
-  return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-}
-
-function checkPin(baseDir, ref, label) {
-  if (!ref || typeof ref !== 'object' || typeof ref.file !== 'string' || !/^[a-f0-9]{64}$/.test(ref.sha256 ?? '')) {
-    return {ok: false, reason: `${label} is missing a valid {file, sha256} reference.`};
-  }
-  const abs = path.resolve(baseDir, ref.file);
-  if (!existsSync(abs)) {
-    return {ok: false, reason: `${label} file ${ref.file} does not exist.`};
-  }
-  const actual = sha256Bytes(readFileSync(abs));
-  if (actual !== ref.sha256) {
-    return {ok: false, stale: true, actual, expected: ref.sha256, abs, reason: `${label} digest mismatch (${ref.file} changed after receipt was signed).`};
-  }
-  return {ok: true, abs, sha256: actual};
 }
 
 export function validateActor({actorKind, who, exploratory = false} = {}) {

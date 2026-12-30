@@ -12,6 +12,7 @@ import {
   loadKickoffCheckpoints,
   renderCheckpointSectionsHtml,
   renderCheckpointStepperHtml,
+  renderPhaseGuideDrawer,
   resolveDefaultActiveCheckpoint,
   STORYBOARD_STYLE,
 } from './kickoff-storyboard.mjs';
@@ -84,8 +85,8 @@ h3{font-size:1.28rem}
 .reel-card a{color:var(--blue);font-weight:700;text-decoration:none}
 .reel-card a:hover{text-decoration:underline}
 .muted{color:var(--muted);font-size:.9rem}
-.opp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr));gap:16px}
-.opp-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--blue);border-radius:4px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.opp-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.opp-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--blue);border-radius:4px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .opp-pills{display:flex;flex-wrap:wrap;gap:5px}
 .opp-pill{display:inline-block;padding:2px 7px;border-radius:3px;font:600 .74rem var(--mono);background:var(--good-bg);color:var(--good);border:1px solid #96ccb4}
 .opp-pill.warn{background:#fde9d6;color:#a34812;border-color:#d79b68}
@@ -550,6 +551,20 @@ export function renderConceptShowcaseHtml({
     }
   }
   const hasSelection = selectedIds.size > 0;
+  const cp4Badge = kickoffState?.checkpoints?.cp4 || null;
+  const selectionStatusRaw = String(selection?.status ?? selection?.approvalStatus ?? selection?.state ?? '').trim().toLowerCase();
+  const selectionIsDraft = Boolean(selection) && (
+    selection.approved === false
+    || ['draft', 'pending', 'in-progress', 'in-review', 'unapproved', 'needs-review'].includes(selectionStatusRaw)
+  );
+  const selectionIsExploratory = Boolean(selection) && (
+    cp4Badge?.status === 'exploratory'
+    || String(selection.actor?.kind ?? '').toLowerCase() === 'agent-exploratory'
+    || Boolean(selection.exploratory)
+    || String(selection.checkpointStatus ?? '').toLowerCase() === 'exploratory'
+  );
+  const selectionIsStale = Boolean(cp4Badge?.stale);
+  const hasApprovedSelection = hasSelection && !selectionIsStale && !selectionIsExploratory && !selectionIsDraft;
 
   // Sort selected candidates to the top, then by rank / margin.
   const ordered = [...candidates].sort((a, b) => {
@@ -581,7 +596,7 @@ export function renderConceptShowcaseHtml({
     : '';
 
   const hasKickoff = Boolean(kickoffState?.hasAnyCheckpoints);
-  const bannerHtml = hasSelection
+  const bannerHtml = hasApprovedSelection
     ? `<section class="status-banner selected" id="selection-status">
         <div>
           <span class="status-pill">SELECTED FOR PRELIMINARY DESIGN</span>
@@ -590,7 +605,34 @@ export function renderConceptShowcaseHtml({
         </div>
         ${bannerCtas}
       </section>`
-    : (hasKickoff && ordered.length === 0 && matchRuns.length === 0)
+    : (hasSelection && selectionIsStale)
+      ? `<section class="status-banner" id="selection-status">
+          <div>
+            <span class="status-pill">SELECTION STALE — NEEDS RE-CONFIRM</span>
+            <p style="margin:.4rem 0 0"><strong>Previous selection:</strong> ${[...selectedIds].map(esc).join(', ')} — ${esc((cp4Badge?.staleReasons || []).join('; ') || 'upstream study results changed after selection was recorded')}.</p>
+            ${prelimNote}
+          </div>
+          ${bannerCtas}
+        </section>`
+      : (hasSelection && selectionIsExploratory)
+        ? `<section class="status-banner" id="selection-status">
+            <div>
+              <span class="status-pill">EXPLORATORY SELECTION — NOT APPROVED</span>
+              <p style="margin:.4rem 0 0"><strong>Proposed:</strong> ${[...selectedIds].map(esc).join(', ')}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
+              ${prelimNote}
+            </div>
+            ${bannerCtas}
+          </section>`
+        : (hasSelection && selectionIsDraft)
+          ? `<section class="status-banner" id="selection-status">
+              <div>
+                <span class="status-pill">SELECTION PENDING APPROVAL</span>
+                <p style="margin:.4rem 0 0"><strong>Proposed:</strong> ${[...selectedIds].map(esc).join(', ')}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
+                ${prelimNote}
+              </div>
+              ${bannerCtas}
+            </section>`
+          : (hasKickoff && ordered.length === 0 && matchRuns.length === 0)
       ? `<section class="status-banner" id="selection-status">
           <div>
             <span class="status-pill">KICKOFF STORYBOARD · IN PROGRESS</span>
@@ -609,7 +651,7 @@ export function renderConceptShowcaseHtml({
         </section>`;
 
   const cardsHtml = ordered.map(c => {
-    const isSel = selectedIds.has(c.id);
+    const isSel = hasApprovedSelection && selectedIds.has(c.id);
     const appearances = matchRuns.filter(r => matchPrimaryRunCandidates(r, ordered).some(m => m.id === c.id));
     const matchItems = appearances.map(r => {
       const slot = focalSlotForRun(r, c.id, 'blue');
@@ -913,13 +955,13 @@ export function renderConceptShowcaseHtml({
     </div>`
     : standaloneStickyBar;
 
-  const effectiveTitle = title || (hasSelection
+  const effectiveTitle = title || (hasApprovedSelection
     ? 'Conceptual Design Showcase'
     : (hasKickoff ? 'Kickoff & Concept Workbench' : 'Conceptual Design Study'));
-  const siteContext = hasSelection
+  const siteContext = hasApprovedSelection
     ? 'Conceptual design · Selected concept showcase'
     : (hasKickoff ? 'Kickoff & conceptual design · In progress' : 'Conceptual design · Candidate study');
-  const leadText = hasSelection
+  const leadText = hasApprovedSelection
     ? 'Selected conceptual design and candidate pool linked directly to the consequential 3D matches that decided the study.'
     : (hasKickoff && ordered.length === 0 && matchRuns.length === 0
       ? 'Working team notebook for scoping game motions, testing sensitivity curves, choosing an alliance role, and co-designing robot concepts.'
@@ -946,6 +988,7 @@ export function renderConceptShowcaseHtml({
           <h2>4. Tournament &amp; Selection</h2>
         </div>
       </div>
+      ${renderPhaseGuideDrawer('cp4')}
       ${cp4BodyParts.join('\n      ')}
     </section>`
         : '')

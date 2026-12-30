@@ -1,8 +1,8 @@
 """Reconcile the one-sided momenta at every loaded trajectory boundary in the assembly frame."""
 import numpy as np
-from mechanical_motion import vec
-from mechanical_readiness import number,pinned,read,require
-from transfer_execution import contact_normal,supported_segment
+from solid_primitives import vec
+from evidence_io import number, pinned, read, require
+from solid_primitives import contact_normal, supported_segment
 
 
 def verify_boundaries(root,rates,frames,events,article,raw,witness,installed_at,rotates):

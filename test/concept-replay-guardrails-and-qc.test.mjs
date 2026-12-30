@@ -2,6 +2,7 @@
  * @lane merge
  * @subject templates/concept-replay/replay.js
  * @subject scripts/concept_rehearsal.py
+ * @subject scripts/concept_rehearsal_field.py
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,12 +13,13 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPLAY_JS = readFileSync(path.join(ROOT, 'templates', 'concept-replay', 'replay.js'), 'utf8');
 const REHEARSAL_PY = readFileSync(path.join(ROOT, 'scripts', 'concept_rehearsal.py'), 'utf8');
+const REHEARSAL_FIELD_PY = readFileSync(path.join(ROOT, 'scripts', 'concept_rehearsal_field.py'), 'utf8');
 
 test('replay.js canonicalizes not_applicable alliance tokens to none so neutral 3D CAD barriers are not overwritten', () => {
   assert.match(REPLAY_JS, /function canonicalAllianceToken/);
   assert.match(REPLAY_JS, /tok === 'not_applicable'/);
   assert.match(REPLAY_JS, /coveredThingSides/);
-  assert.match(REHEARSAL_PY, /al = al_name if al_name in \("BLUE", "RED"\) else "NONE"/);
+  assert.match(REHEARSAL_FIELD_PY, /al = al_name if al_name in \("BLUE", "RED"\) else "NONE"/);
 });
 
 test('replay.js caps stowed robot sub-meshes within stowedH and sizes compliant Rules wireframe to live height', () => {

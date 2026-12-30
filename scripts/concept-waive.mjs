@@ -7,8 +7,9 @@ import path from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
+import {readJson} from './lib/io-utils.mjs';
+
 const USAGE = 'Usage: node "' + fileURLToPath(import.meta.url) + '" JUDGEMENT.json --premise ID --basis "WHY" [--decided-by NAME]';
-const readJson = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 
 function writeAtomic(file, text) {
   const tmp = `${file}.tmp.${process.pid}.${Date.now()}`;

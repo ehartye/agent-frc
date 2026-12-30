@@ -2,11 +2,11 @@
 import math
 from hashlib import sha256
 
-from component_shape import boolean_measure
+from solid_primitives import boolean_measure
 from fastener_stack import planar_faces, thread_envelope
-from mechanical_motion import common, vec
-from mechanical_readiness import digest, named, number, pinned, read, require
-from showcase_contacts import load_solids
+from solid_primitives import common, vec
+from evidence_io import digest, named, number, pinned, read, require
+from solid_primitives import load_solids
 
 
 def datum_frame(origin, axis):

@@ -5,37 +5,11 @@ import math
 import sys
 from pathlib import Path
 
-from component_shape import proper_rotation
-from mechanical_readiness import named,number,pinned,project_path,read,require
-from mechanical_motion import common,distance,vec
-from showcase_contacts import load_solids
-
-
-def inscribed_balls(a,b,probes,reserve,*,outside_second=False):
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
-    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-    from OCP.TopAbs import TopAbs_IN,TopAbs_OUT,TopAbs_SHELL
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.gp import gp_Pnt
-    classifiers=[BRepClass3d_SolidClassifier(s) for s in (a,b)]
-    boundaries=[]
-    for shape in (a,b):
-        shells=TopExp_Explorer(shape,TopAbs_SHELL)
-        require(shells.More(),"Solid has no closed boundary")
-        while shells.More():
-            boundaries.append(shells.Current());shells.Next()
-    balls=[]
-    for raw in probes:
-        center=vec(raw);p=gp_Pnt(*center)
-        for c in classifiers:c.Perform(p,1e-7)
-        if classifiers[0].State()!=TopAbs_IN or classifiers[1].State()!=(TopAbs_OUT if outside_second else TopAbs_IN):continue
-        point=BRepBuilderAPI_MakeVertex(p).Vertex()
-        radius=min(distance(point,shell) for shell in boundaries)-reserve
-        if radius<=0:continue
-        # Trim rather than count any spatial region twice.
-        radius=min([radius,*[math.dist(center,b["centerMm"])-b["radiusMm"] for b in balls]])
-        if radius>0:balls.append(dict(centerMm=center,radiusMm=radius))
-    return balls,sum(4*math.pi*b["radiusMm"]**3/3 for b in balls)
+from solid_primitives import proper_rotation
+from evidence_io import named, number, pinned, project_path, read, require
+from solid_primitives import common, distance, vec
+from solid_primitives import load_solids
+from solid_primitives import inscribed_balls
 
 
 def excluded_material(parts, pair, points, reserve):
@@ -127,7 +101,7 @@ def measure(parts,case,*,original=None):
     probes=case["interiorPointsMm"];cuts=case["partitions"]
     require(isinstance(probes,list) and probes and isinstance(cuts,list) and cuts,"Register both interior probes and independent complementary partitions")
     errors=[]
-    from component_shape import boolean_measure
+    from solid_primitives import boolean_measure
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
     valid=False
     try:

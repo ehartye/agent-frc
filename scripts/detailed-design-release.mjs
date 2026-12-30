@@ -22,6 +22,7 @@ import {gateLine, stageGate, writeGate} from './stage-gate.mjs';
 import {architectureName, designStatuses, detailedTitle, draftOf, releaseId, stateOf, versionOf} from './design-status.mjs';
 import {checkProject, detailedWhere, primaryView, readinessSummary} from './design-publication.mjs';
 import {benchFile, effectiveGate, summary as benchSummary, summaryText as benchText} from './bench-tests.mjs';
+import {readJson as readJsonFile, sha256 as sha} from './lib/io-utils.mjs';
 
 export const designSchema = 'agent-frc/detailed-design@1';
 export const indexSchema = 'agent-frc/detailed-design-index@1';
@@ -33,9 +34,8 @@ const fonts = fileURLToPath(new URL('../templates/preliminary-review-fonts', imp
 const perDesign = ['supersededBy', 'reason', 'lastCommit', 'preliminary', 'revision', 'accepted'];
 
 function check(ok, message) { if (!ok) throw Error(message); }
-const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const named = v => typeof v === 'string' && v.trim().length > 0;
-const readJson = file => { try { return JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch { throw Error('Unreadable ' + file); } };
+const readJson = file => { try { return readJsonFile(file); } catch { throw Error('Unreadable ' + file); } };
 
 /** The folders of one project. `site` holds the published trees. */
 function layout(project, {site = 'docs', detailed = 'detailed-design', preliminaryTree: preliminary = 'preliminary-design', detailedInputs = 'cad/detailed-design/designs'} = {}) {

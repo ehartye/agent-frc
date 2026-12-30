@@ -13,14 +13,10 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from mechanical_readiness import named,number,pinned,project_path,read,require,digest,fill_digests
-from showcase_contacts import load_solids,box_gap
+from evidence_io import named, number, pinned, project_path, read, require, digest, fill_digests
+from solid_primitives import load_solids, box_gap
 import payload_compression
-
-
-def vec(x):
-    require(isinstance(x,list) and len(x)==3 and all(number(v) for v in x),"Supply a finite XYZ vector")
-    return x
+from solid_primitives import vec, bounds, distance, common
 
 
 def axes(r):
@@ -28,13 +24,6 @@ def axes(r):
     a=vec(r["axis"]);o=vec(r["originMm"])
     require(math.dist(a,[0,0,0])>0,"Empty rotation axis")
     return gp_Ax1(gp_Pnt(*o),gp_Dir(*a))
-
-
-def bounds(shape):
-    from OCP.BRepBndLib import BRepBndLib
-    from OCP.Bnd import Bnd_Box
-    b=Bnd_Box();BRepBndLib.AddOptimal_s(shape,b,False,False)
-    return [*b.CornerMin().Coord(),*b.CornerMax().Coord()]
 
 
 def transforms(moves,t):
@@ -108,29 +97,6 @@ def separate_translations(a,b,ma,mb,clearance):
             if q>0 and 0<-v/(2*q)<1:low=min(low,gap-v*v/(4*q))
             if low>=clearance:return True
     return False
-
-
-def distance(a,b):
-    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-    q=BRepExtrema_DistShapeShape(a,b)
-    require(q.IsDone() and number(q.Value()) and q.Value()>=0,"Unresolved solid separation")
-    return q.Value()
-
-
-def common(a,b,area=False):
-    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
-    from OCP.BRepGProp import BRepGProp
-    from OCP.GProp import GProp_GProps
-    q=BRepAlgoAPI_Common(a,b)
-    require(q.IsDone() and not q.Shape().IsNull(),"Unresolved common geometry")
-    props=GProp_GProps()
-    if area:
-        BRepGProp.SurfaceProperties_s(q.Shape(),props)
-    else:
-        BRepGProp.VolumeProperties_s(q.Shape(),props,True)
-    v=props.Mass()
-    require(number(v) and v>=0,"Invalid geometric measure")
-    return v
 
 
 def linear_envelope_clear(moving_box,fixed,moving_ops,fixed_ops,clearance):

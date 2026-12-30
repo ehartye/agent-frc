@@ -1,7 +1,7 @@
 """Inspect finite camera targets and intervening installed solids at the registered pose."""
 import math
 
-from mechanical_readiness import number,named,pinned,read,require
+from evidence_io import number, named, pinned, read, require
 
 
 def observe(root,goal,scene,moves,transform):
@@ -35,7 +35,7 @@ def observe(root,goal,scene,moves,transform):
     side=normalized(cross(front,difference(world(goal["upPointMm"],mount),eye)));up=normalized(cross(side,front))
     require(len(goal["targetCornersMm"])>=3,"Use a finite target footprint")
     observed=[];blocked=set();inside=True;corners=[]
-    from mechanical_motion import distance
+    from solid_primitives import distance
     target_body=transform(scene[target],moves.get(target,[]),t)
     tolerance=goal.get("cornerToleranceMm",.001)
     require(number(tolerance) and tolerance>=0,"Invalid target registration tolerance")

@@ -2,78 +2,14 @@
 import math
 import os
 from pathlib import Path
-from mechanical_readiness import digest, named, number, pinned, read, require
-from mechanical_motion import common, distance, transform
+from evidence_io import digest, named, number, pinned, read, require
+from solid_primitives import common, distance
+from mechanical_motion import transform
+from solid_primitives import contact_normal, supported_segment
 
 
 def placed(shape, offset):
     return transform(shape,[dict(kind="translation",travelMm=offset)],1)
-
-
-def contact_normal(piece, member, point, force):
-    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
-    from OCP.gp import gp_Pnt
-    require(isinstance(point,list) and len(point)==3 and all(number(v) for v in point) and
-            isinstance(force,list) and len(force)==3 and all(number(v) for v in force)
-            and math.hypot(*force)>0, "Record the contact point and signed force on the piece")
-    normal=[v/math.hypot(*force) for v in force]
-    def location(shape,offset):
-        return BRepClass3d_SolidClassifier(shape,gp_Pnt(*[p+n*offset for p,n in zip(point,normal)]),1e-7).State()
-    require(location(piece,0)==TopAbs_ON and location(member,0)==TopAbs_ON and
-            location(piece,1e-4)==TopAbs_IN and location(member,-1e-4)==TopAbs_IN,
-            "Recorded reaction does not enter the loaded piece from its contacting member")
-
-
-def supported_segment(shape, point, end, displacement, force, outward):
-    """Check the entire straight contact locus on one finite trimmed supporting face."""
-    from OCP.BRepAdaptor import BRepAdaptor_Surface
-    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge,BRepBuilderAPI_MakeVertex
-    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-    from OCP.BRepGProp import BRepGProp
-    from OCP.GeomAbs import GeomAbs_Cylinder,GeomAbs_Plane,GeomAbs_Sphere
-    from OCP.GProp import GProp_GProps
-    from OCP.gp import gp_Pnt
-    from OCP.TopAbs import TopAbs_FACE,TopAbs_REVERSED
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.TopoDS import TopoDS
-    relative=[p-v for p,v in zip(end,displacement)]
-    length=math.dist(point,relative)
-    probe=(BRepBuilderAPI_MakeEdge(gp_Pnt(*point),gp_Pnt(*relative)).Edge() if length>1e-7 else
-            BRepBuilderAPI_MakeVertex(gp_Pnt(*point)).Vertex())
-    faces=TopExp_Explorer(shape,TopAbs_FACE)
-    while faces.More():
-        face=(getattr(TopoDS,"Face_s",None) or TopoDS.Face)(faces.Current());faces.Next()
-        surface=BRepAdaptor_Surface(face)
-        kind=surface.GetType()
-        if kind==GeomAbs_Plane:
-            axis=surface.Plane().Axis().Direction().Coord()
-        elif kind in (GeomAbs_Cylinder,GeomAbs_Sphere):
-            obj=surface.Cylinder() if kind==GeomAbs_Cylinder else surface.Sphere()
-            center=obj.Location().Coord()
-            def radial(p):
-                v=[x-y for x,y in zip(p,center)]
-                if kind==GeomAbs_Cylinder:
-                    line=obj.Axis().Direction().Coord()
-                    along=sum(a*b for a,b in zip(line,v));v=[x-along*y for x,y in zip(v,line)]
-                mag=math.hypot(*v)
-                return [x/mag for x in v] if mag else [0.,0.,0.]
-            axis=radial(point)
-            if math.dist(axis,radial(relative))>1e-8:continue
-        else:continue
-        sign=-1 if face.Orientation()==TopAbs_REVERSED else 1
-        alignment=sum(a*f for a,f in zip(axis,force))*sign*outward/math.hypot(*force)
-        if alignment<1-1e-8:continue
-        if length<=1e-7:
-            check=BRepExtrema_DistShapeShape(probe,face)
-            if check.IsDone() and check.Value()<=1e-7:return True
-        else:
-            overlap=BRepAlgoAPI_Common(probe,face);props=GProp_GProps()
-            if overlap.IsDone():
-                BRepGProp.LinearProperties_s(overlap.Shape(),props)
-                if abs(props.Mass()-length)<=1e-7:return True
-    return False
 
 
 def inspect(root, study, test, trace, parts, piece, stock, *, installed_at=None, rotates=None, mission=None, article=None):

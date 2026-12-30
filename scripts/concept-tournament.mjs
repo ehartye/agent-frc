@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {LABELS, toSI} from './concept-bot.mjs';
 import {expandConceptStudy} from './concept-study.mjs';
+import {readJson, sha256 as hash} from './lib/io-utils.mjs';
 import {STUDY_SCHEMA,compareKernelConcepts,KERNEL_CONCEPT_SCOPE,resolveRoleOverrides} from './concept-study-kernel.mjs';
 import {resolveKernelCliPython} from './game-runtime.mjs';
 import {discoverKickoffDir,validateCheckpointChain} from './kickoff-checkpoints.mjs';
@@ -17,7 +18,6 @@ export const TIME_GUIDELINE_S=300, TIMED_MATCHES=3;
 const HELD_AT_BASE='Other swept quantities are held at their base values.';
 
 const label=value=>typeof value==='string' && value.trim().length>0;
-const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const decode=bytes=>JSON.parse(bytes.toString('utf8').replace(/^﻿/,''));
 const tidy=n=>Number(n.toPrecision(12));
 const round3=n=>Number(n.toFixed(3));
@@ -1213,7 +1213,7 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
         const mfPath=path.join(replayDir,'manifest.json');
         if(existsSync(mfPath)){
           try{
-            const mf=JSON.parse(readFileSync(mfPath,'utf8'));
+            const mf=readJson(mfPath);
             const packedRuns=(mf?.runs??[]).filter(r=>packedRunIds.has(r?.id) && r?.soloAudit && typeof r.soloAudit==='object');
             if(packedRuns.length>0){
               const updatedSoloExp=aggregateSoloExpectation(run.results,{packedRuns});
@@ -1226,8 +1226,12 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
                 writeFileSync(out,JSON.stringify(run.results)+'\n');
               }
             }
-          }catch{
-            // Ignore malformed manifest readback.
+          }catch(err){
+            if(err instanceof SyntaxError || err?.code==='ENOENT'){
+              log(`Skipping malformed replay manifest readback (${mfPath}): ${err.message}`);
+            }else{
+              throw err;
+            }
           }
         }
       }
@@ -1241,7 +1245,7 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
     if(effectiveStrictQc && run.results.soloExpectation?.allPassed===false){
       run.results.qcPassed=false;
       run.results.qcFailureCount=Math.max(1,run.results.qcFailureCount??0);
-      try{writeFileSync(out,JSON.stringify(run.results)+'\n');}catch{ /* ignore */ }
+      try{writeFileSync(out,JSON.stringify(run.results)+'\n');}catch(err){log(`Warning: could not update strict QC result in ${out}: ${err.message}`);}
     }
     if(effectiveStrictQc && run.results.qcPassed===false){
       error(`Strict QC failed on ${run.results.qcFailureCount ?? 1} study trial(s).`);

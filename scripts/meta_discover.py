@@ -697,8 +697,8 @@ def _collect_behavior_warnings(
                     warnings.append(f"Alliance {aid} slot {mem.get('slot')} uses ferry_stock, but scenario scoringTargets define no ferryXY.")
                 if "endgame_climb" in mods and not has_endgame:
                     warnings.append(f"Alliance {aid} slot {mem.get('slot')} uses endgame_climb, but scenario defines no endgameTargets.")
-    except Exception:
-        pass
+    except (OSError, json.JSONDecodeError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        warnings.append(f"Skipped behavior-target cross-check: {exc}")
     return warnings
 
 

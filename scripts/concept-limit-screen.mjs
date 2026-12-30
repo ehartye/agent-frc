@@ -4,8 +4,8 @@ import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {canonicalDriveType, toSI} from './concept-bot.mjs';
 import {evidenceReader, label, readStudy} from './study-evidence.mjs';
+import {posix} from './lib/io-utils.mjs';
 
-const posix = file => file.split(path.sep).join('/');
 const pointer = index => '/'+index;
 const indexList = (values, length) => Array.isArray(values) && values.every(index =>
   Number.isSafeInteger(index) && index>=0 && index<length) && new Set(values).size===values.length;

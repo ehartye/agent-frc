@@ -1,73 +1,7 @@
 """Measure complete placed STEP solid instances. OpenCascade is needed only for measurement."""
 import math
 from collections import Counter
-
-
-def load_solids(path, identities=None):
-    from OCP.IFSelect import IFSelect_RetDone
-    from OCP.STEPCAFControl import STEPCAFControl_Reader
-    from OCP.TCollection import TCollection_ExtendedString
-    from OCP.TDataStd import TDataStd_Name
-    from OCP.TDF import TDF_Label
-    from OCP.TDocStd import TDocStd_Document
-    from OCP.TopAbs import TopAbs_SOLID
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.TopLoc import TopLoc_Location
-    from OCP.XCAFDoc import XCAFDoc_DocumentTool
-    try:
-        from OCP.TDF import TDF_LabelSequence
-    except ImportError:
-        from OCP.collections import Sequence_TDF_Label as TDF_LabelSequence
-
-    doc = TDocStd_Document(TCollection_ExtendedString("BinXCAF"))
-    table = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
-    reader = STEPCAFControl_Reader()
-    if reader.ReadFile(str(path)) != IFSelect_RetDone or not reader.Transfer(doc):
-        raise ValueError("Could not import the entire selected STEP")
-    roots = TDF_LabelSequence()
-    table.GetFreeShapes(roots)
-    bodies, surfaces = [], []
-
-    def label_name(label):
-        attribute=TDataStd_Name()
-        return attribute.Get().ToExtString() if label.FindAttribute(TDataStd_Name.GetID_s(),attribute) else ""
-
-    def visit(label, location, indices, ancestry):
-        children = TDF_LabelSequence()
-        table.GetComponents_s(label, children)
-        if children.Length():
-            for i in range(1, children.Length()+1):
-                child, definition = children.Value(i), TDF_Label()
-                if not table.GetReferredShape_s(child, definition):
-                    raise ValueError("Missing STEP occurrence definition")
-                visit(definition, location.Multiplied(table.GetLocation_s(child)), indices+[i], ancestry+[label_name(child),label_name(definition)])
-            return
-        attribute = TDataStd_Name()
-        name = attribute.Get().ToExtString() if label.FindAttribute(TDataStd_Name.GetID_s(), attribute) else ""
-        shape = table.GetShape_s(label).Moved(location)
-        it = TopExp_Explorer(shape, TopAbs_SOLID)
-        n = 0
-        while it.More():
-            n += 1
-            bodies.append((name, ".".join(map(str,indices+[n])), it.Current(), ancestry))
-            it.Next()
-        if not n:
-            surfaces.append(dict(name=name, occurrence=indices))
-    for i in range(1,roots.Length()+1):
-        visit(roots.Value(i), TopLoc_Location(), [i], [label_name(roots.Value(i))])
-    if not bodies:
-        raise ValueError("No STEP solid instances")
-    counts = Counter(row[0] for row in bodies)
-    names = [name if name and counts[name]==1 else f"{name or 'Solid'} [{occ}]" for name,occ,_,_ in bodies]
-    if len(set(names)) != len(names):
-        raise ValueError("Ambiguous solid occurrence identifiers")
-    if identities is not None:
-        identities.update({key:{"definition":row[0],"instance":row[1],"occurrencePath":row[3]} for key,row in zip(names,bodies)})
-    return dict(zip(names,(row[2] for row in bodies))), surfaces
-
-
-def box_gap(a,b):
-    return math.hypot(*(max(a[i]-b[i+3], b[i]-a[i+3], 0) for i in range(3)))
+from solid_primitives import load_solids, box_gap
 
 
 def candidate_pairs(bodies,tolerance,extra):
@@ -88,7 +22,7 @@ def candidate_pairs(bodies,tolerance,extra):
 def repeated_interface_disagreements(shapes, pairs):
     """Compare repeated installed interfaces without equating names or copies of geometry."""
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
-    from component_shape import boolean_measure
+    from solid_primitives import boolean_measure
 
     # STEP instance paths and display names can differ. Retain the actual shared
     # OCCT definitions, orientation and exact relative rigid transform as the key.
@@ -161,7 +95,7 @@ def measure(path,tolerance,probes, *, volumes=False, separation_axes=()):
     body_volumes={}
     if volumes:
         from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
-        from component_shape import boolean_measure, volume as solid_volume
+        from solid_primitives import boolean_measure, volume as solid_volume
     from placed_separation import projected_clearance, registered_axes
     requested=registered_axes(separation_axes,shapes)
     probes=set(probes)

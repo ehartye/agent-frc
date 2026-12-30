@@ -99,6 +99,22 @@ a.cp-step:focus-visible{outline:2px solid var(--accent,#ff8c42);outline-offset:-
 .cp-section{margin:.5rem 0 2.4rem;padding-top:.5rem;border-top:0}
 .cp-section-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px 16px;margin-bottom:.8rem}
 .cp-section-head h2{margin:0}
+.cp-about-phase{margin:.35rem 0 1rem;border:1px solid #c2d1dc;border-left:3px solid var(--navy);border-radius:4px;background:#ffffff;overflow:hidden}
+.cp-about-phase>summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:9px 13px;background:#eaeff5;cursor:pointer;list-style:none;user-select:none;transition:background .12s ease,border-color .12s ease}
+.cp-about-phase>summary::-webkit-details-marker{display:none}
+.cp-about-phase>summary:hover{background:#e1eaf3}
+.cp-about-phase:has(>summary:hover){border-left-color:var(--accent)}
+.cp-about-tag{display:inline-block;padding:2px 6px;border-radius:3px;font:700 .66rem var(--mono);letter-spacing:.06em;text-transform:uppercase;background:var(--navy);color:#fff}
+.cp-about-title{font-weight:700;font-size:.92rem;color:var(--ink)}
+.cp-about-sub{font-size:.82rem;color:var(--muted);flex:1 1 200px}
+.cp-about-chevron{margin-left:auto;font:700 .88rem var(--mono);color:var(--navy)}
+.cp-about-chevron::before{content:"▸"}
+.cp-about-phase[open]>summary{border-bottom:1px solid #c2d1dc;background:#e1eaf3}
+.cp-about-phase[open]>summary .cp-about-chevron::before{content:"▾"}
+.cp-about-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:1px;background:#d6e1e9}
+.cp-about-cell{background:#ffffff;padding:11px 14px}
+.cp-about-eyebrow{margin:0 0 6px;font:700 .68rem var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--navy)}
+.cp-about-cell ul{margin:0;padding-left:1.05rem;display:grid;gap:5px;font-size:.85rem;line-height:1.42;color:var(--ink)}
 .cp-rationale{background:#f1f6f9;border-left:4px solid var(--navy);padding:10px 14px;margin:.6rem 0 1rem;font-size:.94rem}
 .cp-rationale strong{color:var(--navy)}
 .cp-stale-alert{background:#fbe1dc;border-left:4px solid #b3261e;color:#7a1f12;padding:9px 13px;margin:.6rem 0 1rem;font-size:.9rem}
@@ -214,6 +230,92 @@ function checkUpstreamHash(refObj, actualEntry, label) {
   return null;
 }
 
+const NON_APPROVED_DRAFT_STATES = new Set(['draft', 'pending', 'in-progress', 'in-review', 'unapproved', 'needs-review']);
+
+function isDraftDoc(doc) {
+  if (!doc || typeof doc !== 'object') return false;
+  const raw = String(doc.status ?? doc.approvalStatus ?? doc.state ?? '').trim().toLowerCase();
+  if (NON_APPROVED_DRAFT_STATES.has(raw)) return true;
+  if (doc.approved === false) return true;
+  return false;
+}
+
+const PHASE_GUIDE_COPY = {
+  cp1: {
+    objectives: [
+      'Inventory every legal scoring, banking/ferrying, endgame, and midfield traversal motion from the rules and classify each as <strong>Analyze</strong> (sweep in CP2), <strong>Defer</strong> (keep as alliance context), or <strong>Exclude</strong>.',
+    ],
+    considerations: [
+      'Closed-loop round-trip distance (pickup → route → release → return), low-ceiling vs. ramp envelope limits, active scoring windows, and finite field stock vs. human-player feed cadence.',
+    ],
+    explore: [
+      'Watch each <strong>Rough-Cut Sketch</strong> to spot long deadhead legs or wall bottlenecks; compare short local circuits against full-court routes; check which motions can share one intake or release face.',
+    ],
+  },
+  cp2: {
+    objectives: [
+      'Identify <strong>diminishing-returns knees</strong> across speed, capacity, intake cadence, and release rate; evaluate whole-match 1-robot routine combinations; and approve a diverse simulation archetype roster for 6-robot alliance play.',
+    ],
+    considerations: [
+      'Noise bands (<code>±SE</code> — avoid over-building on flat-within-noise curves), active bottleneck shifts at each knee (travel vs. acquisition vs. window wait), Tier-1 kinematic screens vs. Tier-2 3D physics confirmation, and co-packaging realism.',
+    ],
+    explore: [
+      'Drag the <strong>curve scrubbers</strong> below and past each knee to see marginal point gains; inspect <strong>Routine Combinations</strong> match-clock split bars for hidden wait time; test <code>Snap to Knee</code> and driver-tier tweaks on archetype cards.',
+    ],
+  },
+  cp3: {
+    objectives: [
+      'Test 3-robot alliance ecosystems across driver pressures (<strong>CP3a</strong>) to commit to a primary <strong>Match Role</strong> (and fallback), then pre-screen 4–7 feasible whole-robot <strong>Candidate Concepts</strong> (<strong>CP3b</strong>) tailored to that role.',
+    ],
+    considerations: [
+      '<strong>Settled</strong> vs. <strong>Unsettled</strong> alliance leaders (<code>±SE</code> across veteran, rookie, and defensive pressures), lane/stock de-confliction with partners, <code>concept:check</code> mass/envelope/power feasibility, and explicit <strong>Bets On / Gives Up</strong> tradeoffs.',
+    ],
+    explore: [
+      'Compare leaderboard shifts between <strong>veteran</strong> and <strong>rookie</strong> pressures; watch <strong>CP3a replays</strong> to see how traffic or defense affects fragile roles; span distinct geometric/storage architectures across your CP3b candidate pool instead of cloning one design.',
+    ],
+  },
+  cp4: {
+    objectives: [
+      'Evaluate pre-screened candidates head-to-head across matched 6-robot contexts, 3D solo baselines, and targeted opportunity studies, then record the <strong>Selected Concept</strong> and accepted premises for Preliminary Design CAD.',
+    ],
+    considerations: [
+      '<strong>Mean margin</strong> vs. <strong>worst-context floor</strong> (partner/counter fragility), 3D solo expected-vs-actual physics audit (path smoothness, pitch stability, climb docking), Ranking Point reliability, and focal vs. off-focal match fouls.',
+    ],
+    explore: [
+      'Watch <strong>consequential 3D replays</strong> for the leader and close runners-up on median and worst seeds; inspect <strong>Opportunity Studies</strong> and break-even ranges to see what assumption flip changes the winner; review accepted premises before starting 3D CAD blockout.',
+    ],
+  },
+};
+
+export function renderPhaseGuideDrawer(phaseId) {
+  const key = String(phaseId || '').trim().toLowerCase();
+  const copy = PHASE_GUIDE_COPY[key];
+  if (!copy) return '';
+  const listHtml = items => items.map(item => `<li>${item}</li>`).join('');
+  return `<details class="cp-about-phase" data-about-phase="${esc(key)}">
+      <summary class="cp-about-summary">
+        <span class="cp-about-tag">PHASE GUIDE</span>
+        <span class="cp-about-title">About this phase</span>
+        <span class="cp-about-sub">Objectives, engineering considerations &amp; things to explore</span>
+        <span class="cp-about-chevron" aria-hidden="true"></span>
+      </summary>
+      <div class="cp-about-grid">
+        <div class="cp-about-cell">
+          <p class="cp-about-eyebrow">01 · OBJECTIVES</p>
+          <ul>${listHtml(copy.objectives)}</ul>
+        </div>
+        <div class="cp-about-cell">
+          <p class="cp-about-eyebrow">02 · CONSIDERATIONS</p>
+          <ul>${listHtml(copy.considerations)}</ul>
+        </div>
+        <div class="cp-about-cell">
+          <p class="cp-about-eyebrow">03 · THINGS TO EXPLORE</p>
+          <ul>${listHtml(copy.explore)}</ul>
+        </div>
+      </div>
+    </details>`;
+}
+
 function computeCheckpointBadge(entry, staleReasons = []) {
   if (!entry) {
     return {
@@ -243,6 +345,17 @@ function computeCheckpointBadge(entry, staleReasons = []) {
       present: true,
       status: 'exploratory',
       label: who ? `EXPLORATORY · ${who}` : 'EXPLORATORY',
+      who,
+      sha256: entry.sha256,
+      stale: false,
+      staleReasons: [],
+    };
+  }
+  if (isDraftDoc(entry.doc)) {
+    return {
+      present: true,
+      status: 'next-up',
+      label: 'AWAITING APPROVAL',
       who,
       sha256: entry.sha256,
       stale: false,
@@ -326,6 +439,19 @@ export function loadKickoffCheckpoints({
   if (selectionEntry) {
     const m = checkUpstreamHash(selectionEntry.doc.upstreamCandidatePool, poolEntry, 'candidate-pool.json');
     if (m) cp4Stale.push(m);
+    const resultsRef = selectionEntry.doc?.results;
+    if (resultsRef && typeof resultsRef === 'object' && resultsRef.file && resultsRef.sha256) {
+      const rel = String(resultsRef.file);
+      const baseDir = kickoffDir ? path.resolve(kickoffDir) : path.dirname(selectionEntry.file);
+      const projectRoot = path.dirname(baseDir);
+      const candidates = path.isAbsolute(rel)
+        ? [rel]
+        : [path.resolve(projectRoot, rel), path.resolve(baseDir, rel)];
+      const found = candidates.find(f => existsSync(f)) ?? null;
+      const actualEntry = found ? readJsonWithHash(found) : null;
+      const rErr = checkUpstreamHash(resultsRef, actualEntry, path.basename(rel));
+      if (rErr) cp4Stale.push(rErr);
+    }
     if (cp3b.stale) cp4Stale.push('CP3b candidate-pool.json is stale');
     else if (cp3a.stale) cp4Stale.push('CP3a role-selection.json is stale');
     else if (cp2.stale) cp4Stale.push('CP2 archetype-approval.json is stale');
@@ -344,14 +470,18 @@ export function loadKickoffCheckpoints({
       stale: true,
       staleReasons: cp3StaleReasons,
     };
-  } else if (cp3a.present && cp3b.present) {
-    if (cp3a.status === 'exploratory' || cp3b.status === 'exploratory') {
-      const who = cp3b.who || cp3a.who;
-      cp3Step = {status: 'exploratory', label: who ? `EXPLORATORY · ${who}` : 'EXPLORATORY', sha256: cp3b.sha256, stale: false, staleReasons: []};
-    } else {
-      const who = cp3b.who || cp3a.who;
-      cp3Step = {status: 'approved', label: who ? `APPROVED · ${who}` : 'APPROVED', sha256: cp3b.sha256, stale: false, staleReasons: []};
-    }
+  } else if (cp3a.present && cp3b.present && cp3a.status === 'approved' && cp3b.status === 'approved') {
+    const who = cp3b.who || cp3a.who;
+    cp3Step = {status: 'approved', label: who ? `APPROVED · ${who}` : 'APPROVED', sha256: cp3b.sha256, stale: false, staleReasons: []};
+  } else if (cp3a.status === 'approved' && cp3b.status === 'exploratory') {
+    cp3Step = {status: 'exploratory', label: '3A APPROVED · 3B EXPLORATORY', sha256: cp3b.sha256, stale: false, staleReasons: []};
+  } else if (cp3a.status === 'approved' && (!cp3b.present || cp3b.status === 'next-up')) {
+    cp3Step = {status: 'next-up', label: '3A APPROVED · 3B NEXT UP', sha256: cp3b.sha256 || cp3a.sha256, stale: false, staleReasons: []};
+  } else if (cp3a.status === 'exploratory' && (!cp3b.present || cp3b.status === 'next-up')) {
+    cp3Step = {status: 'exploratory', label: '3A EXPLORATORY · 3B NEXT UP', sha256: cp3b.sha256 || cp3a.sha256, stale: false, staleReasons: []};
+  } else if (cp3a.present && cp3b.present && (cp3a.status === 'exploratory' || cp3b.status === 'exploratory')) {
+    const who = cp3b.who || cp3a.who;
+    cp3Step = {status: 'exploratory', label: who ? `EXPLORATORY · ${who}` : 'EXPLORATORY', sha256: cp3b.sha256, stale: false, staleReasons: []};
   } else if (cp3a.present || cp3b.present) {
     const active = cp3b.present ? cp3b : cp3a;
     if (active.status === 'exploratory') {
@@ -405,7 +535,9 @@ export function loadKickoffCheckpoints({
     if (step.status === 'next-up') {
       if (!foundActive) {
         foundActive = true;
-        step.label = step.hasInputs ? 'ACTIVE · IN REVIEW' : 'NEXT UP';
+        if (step.label === 'NEXT UP') {
+          step.label = step.hasInputs ? 'ACTIVE · IN REVIEW' : 'NEXT UP';
+        }
       } else {
         step.status = 'upcoming';
         step.label = 'UPCOMING';
@@ -868,6 +1000,7 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = [], is
         ${explorerLink}
       </div>
     </div>
+    ${renderPhaseGuideDrawer('cp1')}
     ${!motionScope ? '<p class="muted" style="margin:.2rem 0 .8rem">Review each physical robot motion and midfield route regime below, then tell your coach/agent which ones to <strong>ANALYZE</strong> (run sensitivity sweeps in CP2), <strong>DEFER</strong> (keep as context), or <strong>EXCLUDE</strong>.</p>' : ''}
     ${cp1.stale ? `<div class="cp-stale-alert"><strong>Stale checkpoint:</strong> ${esc(cp1.staleReasons.join('; '))}</div>` : ''}
     ${motionScope?.rationale ? `<div class="cp-rationale"><strong>Team scope rationale:</strong> ${esc(motionScope.rationale)}</div>` : ''}
@@ -1070,6 +1203,7 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = [], is
         ${cp2.sha256 ? `<span class="cp-hash">sha256:${esc(shortHash(cp2.sha256))}</span>` : ''}
       </div>
     </div>
+    ${renderPhaseGuideDrawer('cp2')}
     ${staleMsgs.length ? `<div class="cp-stale-alert"><strong>Stale checkpoint:</strong> ${esc(staleMsgs.join('; '))}</div>` : ''}
     ${archetypes?.rationale ? `<div class="cp-rationale"><strong>Archetype approval rationale:</strong> ${esc(archetypes.rationale)}</div>` : ''}
     ${curvesBlockHtml}
@@ -1174,7 +1308,20 @@ function renderCp3Section(state, {isHidden = false} = {}) {
         ${candidatePool.rationale ? `<div class="cp-rationale"><strong>Candidate pool rationale:</strong> ${esc(candidatePool.rationale)}</div>` : ''}
         <div class="cp-pool-grid">${poolCardsHtml || '<p class="muted">No candidates registered in pool.</p>'}</div>
       </div>`
-    : '';
+    : (roleSelection || metaReport
+        ? `<div id="cp3b-pool" data-cp-subnav="Candidate Pool (0)" data-checkpoint="cp3b" style="margin-top:1.2rem">
+            <div class="cp-section-head" style="margin-bottom:.4rem">
+              <div>
+                <p class="eyebrow">CP3b · Pre-Screened Candidate Concept Pool</p>
+                <h3>Candidate Concept Pool (0)</h3>
+              </div>
+              <div class="cp-tags" style="align-items:center">
+                <span class="${pillClass('next-up')}">NEXT UP</span>
+              </div>
+            </div>
+            <p class="muted" style="margin:.2rem 0 .4rem">Pre-screen 4–7 feasible whole-robot candidate concepts for the committed match role and record <code>kickoff/candidate-pool.json</code> to unlock CP3b approval before CP4 tournament play.</p>
+          </div>`
+        : '');
 
   const metaCount = (metaReport?.pressures || []).length;
   return `<section class="cp-section cp-panel" id="cp3-role-candidates" data-checkpoint="cp3" data-cp-panel="cp3" role="tabpanel" aria-labelledby="cp-tab-cp3"${isHidden ? ' hidden' : ''}>
@@ -1184,6 +1331,7 @@ function renderCp3Section(state, {isHidden = false} = {}) {
         <h2>3. Meta, Role &amp; Candidate Pool</h2>
       </div>
     </div>
+    ${renderPhaseGuideDrawer('cp3')}
     ${metaCardsHtml ? `<div class="cp-meta-grid" id="cp3-meta" data-cp-subnav="Meta Leaderboards (${metaCount})">${metaCardsHtml}</div>` : ''}
     ${roleHtml}
     ${poolHtml}

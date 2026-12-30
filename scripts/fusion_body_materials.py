@@ -38,7 +38,7 @@ def capture(app,project,lineage_file,output):
 
 
 def verify_expected(expected,readback,occ):
-    from mechanical_readiness import named,require
+    from evidence_io import named, require
     seen={(b["path"],b["name"]):b for b in readback["bodies"]}
     require(len(seen)==len(readback["bodies"]),"Repeated native material identity")
     require(set(expected)==set(occ["sourceSolids"].values()),"Source material register does not cover every physical constituent")
@@ -60,7 +60,7 @@ def stock_results(checks):
     return json.loads(output.stdout)
 
 def compare_reissue(root,study):
-    from mechanical_readiness import read,pinned,named,number,require
+    from evidence_io import read, pinned, named, number, require
     require(study.get("schema")=="agent-frc/material-reissue@1","Unknown material continuity study")
     previous,current=(read(pinned(root,study[k])) for k in ("previous","current"))
     def census(row):
@@ -101,7 +101,7 @@ def compare_reissue(root,study):
 
 if __name__=="__main__":
     import argparse
-    from mechanical_readiness import read,project_path
+    from evidence_io import read, project_path
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("project",type=Path);parser.add_argument("study")
     args=parser.parse_args();root=args.project.resolve()
     result=compare_reissue(root,read(project_path(root,args.study)))

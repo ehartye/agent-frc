@@ -18,6 +18,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 import {writeFileAtomic} from './atomic-write.mjs';
+import {posix as toPosix, readJson as readJsonFile} from './lib/io-utils.mjs';
 
 export const benchSchema = 'agent-frc/bench-tests@1';
 export const benchFile = 'bench-tests.json';
@@ -28,8 +29,8 @@ const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const value = v => named(v) || typeof v === 'number' && Number.isFinite(v);
 const number = v => typeof v === 'number' && Number.isFinite(v);
 function check(ok, message) { if (!ok) throw Error(message); }
-const readJson = file => { try { return JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch { throw Error('Unreadable ' + file); } };
-const posix = (project, full) => path.relative(project, full).split(path.sep).join('/');
+const readJson = file => { try { return readJsonFile(file); } catch { throw Error('Unreadable ' + file); } };
+const posix = (project, full) => toPosix(path.relative(project, full));
 const limits = t => 'pass ' + t.pass + ', fail ' + t.fail + (named(t.unit) ? ' ' + t.unit : '');
 
 /** The folders a project keeps its designs in. */

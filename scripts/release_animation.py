@@ -2,21 +2,10 @@
 import math
 import numpy as np
 
-from mechanical_readiness import named, pinned, read, require
+from evidence_io import named, pinned, read, require
 from mesh_correspondence import pose_nodes
 from showcase_geometry import IDENTITY, Glb, transform
-
-
-def rotation_vector(matrix):
-    cosine=float(np.clip((np.trace(matrix)-1)/2,-1,1))
-    axis=np.array([matrix[2,1]-matrix[1,2],matrix[0,2]-matrix[2,0],matrix[1,0]-matrix[0,1]])/2
-    sine=np.linalg.norm(axis)
-    angle=math.atan2(sine,cosine)
-    if sine>1e-9:return axis*(angle/sine)
-    if cosine>0:return axis
-    # At a half turn either sign represents the same rigid endpoint.
-    _,vectors=np.linalg.eigh((matrix+matrix.T)/2)
-    return vectors[:,-1]*angle
+from kinematic_math import rotation_vector
 
 
 def scene(glb, nodes):

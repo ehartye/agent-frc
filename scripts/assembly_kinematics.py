@@ -4,18 +4,12 @@ from pathlib import Path
 
 import numpy as np
 
-from mechanical_readiness import number,pinned,read,require
+from evidence_io import number, pinned, read, require
+from kinematic_math import relative_errors
 
 
 def joint_key(row):
     return row["type"],row["occurrence"],row["name"]
-
-
-def relative_errors(base_a,base_b,current_a,current_b):
-    first=np.linalg.inv(base_a)@base_b
-    now=np.linalg.inv(current_a)@current_b
-    angle=np.linalg.norm(first[:3,:3]-now[:3,:3],ord=2)/2
-    return float(np.linalg.norm(first[:3,3]-now[:3,3])),float(np.degrees(2*np.arcsin(np.clip(angle,0,1))))
 
 
 def native_model(root,study):
@@ -48,7 +42,7 @@ def native_model(root,study):
     require(not (coupled or moving_rotation) or study.get("linkCalibration"),
             "Rotating and mechanically linked assemblies need a signed driver and physical landmark calibration")
     if study.get("linkCalibration"):
-        from linked_motion import observations,shares_rigid_motion
+        from linked_motion import observations, shares_rigid_motion
         model=observations(root,study,raw,owners,study["chassisAnchor"],intent)
         actual={g:(joint_key(c),c["coordinate"],joints[joint_key(c)]["coordinates"][c["coordinate"]],joints[joint_key(c)]["members"])
                 for g,c in intent["nativeCoordinates"].items()}
@@ -209,7 +203,7 @@ def inspect_mounts(root,study):
 
 if __name__=="__main__":
     import argparse,json
-    from mechanical_readiness import project_path
+    from evidence_io import project_path
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("project",type=Path);p.add_argument("study")
     args=p.parse_args();root=args.project.resolve()
     result=inspect_mounts(root,read(project_path(root,args.study)))

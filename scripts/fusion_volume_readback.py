@@ -65,7 +65,7 @@ def compare(source, candidate, method, tolerance):
 
 
 def run(project, study):
-    from mechanical_readiness import digest, pinned, read
+    from evidence_io import digest, pinned, read
 
     rows = []
     for key in ("source", "candidate"):

@@ -923,3 +923,200 @@ test('kickoff-storyboard: renderCurveSvg emits sorted data-curve-points JSON wit
   assert.deepEqual(payload.points.map(p => p.value), [3.0, 4.5, 5.5]);
   assert.ok(payload.plot && payload.plot.W > 0 && payload.plot.H > 0);
 });
+
+test('kickoff-storyboard: all 4 About this phase drawers render collapsed with 3 headings and zero open attr', () => {
+  // Catches any phase guide drawer defaulting to open or missing one of the three required briefing columns.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-about-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {scopeSha} = seedCp1(kickoffDir);
+    const {archetypesSha} = seedCp2(kickoffDir, scopeSha);
+    seedCp3(kickoffDir, archetypesSha);
+    const studyFile = path.join(dir, 'study-results.json');
+    writeJsonWithSha(studyFile, {
+      ranking: [{rank: 1, id: 'alpha-turret', meanMargin: 21.0, worstMargin: 12.0, costSignals: {massLbMax: 110}}],
+    });
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const res = buildConceptShowcase({kickoffDir, studyFiles: [studyFile], outDir});
+    const html = readFileSync(res.indexPath, 'utf8');
+    for (const phase of ['cp1', 'cp2', 'cp3', 'cp4']) {
+      const m = html.match(new RegExp(`<details class="cp-about-phase" data-about-phase="${phase}"([^>]*)>([\\s\\S]*?)<\\/details>`));
+      assert.ok(m, `missing About this phase drawer for ${phase}`);
+      assert.doesNotMatch(m[1], /\bopen\b/, `${phase} drawer must be collapsed by default`);
+      assert.match(m[2], /PHASE GUIDE/);
+      assert.match(m[2], /About this phase/);
+      assert.match(m[2], /01 · OBJECTIVES/);
+      assert.match(m[2], /02 · CONSIDERATIONS/);
+      assert.match(m[2], /03 · THINGS TO EXPLORE/);
+    }
+    assert.deepEqual(checkSite(docsDir), []);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('kickoff-storyboard: CP3 rollup distinguishes missing, draft, and exploratory CP3b from approved CP3a', () => {
+  // Catches CP3 blindly reporting APPROVED when CP3b is absent/draft/exploratory or omitting #cp3b-pool empty state.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-cp3-split-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    mkdirSync(kickoffDir, {recursive: true});
+    const {scopeSha} = seedCp1(kickoffDir);
+    const {archetypesSha} = seedCp2(kickoffDir, scopeSha);
+    const roleFile = path.join(kickoffDir, 'role-selection.json');
+    const roleSha = writeJsonWithSha(roleFile, {
+      schema: 'agent-frc/role-selection@1',
+      upstreamArchetypeApproval: {file: 'kickoff/archetype-approval.json', sha256: archetypesSha},
+      actor: {kind: 'students', who: 'Strategy Subteam'},
+      role: 'cycler',
+      title: 'Primary Cycler',
+      rationale: 'Strongest average margin.',
+    });
+
+    // Case 1: CP3a approved, CP3b missing -> 3A APPROVED · 3B NEXT UP + empty #cp3b-pool
+    const stateMissing = loadKickoffCheckpoints({kickoffDir});
+    assert.equal(stateMissing.checkpoints.cp3a.status, 'approved');
+    assert.equal(stateMissing.checkpoints.cp3b.present, false);
+    const stepMissing = stateMissing.steps.find(s => s.id === 'cp3');
+    assert.equal(stepMissing.status, 'next-up');
+    assert.equal(stepMissing.label, '3A APPROVED · 3B NEXT UP');
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+    const built = buildConceptShowcase({kickoffDir, outDir});
+    const html = readFileSync(built.indexPath, 'utf8');
+    assert.match(html, /id="cp3b-pool" data-cp-subnav="Candidate Pool \(0\)"/);
+    assert.match(html, /3A APPROVED · 3B NEXT UP/);
+
+    // Case 2: CP3b draft -> AWAITING APPROVAL, rollup stays 3A APPROVED · 3B NEXT UP
+    const poolFile = path.join(kickoffDir, 'candidate-pool.json');
+    writeJsonWithSha(poolFile, {
+      schema: 'agent-frc/candidate-pool@1',
+      status: 'draft',
+      upstreamRoleSelection: {file: 'kickoff/role-selection.json', sha256: roleSha},
+      actor: {kind: 'students', who: 'Strategy Subteam'},
+      rationale: 'Draft pool.',
+      candidates: [],
+    });
+    const stateDraft = loadKickoffCheckpoints({kickoffDir});
+    assert.equal(stateDraft.checkpoints.cp3b.status, 'next-up');
+    assert.equal(stateDraft.checkpoints.cp3b.label, 'AWAITING APPROVAL');
+    assert.equal(stateDraft.steps.find(s => s.id === 'cp3').label, '3A APPROVED · 3B NEXT UP');
+
+    // Case 3: CP3b exploratory -> 3A APPROVED · 3B EXPLORATORY
+    writeJsonWithSha(poolFile, {
+      schema: 'agent-frc/candidate-pool@1',
+      upstreamRoleSelection: {file: 'kickoff/role-selection.json', sha256: roleSha},
+      actor: {kind: 'agent-exploratory', who: 'agent-exploratory'},
+      rationale: 'Exploratory pool.',
+      candidates: [],
+    });
+    const stateExp = loadKickoffCheckpoints({kickoffDir});
+    assert.equal(stateExp.checkpoints.cp3b.status, 'exploratory');
+    assert.equal(stateExp.steps.find(s => s.id === 'cp3').status, 'exploratory');
+    assert.equal(stateExp.steps.find(s => s.id === 'cp3').label, '3A APPROVED · 3B EXPLORATORY');
+
+    // Case 4 (control): CP3a approved + CP3b approved -> APPROVED
+    writeJsonWithSha(poolFile, {
+      schema: 'agent-frc/candidate-pool@1',
+      upstreamRoleSelection: {file: 'kickoff/role-selection.json', sha256: roleSha},
+      actor: {kind: 'students', who: 'Strategy Subteam'},
+      rationale: 'Approved pool.',
+      candidates: [],
+    });
+    const stateOk = loadKickoffCheckpoints({kickoffDir});
+    assert.equal(stateOk.steps.find(s => s.id === 'cp3').status, 'approved');
+    assert.match(stateOk.steps.find(s => s.id === 'cp3').label, /^APPROVED/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('kickoff-storyboard: CP4 marks STALE on changed ranking.json and suppresses SELECTED banner for stale/exploratory/draft', () => {
+  // Catches stale ranking.json or exploratory/draft selections displaying a green SELECTED FOR PRELIMINARY DESIGN banner.
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-storyboard-cp4-stale-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    const resultsDir = path.join(kickoffDir, 'results');
+    mkdirSync(resultsDir, {recursive: true});
+    const {scopeSha} = seedCp1(kickoffDir);
+    const {archetypesSha} = seedCp2(kickoffDir, scopeSha);
+    const {poolSha} = seedCp3(kickoffDir, archetypesSha);
+    const rankingFile = path.join(resultsDir, 'ranking.json');
+    const rankingSha = writeJsonWithSha(rankingFile, {
+      ranking: [{rank: 1, id: 'alpha-turret', meanMargin: 14.0, worstMargin: 6.0}],
+    });
+    const selFile = path.join(kickoffDir, 'concept-selection.json');
+    writeJsonWithSha(selFile, {
+      schema: 'agent-frc/concept-selection@1',
+      upstreamCandidatePool: {file: 'kickoff/candidate-pool.json', sha256: poolSha},
+      results: {file: 'kickoff/results/ranking.json', sha256: rankingSha},
+      actor: {kind: 'students', who: 'Team Leadership'},
+      selected: 'alpha-turret',
+      reason: 'Best margin across matched contexts.',
+    });
+
+    const docsDir = path.join(dir, 'docs');
+    const outDir = path.join(docsDir, 'concept');
+
+    // Control: matching ranking.json -> approved green SELECTED banner & title
+    const okBuild = buildConceptShowcase({kickoffDir, studyFiles: [rankingFile], outDir});
+    assert.equal(okBuild.checkpointStatuses.cp4, 'approved');
+    const okHtml = readFileSync(okBuild.indexPath, 'utf8');
+    assert.match(okHtml, /SELECTED FOR PRELIMINARY DESIGN/);
+    assert.match(okHtml, /<h1>Conceptual Design Showcase<\/h1>/);
+    assert.match(okHtml, /class="selected-badge">SELECTED<\/span>/);
+    assert.match(okHtml, /\.opp-grid\{display:grid;grid-template-columns:minmax\(0,1fr\);gap:16px\}/);
+    assert.match(okHtml, /\.opp-card\{[^}]*min-width:0/);
+
+    // Mutate ranking.json -> CP4 stale, green SELECTED banner/badge/title suppressed
+    writeJsonWithSha(rankingFile, {
+      ranking: [{rank: 1, id: 'alpha-turret', meanMargin: 28.0, worstMargin: 18.0}],
+    });
+    const staleBuild = buildConceptShowcase({kickoffDir, studyFiles: [rankingFile], outDir});
+    assert.equal(staleBuild.checkpointStatuses.cp4, 'stale');
+    const staleHtml = readFileSync(staleBuild.indexPath, 'utf8');
+    assert.match(staleHtml, /SELECTION STALE — NEEDS RE-CONFIRM/);
+    assert.match(staleHtml, /ranking\.json changed/);
+    assert.doesNotMatch(staleHtml, /SELECTED FOR PRELIMINARY DESIGN/);
+    assert.doesNotMatch(staleHtml, /<h1>Conceptual Design Showcase<\/h1>/);
+    assert.doesNotMatch(staleHtml, /class="selected-badge">SELECTED<\/span>/);
+
+    // Draft selection -> pending banner, no green SELECTED banner/title
+    const freshSha = writeJsonWithSha(rankingFile, {
+      ranking: [{rank: 1, id: 'alpha-turret', meanMargin: 28.0, worstMargin: 18.0}],
+    });
+    writeJsonWithSha(selFile, {
+      schema: 'agent-frc/concept-selection@1',
+      status: 'draft',
+      upstreamCandidatePool: {file: 'kickoff/candidate-pool.json', sha256: poolSha},
+      results: {file: 'kickoff/results/ranking.json', sha256: freshSha},
+      actor: {kind: 'students', who: 'Team Leadership'},
+      selected: 'alpha-turret',
+      reason: 'Pending review.',
+    });
+    const draftBuild = buildConceptShowcase({kickoffDir, studyFiles: [rankingFile], outDir});
+    const draftHtml = readFileSync(draftBuild.indexPath, 'utf8');
+    assert.match(draftHtml, /SELECTION PENDING APPROVAL/);
+    assert.doesNotMatch(draftHtml, /SELECTED FOR PRELIMINARY DESIGN/);
+    assert.doesNotMatch(draftHtml, /<h1>Conceptual Design Showcase<\/h1>/);
+
+    // Exploratory selection -> exploratory banner, no green SELECTED banner/title
+    writeJsonWithSha(selFile, {
+      schema: 'agent-frc/concept-selection@1',
+      upstreamCandidatePool: {file: 'kickoff/candidate-pool.json', sha256: poolSha},
+      results: {file: 'kickoff/results/ranking.json', sha256: freshSha},
+      actor: {kind: 'agent-exploratory', who: 'agent-exploratory'},
+      selected: 'alpha-turret',
+      reason: 'Exploratory run.',
+    });
+    const expBuild = buildConceptShowcase({kickoffDir, studyFiles: [rankingFile], outDir});
+    const expHtml = readFileSync(expBuild.indexPath, 'utf8');
+    assert.match(expHtml, /EXPLORATORY SELECTION — NOT APPROVED/);
+    assert.doesNotMatch(expHtml, /SELECTED FOR PRELIMINARY DESIGN/);
+    assert.doesNotMatch(expHtml, /<h1>Conceptual Design Showcase<\/h1>/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
