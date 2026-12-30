@@ -118,3 +118,23 @@ Inspect `comparison.rows` for signed headroom (positive is better), failures and
 After student review, add an optional `choice` inside `trade`, for example `{"motors":1,"reduction":2,"reason":"Leaves space for the feeder"}` if that pair clears the screen. Use 1–240 characters for the reason. The adapter validates the pair and uses only fresh provider samples for ranking. With no provider, `comparison` stays null and the choice remains unverified. Test the chosen configuration against the limit at the stated load and record failures.
 
 At preliminary design review `conceptTrade` for the original grid and rationale. Supply the actual blockout model in the refinement. For a new comparison explicitly include a new trade and explain any change from the original choice. Omit the trade to size one configuration or run an ordinary sweep. A preferred option confers no approval, measured performance or readiness credit.
+
+## Guided hardware search
+
+Use this when the task is known but the hardware is open. Start with the conceptual plan above and include the required task quantities for the selected mechanism. The optional provider only receives the fit request.
+
+```sh
+node scripts/design-fit.mjs suggest plan.json > options.json
+node scripts/design-fit.mjs conceptual options.json > concept.json
+node scripts/design-fit.mjs export concept.json > study.json
+node scripts/design-fit.mjs import edited.json > selected.json
+node scripts/design-fit.mjs preliminary selected.json refinement.json > sizing.json
+```
+
+Review the synthetic defaults in `options.json` before running conceptual design. The optional `project` object (`guided-project/v1`) replaces `trade`. Set the performance `limit` and percentage `weight` as in the trade study above. Use one to four `profiles`, each a pair of unloaded rpm and stall torque in N·m at the same supply. Give each remaining model input a distinct list under `axes`. Counts run from one through `maxMotors` (1–8). The full product cannot exceed 256. Vary physical dimensions and gear ratios. Hold uncertain conditions fixed for a fair comparison and repeat at adverse values.
+
+Review `search.rows`, rejection reasons, margins, conditional checks and Pareto ties. Each profile uses a separate fresh provider call. A failed batch leaves a gap and no ranking. `search.taskLeads` are cited task precedents for the entire grid. Missing properties, inferred data and similar tasks cannot verify this hardware. Check the original sources.
+
+In a compatible workbench define the task, research precedents, design alternatives and compare cases. Select an eligible scalar model with a reason, plan a prototype test and record trial evidence and remaining risks. An optional `choice.reason` requires that exact model in the fresh eligible set. Private `plan`, `evidence`, `risk` and reason each allow 1–360 characters. Keep the study private. No imported notes count as a passing test.
+
+Review `conceptProject` in preliminary design. Supply the replacement model and explicitly include revised `project` inputs in the refinement to repeat the search. Remove the old choice and measurements before evaluating new hardware. Preserve the approved task and evidence scope. Export the sizing report and import the edited study with the original selected report. Return to conceptual design for a changed mission.

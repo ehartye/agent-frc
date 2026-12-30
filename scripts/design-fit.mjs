@@ -5,6 +5,7 @@ import {isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 
+import {grids,synthesis,exampleProject} from './project.mjs';
 import {validateTrade,compareTrade} from './trade.mjs';
 
 const schema = 'design-fit/v1';
@@ -104,7 +105,7 @@ function validResponse(result, request) {
 }
 
 export function review(stage, plan, refinement, provider = process.env.FRC_EXAMPLE_PROVIDER, run = spawnSync) {
-  if (!object(plan) || (stage === 'conceptual' && Object.keys(plan).some(k => !['candidate','request','trade'].includes(k)))) {
+  if (!object(plan) || (stage === 'conceptual' && Object.keys(plan).some(k => !['candidate','request','trade','project'].includes(k)))) {
     throw Error('Expected a candidate and request in the plan.');
   }
   const {candidate} = plan;
@@ -112,7 +113,7 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
   checkPlan({candidate,request});
   if (stage === 'preliminary') {
     if (plan.stage !== 'conceptual' || !['review','gap'].includes(plan.status) || refinement?.candidate !== candidate ||
-        !populated(refinement.model) || Object.keys(refinement).some(k => !['candidate','model','trade'].includes(k))) {
+        !populated(refinement.model) || Object.keys(refinement).some(k => !['candidate','model','trade','project'].includes(k))) {
       throw Error('Supply a conceptual report and matching candidate with a replacement model.');
     }
     request = {...request,model:refinement.model};
@@ -125,7 +126,13 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
     validateScenario(candidate,request);
     validateTrade(request.model,trade);
   }
-  const base = {stage,candidate,request,...(trade && {trade,comparison:null}),
+  const project = stage==='conceptual' ? plan.project : refinement.project;
+  if (project!==undefined) {
+    validateScenario(candidate,request);
+    if (trade!==undefined) throw Error('Choose one search at a time.');
+    for (const model of grids(request,project)) validateScenario(candidate,{...request,model});
+  }
+  const base = {stage,candidate,request,...(project && {project,search:null}),...(trade && {trade,comparison:null}),
     cautions:[
       'Similarity measures proximity to nominal values. A higher rate can exceed a minimum even with low similarity.',
       'Missing properties and weak grades are leads only. Verify original sources and current rules.',
@@ -135,6 +142,11 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
     action:stage === 'conceptual'
     ? 'Compare alternatives and record unknowns before student selection.'
     : 'Verify the limiting case in a loaded trial against mission thresholds before committing geometry.'};
+  if (stage==='preliminary' && plan.project!==undefined) {
+    grids(plan.request,plan.project);
+    base.conceptProject = {project:plan.project,model:plan.request.model,
+      advisory:'Original student intent only. Review changes against the prototype threshold.'};
+  }
   if (stage === 'preliminary' && plan.trade !== undefined) {
     validateScenario(candidate,plan.request);
     validateTrade(plan.request.model,plan.trade);
@@ -160,6 +172,19 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
     }));
   } catch {
     return gap('Invalid provider response. Check request identity, envelope, scope and citations.');
+  }
+  if (project) {
+    // The provider accepts rectangular grids. Issue one request per motor pair
+    // to avoid combining unloaded speed from one motor with torque from another.
+    const envelopes = [];
+    for (const model of grids(request,project)) {
+      const batch = review('conceptual',{candidate,request:{...request,model}},undefined,provider,run);
+      if (!batch.result) return gap('Hardware search incomplete. '+batch.reason);
+      envelopes.push(batch.result.envelope);
+    }
+    base.search = synthesis(request,project,()=>envelopes.shift());
+    base.search.taskLeads = result.matches.map(({id,grade,sources,missing})=>({id,grade,sources,missing}));
+    base.search.advisory = 'These leads share task properties only. Verify hardware and measure loaded performance independently.';
   }
   const comparison = trade && compareTrade(request,trade,result.envelope.samples);
   return {...base,status:'review',coverage,result,...(comparison && {comparison}),
@@ -250,11 +275,12 @@ export function exportStudy(report) {
   if (report.trade !== undefined) validateTrade(request.model,report.trade);
   const metadata = checkMetadata(workbench,request.model);
   const results = checkCalculations(report.result?.envelope ?? workbench.results,request.model);
-  return {schema:'workbench/v1',scenario:request,study:{candidate,stage},...metadata,results,...(report.trade && {trade:report.trade})};
+  if (report.project!==undefined) grids(request,report.project);
+  return {schema:'workbench/v1',scenario:request,...(report.project && {project:report.project}),study:{candidate,stage},...metadata,results,...(report.trade && {trade:report.trade})};
 }
 
 export function importStudy(doc,extra,provider,run) {
-  if (!only(doc,['schema','scenario','study','pins','filters','results','refs','caseIndex','trade']) || doc.schema !== 'workbench/v1' ||
+  if (!only(doc,['schema','scenario','study','pins','filters','results','refs','caseIndex','trade','project']) || doc.schema !== 'workbench/v1' ||
       !object(doc.scenario) || (doc.study !== undefined && !only(doc.study,['candidate','stage']))) {
     throw Error('Expected a workbench/v1 study.');
   }
@@ -268,10 +294,10 @@ export function importStudy(doc,extra,provider,run) {
   if (stage === 'preliminary') {
     if (!object(extra) || !isDeepStrictEqual({...extra.request,model:request.model},request))
       throw Error('Supply the original conceptual report. Revisit conceptual design if the task or evidence scope changed.');
-    report = review(stage,extra,{candidate,model:request.model,trade:doc.trade},provider,run);
+    report = review(stage,extra,{candidate,model:request.model,trade:doc.trade,project:doc.project},provider,run);
   } else {
     if (stage !== 'conceptual' || (doc.study && extra !== undefined)) throw Error('Check study stage and candidate.');
-    report = review(stage,{candidate,request,trade:doc.trade},undefined,provider,run);
+    report = review(stage,{candidate,request,trade:doc.trade,project:doc.project},undefined,provider,run);
   }
   report.workbench = {...metadata,results,advisory:'Unverified browser calculations and reference leads. Use the separate provider result for a fresh comparison.',
     references:metadata.pins.map(id => ({id,providerSources:report.result?.matches.find(row=>row.id===id)?.sources ?? []}))};
@@ -284,7 +310,7 @@ function read(file) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const usage = 'Usage: node scripts/design-fit.mjs conceptual PLAN.json | preliminary CONCEPT_REPORT.json REFINEMENT.json | export REPORT.json | import STUDY.json [CANDIDATE_OR_CONCEPT_REPORT]';
+  const usage = 'Usage: node scripts/design-fit.mjs suggest PLAN.json | conceptual PLAN.json | preliminary CONCEPT_REPORT.json REFINEMENT.json | export REPORT.json | import STUDY.json [CANDIDATE_OR_CONCEPT_REPORT]';
   try {
     const [stage,file,extra,...rest] = process.argv.slice(2);
     if (stage === '--help') console.log(usage);
@@ -292,7 +318,13 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       if (!file || rest.length || (stage !== 'import' && Boolean(extra) !== (stage === 'preliminary'))) throw Error(usage);
       const doc = read(file);
       let result;
-      if (stage === 'import') {
+      if (stage === 'suggest') {
+        const request = {grades:['A','B','C'],limit:3,...doc.request};
+        validateScenario(doc.candidate,request);
+        const project = exampleProject(request);
+        for (const model of grids(request,project)) validateScenario(doc.candidate,{...request,model});
+        result = {candidate:doc.candidate,request,project};
+      } else if (stage === 'import') {
         const context = doc?.study?.stage === 'preliminary' && extra ? read(extra) : extra;
         result = importStudy(doc,context);
       } else if (stage === 'export') result = exportStudy(doc);
