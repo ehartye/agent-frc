@@ -139,3 +139,29 @@ test('a trade uses fresh samples, preserves student intent across refinement and
   assert.equal(single.trade,undefined);
   assert.deepEqual(single.conceptTrade.model,model);
 });
+
+test('guided hardware uses paired profiles, rejects incomplete batches and preserves conceptual context', () => {
+  const project = {schema:'guided-project/v1',limit:2,weight:60,maxMotors:1,
+    profiles:[[5000,2],[6000,3]],axes:{efficiency:[.8],gap_mm:[90,105],radius_m:[.04],reduction:[3],load_nm:[.5]}};
+  const reply = mock(result=>{
+    if (!result.envelope) return;
+    const {model} = result.request;
+    result.envelope.ranges.approach_ratio=[1,3];
+    for (const row of result.envelope.samples) {
+      row.inputs=Object.fromEntries(Object.entries(model).map(([k,v])=>[k,k==='gap_mm'?row.inputs.gap_mm:[v].flat()[0]]));
+      row.outputs.approach_ratio=row.inputs.gap_mm===90?3:1;
+    }
+  });
+  const concept=review('conceptual',{...plan,project},undefined,provider,reply);
+  assert.equal(concept.search.eligible,2);
+  assert.equal(concept.search.rows.length,4);
+  assert.equal(concept.search.taskLeads[0].grade,'B');
+  assert.equal(importStudy(exportStudy(concept),undefined,'').search,null);
+  assert.throws(()=>review('conceptual',{...plan,project:{...project,maxMotors:9}},undefined,provider,reply));
+  const partial=review('conceptual',{...plan,project},undefined,provider,(...args)=>
+    JSON.parse(args[2].input).model?.free_rpm===6000 ? {status:1}:reply(...args));
+  assert.equal(partial.search,null);
+  const sized=review('preliminary',concept,refinement,provider,mock());
+  assert.deepEqual(sized.conceptProject.project,project);
+  assert.equal(sized.search,undefined);
+});

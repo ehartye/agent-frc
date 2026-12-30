@@ -34,6 +34,13 @@ export function validateTrade(model, trade) {
 
 export function compareTrade({mechanism,model}, trade, samples) {
   validateTrade(model,trade);
+  const result = rankSamples(mechanism,trade,samples);
+  const chosen = trade.choice && result.rows.find(r=>r.score!==undefined && r.motors===trade.choice.motors && r.reduction===trade.choice.reduction);
+  if (trade.choice && !chosen) throw Error('Selected configuration failed the screen. Reconsider the trade.');
+  return {...result,chosen};
+}
+
+export function rankSamples(mechanism,trade,samples) {
   const [metric,label,direction] = criteria[mechanism];
   const rows = samples.map(({inputs,outputs,gaps},index) => {
     const {motors,reduction} = inputs;
@@ -60,8 +67,6 @@ export function compareTrade({mechanism,model}, trade, samples) {
       r.score = trade.weight*r.performance + (100-trade.weight)*r.economy;
     }
   }
-  const chosen = trade.choice && pool.find(r=>r.motors===trade.choice.motors && r.reduction===trade.choice.reduction);
-  if (trade.choice && !chosen) throw Error('Selected configuration failed the screen. Reconsider the trade.');
   rows.sort((a,b)=>(b.score ?? -1)-(a.score ?? -1) || Number(!!b.frontier)-Number(!!a.frontier) || a.index-b.index);
-  return {metric,label,direction,rows,eligible:pool.length,chosen};
+  return {metric,label,direction,rows,eligible:pool.length};
 }
