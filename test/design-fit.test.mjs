@@ -180,3 +180,23 @@ test('guided hardware uses paired profiles, rejects incomplete batches and prese
   assert.deepEqual(sized.conceptProject.project,project);
   assert.equal(sized.search,undefined);
 });
+
+test('trial history survives refinement without trusting saved summaries or relabeling a run',()=>{
+  const scope={mechanism:'intake',task:plan.request.task,model:{...refinement.model,gap_mm:90},
+    metric:'approach_ratio',unit:'ratio',limit:2};
+  const runs=[1,3,2].map((raw,i)=>({id:String(i),instrument:'encoder',source:'synthetic',channel:'speed',
+    rawUnit:'ratio',factor:1,raw,samples:3,method:'mean',role:i===2?'holdout':'fit'}));
+  const notebook={schema:'prototype/v1',series:[{scope,runs,conditions:'dry'}]};
+  const concept=review('conceptual',{...plan,notebook},undefined,provider,mock());
+  assert.equal(concept.trials[0].misses,1);
+  assert.equal(concept.trials[0].calibration.correctedMAE,0);
+  concept.trials[0].prediction=-1;
+  const sized=review('preliminary',concept,refinement,provider,mock());
+  assert.ok(sized.trials[0].prediction>0);
+  assert.deepEqual(importStudy(exportStudy(sized),concept,'').trials,sized.trials);
+  const altered=structuredClone(notebook);
+  altered.series[0].runs[0].raw=8;
+  assert.throws(()=>review('preliminary',concept,{...refinement,notebook:altered},provider,mock()),/Preserve/);
+  scope.unit='rpm';
+  assert.throws(()=>review('conceptual',{...plan,notebook},undefined,''),/units/);
+});

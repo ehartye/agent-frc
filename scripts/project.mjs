@@ -167,3 +167,15 @@ function stressSearch(s,p,report) {
     nominalLeader:report.eligible?report.rows[0].index:null,largestReserve:alternatives[0]?.index??null,
     factors:defs,advisory:'Endpoint grid only. No probability, continuous guarantee or hardware qualification. Prototype the worst combination and isolate the leading sensitivity.'};
 }
+
+// Reconstruct the comparison for one recorded setup, independent of search rank.
+export function trialPrediction(scope) {
+  const {mechanism,task,model,metric,robustness}=scope;
+  const prediction=sample(mechanism,task,model).outputs[metric];
+  if (!Number.isFinite(prediction)) throw Error('No prediction for that prototype.');
+  if (!('robustness' in scope)) return {prediction,range:null};
+  validateBounds(mechanism,robustness);
+  const row={inputs:model,failed:[],unknown:[]};
+  stressSearch(scope,scope,{rows:[row]});
+  return {prediction,range:row.stress.ranges[metric]??null};
+}
