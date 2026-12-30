@@ -287,20 +287,31 @@ test('extractPackFailureReason surfaces matchQc failures from stdout and pruneOr
   const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-prune-'));
   try {
     writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
-      runs: [{ id: 'keep-s1', trace: 'keep-s1.trace.json', native: 'keep-s1.native.json' }],
+      runs: [
+        { id: 'keep-s1', trace: 'keep-s1.trace.json', native: 'keep-s1.native.json' },
+        { id: 'keep-gz', trace: 'keep-gz.trace.json.gz', native: 'keep-gz.native.json' },
+      ],
     }));
     writeFileSync(path.join(dir, 'keep-s1.trace.json'), '{}');
     writeFileSync(path.join(dir, 'keep-s1.native.json'), '{}');
+    writeFileSync(path.join(dir, 'keep-gz.trace.json.gz'), 'gz');
+    writeFileSync(path.join(dir, 'keep-gz.trace.json'), '{}');
+    writeFileSync(path.join(dir, 'keep-gz.native.json'), '{}');
     writeFileSync(path.join(dir, 'stale-old.trace.json'), '{}');
+    writeFileSync(path.join(dir, 'stale-old.trace.json.gz'), 'gz');
     writeFileSync(path.join(dir, 'stale-old.native.json'), '{}');
     writeFileSync(path.join(dir, 'index.html'), '<html></html>');
 
     const pruned = tournament.pruneOrphanReplayArtifacts(dir).sort();
-    assert.deepEqual(pruned, ['stale-old.native.json', 'stale-old.trace.json']);
+    assert.deepEqual(pruned, ['keep-gz.trace.json', 'stale-old.native.json', 'stale-old.trace.json', 'stale-old.trace.json.gz']);
     assert.equal(existsSync(path.join(dir, 'keep-s1.trace.json')), true);
     assert.equal(existsSync(path.join(dir, 'keep-s1.native.json')), true);
+    assert.equal(existsSync(path.join(dir, 'keep-gz.trace.json.gz')), true);
+    assert.equal(existsSync(path.join(dir, 'keep-gz.native.json')), true);
+    assert.equal(existsSync(path.join(dir, 'keep-gz.trace.json')), false);
     assert.equal(existsSync(path.join(dir, 'index.html')), true);
     assert.equal(existsSync(path.join(dir, 'stale-old.trace.json')), false);
+    assert.equal(existsSync(path.join(dir, 'stale-old.trace.json.gz')), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

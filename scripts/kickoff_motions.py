@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import gzip
 import heapq
 import json
 import math
@@ -2525,12 +2526,12 @@ def pack_rough_cut_traces(
             continue
         run_id = f"cp1-{m['id']}"
         trace_doc = _synthesize_rough_cut_trace(m, viewer_meshes)
-        trace_name = f"{run_id}.trace.json"
-        (out_dir / trace_name).write_text(
-            json.dumps(trace_doc, separators=(",", ":")),
-            encoding="utf-8",
-            newline="\n",
-        )
+        trace_name = f"{run_id}.trace.json.gz"
+        raw_trace = json.dumps(trace_doc, separators=(",", ":")).encode("utf-8")
+        (out_dir / trace_name).write_bytes(gzip.compress(raw_trace, compresslevel=6, mtime=0))
+        stale_raw = out_dir / f"{run_id}.trace.json"
+        if stale_raw.is_file():
+            stale_raw.unlink()
         m["replayRunId"] = run_id
         manifest_runs.append({
             "id": run_id,

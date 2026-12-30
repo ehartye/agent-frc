@@ -12,6 +12,8 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 import copy
+import gzip
+import hashlib
 import inspect
 import json
 import math
@@ -2204,11 +2206,44 @@ def pack_replay_viewer(
         except (OSError, json.JSONDecodeError):
             existing_runs = []
 
+    def _file_sha256(path: Path) -> str | None:
+        if not path.is_file():
+            return None
+        digest = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    existing_sha_to_file: dict[str, str] = {}
+    existing_file_owners: dict[str, set[str]] = {}
+    for er in existing_runs:
+        er_id = str(er.get("id") or "")
+        er_trace = str(er.get("trace") or "")
+        if er_id and er_trace:
+            existing_file_owners.setdefault(er_trace, set()).add(er_id)
+
+    def _find_matching_trace(gz_sha: str, current_rid: str) -> str | None:
+        cached = existing_sha_to_file.get(gz_sha)
+        if cached and (existing_file_owners.get(cached, set()) - {current_rid}):
+            return cached
+        for tr_name, owners in existing_file_owners.items():
+            if not tr_name.endswith(".trace.json.gz"):
+                continue
+            if not (owners - {current_rid}):
+                continue
+            sha = _file_sha256(output_dir / tr_name)
+            if sha is None:
+                continue
+            existing_sha_to_file.setdefault(sha, tr_name)
+            if sha == gz_sha:
+                return tr_name
+        return None
+
     new_runs: list[dict[str, Any]] = []
     for idx, trace in enumerate(traces):
         rid = str(run_id if (run_id and len(traces) == 1) else trace.get("runId") or trace.get("scenarioId", f"run-{idx + 1}"))
         safe_rid = "".join(ch if ch.isalnum() or ch in ("-", "_") else "-" for ch in rid).strip("-") or f"run-{idx + 1}"
-        trace_file = f"{safe_rid}.trace.json"
         native_file = f"{safe_rid}.native.json"
         payload = _sanitize_json({k: v for k, v in trace.items() if k != "nativeOutcome"})
         if isinstance(payload.get("viewerMeshes"), list):
@@ -2229,7 +2264,24 @@ def pack_replay_viewer(
             })
             if isinstance(payload.get("summary"), dict):
                 payload["summary"] = {**payload["summary"], "soloAudit": updated_solo_audit}
-        (output_dir / trace_file).write_text(json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8", newline="\n")
+        raw_trace_bytes = (json.dumps(payload, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+        gz_trace_bytes = gzip.compress(raw_trace_bytes, compresslevel=6, mtime=0)
+        gz_sha = hashlib.sha256(gz_trace_bytes).hexdigest()
+        shared_trace = _find_matching_trace(gz_sha, safe_rid)
+        if shared_trace is not None:
+            trace_file = shared_trace
+        else:
+            desired_name = f"{safe_rid}.trace.json.gz"
+            if existing_file_owners.get(desired_name, set()) - {safe_rid}:
+                trace_file = f"{safe_rid}-{gz_sha[:8]}.trace.json.gz"
+            else:
+                trace_file = desired_name
+            (output_dir / trace_file).write_bytes(gz_trace_bytes)
+            existing_sha_to_file[gz_sha] = trace_file
+        for prev_name, owners in list(existing_file_owners.items()):
+            if prev_name != trace_file and safe_rid in owners:
+                owners.discard(safe_rid)
+        existing_file_owners.setdefault(trace_file, set()).add(safe_rid)
         (output_dir / native_file).write_text(json.dumps(_sanitize_json({"nativeOutcome": trace.get("nativeOutcome")}), indent=2, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
         entry: dict[str, Any] = {
             "id": safe_rid,
@@ -2314,6 +2366,12 @@ def pack_replay_viewer(
             merged_runs[pos] = nr
         else:
             merged_runs.append(nr)
+
+    referenced_traces = {str(r.get("trace")) for r in merged_runs if r.get("trace")}
+    for nr in new_runs:
+        stale_raw = output_dir / f"{nr['id']}.trace.json"
+        if stale_raw.name not in referenced_traces and stale_raw.is_file():
+            stale_raw.unlink()
 
     trace_sha = next(
         (str(t["fieldCadSha256"]).strip().lower() for t in traces if isinstance(t.get("fieldCadSha256"), str) and _HEX64_RE.fullmatch(t["fieldCadSha256"].strip())),
@@ -3527,7 +3585,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             payload["soloCycleReport"] = res["soloCycleReport"]
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
-            args.json_out.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
+            args.json_out.write_text(json.dumps(res, separators=(",", ":")) + "\n", encoding="utf-8")
         print(json.dumps(payload, indent=2))
         if strict_failed:
             return 1
@@ -3583,7 +3641,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         }
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
-            args.json_out.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
+            args.json_out.write_text(json.dumps(res, separators=(",", ":")) + "\n", encoding="utf-8")
         if args.text:
             print(f"Solo cycle isolation: {res['scenarioId']} ({args.bot}, {report['mode']}, BLUE={(res.get('summary') or {}).get('blueMatchPoints', 0.0)})")
             for adv in (res.get("summary") or {}).get("drivetrainAdvisories") or ():

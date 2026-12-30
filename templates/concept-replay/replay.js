@@ -208,6 +208,28 @@
     return { ok: true, status: resp.status, bytes: out };
   }
 
+  async function decodeTraceBytes(bytes) {
+    let raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (raw.byteLength >= 2 && raw[0] === 0x1f && raw[1] === 0x8b) {
+      if (typeof DecompressionStream === 'undefined') {
+        throw Error('This browser cannot decompress gzipped replay traces');
+      }
+      const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'));
+      raw = new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    return JSON.parse(new TextDecoder().decode(raw));
+  }
+
+  async function fetchTraceWithFallback(tracePath, { signal, onProgress } = {}) {
+    const primary = await fetchBytesWithProgress(assetUrl(tracePath), { signal, onProgress });
+    if (primary.ok || !String(tracePath || '').endsWith('.trace.json.gz')) {
+      return { ...primary, path: tracePath };
+    }
+    const fallbackPath = String(tracePath).slice(0, -3);
+    const fallback = await fetchBytesWithProgress(assetUrl(fallbackPath), { signal, onProgress });
+    return fallback.ok ? { ...fallback, path: fallbackPath } : { ...primary, path: tracePath };
+  }
+
   // ---- Pure geometry, interpolation & timeline helpers (also exported for Node tests) ----
 
   function pushTri(out, a, b, c) {
@@ -3537,7 +3559,7 @@
       };
 
       const [traceRes, nativeRes, glbRes] = await Promise.all([
-        fetchBytesWithProgress(assetUrl(run.trace), { signal, onProgress: reportStream(0) }),
+        fetchTraceWithFallback(run.trace, { signal, onProgress: reportStream(0) }),
         run.native ? fetchBytesWithProgress(assetUrl(run.native), { signal, onProgress: reportStream(1) }).catch(err => {
           if (err?.name === 'AbortError') throw err;
           return null;
@@ -3561,7 +3583,7 @@
       if (seq !== activeLoadSeq || signal?.aborted) return;
 
       const decoder = new TextDecoder();
-      trace = JSON.parse(decoder.decode(traceRes.bytes));
+      trace = await decodeTraceBytes(traceRes.bytes);
       nativeData = nativeRes && nativeRes.ok && nativeRes.bytes ? JSON.parse(decoder.decode(nativeRes.bytes)) : null;
 
       updateLoadOverlay({
@@ -3611,7 +3633,7 @@
         $('timeline').max = String(Math.max(1, Math.round(durationS * 1000)));
         $('timeline').value = '0';
       }
-      if ($('raw')) $('raw').href = assetUrl(run.trace);
+      if ($('raw')) $('raw').href = assetUrl(traceRes.path || run.trace);
       if (run.native && $('native')) $('native').href = assetUrl(run.native);
 
       const whyEl = $('run-why');
@@ -4009,6 +4031,8 @@
     pickFloorZoneAtXY,
     rayHitsAabb,
     expectedDecodedBytes,
+    decodeTraceBytes,
+    fetchTraceWithFallback,
     formatTransferProgress,
     humanizeStudyId,
     classifyReplayGroup,

@@ -953,7 +953,7 @@ export function pruneOrphanReplayArtifacts(replayDir){
   }
   const pruned=[];
   for(const entry of readdirSync(replayDir)){
-    if((entry.endsWith('.trace.json') || entry.endsWith('.native.json')) && !keep.has(entry)){
+    if((entry.endsWith('.trace.json') || entry.endsWith('.trace.json.gz') || entry.endsWith('.native.json')) && !keep.has(entry)){
       unlinkSync(path.join(replayDir,entry));
       pruned.push(entry);
     }

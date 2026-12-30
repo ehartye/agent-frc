@@ -704,7 +704,7 @@ test('kickoff_motions.py pack_rough_cut_traces emits zero-phase ROUGH-BOT traces
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-rough-pack-'));
   try {
     const pyCode = `
-import json, sys
+import gzip, json, sys
 from pathlib import Path
 sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
 from kickoff_motions import extract_motions_catalog, pack_rough_cut_traces
@@ -730,6 +730,7 @@ doc = {
 }
 cat = extract_motions_catalog(doc, season_id="synth-pack")
 out_dir = Path(${JSON.stringify(tmpDir)})
+(out_dir / f"cp1-{cat['motions'][0]['id']}.trace.json").write_text("{}", encoding="utf-8")
 res = pack_rough_cut_traces(cat, season_ref="synth-pack", out_dir=out_dir, hydrate_field=False)
 assert res["runCount"] == len(cat["motions"]) >= 3, res
 assert (out_dir / "index.html").is_file() and (out_dir / "replay.js").is_file()
@@ -738,7 +739,12 @@ assert manifest["schema"] == "agent-frc/concept-replay-manifest@1"
 assert len(manifest["runs"]) == res["runCount"]
 for m in cat["motions"]:
     assert m.get("replayRunId") == f"cp1-{m['id']}", m
-    tr = json.loads((out_dir / f"cp1-{m['id']}.trace.json").read_text(encoding="utf-8"))
+    gz_path = out_dir / f"cp1-{m['id']}.trace.json.gz"
+    assert gz_path.is_file(), gz_path
+    assert not (out_dir / f"cp1-{m['id']}.trace.json").exists(), f"stale uncompressed trace left for {m['id']}"
+    raw_gz = gz_path.read_bytes()
+    assert raw_gz[:2] == b"\\x1f\\x8b"
+    tr = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
     assert tr["phases"] == [], tr["phases"]
     assert tr["robotSpecs"]["ROUGH-BOT"]["roughBoxOnly"] is True
     assert len(tr["frames"]) > 20

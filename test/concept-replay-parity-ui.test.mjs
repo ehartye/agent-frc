@@ -590,3 +590,47 @@ test('3D orbit uses 38-deg perspective (converging down-field sidelines), Overhe
   assert.ok(Math.abs(reproj[0] - (50 + 50 * ndcX)) < 1e-4, `reprojected X mismatch: ${reproj[0]} vs ${50 + 50 * ndcX}`);
   assert.ok(Math.abs(reproj[1] - (50 - 50 * ndcY)) < 1e-4, `reprojected Y mismatch: ${reproj[1]} vs ${50 - 50 * ndcY}`);
 });
+
+test('decodeTraceBytes handles raw gzip, pre-decoded JSON, and rejects corrupt gzip; fetchTraceWithFallback falls back to .trace.json', async () => {
+  // Catches double-decompression, missing 0x1f 0x8b sniffing, or broken .trace.json fallback on static hosts.
+  const { gzipSync } = await import('node:zlib');
+  await import('../templates/concept-replay/replay.js');
+  const { decodeTraceBytes, fetchTraceWithFallback } = globalThis.__conceptReplayHelpers;
+
+  const sample = { schema: 'agent-frc/concept-match@2', frames: [{ t: 0, x: 1.5 }], summary: { blueMatchPoints: 42 } };
+  const rawBytes = new TextEncoder().encode(JSON.stringify(sample));
+  const gzBytes = new Uint8Array(gzipSync(rawBytes, { level: 6 }));
+  assert.equal(gzBytes[0], 0x1f);
+  assert.equal(gzBytes[1], 0x8b);
+
+  // Raw gzipped bytes (static hosting like GitHub Pages / showcase-serve)
+  assert.deepEqual(await decodeTraceBytes(gzBytes), sample);
+  // Pre-decoded plain JSON bytes (proxy/server with Content-Encoding: gzip)
+  assert.deepEqual(await decodeTraceBytes(rawBytes), sample);
+  // Negative control: corrupt gzip bytes must reject cleanly
+  await assert.rejects(() => decodeTraceBytes(new Uint8Array([0x1f, 0x8b, 0x00, 0x00])));
+
+  // fetchTraceWithFallback: 404 on .trace.json.gz falls back to plain .trace.json
+  const origFetch = globalThis.fetch;
+  try {
+    const requested = [];
+    globalThis.fetch = async url => {
+      requested.push(String(url));
+      if (String(url).endsWith('run-a.trace.json.gz')) return new Response('missing', { status: 404 });
+      if (String(url).endsWith('run-a.trace.json')) return new Response(rawBytes, { status: 200 });
+      return new Response('missing', { status: 404 });
+    };
+    const fb = await fetchTraceWithFallback('run-a.trace.json.gz');
+    assert.equal(fb.ok, true);
+    assert.equal(fb.path, 'run-a.trace.json');
+    assert.deepEqual(await decodeTraceBytes(fb.bytes), sample);
+    assert.equal(requested.length, 2);
+
+    // Negative control: both missing returns ok:false status:404
+    const miss = await fetchTraceWithFallback('nope.trace.json.gz');
+    assert.equal(miss.ok, false);
+    assert.equal(miss.status, 404);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
