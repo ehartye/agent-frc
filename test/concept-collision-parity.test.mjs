@@ -65,7 +65,7 @@ test('Python bottleneck_hint_from_buckets mirrors JS robotOverlapFrames coaching
   assert.match(out, /Robot-to-robot overlap \(5 frames\)/);
 });
 
-test('Kernel OBB collision solver separates overlapping robots cleanly when kernel trials are available', { skip: !KERNEL_OK }, () => {
+test('Kernel OBB collision solver separates overlapping robots cleanly when kernel trials are available', { skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !KERNEL_OK }, () => {
   const script = [
     'from math import pi',
     'from frc_design_kernel.trials.concept_collision import robots_overlap_obb, sat_convex_mtv, obb_corners',

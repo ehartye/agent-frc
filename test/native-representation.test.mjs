@@ -1,7 +1,7 @@
 /** @lane merge */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawnSync} from 'node:child_process';
+import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawnSync} from 'node:child_process';import {fileURLToPath} from 'node:url';
 import {validateWitnessReceipt,validateWitnessManifest,assessWitnessManifest} from '../scripts/native-witness.mjs';
 const h='a'.repeat(64),b='b'.repeat(64);
 function fixture(){
@@ -40,9 +40,9 @@ test('malformed representations and hashes reject in both manifest and receipt',
     const [m,r]=fixture();edit(m.witnesses[0]);edit(r.witnesses[0]);assert.equal(validateWitnessReceipt(r).valid,false);assert.equal(validateWitnessManifest(m).valid,false);
   }
 });
-test('v1 cannot satisfy v2 expectations and historical v1 contract remains accepted',()=>{
+test('retired v1 witness receipt is rejected and cannot satisfy v2 expectations',()=>{
   const [m,r]=fixture();r.schema='agent-frc/native-witness@1';delete r.witnesses[0].representations;delete r.witnesses[0].transformRegistrationHash;
-  assert.equal(validateWitnessReceipt(r).valid,true);assert.equal(assessWitnessManifest(r,m).reason,'schema-version-mismatch');
+  assert.equal(validateWitnessReceipt(r).valid,false);assert.equal(assessWitnessManifest(r,m).reason,'invalid-contract');
 });
 test('synthetic and incomplete v2 receipts cannot promote evidence',()=>{
   const [m,r]=fixture();r.basis='synthetic-test';assert.equal(assessWitnessManifest(r,m).reason,'synthetic-not-native');
@@ -52,7 +52,8 @@ test('CLI returns unknown for proxy contact and registered material overlap sepa
   const base=fs.realpathSync(os.tmpdir()),dir=fs.mkdtempSync(path.join(base,'frc-representation-'));
   t.after(()=>{assert.equal(path.dirname(dir),base);fs.rmSync(dir,{recursive:true});});
   const [m,r]=fixture(),mf=path.join(dir,'manifest.json'),rf=path.join(dir,'receipt.json');
-  const run=()=>{fs.writeFileSync(mf,JSON.stringify(m));fs.writeFileSync(rf,JSON.stringify(r));const before=fs.readFileSync(rf,'utf8');const result=spawnSync(process.execPath,['scripts/check-native-witness.mjs',rf,mf],{encoding:'utf8',shell:false});assert.equal(fs.readFileSync(rf,'utf8'),before);return result;};
+  const script=fileURLToPath(new URL('../scripts/check-native-witness.mjs',import.meta.url));
+  const run=()=>{fs.writeFileSync(mf,JSON.stringify(m));fs.writeFileSync(rf,JSON.stringify(r));const before=fs.readFileSync(rf,'utf8');const result=spawnSync(process.execPath,[script,rf,mf],{encoding:'utf8',shell:false});assert.equal(fs.readFileSync(rf,'utf8'),before);return result;};
   assert.equal(run().status,0);r.witnesses[0].overlapVolume=0.02;assert.equal(run().status,1);
   m.witnesses[0].representations[1]='outer-envelope';r.witnesses[0].representations[1]='outer-envelope';assert.equal(run().status,2);
 });

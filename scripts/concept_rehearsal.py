@@ -2002,7 +2002,7 @@ def _resolve_scenario_cad_map(scenario_path: Path) -> tuple[Path | None, str | N
 
 def _field_cache_dir() -> Path:
     env_dir = os.environ.get("FRC_FIELD_CACHE", "").strip()
-    return Path(env_dir) if env_dir else Path.home() / ".agent-frc" / "field-cache"
+    return Path(env_dir) if env_dir else Path.home() / ".cache" / "frc-design-kernel" / "field-cache"
 
 
 def _maybe_hydrate_field_cad(
@@ -2032,6 +2032,117 @@ def _maybe_hydrate_field_cad(
         msg = " ".join(str(exc).splitlines()).strip() or type(exc).__name__
         print(f"concept-rehearsal: warning: field CAD viewer hydration skipped ({msg})", file=sys.stderr)
         return {"hydrated": False, "warning": msg}
+
+
+def attribute_match_incidents(
+    match_qc: dict[str, Any] | None,
+    raw_violations: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None,
+    focal_id: str | None,
+    focal_side: str = "blue",
+    *,
+    is_solo: bool = False,
+) -> dict[str, Any]:
+    """Attribute canonical kernel matchQc failures and referee violations to focal vs off-focal bots."""
+    focal_id_s = str(focal_id).strip() if focal_id else None
+    focal_side_l = str(focal_side or "blue").lower()
+    qc_failures = list((match_qc or {}).get("failures") or ()) if isinstance(match_qc, dict) else []
+
+    focal_qc_failures: list[dict[str, Any]] = []
+    off_focal_qc_failures: list[dict[str, Any]] = []
+    for f in qc_failures:
+        if not isinstance(f, dict):
+            (focal_qc_failures if is_solo else off_focal_qc_failures).append({"code": "qc_failure", "detail": str(f)})
+            continue
+        robot = f.get("robot")
+        human = f.get("human")
+        if robot is not None and str(robot).strip():
+            if focal_id_s and str(robot).strip() == focal_id_s:
+                focal_qc_failures.append(f)
+            else:
+                off_focal_qc_failures.append(f)
+        elif human is not None and str(human).strip():
+            off_focal_qc_failures.append(f)
+        elif is_solo:
+            focal_qc_failures.append(f)
+        else:
+            off_focal_qc_failures.append(f)
+
+    marker_map: dict[tuple[str, str, bool, str], dict[str, Any]] = {}
+    focal_viol_count = 0
+    off_focal_viol_count = 0
+    for v in (raw_violations or ()):
+        if not isinstance(v, dict):
+            continue
+        robot = v.get("robot")
+        person = v.get("person")
+        side = str(v.get("alliance") or focal_side_l).lower()
+        rule = str(v.get("rule") or v.get("limit") or v.get("kind") or "violation")
+        cost = v.get("cost") if isinstance(v.get("cost"), dict) else {}
+        pts_raw = cost.get("opponent_points")
+        try:
+            pts = float(pts_raw) if pts_raw is not None else 0.0
+        except (TypeError, ValueError):
+            pts = 0.0
+        t_raw = v.get("begin") if v.get("begin") is not None else v.get("t")
+        try:
+            t_val = float(t_raw) if t_raw is not None else None
+        except (TypeError, ValueError):
+            t_val = None
+
+        if robot is not None and str(robot).strip():
+            robot_id = str(robot).strip()
+            is_focal = bool(focal_id_s and robot_id == focal_id_s)
+        elif person is not None and str(person).strip():
+            robot_id = str(person).strip()
+            is_focal = False
+        elif is_solo:
+            robot_id = focal_id_s or side.upper()
+            is_focal = True
+        else:
+            robot_id = f"{side.upper()}-alliance"
+            is_focal = False
+
+        if is_focal:
+            focal_viol_count += 1
+        else:
+            off_focal_viol_count += 1
+
+        key = (robot_id, side, is_focal, rule)
+        entry = marker_map.get(key)
+        if entry is None:
+            marker_map[key] = {
+                "robotId": robot_id,
+                "side": side,
+                "isFocal": is_focal,
+                "rule": rule,
+                "count": 1,
+                "points": round(pts, 2),
+                "firstTimeS": round(t_val, 3) if t_val is not None else None,
+            }
+        else:
+            entry["count"] += 1
+            entry["points"] = round(entry["points"] + pts, 2)
+            if t_val is not None and (entry["firstTimeS"] is None or t_val < entry["firstTimeS"]):
+                entry["firstTimeS"] = round(t_val, 3)
+
+    foul_markers = sorted(
+        marker_map.values(),
+        key=lambda m: (0 if m["isFocal"] else 1, m["robotId"], m["rule"]),
+    )
+    fleet_qc_passed = (len(qc_failures) == 0) and (
+        bool(match_qc.get("passed", True)) if isinstance(match_qc, dict) else True
+    )
+    focal_qc_passed = (len(focal_qc_failures) == 0) and (fleet_qc_passed if (is_solo and not qc_failures) else True)
+    return {
+        "focalQcFailures": focal_qc_failures,
+        "offFocalQcFailures": off_focal_qc_failures,
+        "focalViolationCount": focal_viol_count,
+        "offFocalViolationCount": off_focal_viol_count,
+        "violationCount": focal_viol_count + off_focal_viol_count,
+        "foulMarkers": foul_markers,
+        "focalQcPassed": focal_qc_passed,
+        "fleetQcPassed": fleet_qc_passed,
+    }
 
 
 def _copy_viewer_assets(output_dir: Path) -> list[str]:
@@ -2153,6 +2264,28 @@ def pack_replay_viewer(
         qc_doc = summary.get("matchQc")
         if isinstance(qc_doc, dict) and "passed" in qc_doc:
             entry["qcPassed"] = bool(qc_doc["passed"])
+        readings = (trace.get("nativeOutcome") or {}).get("readings") or []
+        raw_violations = []
+        if readings and isinstance(readings[0], dict) and isinstance(readings[0].get("violations"), list):
+            raw_violations = readings[0]["violations"]
+        elif isinstance(trace.get("liveViolations"), list):
+            raw_violations = trace["liveViolations"]
+        eff_focal = focal_slot or (next(iter(specs_map.keys()), None) if isinstance(specs_map, dict) else None)
+        eff_side = str((specs_map.get(eff_focal) or {}).get("alliance") or "blue").lower() if isinstance(specs_map, dict) and eff_focal else "blue"
+        inc = attribute_match_incidents(
+            qc_doc if isinstance(qc_doc, dict) else None,
+            raw_violations,
+            eff_focal,
+            eff_side,
+            is_solo=bool(entry.get("solo")),
+        )
+        entry["violationCount"] = inc["violationCount"]
+        entry["focalViolationCount"] = inc["focalViolationCount"]
+        entry["offFocalViolationCount"] = inc["offFocalViolationCount"]
+        entry["focalQcPassed"] = inc["focalQcPassed"]
+        entry["fleetQcPassed"] = inc["fleetQcPassed"]
+        if inc["foulMarkers"]:
+            entry["foulMarkers"] = inc["foulMarkers"]
         raw_pitch = summary.get("peakPitchDeg")
         if isinstance(raw_pitch, dict):
             pitch_vals = [float(v) for v in raw_pitch.values() if isinstance(v, (int, float)) and math.isfinite(float(v))]
@@ -3176,6 +3309,7 @@ def _add_common_swap_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--rate-limit-intake", type=float, default=None, help="Optional match-wide max intake rate (pieces/s)")
     parser.add_argument("--rate-limit-basis", default="", help="Basis string for --rate-limit-fire / --rate-limit-intake")
     parser.add_argument("--clearance-margin", type=float, default=None, help="Override corridor clearance margin (m)")
+    parser.add_argument("--corridor-speed", action="append", default=[], dest="corridor_speeds", help="Override corridor speed factor: <edgeId|tag>=<factor>")
     parser.add_argument("--use-season-stock", action="store_true", help="Load staged game pieces and staffed supplies from native season Supply/Route rows")
     parser.add_argument("--staffed-supply-interval", type=float, default=None, help="Override staffed supply drop interval (seconds)")
     parser.add_argument("--staffed-supply-count", type=int, default=None, help="Override staffed supply piece count per station")
@@ -3310,11 +3444,21 @@ def _dispatch(args: argparse.Namespace) -> int:
             "intakePerS": args.rate_limit_intake,
             "basis": args.rate_limit_basis,
         }
+    corridor_speed_overrides: dict[str, float] | None = None
+    raw_corridor_speeds = getattr(args, "corridor_speeds", None) or []
+    if raw_corridor_speeds:
+        corridor_speed_overrides = {}
+        for item in raw_corridor_speeds:
+            if "=" not in str(item):
+                raise ValueError(f"Invalid --corridor-speed '{item}': expected <edgeId|tag>=<factor>")
+            k_part, v_part = str(item).split("=", 1)
+            corridor_speed_overrides[k_part.strip()] = float(v_part.strip())
     common_kw = dict(
         blue_alliance_path=args.blue_alliance,
         red_alliance_path=args.red_alliance,
         mirror_slots=args.mirror_slots,
         rate_limits_override=rl_override,
+        corridor_speed_overrides=corridor_speed_overrides,
         clearance_margin_override=args.clearance_margin,
         use_season_stock_override=bool(args.use_season_stock),
         staffed_supply_interval_s=args.staffed_supply_interval,

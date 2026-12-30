@@ -72,7 +72,7 @@ export function formatServerUrls(host, port, ifaces = os.networkInterfaces()) {
 export function resolveFieldCacheDir(fieldCacheDir, env = process.env) {
   const explicit = typeof fieldCacheDir === 'string' ? fieldCacheDir.trim() : '';
   const fromEnv = typeof env?.FRC_FIELD_CACHE === 'string' ? env.FRC_FIELD_CACHE.trim() : '';
-  return path.resolve(explicit || fromEnv || path.join(os.homedir(), '.agent-frc', 'field-cache'));
+  return path.resolve(explicit || fromEnv || path.join(os.homedir(), '.cache', 'frc-design-kernel', 'field-cache'));
 }
 
 function streamFile(target, res) {

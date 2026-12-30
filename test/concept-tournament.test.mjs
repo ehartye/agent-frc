@@ -105,7 +105,7 @@ function hasKernelYard() {
 }
 
 test('concept:study evaluates concept-study@2 on the kernel solver and feeds concept:select', {
-  skip: !hasKernelYard() && 'installed frc_design_kernel + referee_yard fixture not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !hasKernelYard() && 'installed frc_design_kernel + referee_yard fixture not available',
 }, async t => {
   const root = mkdtempSync(path.join(tmpdir(), 'kernel-concept-study-'));
   t.after(() => rmSync(root, {recursive: true, force: true}));

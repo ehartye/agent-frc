@@ -32,7 +32,7 @@ Completion means tested reusable plugin functionality, not a one-off exploratory
 
 ## Implemented: bounded native-witness receipt checker
 
-For new evidence involving proxy geometry or installed source registration, use version 2 below. Version 1 remains a compatibility route for historical receipts and cannot express operand representation or independently checked installation transforms.
+For all witness evidence, use version 2 below (`agent-frc/native-witness@2` and `agent-frc/native-witness-manifest@2`). Version 1 (`@1`) is rejected by the validator because it cannot express operand representation or independently checked installation transforms.
 
 Run `npm run native:witness -- receipt.json expected-manifest.json`. This reads only two local JSON files and emits a classification; it never calls a CAD kernel, changes geometry or uploads evidence. Exit 0 means no material overlap above the declared tolerance at the supplied finite witnesses only; exit 1 means declared material overlap; exit 2 means unknown/invalid/stale/incomplete. None means a robot is safe, legal or fabrication ready.
 

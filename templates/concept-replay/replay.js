@@ -2773,14 +2773,17 @@
     const allViols = [...(trace?.liveViolations || []), ...(rd.violations || [])];
     const seenV = new Set();
     const violItems = [];
+    const activeRid = $('inspect-bot')?.value || manifest?.runs?.[currentRunIdx]?.focalSlot || '';
     for (const v of allViols) {
-      const key = `${v.rule || v.limit || v.id || ''}|${v.robot || v.actor || v.alliance || ''}`;
+      const who = v.robot || v.person || v.actor || v.alliance || 'robot';
+      const lbl = v.limit || v.rule || v.reason || v.kind || 'limit exceeded';
+      const key = `${lbl}|${who}`;
       if (seenV.has(key)) continue;
       seenV.add(key);
-      const tStr = v.t != null ? `t=${Number(v.t).toFixed(1)}s ` : '';
-      const who = v.robot || v.actor || v.alliance || 'robot';
-      const lbl = v.limit || v.rule || v.reason || v.kind || 'limit exceeded';
-      violItems.push(`<li class="viol">${tStr}<strong>${who}</strong> · <code>${lbl}</code></li>`);
+      const tRaw = v.begin != null ? v.begin : v.t;
+      const tStr = tRaw != null ? `t=${Number(tRaw).toFixed(1)}s ` : '';
+      const scope = activeRid && v.robot ? (v.robot === activeRid ? 'focal' : 'off-focal') : 'off-focal';
+      violItems.push(`<li class="viol">${tStr}<strong>${who}</strong> <span class="chip ${scope === 'focal' ? 'fail' : 'warn'}">${scope}</span> · <code>${lbl}</code></li>`);
     }
     violEl.innerHTML = violItems.length ? violItems.join('') : '<li class="empty">No rule violations cited.</li>';
 
@@ -3381,6 +3384,23 @@
         qcBadge.hidden = false;
         qcBadge.textContent = diag.qcBadgeText;
         qcBadge.className = `chip ${diag.qcPassed ? 'pass' : 'fail'}`;
+      }
+    }
+    const foulBadge = $('foul-badge');
+    if (foulBadge) {
+      const runMeta = manifest?.runs?.[currentRunIdx];
+      const rawMarkers = Array.isArray(runMeta?.foulMarkers) ? runMeta.foulMarkers : [];
+      if (rawMarkers.length) {
+        const hasFocal = rawMarkers.some(m => m && m.isFocal);
+        const first = rawMarkers.find(m => m && m.isFocal) || rawMarkers[0];
+        const scope = first.isFocal ? 'focal' : 'off-focal';
+        const extra = rawMarkers.length > 1 ? ` +${rawMarkers.length - 1}` : '';
+        foulBadge.hidden = false;
+        foulBadge.textContent = `Foul · ${first.robotId || first.side || 'bot'} (${scope})${extra}`;
+        foulBadge.className = `chip ${hasFocal ? 'fail' : 'warn'}`;
+        foulBadge.title = rawMarkers.map(m => `${m.robotId || m.side} (${m.isFocal ? 'focal' : 'off-focal'}): ${m.rule} ×${m.count || 1}`).join('\n');
+      } else {
+        foulBadge.hidden = true;
       }
     }
     const soloBox = $('solo-cycle-box');

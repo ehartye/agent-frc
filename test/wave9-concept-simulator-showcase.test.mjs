@@ -333,7 +333,7 @@ function hasKernelRuntime() {
 }
 
 test('WP3: concept:study --pack-replays forwards @partner:<id> ecosystem, sameAsFocal, rateLimits, --season-label, and logs progress', {
-  skip: !hasKernelRuntime() && 'installed frc_design_kernel + game_model not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !hasKernelRuntime() && 'installed frc_design_kernel + game_model not available',
 }, async t => {
   const root = mkdtempSync(path.join(tmpdir(), 'agent-frc-wp3-pack-'));
   t.after(() => rmSync(root, {recursive: true, force: true}));

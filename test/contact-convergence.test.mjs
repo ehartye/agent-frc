@@ -59,10 +59,12 @@ test('invalid policy, duplicate IDs, forged acceptance and derived overflow fail
   const [m,r]=fixture();r.runs[4].metrics[0].value=-1e308;r.runs[5].metrics[0].value=1e308;const result=assessContactConvergence(m,r);assert.equal(result.status,'unknown');assert.equal(JSON.stringify(result).includes('Infinity'),false);
   assert.equal(assessContactConvergence(null,null).status,'invalid');
 });
+import {fileURLToPath} from 'node:url';
 test('CLI preserves inputs and distinguishes bounded summaries, disagreement and invalid evidence',t=>{
   const base=fs.realpathSync(os.tmpdir()),dir=fs.mkdtempSync(path.join(base,'frc-convergence-'));t.after(()=>{assert.equal(path.dirname(dir),base);fs.rmSync(dir,{recursive:true});});
   const [m,r]=fixture(),mp=path.join(dir,'manifest.json'),rp=path.join(dir,'receipt.json');fs.writeFileSync(mp,JSON.stringify(m));
-  const run=()=>spawnSync(process.execPath,['scripts/check-contact-convergence.mjs',mp,rp],{encoding:'utf8',shell:false});
+  const script=fileURLToPath(new URL('../scripts/check-contact-convergence.mjs',import.meta.url));
+  const run=()=>spawnSync(process.execPath,[script,mp,rp],{encoding:'utf8',shell:false});
   fs.writeFileSync(rp,JSON.stringify(r));assert.equal(run().status,0);assert.equal(fs.readFileSync(rp,'utf8'),JSON.stringify(r));
   r.runs[5].outcome='contact-at-horizon';fs.writeFileSync(rp,JSON.stringify(r));assert.equal(run().status,1);
   fs.writeFileSync(rp,'{');assert.equal(run().status,2);

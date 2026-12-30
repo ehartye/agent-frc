@@ -58,11 +58,13 @@ test('clear game-piece witnesses cannot replace independently required assembly 
   r.coverage.expectedWitnessIds.push('assembly-fit');r.witnesses.push({...expectation('assembly-fit',['guide','frame']),conservativeContact:true,solidValid:true,booleanStatus:'complete',overlapVolume:1});
   const result=assessWitnessManifest(r,m);assert.equal(result.status,'material-overlap');assert.equal(result.witnesses[0].status,'no-material-overlap-at-witness');assert.equal(result.witnesses[1].physicalContact,'unknown');
 });
+import {fileURLToPath} from 'node:url';
 test('CLI preserves inputs and distinguishes match, restored geometry and invalid JSON',t=>{
   const base=fs.realpathSync(os.tmpdir()),dir=fs.mkdtempSync(path.join(base,'frc-revision-'));
   t.after(()=>{assert.equal(path.dirname(dir),base);fs.rmSync(dir,{recursive:true});});
   const [e,o]=fixture(),ep=path.join(dir,'expected.json'),op=path.join(dir,'observed.json');fs.writeFileSync(ep,JSON.stringify(e));
-  const run=()=>spawnSync(process.execPath,['scripts/check-native-revision.mjs',ep,op],{encoding:'utf8',shell:false});
+  const script=fileURLToPath(new URL('../scripts/check-native-revision.mjs',import.meta.url));
+  const run=()=>spawnSync(process.execPath,[script,ep,op],{encoding:'utf8',shell:false});
   fs.writeFileSync(op,JSON.stringify(o));assert.equal(run().status,0);assert.equal(fs.readFileSync(op,'utf8'),JSON.stringify(o));
   o.stages[2].bodies.push(row('old'));fs.writeFileSync(op,JSON.stringify(o));assert.equal(run().status,1);
   fs.writeFileSync(op,'{');assert.equal(run().status,2);

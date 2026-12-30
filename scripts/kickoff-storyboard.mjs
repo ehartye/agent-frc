@@ -34,6 +34,10 @@ a.cp-step:hover{border-color:var(--blue)}
 .cp-engine-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:3px;font:700 .68rem var(--mono);letter-spacing:.03em;white-space:nowrap;border:1px solid transparent;cursor:help}
 .cp-engine-pill--kinematic{background:#eaf2fb;color:#14407a;border-color:#9fc0e6}
 .cp-engine-pill--physics3d{background:#e7f6ee;color:#0f5132;border-color:#8bc7a8}
+.cp-foul-badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+.cp-foul-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:3px;font:700 .68rem var(--mono);white-space:nowrap;border:1px solid #d79b68;background:#fae3ce;color:#8a4018}
+.cp-foul-badge--focal{border-color:#d98b7c;background:#fbe1dc;color:#932917}
+.cp-foul-badge--off-focal{border-color:#d79b68;background:#fae3ce;color:#8a4018}
 .cp-supply-box{background:#f3f7fa;border:1px solid #cddbe3;border-left:4px solid var(--blue);padding:11px 14px;border-radius:4px;margin:.7rem 0 1.2rem}
 .cp-supply-box h3{font-size:1.02rem;margin:0 0 6px}
 .cp-supply-list{margin:0;padding-left:1.15rem;display:grid;gap:4px;font-size:.88rem}
@@ -805,7 +809,31 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
   </section>`;
 }
 
-function renderCp2Section(state, {hasReplays, replayHrefPrefix}) {
+function renderRunFoulBadges(run) {
+  const markers = Array.isArray(run?.foulMarkers) ? run.foulMarkers : [];
+  if (!markers.length) return '';
+  const deduped = new Map();
+  for (const m of markers) {
+    if (!m || typeof m !== 'object') continue;
+    const robotId = String(m.robotId || m.robot || (m.side ? String(m.side).toUpperCase() : 'bot'));
+    const isFocal = Boolean(m.isFocal);
+    const rule = String(m.rule || 'foul');
+    const key = `${robotId}|${isFocal ? 1 : 0}|${rule}`;
+    const prev = deduped.get(key);
+    if (!prev) deduped.set(key, {robotId, isFocal, rule, count: Number(m.count) || 1, points: Number(m.points) || 0});
+    else { prev.count += Number(m.count) || 1; prev.points += Number(m.points) || 0; }
+  }
+  const items = [...deduped.values()].sort((a, b) => (a.isFocal === b.isFocal ? a.robotId.localeCompare(b.robotId) : (a.isFocal ? -1 : 1)));
+  return `<div class="cp-foul-badges">${items.map(m => {
+    const scope = m.isFocal ? 'focal' : 'off-focal';
+    const cls = m.isFocal ? 'cp-foul-badge cp-foul-badge--focal' : 'cp-foul-badge cp-foul-badge--off-focal';
+    const title = `${m.rule}${m.count > 1 ? ` ×${m.count}` : ''}${m.points ? ` (+${num(m.points, 1)} pts)` : ''}`;
+    return `<span class="${cls}" data-foul-scope="${scope}" title="${esc(title)}">Foul · ${esc(m.robotId)} (${scope})</span>`;
+  }).join('')}</div>`;
+}
+
+function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
+  const runById = new Map((Array.isArray(allRuns) ? allRuns : []).filter(r => r?.id).map(r => [String(r.id), r]));
   const {motionNarratives, archetypes, checkpoints, narrativesStaleReasons} = state;
   if (!motionNarratives && !archetypes) return '';
   const cp2 = checkpoints.cp2;
@@ -849,8 +877,9 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix}) {
     const tweaksHtml = Array.isArray(arch.studentTweaks) && arch.studentTweaks.length
       ? `<div class="cp-tags">${arch.studentTweaks.map(t => `<span class="cp-pill cp-pill--tweak">Tweak: ${esc(t)}</span>`).join('')}</div>`
       : '';
+    const archRun = arch.replayRunId ? runById.get(String(arch.replayRunId)) : null;
     const replayLink = hasReplays && arch.replayRunId
-      ? `<a class="match-link" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(arch.replayRunId)}`)}"><strong>Watch 3D Archetype Replay</strong><small>run=${esc(arch.replayRunId)}</small></a>`
+      ? `<a class="match-link" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(arch.replayRunId)}`)}"><strong>Watch 3D Archetype Replay</strong><small>run=${esc(arch.replayRunId)}</small></a>${renderRunFoulBadges(archRun)}`
       : '';
     return `<article class="cp-archetype-card" data-checkpoint="cp2" data-param="${esc(arch.id)}">
       <div class="cp-card-top">
@@ -911,8 +940,9 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix}) {
           if (Number(rc.bankedOrFerriedCount) > 0) {
             scoreParts.push(`${num(rc.bankedOrFerriedCount, 0)} banked/ferried`);
           }
+          const rcRun = rc.replayRunId ? runById.get(String(rc.replayRunId)) : null;
           const replayHtml = hasReplays && rc.replayRunId
-            ? `<a class="cta cp-watch-btn" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(rc.replayRunId)}&bot=B1`)}" data-motion-title="${esc(rc.title || rc.id)}">▶ Watch 3D</a>`
+            ? `<a class="cta cp-watch-btn" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(rc.replayRunId)}&bot=B1`)}" data-motion-title="${esc(rc.title || rc.id)}">▶ Watch 3D</a>${renderRunFoulBadges(rcRun)}`
             : '<span class="muted">—</span>';
           const rcEngine = rc.mode
             ? (String(rc.mode).toLowerCase() === 'physics3d' ? 'physics3d' : 'kinematic')
@@ -1448,7 +1478,7 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
     : '';
   return [
     renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns}),
-    renderCp2Section(state, {hasReplays, replayHrefPrefix}),
+    renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns}),
     renderCp3Section(state),
     sketchModalHtml,
     modalHtml,

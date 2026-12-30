@@ -259,11 +259,28 @@ export async function main(args,{cwd=process.cwd(),log=console.log,error=console
       ) ?? null
     );
     if(discoveredKickoffDir){
+      const studyPin=results.study ? (()=>{try{return decode(readPin(results.study,'the study').bytes);}catch{return null;}})() : null;
+      const studyDir=results.study?.file ? path.dirname(path.resolve(base,results.study.file)) : base;
+      const studyCp=studyPin?.checkpoints && typeof studyPin.checkpoints==='object' ? studyPin.checkpoints : null;
+      const effPool=studyCp?.candidatePool ? path.resolve(studyDir,studyCp.candidatePool) : null;
+      const effRole=studyCp?.roleSelection ? path.resolve(studyDir,studyCp.roleSelection) : null;
+      const studyRoles=Array.isArray(studyPin?.roles)
+        ? studyPin.roles.filter(r=>r?.concept!==undefined).map(r=>({
+            role:r.id,
+            conceptSha256:r.concept?.sha256??null,
+            behaviorSha256:r.behavior?.sha256??null,
+          }))
+        : null;
       const cpCheck=validateCheckpointChain({
         dir:discoveredKickoffDir,
         upTo:'CP3b',
         allowExploratory:false,
         candidateConcepts:results.concepts ?? null,
+        ...(studyRoles ? {studyRoles} : {}),
+        ...(effRole ? {roleSelectionPath:effRole} : {}),
+        ...(effPool ? {candidatePoolPath:effPool} : {}),
+        ...(studyPin ? {studyContextCheck:{study:studyPin,studyDir}} : {}),
+        strictArchetypes:Boolean(studyCp?.strictArchetypes),
       });
       if(!cpCheck.ok){
         throw Error('CP4 concept:select refused due to upstream Kickoff checkpoint failure ('+cpCheck.status+'): '+cpCheck.issues.join('; '));

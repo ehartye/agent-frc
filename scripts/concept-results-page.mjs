@@ -54,6 +54,11 @@ svg{display:block;width:100%;height:auto}svg text{fill:var(--muted);font:11px va
 .drive-pill--mecanum{background:var(--blue-bg);color:var(--blue);border-color:#9fc0e6}
 .drive-pill--other{background:#f1eef7;color:#4f357a;border-color:#c6b6df}
 .rp-pills{display:flex;flex-wrap:wrap;gap:4px}.rp-pill{display:inline-block;padding:1px 6px;border-radius:3px;font:600 .78rem var(--mono);background:var(--good-bg);color:var(--good);border:1px solid #96ccb4}
+.foul-badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.foul-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:3px;font:700 .74rem var(--mono);white-space:nowrap;border:1px solid var(--warn-edge);background:var(--warn-bg);color:var(--warn)}
+.foul-badge--focal{border-color:var(--bad-edge);background:var(--bad-bg);color:var(--bad)}
+.foul-badge--off-focal{border-color:var(--warn-edge);background:var(--warn-bg);color:var(--warn)}
+#ecosystem-qc-warnings{background:var(--warn-bg);border-left:5px solid var(--warn-edge);padding:10px 14px;margin:1rem 0}#ecosystem-qc-warnings ul{margin:.3rem 0 0;padding-left:1.2rem}
 .verdict-allowed{color:var(--good);font-weight:600}.verdict-unresolved{color:var(--warn);font-weight:600}.verdict-violation{color:var(--bad);font-weight:600}
 .limits-link{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:4px;font:700 .76rem var(--mono);text-decoration:none;white-space:nowrap;border:1px solid var(--line)}
 .limits-link.is-fail{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-edge)}
@@ -219,8 +224,44 @@ function formatBonusPills(bonusRpRates) {
   return `<div class="rp-pills">${entries.map(([k, v]) => `<span class="rp-pill">${esc(k.replace(/^award\./, ''))} ${pct(Number(v))}</span>`).join('')}</div>`;
 }
 
+function formatFoulBadges(markers) {
+  const list = Array.isArray(markers) ? markers : [];
+  if (!list.length) return '';
+  const deduped = new Map();
+  for (const m of list) {
+    if (!m || typeof m !== 'object') continue;
+    const robotId = String(m.robotId || m.robot || (m.side ? String(m.side).toUpperCase() : 'bot'));
+    const isFocal = Boolean(m.isFocal);
+    const rule = String(m.rule || 'foul');
+    const key = `${robotId}|${isFocal ? 1 : 0}|${rule}`;
+    const prev = deduped.get(key);
+    if (!prev) {
+      deduped.set(key, {
+        robotId,
+        side: String(m.side || ''),
+        isFocal,
+        rule,
+        count: Number(m.count) || 1,
+        points: Number(m.points) || 0,
+        firstTimeS: m.firstTimeS ?? null,
+      });
+    } else {
+      prev.count += Number(m.count) || 1;
+      prev.points += Number(m.points) || 0;
+    }
+  }
+  const items = [...deduped.values()].sort((a, b) => (a.isFocal === b.isFocal ? a.robotId.localeCompare(b.robotId) : (a.isFocal ? -1 : 1)));
+  return `<div class="foul-badges">${items.map(m => {
+    const cls = m.isFocal ? 'foul-badge foul-badge--focal' : 'foul-badge foul-badge--off-focal';
+    const scope = m.isFocal ? 'focal' : 'off-focal';
+    const detail = `${m.rule}${m.count > 1 ? ` ×${m.count}` : ''}${m.points ? ` (+${num(m.points)} pts)` : ''}${m.firstTimeS != null ? ` @ ${num(m.firstTimeS)}s` : ''}`;
+    return `<span class="${cls}" data-foul-scope="${scope}" title="${esc(detail)}">Foul · ${esc(m.robotId)} (${scope})</span>`;
+  }).join('')}</div>`;
+}
+
 export function resultsPage(results,{backHref=null,backLabel='← Back to Concept Showcase'}={}) {
   const ranking=results.ranking??[], contexts=results.contexts??[], flips=results.fragility?.flips??[];
+  const allCells=results.comparison?.cells??[];
   const hasRp=ranking.some(r=>Number.isFinite(r.meanRp));
   const leader=ranking[0], second=ranking[1];
   const decided={meanMargin:'by mean margin',worstMargin:`on worst margin: ${esc(second?.id)} has the same mean`,id:`only by ID order: ${esc(second?.id)} has the same mean and worst margin`}[results.leaderDecidedBy]??'';
@@ -228,7 +269,8 @@ export function resultsPage(results,{backHref=null,backLabel='← Back to Concep
   const screens=results.officialLimits;
   const rows=ranking.map(r=>{
     const lim=screens?.[r.id]?officialStatus(screens[r.id]):null;
-    return `<tr><td class="n">${r.rank}</td><th scope="row">${esc(r.id)}</th><td>${esc(r.concept??'—')}</td><td>${renderDriveBadge(s(r).driveType)}</td>
+    const roleFouls=allCells.filter(c=>c.role===r.id).flatMap(c=>c.foulMarkers??[]);
+    return `<tr><td class="n">${r.rank}</td><th scope="row">${esc(r.id)}${formatFoulBadges(roleFouls)}</th><td>${esc(r.concept??'—')}</td><td>${renderDriveBadge(s(r).driveType)}</td>
 <td class="n">${num(r.meanMargin)}</td><td class="n">${num(r.worstMargin)}</td><td class="n">${num(r.maximumRegret)}</td>${hasRp?`<td class="n">${num(r.meanRp)}</td>`:''}
 <td class="n">${num(s(r).massLbMax)}</td><td class="n">${num(s(r).inputPorts)}</td><td class="n">${num(s(r).outputPorts)}</td>
 <td>${yes(s(r).ranged)}</td><td>${yes(s(r).turret)}</td><td>${yes(s(r).adjustableElevation)}</td><td>${yes(s(r).firesWhileMoving)}</td>
@@ -240,7 +282,17 @@ export function resultsPage(results,{backHref=null,backLabel='← Back to Concep
 Each variant below changes one assumed quantity and puts another candidate first beyond paired seed noise.
 <ul>${flips.map(f=>`<li><code>${esc(f.pointer)}</code> = ${num(f.value)} (${esc(f.variant.split('@')[0])}) puts <strong>${esc(f.newLeader)}</strong> first</li>`).join('')}</ul></section>`:
     (noiseFlips.length?`<p class="muted">Note: ${noiseFlips.length} variant flip${noiseFlips.length===1?' was':'s were'} within paired seed uncertainty and not counted as fragility.</p>`:'');
-  const contextRows=contexts.map(c=>`<tr><th scope="row">${esc(c.id)}</th>${ranking.map(r=>`<td class="n">${num(r.margins?.[c.id])}</td>`).join('')}<td>${esc(c.basis??'')}</td></tr>`).join('\n');
+  const ecoWarnings=Array.isArray(results.ecosystemQcWarnings)?results.ecosystemQcWarnings:[];
+  const studyFouls=Array.isArray(results.foulMarkers)&&results.foulMarkers.length
+    ? results.foulMarkers
+    : allCells.flatMap(c=>c.foulMarkers??[]);
+  const ecoWarningBanner=(ecoWarnings.length || studyFouls.length)
+    ? `<section id="ecosystem-qc-warnings" role="note"><strong>Observed fouls &amp; ecosystem QC warnings</strong>${formatFoulBadges(studyFouls)}${ecoWarnings.length?`<ul>${ecoWarnings.slice(0,25).map(w=>`<li>${esc(w)}</li>`).join('')}</ul>`:''}</section>`
+    : '';
+  const contextRows=contexts.map(c=>{
+    const ctxFouls=allCells.filter(cell=>cell.context===c.id).flatMap(cell=>cell.foulMarkers??[]);
+    return `<tr><th scope="row">${esc(c.id)}${formatFoulBadges(ctxFouls)}</th>${ranking.map(r=>`<td class="n">${num(r.margins?.[c.id])}</td>`).join('')}<td>${esc(c.basis??'')}</td></tr>`;
+  }).join('\n');
   const studyMode=resolveEngineKey(results.mode ?? results.native?.mode ?? 'kinematic');
   const studyEnginePill=renderEnginePill(studyMode);
   const figures=(results.competitiveRanges??[]).map(row=>{
@@ -274,7 +326,7 @@ ${openTests.length?`<details><summary>${openTests.length} grouped undecided refe
     : '';
   const oppCells = (results.comparison?.cells ?? []).filter(c => Number.isFinite(c.meanRp) || c.awardMeans || c.routeMeans || c.climbMeans);
   const oppCellRows = oppCells.length > 1
-    ? oppCells.map(c => `<tr><td>${esc(c.context)}</td><th scope="row">${esc(c.role)}</th><td class="n">${num(c.meanRp)}</td><td>${formatBonusPills(c.bonusRpRates)}</td><td>${formatAwardsSummary(c.awardMeans)}</td><td>${formatRoutesSummary(c.routeMeans)}</td><td>${formatClimbsSummary(c.climbMeans)}</td></tr>`).join('\n')
+    ? oppCells.map(c => `<tr><td>${esc(c.context)}${formatFoulBadges(c.foulMarkers)}</td><th scope="row">${esc(c.role)}</th><td class="n">${num(c.meanRp)}</td><td>${formatBonusPills(c.bonusRpRates)}</td><td>${formatAwardsSummary(c.awardMeans)}</td><td>${formatRoutesSummary(c.routeMeans)}</td><td>${formatClimbsSummary(c.climbMeans)}</td></tr>`).join('\n')
     : '';
   const opportunitySection = hasOpportunity
     ? `<section id="scoring-opportunities"><h2>Scoring opportunities, Ranking Points &amp; routes</h2>
@@ -299,6 +351,7 @@ ${backCta}
 ${rateLimitLine}
 ${heading}
 ${banner}
+${ecoWarningBanner}
 <h2>Ranking</h2>
 <div class="scroll"><table id="ranking"><thead><tr><th>Rank</th><th>Candidate</th><th>Concept</th><th>Drive</th><th>Mean margin</th><th>Worst margin</th><th>Max regret</th>${hasRp?'<th>Mean RP</th>':''}
 <th>Mass max (lb)</th><th>Input ports</th><th>Output ports</th><th>Ranged</th><th>Turret</th><th>Adjustable elevation</th><th>Fires moving</th><th>Assumed</th><th>Features</th><th>Pareto</th><th>Limits</th></tr></thead>

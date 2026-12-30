@@ -1,6 +1,6 @@
 # The stock review page
 
-Every season starts its review page from the same stock page. The plugin ships one page, [`templates/preliminary-review/review.html`](../../../templates/preliminary-review/review.html), and one data input, the review scene described by [`templates/preliminary-review/scene.schema.json`](../../../templates/preliminary-review/scene.schema.json) (`agent-frc/preliminary-review-scene@1`). The page reads only the scene.
+Every season starts its review page from the same stock page. The plugin ships one page, [`templates/preliminary-review/review.html`](../../../templates/preliminary-review/review.html), and one data input, the review scene described by [`templates/preliminary-review/scene.schema.json`](../../../templates/preliminary-review/scene.schema.json) (`agent-frc/preliminary-review-scene@2`). The page reads only the scene.
 
 Projects supply data, not markup. The check builds the scene from the judgement file, its own results, the generated solids, the motions of the design source, the budgets and the `presentation` fields described below.
 

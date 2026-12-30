@@ -230,7 +230,7 @@ test('scanTree flags non-redistributable GLB, OBJ, and field-visual-assets manif
 });
 
 test('resolveFieldCacheDir trims FRC_FIELD_CACHE and falls back to default when whitespace-only', () => {
-  const defaultDir = path.resolve(os.homedir(), '.agent-frc', 'field-cache');
+  const defaultDir = path.resolve(os.homedir(), '.cache', 'frc-design-kernel', 'field-cache');
   assert.equal(resolveFieldCacheDir(undefined, {FRC_FIELD_CACHE: '   \t\n '}), defaultDir);
   assert.equal(resolveFieldCacheDir('   ', {FRC_FIELD_CACHE: '  '}), defaultDir);
   assert.equal(

@@ -1,19 +1,15 @@
 """Measure commissioned pairs of placed solids in one registered Fusion STEP."""
 import argparse
 from hashlib import sha256
-from io import BytesIO
 import json
 import math
-import os
 from pathlib import Path
 import re
-from tempfile import TemporaryDirectory
 
 from component_shape import boolean_measure
 from fusion_authority import register_path, verify
 from mechanical_motion import bearing_area, distance
 from mechanical_readiness import digest, named, pinned, read, require
-from native_job import lease
 from placed_solid_identity import binary_solid
 from showcase_contacts import load_solids
 
@@ -57,7 +53,7 @@ def placement(shape):
     return [transform.Value(i,j) for i in range(1,4) for j in range(1,5)]
 
 
-def full_read(step, source, plan, cache=None):
+def full_read(step, source, plan):
     identities = {}
     shapes, surfaces = load_solids(step, identities)
     rows, selected = {}, {}
@@ -67,37 +63,10 @@ def full_read(step, source, plan, cache=None):
         data = binary_solid(shape)
         fingerprint = sha256(data).hexdigest()
         rows[name] = {"identity":identity, "sha256":fingerprint, "length":len(data), "placement3x4":placement(shape)}
-        if cache is not None and not (cache/(fingerprint+".brep")).exists():
-            with (cache/(fingerprint+".brep")).open("xb") as output:
-                output.write(data)
         selected[name] = shape
     require(digest(step) == source["issue"]["stepSha256"], "The canonical STEP changed during the full read")
     return {"schema":"agent-frc/placed-pair-index@1", "binding":source, "totalSolids":len(shapes),
             "nonSolidLeafCount":len(surfaces), "leaves":rows, "pairs":plan["pairs"]}, selected
-
-
-def cached_read(cache, index_pin, source, plan):
-    from OCP.BinTools import BinTools
-    from OCP.TopoDS import TopoDS_Shape
-
-    raw = (cache/"index.json").read_bytes()
-    require(sha256(raw).hexdigest() == index_pin, "Cache index differs from independent full-source registration")
-    index = json.loads(raw)
-    require(index["binding"] == source and index["pairs"] == plan["pairs"]
-            and set(index["leaves"]) == set(plan["leaves"]), "Cache source, reader or selection changed")
-    selected = {}
-    for name, row in index["leaves"].items():
-        require(row["identity"] == plan["leaves"][name], "Cache occurrence differs: "+name)
-        path = cache/(row["sha256"]+".brep")
-        require(path.stat().st_size == row["length"], "Cached solid length differs: "+name)
-        data = path.read_bytes()
-        require(sha256(data).hexdigest() == row["sha256"], "Cached placed bytes differ: "+name)
-        shape = TopoDS_Shape()
-        BinTools.Read_s(shape, BytesIO(data))
-        require(placement(shape) == row["placement3x4"] and binary_solid(shape) == data,
-                "Placed BRep did not round-trip exactly: "+name)
-        selected[name] = shape
-    return index, selected
 
 
 def volume_ceiling(shape):
@@ -145,59 +114,35 @@ def measure_pairs(index, shapes, plan):
             "nonSolidLeafCount":index["nonSolidLeafCount"], "pairs":results}
 
 
-def run(action, root, plan, cache=None, index_pin=None, fallback=False):
+def run(action, root, plan, index_pin=None):
     step, source = binding(root.resolve(), plan)
-    if action in ("prepare", "register"):
-        if action == "prepare":
-            if os.path.lexists(cache):
-                raise FileExistsError(cache)
-            with TemporaryDirectory(prefix=".placed-pairs-", dir=cache.parent) as tmp:
-                candidate = Path(tmp)/"complete"
-                candidate.mkdir()
-                index, _ = full_read(step, source, plan, candidate)
-                (candidate/"index.json").write_bytes(encoded(index))
-                # The publication lock is keyed solely to this destination.
-                with lease(cache, publication=True):
-                    if os.path.lexists(cache):
-                        raise FileExistsError(cache)
-                    candidate.rename(cache)
-        else:
-            index, _ = full_read(step, source, plan)
+    if action == "register":
+        index, _ = full_read(step, source, plan)
         data = encoded(index)
         return {"operation":action, "indexSha256":sha256(data).hexdigest(), "binding":source,
                 "totalSolids":index["totalSolids"], "selected":list(index["leaves"])}
-    require(action == "measure" and isinstance(index_pin,str) and re.fullmatch("[0-9a-f]{64}",index_pin),
-            "Measure requires an independent full-source index SHA-256")
-    why = None
-    try:
-        index, selected = cached_read(cache, index_pin, source, plan)
-    except (OSError, RuntimeError, ValueError) as exc:
-        if not fallback:
-            raise
-        why = str(exc)
-        index, selected = full_read(step, source, plan)
-        require(sha256(encoded(index)).hexdigest() == index_pin,
-                "Full-source fallback differs from independent index: "+why)
-    return {**measure_pairs(index, selected, plan), "indexSha256":index_pin,
-            "readFrom":"canonical-step" if why is not None else "placed-cache", "cacheFinding":why}
+    require(action == "measure", "Unsupported action: "+str(action))
+    index, selected = full_read(step, source, plan)
+    measured_pin = sha256(encoded(index)).hexdigest()
+    if index_pin is not None:
+        require(isinstance(index_pin, str) and re.fullmatch("[0-9a-f]{64}", index_pin),
+                "Expected index SHA-256 must be a 64-character lowercase hex digest")
+        require(measured_pin == index_pin, "Full-source read differs from independent index SHA-256")
+    return {**measure_pairs(index, selected, plan), "indexSha256":measured_pin, "readFrom":"canonical-step"}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("prepare", "register", "measure"):
+    for action in ("register", "measure"):
         cmd = commands.add_parser(action)
         cmd.add_argument("project", type=Path)
         cmd.add_argument("plan", type=Path)
-        if action != "register":
-            cmd.add_argument("cache", type=Path)
         if action == "measure":
-            cmd.add_argument("--index-sha256", required=True)
-            cmd.add_argument("--fallback", action="store_true")
+            cmd.add_argument("--expected-index-sha256", default=None)
     args = parser.parse_args()
     try:
-        result = run(args.action,args.project,read(args.plan),getattr(args,"cache",None),
-                     getattr(args,"index_sha256",None),getattr(args,"fallback",False))
+        result = run(args.action, args.project, read(args.plan), getattr(args, "expected_index_sha256", None))
         ok = all(p["status"] == "measured" for p in result.get("pairs",[]))
     except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
         result, ok = {"operation":args.action, "status":"open", "reason":str(exc)}, False

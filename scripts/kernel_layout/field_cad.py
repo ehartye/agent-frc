@@ -1,7 +1,7 @@
 """Deterministic field CAD SHA resolution and optional viewer GLB cache hydration.
 
 Resolves ``fieldCadSha256`` purely from the kickoff game selection and installed season pack
-``field/cad.json`` without requiring ``~/.agent-frc/field-cache/`` on disk. During review
+``field/cad.json`` without requiring ``~/.cache/frc-design-kernel/field-cache/`` on disk. During review
 page generation (never during ``--check``), optionally hydrates ``viewer-field.glb`` via
 ``frc_design_kernel.measure.field_assets.ensure_cached_viewer_glb``.
 """

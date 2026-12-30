@@ -36,7 +36,7 @@ function runPy(code) {
 }
 
 test('_build_score_timeline stays monotonic across incomplete endgame dispute states and dict alliances fallback', {
-  skip: !KERNEL_OK && 'installed frc_design_kernel + game_model not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !KERNEL_OK && 'installed frc_design_kernel + game_model not available',
 }, () => {
   const pyScript = `
 import hashlib, json
@@ -189,7 +189,7 @@ print(json.dumps({"timeline": tl}))
 });
 
 test('enrich_replay_trace populates static humanMannequins for kinematic traces via concept_stations and preserves physics3d mannequins', {
-  skip: !KERNEL_OK && 'installed frc_design_kernel + game_model not available',
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !KERNEL_OK && 'installed frc_design_kernel + game_model not available',
 }, () => {
   const pyScript = `
 import hashlib, json, tempfile
