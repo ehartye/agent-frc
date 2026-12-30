@@ -28,6 +28,8 @@ Before alliance meta at CP2, [compare whole-robot archetypes](docs/archetype-sea
 
 [Record prototype trials](docs/design-fit.md#prototype-trials) in a private study. Compare each run with its predicted value, sampled range and requirement. Carry observations into preliminary sizing and check a proposed offset on fresh runs.
 
+[Check the adapter before exchanging private studies](docs/design-fit.md#decision-handoff). Run `node scripts/design-fit.mjs capabilities`. Keep the exact reviewed conceptual report for sizing. Generate revised inputs with `node scripts/design-fit.mjs template selected.json > refinement.json`.
+
 [Search hardware from requirements](docs/design-fit.md#guided-hardware-search) with `node scripts/design-fit.mjs suggest plan.json`. Edit the synthetic motor profiles and geometry, screen alternatives at conceptual design and reconsider them against the preliminary blockout. Keep the prototype rationale, test evidence and risks private.
 
 [Run a mechanism trade study](docs/design-fit.md#mechanism-trade-studies) with the same commands. Compare gearing and motor counts, inspect failed limits and Pareto alternatives, then carry the student’s reasoning into preliminary sizing. The adapter recalculates from a trusted provider and leaves an explicit gap when unavailable.

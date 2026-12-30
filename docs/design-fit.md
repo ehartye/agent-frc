@@ -119,6 +119,18 @@ After student review, add an optional `choice` inside `trade`, for example `{"mo
 
 At preliminary design review `conceptTrade` for the original grid and rationale. Supply the actual blockout model in the refinement. For a new comparison explicitly include a new trade and explain any change from the original choice. Omit the trade to size one configuration or run an ordinary sweep. A preferred option confers no approval, measured performance or readiness credit.
 
+## Decision handoff
+
+Run `node scripts/design-fit.mjs capabilities` in the trusted installation before either route. Look for version 0.216.0 or later and support for `guided-project/v1`, `concept-revision`, `shortlist`, `template` and `recover`. An unknown command or missing feature means stop before exchanging files. Check `plugin.json` and switch to a compatible version. Version 0.205.0 lacks guided search. Version 0.215.0 accepts guided studies without the revision binding.
+
+For browser-first review, set a year cutoff and export the private study. Run `node scripts/design-fit.mjs import study.json roller-a > selected.json` for an unnamed study, using the real candidate instead of the example. For agent-first review, start with the synthetic roller plan under [Conceptual design](#conceptual-design) and follow [Guided hardware search](#guided-hardware-search). In the browser shortlist up to three alternatives and compare signed margins. Each `project.shortlist` entry holds a complete scalar input set. Numbers in the ranking can move. Historical leads are separate from calculated proposals.
+
+Keep the exact selected report. Verify the rationale, plan and risks before sizing. The template retains the grid and selected scalar model, or starts from the first ranked case of an unselected search. It omits the old choice, shortlist, plan, risks and trial notes. The adapter keeps recorded observations under their original conditions. Edit the model and corresponding axes together. For example, to test a synthetic fixed roller gap of 90 mm, set `model.gap_mm` to `90` and `project.axes.gap_mm` to `[90]`. Use a matching motor pair and count within the cap.
+
+Review `decisionReview.original` and `decisionReview.revised` for the inputs, thresholds, rationale, nominal margin and minimum sampled margin in the performance metric’s units. Unselected cases have no approved margin. A local estimate cannot replace missing provider evidence. Test under load before committing hardware.
+
+The preliminary file carries a revision of the conceptual candidate, task, model, search, notes, observations and reference metadata. Saved outputs do not establish identity. This detects accidental substitution and does not authenticate a file. If the report is missing, supply it as the second argument to `import`. If the revision differs, retrieve the exact report. Restart conceptual review for changed scope. Only for a legacy unbound study, compare both files manually and run `node scripts/design-fit.mjs recover tuned.json selected.json > recovered.json`. This declares a baseline without proof of the original. Preserve the warning and both originals.
+
 ## Guided hardware search
 
 Use this when the task is known but the hardware is open. Start with the conceptual plan above and include the required task quantities for the selected mechanism. The optional provider only receives the fit request.
@@ -127,8 +139,14 @@ Use this when the task is known but the hardware is open. Start with the concept
 node scripts/design-fit.mjs suggest plan.json > options.json
 node scripts/design-fit.mjs conceptual options.json > concept.json
 node scripts/design-fit.mjs export concept.json > study.json
+# Select hardware in study.json and export edited.json.
 node scripts/design-fit.mjs import edited.json > selected.json
+node scripts/design-fit.mjs template selected.json > refinement.json
+# Revise matching model and grid inputs.
 node scripts/design-fit.mjs preliminary selected.json refinement.json > sizing.json
+node scripts/design-fit.mjs export sizing.json > sizing-study.json
+# Review the replacement in sizing-study.json and export tuned.json.
+node scripts/design-fit.mjs import tuned.json selected.json > revised.json
 ```
 
 Review the synthetic defaults in `options.json` before running conceptual design. The optional `project` object (`guided-project/v1`) replaces `trade`. Set the performance `limit` and percentage `weight` as in the trade study above. Use one to four `profiles`, each a pair of unloaded rpm and stall torque in N·m at the same supply. Give each remaining model input a distinct list under `axes`. Counts run from one through `maxMotors` (1–8). The full product cannot exceed 256. Vary physical dimensions and gear ratios. Hold uncertain conditions fixed for a fair comparison and repeat at adverse values.
