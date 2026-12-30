@@ -11,17 +11,211 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
+import copy
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import sys
+import tempfile
 from time import perf_counter
 from typing import Any
 
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
+
+_DRIVER_ALIASES = {"novice": "rookie", "standard": "veteran", "experienced": "elite"}
+_VALID_DRIVERS = frozenset({"elite", "veteran", "rookie", "erratic"})
+
+
+def _normalize_driver(raw: Any, default: str = "veteran") -> str:
+    if raw is None:
+        return default
+    text = str(raw).strip().lower()
+    mapped = _DRIVER_ALIASES.get(text, text)
+    return mapped if mapped in _VALID_DRIVERS else text
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _resolve_ref_path(base_dir: Path, ref: Any) -> Path | None:
+    raw = ref if isinstance(ref, str) else (ref.get("file") if isinstance(ref, dict) else None)
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    p = Path(raw.strip())
+    return p.resolve() if p.is_absolute() else (base_dir / p).resolve()
+
+
+def _index_cp2_archetypes(
+    cp2_doc: dict[str, Any],
+    cp2_dir: Path,
+) -> tuple[dict[str, dict[str, Any]], dict[tuple[str, str], dict[str, Any]], dict[tuple[Path, Path], dict[str, Any]]]:
+    by_id: dict[str, dict[str, Any]] = {}
+    by_sha: dict[tuple[str, str], dict[str, Any]] = {}
+    by_path: dict[tuple[Path, Path], dict[str, Any]] = {}
+    for raw_arch in cp2_doc.get("archetypes") or ():
+        if not isinstance(raw_arch, dict) or not raw_arch.get("id"):
+            continue
+        aid = str(raw_arch["id"])
+        bot_abs = _resolve_ref_path(cp2_dir, raw_arch.get("bot"))
+        beh_abs = _resolve_ref_path(cp2_dir, raw_arch.get("behavior"))
+        bot_sha = raw_arch["bot"].get("sha256") if isinstance(raw_arch.get("bot"), dict) else None
+        beh_sha = raw_arch["behavior"].get("sha256") if isinstance(raw_arch.get("behavior"), dict) else None
+        entry = {**raw_arch, "_bot_abs": bot_abs, "_beh_abs": beh_abs}
+        by_id[aid] = entry
+        if isinstance(bot_sha, str) and isinstance(beh_sha, str):
+            by_sha[(bot_sha, beh_sha)] = entry
+        if bot_abs is not None and beh_abs is not None:
+            by_path[(bot_abs, beh_abs)] = entry
+    return by_id, by_sha, by_path
+
+
+def _match_member_archetype(
+    member: dict[str, Any],
+    al_dir: Path,
+    by_id: dict[str, dict[str, Any]],
+    by_sha: dict[tuple[str, str], dict[str, Any]],
+    by_path: dict[tuple[Path, Path], dict[str, Any]],
+) -> tuple[dict[str, Any] | None, str]:
+    explicit = member.get("archetype") or member.get("archetypeId")
+    if explicit is not None and str(explicit).strip():
+        found = by_id.get(str(explicit).strip())
+        if found is None:
+            return None, f"unknown archetype id '{explicit}'"
+        return found, ""
+    bot_abs = _resolve_ref_path(al_dir, member.get("bot"))
+    beh_abs = _resolve_ref_path(al_dir, member.get("behavior"))
+    if bot_abs is None or beh_abs is None:
+        return None, "missing archetype id and/or (bot, behavior) reference"
+    found = by_path.get((bot_abs, beh_abs))
+    if found is not None:
+        return found, ""
+    if bot_abs.is_file() and beh_abs.is_file():
+        found = by_sha.get((_sha256_file(bot_abs), _sha256_file(beh_abs)))
+        if found is not None:
+            return found, ""
+    return None, "no matching approved CP2 archetype for (bot, behavior)"
+
+
+def resolve_alliances_with_archetypes(
+    entries: list[tuple[str, Path, dict[str, Any]]],
+    archetypes_path: Path,
+    *,
+    require_checkpoints: bool = False,
+    exploratory: bool = False,
+) -> tuple[list[tuple[str, Path, dict[str, Any]]], dict[str, Any], list[str]]:
+    """Bind alliance members to CP2 approved archetypes, merging overrides and driverTier."""
+    cp2_path = archetypes_path.resolve()
+    cp2_dir = cp2_path.parent
+    cp2_doc = json.loads(cp2_path.read_text(encoding="utf-8"))
+    by_id, by_sha, by_path = _index_cp2_archetypes(cp2_doc, cp2_dir)
+
+    approved_slots = 0
+    baseline_slots = 0
+    unmatched_slots: list[dict[str, Any]] = []
+    applied_overrides: list[dict[str, Any]] = []
+    resolved_entries: list[tuple[str, Path, dict[str, Any]]] = []
+
+    for aid, apath, adoc in entries:
+        al_dir = apath.parent
+        new_doc = copy.deepcopy(adoc)
+        alliance_baseline = new_doc.get("baselineControl") is True
+        for member in new_doc.get("members") or ():
+            if not isinstance(member, dict):
+                continue
+            if alliance_baseline or member.get("baselineControl") is True:
+                member["baselineControl"] = True
+                baseline_slots += 1
+                continue
+            arch, err_reason = _match_member_archetype(member, al_dir, by_id, by_sha, by_path)
+            if arch is None:
+                unmatched_slots.append({"alliance": aid, "slot": member.get("slot"), "reason": err_reason})
+                continue
+            approved_slots += 1
+            member["archetypeId"] = str(arch["id"])
+            if not member.get("bot") and arch.get("_bot_abs") is not None:
+                member["bot"] = _rel_posix(arch["_bot_abs"], al_dir)
+            if not member.get("behavior") and arch.get("_beh_abs") is not None:
+                member["behavior"] = _rel_posix(arch["_beh_abs"], al_dir)
+            arch_ov = arch.get("overrides") if isinstance(arch.get("overrides"), dict) else {}
+            mem_ov = member.get("overrides") if isinstance(member.get("overrides"), dict) else {}
+            merged_ov = {**arch_ov, **mem_ov}
+            if merged_ov:
+                member["overrides"] = merged_ov
+                applied_overrides.append({
+                    "alliance": aid,
+                    "slot": member.get("slot"),
+                    "archetypeId": str(arch["id"]),
+                    "overrides": dict(merged_ov),
+                })
+            has_driver_tweak = any(str(t).startswith("driverTier=") for t in (arch.get("studentTweaks") or ()))
+            if has_driver_tweak or not member.get("driver"):
+                member["driver"] = _normalize_driver(arch.get("driverTier", "veteran"))
+            elif isinstance(member.get("driver"), str) and member["driver"].strip().lower() in _DRIVER_ALIASES:
+                member["driver"] = _normalize_driver(member["driver"])
+        resolved_entries.append((aid, apath, new_doc))
+
+    coverage = {
+        "approvedArchetypeSlots": approved_slots,
+        "baselineControlSlots": baseline_slots,
+        "unmatchedSlots": unmatched_slots,
+        "appliedOverrides": applied_overrides,
+    }
+    warnings: list[str] = []
+    if unmatched_slots or approved_slots == 0:
+        parts: list[str] = []
+        if unmatched_slots:
+            desc = ", ".join(f"{u['alliance']} slot {u['slot']} ({u['reason']})" for u in unmatched_slots[:8])
+            if len(unmatched_slots) > 8:
+                desc += f" (+{len(unmatched_slots) - 8} more)"
+            parts.append(f"unmatched alliance slot(s): {desc}")
+        if approved_slots == 0:
+            parts.append("0 approved CP2 archetype slots matched")
+        msg = (
+            "CP2 archetype coverage gap: "
+            + "; ".join(parts)
+            + ". Bind each slot to a CP2 archetype via \"archetype\": \"<id>\" (or matching bot+behavior), "
+            "or mark intentional control alliances/slots with \"baselineControl\": true."
+        )
+        if require_checkpoints and not exploratory:
+            raise ValueError(msg)
+        warnings.append(msg)
+    return resolved_entries, coverage, warnings
+
+
+def _materialize_alliances(
+    entries: list[tuple[str, Path, dict[str, Any]]],
+    tmp_dir: Path,
+) -> dict[str, Path]:
+    """Write resolved alliance JSONs into tmp_dir with absolute POSIX file paths for worker processes."""
+    out_paths: dict[str, Path] = {}
+    for idx, (aid, orig_path, doc) in enumerate(entries):
+        al_dir = orig_path.parent
+        mat = copy.deepcopy(doc)
+        for member in mat.get("members") or ():
+            if not isinstance(member, dict):
+                continue
+            for key in ("bot", "behavior"):
+                ref = _resolve_ref_path(al_dir, member.get(key))
+                if ref is not None:
+                    member[key] = ref.as_posix()
+            drv = member.get("driver")
+            if isinstance(drv, str) and drv.strip():
+                norm = _normalize_driver(drv, default="")
+                if norm in _VALID_DRIVERS:
+                    member["driver"] = norm
+                else:
+                    d_ref = _resolve_ref_path(al_dir, drv)
+                    if d_ref is not None:
+                        member["driver"] = d_ref.as_posix()
+        dst = tmp_dir / f"alliance_{idx}.json"
+        dst.write_text(json.dumps(mat), encoding="utf-8", newline="\n")
+        out_paths[aid] = dst
+    return out_paths
 
 
 def solve_nash_mixture(payoff_matrix: list[list[float]], iterations: int = 800) -> list[float]:
@@ -200,12 +394,19 @@ def _slot_binding(member: dict[str, Any], alliance_dir: Path, out_dir: Path, dri
         out["bot"] = _rel_posix(alliance_dir / member["bot"], out_dir)
     if member.get("behavior"):
         out["behavior"] = _rel_posix(alliance_dir / member["behavior"], out_dir)
+    if member.get("archetypeId"):
+        out["archetypeId"] = str(member["archetypeId"])
+    if member.get("baselineControl") is True:
+        out["baselineControl"] = True
+    if isinstance(member.get("overrides"), dict) and member["overrides"]:
+        out["overrides"] = dict(member["overrides"])
     if driver_override is not None:
         out["driver"] = driver_override
     elif member.get("driver") is not None:
         drv = str(member["driver"])
-        if drv.lower() in ("elite", "veteran", "rookie", "erratic"):
-            out["driver"] = drv.lower()
+        norm = _normalize_driver(drv, default="")
+        if norm in _VALID_DRIVERS:
+            out["driver"] = norm
         else:
             out["driver"] = _rel_posix(alliance_dir / drv, out_dir)
     return out
@@ -291,38 +492,21 @@ def _run_meta_match_task(task: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def discover_meta(
+def _build_meta_tasks(
+    entries: list[tuple[str, Path, dict[str, Any]]],
+    sim_paths: dict[str, Path],
+    pressures: list[dict[str, Any]],
     scenario_path: Path,
-    alliances_dir: Path | None,
-    explicit_alliances: list[Path],
-    *,
-    pressures_raw: str | None = None,
-    seeds: int = 1,
-    seconds: float | None = None,
-    workers: int | None = None,
-    max_matches: int = 2000,
-    budget_seconds: float = 300.0,
-    allow_long: bool = False,
-    export_ecosystems_dir: Path | None = None,
-    pack_top_replays_dir: Path | None = None,
-) -> dict[str, Any]:
-    """Run the folder-driven K x K alliance tournament across pressure slices."""
-    from concept_rehearsal import _load_scenario_and_run, pack_replay_viewer
-
-    entries = discover_alliance_files(alliances_dir, explicit_alliances)
-    alliance_ids = [aid for aid, _, _ in entries]
-    alliance_files = {aid: (p, doc) for aid, p, doc in entries}
-    meta_by_id = {aid: doc for aid, _, doc in entries}
-    pressures = parse_pressures(pressures_raw)
+    seconds: float | None,
+    n_seeds: int,
+) -> list[dict[str, Any]]:
     n = len(entries)
-    n_seeds = max(1, int(seeds))
-
     tasks: list[dict[str, Any]] = []
     for p_idx, pres in enumerate(pressures):
         for i in range(n):
             for j in range(i, n):
-                _, ai_path, _ = entries[i]
-                _, aj_path, _ = entries[j]
+                ai_path = sim_paths[entries[i][0]]
+                aj_path = sim_paths[entries[j][0]]
                 if i == j:
                     tasks.append({
                         "pIdx": p_idx, "kind": "self", "i": i, "j": j, "seed": 1,
@@ -344,7 +528,17 @@ def discover_meta(
                             "overrides": pres["overrides"], "swapDrivers": pres["swap_drivers"],
                             "bluePath": str(aj_path), "redPath": str(ai_path),
                         })
+    return tasks
 
+
+def _execute_meta_tasks(
+    tasks: list[dict[str, Any]],
+    workers: int | None,
+    max_matches: int,
+    budget_seconds: float,
+    allow_long: bool,
+    n_pressures: int,
+) -> list[dict[str, Any]]:
     total_planned = len(tasks)
     if total_planned > max(1, int(max_matches)):
         raise ValueError(
@@ -354,50 +548,50 @@ def discover_meta(
     default_workers = min(os.cpu_count() or 4, 8)
     eff_workers = max(1, min(int(workers) if workers is not None else default_workers, max(1, total_planned)))
     print(
-        f"[meta:discover] Planned {total_planned} kinematic matches across {len(pressures)} pressure(s) on {eff_workers} worker(s).",
+        f"[meta:discover] Planned {total_planned} kinematic matches across {n_pressures} pressure(s) on {eff_workers} worker(s).",
         file=sys.stderr, flush=True,
     )
-
     completed: list[dict[str, Any]] = []
     t0 = perf_counter()
     probe_n = min(max(eff_workers, 2), total_planned)
 
     def _run_slice(sub: list[dict[str, Any]], pool: ProcessPoolExecutor | None) -> None:
-        if pool is not None:
-            futures = [pool.submit(_run_meta_match_task, t) for t in sub]
-            it = (fut.result() for fut in as_completed(futures))
-        else:
-            it = (_run_meta_match_task(t) for t in sub)
+        it = (fut.result() for fut in as_completed([pool.submit(_run_meta_match_task, t) for t in sub])) if pool is not None else (_run_meta_match_task(t) for t in sub)
         for res in it:
             completed.append(res)
             print(f"[meta:discover] {len(completed)}/{total_planned} matches complete", file=sys.stderr, flush=True)
 
-    if eff_workers == 1 or total_planned <= 1:
-        _run_slice(tasks[:probe_n], None)
+    def _check_budget() -> None:
         if probe_n < total_planned and not allow_long:
-            elapsed = perf_counter() - t0
-            projected = (elapsed / probe_n) * total_planned
+            projected = ((perf_counter() - t0) / probe_n) * total_planned
             if projected > budget_seconds:
                 raise RuntimeError(
                     f"meta:discover stopped after {probe_n} probe matches: projected {projected:.1f}s exceeds "
                     f"--budget-seconds {budget_seconds:.0f}s (pass --allow-long, --budget-seconds, or --workers)."
                 )
+
+    if eff_workers == 1 or total_planned <= 1:
+        _run_slice(tasks[:probe_n], None)
+        _check_budget()
         if probe_n < total_planned:
             _run_slice(tasks[probe_n:], None)
     else:
         with ProcessPoolExecutor(max_workers=eff_workers) as pool:
             _run_slice(tasks[:probe_n], pool)
-            if probe_n < total_planned and not allow_long:
-                elapsed = perf_counter() - t0
-                projected = (elapsed / probe_n) * total_planned
-                if projected > budget_seconds:
-                    raise RuntimeError(
-                        f"meta:discover stopped after {probe_n} probe matches: projected {projected:.1f}s exceeds "
-                        f"--budget-seconds {budget_seconds:.0f}s (pass --allow-long, --budget-seconds, or --workers)."
-                    )
+            _check_budget()
             if probe_n < total_planned:
                 _run_slice(tasks[probe_n:], pool)
+    return completed
 
+
+def _aggregate_pressure_reports(
+    alliance_ids: list[str],
+    meta_by_id: dict[str, dict[str, Any]],
+    pressures: list[dict[str, Any]],
+    completed: list[dict[str, Any]],
+    n_seeds: int,
+) -> list[dict[str, Any]]:
+    n = len(alliance_ids)
     by_pressure: dict[int, list[dict[str, Any]]] = {idx: [] for idx in range(len(pressures))}
     for row in completed:
         by_pressure[row["pIdx"]].append(row)
@@ -450,11 +644,7 @@ def discover_meta(
                         ties[i][j] += 1
                         ties[j][i] += 1
                 mean_pair = sum(margins) / len(margins)
-                if len(margins) >= 2:
-                    var = sum((m - mean_pair) ** 2 for m in margins) / (len(margins) - 1)
-                    cell_se = math.sqrt(var / len(margins))
-                else:
-                    cell_se = 0.0
+                cell_se = math.sqrt(sum((m - mean_pair) ** 2 for m in margins) / (len(margins) - 1) / len(margins)) if len(margins) >= 2 else 0.0
                 matrix[i][j] = mean_pair
                 matrix[j][i] = -mean_pair
                 se_matrix[i][j] = cell_se
@@ -474,24 +664,13 @@ def discover_meta(
             se_matrix=se_matrix, n_seeds=n_seeds,
         )
         pressure_reports.append({"pressure": pres["label"], **analyzed})
+    return pressure_reports
 
-    primary = pressure_reports[-1]
-    exported = export_balanced_ecosystems(export_ecosystems_dir, primary, alliance_files) if export_ecosystems_dir else []
 
-    replay_packed = None
-    if pack_top_replays_dir is not None and primary["championId"]:
-        c_id = primary["championId"]
-        o_id = primary["topCounterId"] or (alliance_ids[1] if len(alliance_ids) > 1 else c_id)
-        trace = _load_scenario_and_run(
-            scenario_path, "kinematic", seconds, pressures[-1]["overrides"], [], 1,
-            [], pressures[-1]["swap_drivers"], None,
-            blue_alliance_path=alliance_files[c_id][0], red_alliance_path=alliance_files[o_id][0], save_frames=True,
-        )
-        trace["scenarioId"] = f"{c_id}-vs-{o_id}"
-        trace["title"] = f"Featured Match: {c_id} (BLUE) vs {o_id} (RED)"
-        pack_replay_viewer(pack_top_replays_dir, [trace], "Kickoff Alliance Tournament")
-        replay_packed = str(pack_top_replays_dir)
-
+def _collect_behavior_warnings(
+    scenario_path: Path,
+    alliance_files: dict[str, tuple[Path, dict[str, Any]]],
+) -> list[str]:
     warnings: list[str] = []
     try:
         sc_doc = json.loads(scenario_path.read_text(encoding="utf-8"))
@@ -520,7 +699,67 @@ def discover_meta(
                     warnings.append(f"Alliance {aid} slot {mem.get('slot')} uses endgame_climb, but scenario defines no endgameTargets.")
     except Exception:
         pass
+    return warnings
 
+
+def discover_meta(
+    scenario_path: Path,
+    alliances_dir: Path | None,
+    explicit_alliances: list[Path],
+    *,
+    pressures_raw: str | None = None,
+    seeds: int = 1,
+    seconds: float | None = None,
+    workers: int | None = None,
+    max_matches: int = 2000,
+    budget_seconds: float = 300.0,
+    allow_long: bool = False,
+    export_ecosystems_dir: Path | None = None,
+    pack_top_replays_dir: Path | None = None,
+    archetypes_path: Path | None = None,
+    require_checkpoints: bool = False,
+    exploratory: bool = False,
+) -> dict[str, Any]:
+    """Run the folder-driven K x K alliance tournament across pressure slices."""
+    from concept_rehearsal import _load_scenario_and_run, pack_replay_viewer
+
+    entries = discover_alliance_files(alliances_dir, explicit_alliances)
+    archetype_coverage: dict[str, Any] | None = None
+    warnings: list[str] = []
+    if archetypes_path is not None:
+        entries, archetype_coverage, arch_warnings = resolve_alliances_with_archetypes(
+            entries, archetypes_path, require_checkpoints=require_checkpoints, exploratory=exploratory,
+        )
+        warnings.extend(arch_warnings)
+
+    alliance_ids = [aid for aid, _, _ in entries]
+    alliance_files = {aid: (p, doc) for aid, p, doc in entries}
+    meta_by_id = {aid: doc for aid, _, doc in entries}
+    pressures = parse_pressures(pressures_raw)
+    n_seeds = max(1, int(seeds))
+
+    replay_packed = None
+    with tempfile.TemporaryDirectory(prefix="agent-frc-meta-alliances-") as tmp_dir_str:
+        sim_paths = _materialize_alliances(entries, Path(tmp_dir_str)) if archetypes_path is not None else {aid: p for aid, p, _ in entries}
+        tasks = _build_meta_tasks(entries, sim_paths, pressures, scenario_path, seconds, n_seeds)
+        completed = _execute_meta_tasks(tasks, workers, max_matches, budget_seconds, allow_long, len(pressures))
+        pressure_reports = _aggregate_pressure_reports(alliance_ids, meta_by_id, pressures, completed, n_seeds)
+        primary = pressure_reports[-1]
+        exported = export_balanced_ecosystems(export_ecosystems_dir, primary, alliance_files) if export_ecosystems_dir else []
+        if pack_top_replays_dir is not None and primary["championId"]:
+            c_id = primary["championId"]
+            o_id = primary["topCounterId"] or (alliance_ids[1] if len(alliance_ids) > 1 else c_id)
+            trace = _load_scenario_and_run(
+                scenario_path, "kinematic", seconds, pressures[-1]["overrides"], [], 1,
+                [], pressures[-1]["swap_drivers"], None,
+                blue_alliance_path=sim_paths[c_id], red_alliance_path=sim_paths[o_id], save_frames=True,
+            )
+            trace["scenarioId"] = f"{c_id}-vs-{o_id}"
+            trace["title"] = f"Featured Match: {c_id} (BLUE) vs {o_id} (RED)"
+            pack_replay_viewer(pack_top_replays_dir, [trace], "Kickoff Alliance Tournament")
+            replay_packed = str(pack_top_replays_dir)
+
+    warnings.extend(_collect_behavior_warnings(scenario_path, alliance_files))
     return {
         "schema": "agent-frc/meta-discovery-report@1",
         "scenario": str(scenario_path),
@@ -528,6 +767,7 @@ def discover_meta(
         "pressures": pressure_reports,
         "exportedEcosystems": exported,
         "packedReplayDir": replay_packed,
+        **({"archetypeCoverage": archetype_coverage} if archetype_coverage is not None else {}),
         **({"warnings": warnings} if warnings else {}),
     }
 
@@ -583,6 +823,8 @@ def main(argv: list[str] | None = None) -> int:
         workers=args.workers, max_matches=args.max_matches,
         budget_seconds=args.budget_seconds, allow_long=args.allow_long,
         export_ecosystems_dir=args.export_ecosystems, pack_top_replays_dir=args.pack_top_replays,
+        archetypes_path=args.archetypes, require_checkpoints=args.require_checkpoints,
+        exploratory=args.exploratory,
     )
     if args.checkpoint_status:
         report["checkpointStatus"] = args.checkpoint_status

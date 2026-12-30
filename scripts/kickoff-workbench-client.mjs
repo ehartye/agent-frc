@@ -98,7 +98,7 @@ function kickoffWorkbenchClientMain() {
     ['stowedHeightM', 'Stowed height (m)', '0.02'],
     ['massMaxKg', 'Max mass (kg)', '0.5'],
   ];
-  var DRIVER_TIERS = ['novice', 'standard', 'experienced', 'veteran'];
+  var DRIVER_TIERS = ['erratic', 'rookie', 'veteran', 'elite'];
   var live = null;
   var actorDraft = {kind: 'students', who: ''};
   var toastState = {msg: 'Ready — changes write directly to kickoff/*.json', tone: ''};
@@ -669,6 +669,9 @@ function kickoffWorkbenchClientMain() {
 
   function leafParamKey(pointer) {
     var parts = String(pointer || '').split(/[./]/).filter(Boolean);
+    while (parts.length > 1 && (parts[parts.length - 1] === 'value' || parts[parts.length - 1] === 'min' || parts[parts.length - 1] === 'max')) {
+      parts.pop();
+    }
     return parts.length ? parts[parts.length - 1] : String(pointer || '');
   }
 
@@ -687,7 +690,7 @@ function kickoffWorkbenchClientMain() {
         id: a.id,
         name: a.name || a.id,
         roleSummary: a.roleSummary || '',
-        driverTier: a.driverTier || 'standard',
+        driverTier: a.driverTier || 'veteran',
         headline: Object.assign({}, a.headline || {}),
         origHeadline: Object.assign({}, a.headline || {}),
         studentTweaks: Array.isArray(a.studentTweaks) ? a.studentTweaks.slice() : [],
@@ -734,20 +737,28 @@ function kickoffWorkbenchClientMain() {
 
       var kneeCitations = Array.isArray(base.kneeCitations) ? base.kneeCitations : [];
       var snapChips = kneeCitations.filter(function (kc) {
-        return kc && typeof kc === 'object' && Number.isFinite(Number(kc.value));
+        if (!kc || typeof kc !== 'object') return false;
+        var rawKv = kc.value != null ? kc.value : kc.thresholdValue;
+        return rawKv != null && rawKv !== '' && Number.isFinite(Number(rawKv));
       }).map(function (kc) {
+        var rawKv = kc.value != null ? kc.value : kc.thresholdValue;
+        var snapVal = Number(rawKv);
         var leaf = leafParamKey(kc.pointer || kc.curveId);
+        var leafLow = leaf.toLowerCase();
         var matchKey = Object.keys(draft.headline).find(function (hk) {
-          return hk.toLowerCase() === leaf.toLowerCase() || (kc.pointer && kc.pointer.toLowerCase().indexOf(hk.toLowerCase()) >= 0);
+          var hkLow = hk.toLowerCase();
+          return hkLow === leafLow
+            || (leafLow.length >= 4 && hkLow.indexOf(leafLow) >= 0)
+            || (kc.pointer && kc.pointer.toLowerCase().indexOf(hkLow) >= 0);
         }) || leaf;
         return el('button', {
           type: 'button',
           className: 'cp-wb-snap-btn',
-          textContent: 'Snap to Knee: ' + matchKey + '=' + fmt(kc.value, 2),
+          textContent: 'Snap to Knee: ' + matchKey + '=' + fmt(snapVal, 2),
           onclick: function () {
-            draft.headline[matchKey] = Number(kc.value);
+            draft.headline[matchKey] = snapVal;
             renderHeadlineInputs();
-            setToast('Snapped ' + id + '.' + matchKey + ' to ' + fmt(kc.value, 2) + ' (save CP2 to commit)', '');
+            setToast('Snapped ' + id + '.' + matchKey + ' to ' + fmt(snapVal, 2) + ' (save CP2 to commit)', '');
           },
         });
       });
@@ -801,6 +812,7 @@ function kickoffWorkbenchClientMain() {
           rationaleEl.focus();
           return;
         }
+        var cp2Tweaks = [];
         var payloadArchs = baseList.map(function (a) {
           var d = drafts[a.id];
           var tweaks = d.studentTweaks.slice();
@@ -808,8 +820,12 @@ function kickoffWorkbenchClientMain() {
             if (String(d.headline[k]) !== String(d.origHeadline[k])) {
               var stamp = k + '=' + d.headline[k];
               if (tweaks.indexOf(stamp) === -1) tweaks.push(stamp);
+              cp2Tweaks.push(d.id + ':' + stamp);
             }
           });
+          if (d.driverTier !== (a.driverTier || 'veteran')) {
+            cp2Tweaks.push(d.id + ':driverTier=' + d.driverTier);
+          }
           return {
             id: d.id,
             name: d.name,
@@ -824,6 +840,7 @@ function kickoffWorkbenchClientMain() {
           who: actor.who,
           rationale: rationale,
           archetypes: payloadArchs,
+          tweaks: cp2Tweaks,
         }, saveBtn);
       },
     });

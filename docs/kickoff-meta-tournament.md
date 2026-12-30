@@ -48,7 +48,15 @@ npm run meta:discover -- \
   --text
 ```
 
-Passing `--archetypes` or `--require-checkpoints` (or running when `kickoff/motion-scope.json` / `kickoff/archetype-approval.json` already exist alongside the scenario) verifies an approved, non-stale CP1 → CP2 chain before simulating; `--exploratory` is reserved for explicit user-requested dry runs and stamps `checkpointStatus: "exploratory"`. Refresh the progressive living storyboard after each checkpoint with `npm run concept:showcase -- --kickoff-dir kickoff --out docs/concept`.
+Passing `--archetypes` or `--require-checkpoints` (or running when `kickoff/motion-scope.json` / `kickoff/archetype-approval.json` already exist alongside the scenario) verifies an approved, non-stale CP1 → CP2 chain and automatically forwards `archetype-approval.json` into `meta_discover.py`; `--exploratory` is reserved for explicit user-requested dry runs and stamps `checkpointStatus: "exploratory"`. Refresh the progressive living storyboard after each checkpoint with `npm run concept:showcase -- --kickoff-dir kickoff --out docs/concept`.
+
+### CP2 Archetype binding, overrides, and `archetypeCoverage`
+
+When `archetype-approval.json` is supplied or auto-discovered, `meta:discover` propagates approved CP2 edits directly into the tournament matches:
+
+- **Slot matching & overrides:** Each non-baseline alliance slot matches an approved CP2 archetype by explicit `"archetype"` / `"archetypeId"` or `(bot, behavior)` SHA-256/path. Matched slots populate `bot` and `behavior` if omitted, merge materialized CP2 `overrides` underneath any slot `overrides` and CLI `--set` / pressure sweeps, and apply the normalized CP2 `driverTier` (`erratic | rookie | veteran | elite`, aliasing `novice` / `standard` / `experienced`) when `driverTier=` was tweaked or no slot `driver` is set.
+- **Intentional controls:** Benchmark control alliances or individual slots declare `"baselineControl": true` so they stay exempt from CP2 matching.
+- **Coverage & strict gate:** The `agent-frc/meta-discovery-report@1` JSON records `archetypeCoverage` (`approvedArchetypeSlots`, `baselineControlSlots`, `unmatchedSlots`, `appliedOverrides`). Non-empty `unmatchedSlots` or zero approved archetype slots warn in non-strict mode and fail under `--require-checkpoints` (when not `--exploratory`).
 
 `meta:discover` prints the planned match count up front, runs matches in parallel (`--workers N`, default `min(cpu_count, 8)`), streams per-match progress to stderr, checks the probe-batch projection against `--budget-seconds` (override with `--allow-long`), and writes LF-only JSON and Markdown files so SHA-256 ecosystem pins stay stable across operating systems.
 
@@ -58,4 +66,4 @@ To keep students actively engaged on Kickoff Day, split the group into **pods of
 
 ## 4. Export balanced ecosystems and mirror slots for Conceptual Design
 
-Passing `--export-ecosystems kickoff/ecosystems` writes three talent-balanced `agent-frc/concept-ecosystem@1` casts (`emergent-champion-mirror.json`, `emergent-best-counter.json`, `quals-rookie-pressure.json`) so your candidate `B1` is judged inside the emergent alliance structure rather than against five weak clones. During single-bot sweeps in `concept-rehearsal.mjs`, you can also pass `--blue-alliance`, `--red-alliance`, or `--mirror-slot B1=R1` to keep opponent talent matched as `B1` improves.
+Passing `--export-ecosystems kickoff/ecosystems` writes three talent-balanced `agent-frc/concept-ecosystem@1` casts (`emergent-champion-mirror.json`, `emergent-best-counter.json`, `quals-rookie-pressure.json`) so your candidate `B1` is judged inside the emergent alliance structure rather than against five weak clones. Each exported slot preserves `archetypeId` (or `baselineControl: true`), materialized `overrides` (when non-empty), and resolved `driver` (`quals-rookie-pressure.json` still overrides drivers to rookie/erratic while retaining `overrides`). During single-bot sweeps in `concept-rehearsal.mjs`, you can also pass `--blue-alliance`, `--red-alliance`, or `--mirror-slot B1=R1` to keep opponent talent matched as `B1` improves.

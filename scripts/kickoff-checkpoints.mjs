@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {fromSI} from './concept-bot.mjs';
 import {extractGameRuntimeArg, resolveKernelCliPython, withPythonImportHint} from './game-runtime.mjs';
 import {analyzeMotionCurve, assertUnmixedCurveModes, normalizeCurveMode, verifyMotionNarrative} from './kickoff-knees.mjs';
 import {ROLE_SELECTION_SCHEMA, writeRoleSelection} from './role-select.mjs';
@@ -252,22 +253,274 @@ export function writeMotionNarratives({
   return {outPath: outAbs, document: doc};
 }
 
+const DRIVER_TIER_ALIASES = Object.freeze({
+  novice: 'rookie',
+  standard: 'veteran',
+  experienced: 'elite',
+});
+const VALID_DRIVER_TIERS = new Set(['erratic', 'rookie', 'veteran', 'elite']);
+const DISPLAY_ONLY_TWEAK_KEYS = new Set([
+  'localZoneOnly',
+  'climbLevel',
+  'bankPort',
+  'turretDeg',
+  'firesWhileMoving',
+  'roleLabel',
+  'archetypeLabel',
+  'tierLabel',
+  'displayName',
+  'note',
+  'notes',
+  'summary',
+  'description',
+]);
+const DIRECT_DOT_PATH_RE = /^(?:drive\.(?:topSpeed|strafeSpeed|accel|rotation|type)|body\.(?:frameLength|frameWidth|bumper|stowedHeight|maxHeight|maxReach|groundClearance)|mass\.(?:min|max|value)|inputs\.\d+\.(?:secondsPerPiece|width|extension|headingTolerance|requiresStop)|storage\.capacity\.[^.\s]+|storage\.transferTime|outputs\.\d+\.(?:secondsPerPiece|successFraction|requiresStop|place\.(?:liftRate|headingTolerance)|ranged\.(?:launchSpeed|releaseHeight|aimTolerance|elevationSlew|turretSlew|firesWhileMoving\.(?:maxRobotSpeed|successFraction)))|endgame\.(?:climbTime|reachHeight|liftHeight))$/;
+
+const normPieceToken = s => String(s ?? '').trim().toLowerCase().replace(/^piece\./, '').replace(/[^a-z0-9]/g, '');
+
+function getByDotPath(obj, dotPath) {
+  let cur = obj;
+  for (const part of String(dotPath).split('.')) {
+    if (cur == null || typeof cur !== 'object') return undefined;
+    cur = Array.isArray(cur) ? cur[Number(part)] : cur[part];
+  }
+  return cur;
+}
+
+function parseTweakScalar(rawVal) {
+  if (typeof rawVal === 'number' || typeof rawVal === 'boolean') return rawVal;
+  const s = String(rawVal ?? '').trim();
+  if (s === '') return '';
+  if (s.toLowerCase() === 'true') return true;
+  if (s.toLowerCase() === 'false') return false;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : s;
+}
+
+function convertSiIfUnit(botDoc, dotPath, fieldKindPath, numVal) {
+  if (!botDoc || !Number.isFinite(numVal)) return numVal;
+  const node = getByDotPath(botDoc, dotPath);
+  const unit = node && typeof node === 'object' ? node.unit : undefined;
+  if (typeof unit !== 'string' || !unit) return numVal;
+  try {
+    return fromSI(numVal, fieldKindPath, unit);
+  } catch {
+    return numVal;
+  }
+}
+
+function findPortIndexByPiece(ports, pieceToken, fallbackIdx = null) {
+  if (!Array.isArray(ports) || !ports.length) return fallbackIdx;
+  const want = normPieceToken(pieceToken);
+  if (want) {
+    const idx = ports.findIndex(p => Array.isArray(p?.pieces) && p.pieces.some(pc => normPieceToken(pc) === want));
+    if (idx >= 0) return idx;
+  }
+  return fallbackIdx;
+}
+
+function findStoragePieceKey(botDoc, pieceToken) {
+  const cap = botDoc?.storage?.capacity;
+  if (!cap || typeof cap !== 'object') return null;
+  const keys = Object.keys(cap);
+  if (!keys.length) return null;
+  if (pieceToken) {
+    const want = normPieceToken(pieceToken);
+    const match = keys.find(k => normPieceToken(k) === want);
+    if (match) return match;
+  }
+  return keys[0];
+}
+
+export function normalizeDriverTier(rawTier) {
+  const key = String(rawTier ?? '').trim().toLowerCase();
+  if (!key) return 'veteran';
+  if (Object.hasOwn(DRIVER_TIER_ALIASES, key)) return DRIVER_TIER_ALIASES[key];
+  if (VALID_DRIVER_TIERS.has(key)) return key;
+  return 'veteran';
+}
+
+export function resolveArchetypeTweak(botDoc, rawParam, rawVal) {
+  const param = String(rawParam ?? '').trim();
+  if (!param) return {kind: 'headlineOnly'};
+  if (param === 'driverTier') {
+    return {kind: 'driverTier', value: normalizeDriverTier(rawVal)};
+  }
+  if (DISPLAY_ONLY_TWEAK_KEYS.has(param)) {
+    return {kind: 'headlineOnly'};
+  }
+
+  const parsed = parseTweakScalar(rawVal);
+  const numVal = typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : NaN;
+
+  // JSON pointer (e.g. /drive/topSpeed/value -> drive.topSpeed)
+  if (param.startsWith('/')) {
+    const segs = param.split('/').filter(Boolean);
+    if (segs.length > 1 && segs[segs.length - 1] === 'value') segs.pop();
+    const dotPath = segs.join('.');
+    if (!dotPath) return {kind: 'headlineOnly'};
+    if (dotPath.startsWith('storage.capacity.') && Number.isFinite(numVal)) {
+      return {kind: 'override', path: dotPath, value: Math.max(1, Math.round(numVal))};
+    }
+    return {kind: 'override', path: dotPath, value: parsed};
+  }
+
+  // Direct concept@1 dot path
+  if (DIRECT_DOT_PATH_RE.test(param)) {
+    if (param.startsWith('storage.capacity.') && Number.isFinite(numVal)) {
+      return {kind: 'override', path: param, value: Math.max(1, Math.round(numVal))};
+    }
+    return {kind: 'override', path: param, value: parsed};
+  }
+
+  // Headline aliases (100% season-neutral: piece-specific names match botDoc dynamically)
+  if (param === 'topSpeedMps' || param === 'driveTopSpeedMps') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'drive.topSpeed', value: convertSiIfUnit(botDoc, 'drive.topSpeed', 'drive.topSpeed', numVal)};
+  }
+  if (param === 'strafeSpeedMps') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'drive.strafeSpeed', value: convertSiIfUnit(botDoc, 'drive.strafeSpeed', 'drive.strafeSpeed', numVal)};
+  }
+  if (param === 'accelMps2') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'drive.accel', value: convertSiIfUnit(botDoc, 'drive.accel', 'drive.accel', numVal)};
+  }
+  if (param === 'stowedHeightM') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'body.stowedHeight', value: convertSiIfUnit(botDoc, 'body.stowedHeight', 'body.stowedHeight', numVal)};
+  }
+  if (param === 'maxHeightM') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'body.maxHeight', value: convertSiIfUnit(botDoc, 'body.maxHeight', 'body.maxHeight', numVal)};
+  }
+  if (param === 'massMinKg') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'mass.min', value: convertSiIfUnit(botDoc, 'mass', 'mass', numVal)};
+  }
+  if (param === 'massMaxKg') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'mass.max', value: convertSiIfUnit(botDoc, 'mass', 'mass', numVal)};
+  }
+  if (param === 'storageCapacity') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    const pieceKey = findStoragePieceKey(botDoc, null);
+    if (!pieceKey) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: `storage.capacity.${pieceKey}`, value: Math.max(1, Math.round(numVal))};
+  }
+  const capMatch = /^([A-Za-z0-9_-]+)Capacity$/.exec(param);
+  if (capMatch) {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    const pieceKey = findStoragePieceKey(botDoc, capMatch[1]);
+    if (!pieceKey) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: `storage.capacity.${pieceKey}`, value: Math.max(1, Math.round(numVal))};
+  }
+  if (param === 'intakeSecondsPerPiece' || param === 'intakeSecPerPiece' || param === 'intakeCadenceS') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'inputs.0.secondsPerPiece', value: convertSiIfUnit(botDoc, 'inputs.0.secondsPerPiece', 'inputs[0].secondsPerPiece', numVal)};
+  }
+  const pieceInMatch = /^([A-Za-z0-9_-]+)IntakeS$/.exec(param);
+  if (pieceInMatch) {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    const idx = findPortIndexByPiece(botDoc?.inputs, pieceInMatch[1], null);
+    if (idx === null) return {kind: 'headlineOnly'};
+    const dotPath = `inputs.${idx}.secondsPerPiece`;
+    return {kind: 'override', path: dotPath, value: convertSiIfUnit(botDoc, dotPath, `inputs[${idx}].secondsPerPiece`, numVal)};
+  }
+  if (param === 'outputSecondsPerPiece' || param === 'fireSecPerPiece') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'outputs.0.secondsPerPiece', value: convertSiIfUnit(botDoc, 'outputs.0.secondsPerPiece', 'outputs[0].secondsPerPiece', numVal)};
+  }
+  const pieceOutMatch = /^([A-Za-z0-9_-]+)(?:Out|Place)S$/.exec(param);
+  if (pieceOutMatch) {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    const idx = findPortIndexByPiece(botDoc?.outputs, pieceOutMatch[1], null);
+    if (idx === null) return {kind: 'headlineOnly'};
+    const dotPath = `outputs.${idx}.secondsPerPiece`;
+    return {kind: 'override', path: dotPath, value: convertSiIfUnit(botDoc, dotPath, `outputs[${idx}].secondsPerPiece`, numVal)};
+  }
+  if (param === 'outputSuccessFraction') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    const dotPath = botDoc?.outputs?.[0]?.ranged?.successFraction !== undefined
+      ? 'outputs.0.ranged.successFraction'
+      : 'outputs.0.successFraction';
+    return {kind: 'override', path: dotPath, value: numVal};
+  }
+  if (param === 'movingAccuracy') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    const dotPath = botDoc?.outputs?.[0]?.ranged?.firesWhileMoving
+      ? 'outputs.0.ranged.firesWhileMoving.successFraction'
+      : 'outputs.0.successFraction';
+    return {kind: 'override', path: dotPath, value: numVal};
+  }
+  if (param === 'liftRateMps') {
+    if (!Number.isFinite(numVal)) return {kind: 'headlineOnly'};
+    const outputs = Array.isArray(botDoc?.outputs) ? botDoc.outputs : [];
+    const idx = outputs.findIndex(o => o?.kind === 'place' && o?.place);
+    if (idx < 0) return {kind: 'headlineOnly'};
+    const dotPath = `outputs.${idx}.place.liftRate`;
+    return {kind: 'override', path: dotPath, value: convertSiIfUnit(botDoc, dotPath, `outputs[${idx}].place.liftRate`, numVal)};
+  }
+  if (param === 'climbTimeS') {
+    if (!Number.isFinite(numVal) || !botDoc?.endgame) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'endgame.climbTime', value: convertSiIfUnit(botDoc, 'endgame.climbTime', 'endgame.climbTime', numVal)};
+  }
+  if (param === 'reachHeightM') {
+    if (!Number.isFinite(numVal) || !botDoc?.endgame) return {kind: 'headlineOnly'};
+    return {kind: 'override', path: 'endgame.reachHeight', value: convertSiIfUnit(botDoc, 'endgame.reachHeight', 'endgame.reachHeight', numVal)};
+  }
+  return {kind: 'headlineOnly'};
+}
+
+function dedupeTweakList(list) {
+  const seen = new Set();
+  const out = [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const s = String(list[i] ?? '').trim();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  out.reverse();
+  return out;
+}
+
+function loadBotDocSafe(botRef, outDir) {
+  try {
+    const file = typeof botRef === 'string' ? botRef : botRef?.file;
+    if (!file) return null;
+    const abs = path.isAbsolute(file) ? path.resolve(file) : path.resolve(outDir, file);
+    if (!existsSync(abs)) return null;
+    return readJson(abs);
+  } catch {
+    return null;
+  }
+}
+
 function applyArchetypeTweaks(archetypes, tweaks = []) {
-  if (!tweaks.length) return archetypes;
   const cloned = archetypes.map(a => ({
     ...a,
+    driverTier: normalizeDriverTier(a.driverTier),
     headline: a.headline ? {...a.headline} : {},
-    studentTweaks: Array.isArray(a.studentTweaks) ? [...a.studentTweaks] : [],
+    overrides: a.overrides && typeof a.overrides === 'object' ? {...a.overrides} : {},
+    studentTweaks: dedupeTweakList(Array.isArray(a.studentTweaks) ? a.studentTweaks : []),
   }));
   for (const raw of tweaks) {
     const m = /^([^:]+):([^=]+)=(.+)$/.exec(String(raw).trim());
     if (!m) throw Error(`Invalid --tweak "${raw}": expected <archetype-id>:<param>=<value>.`);
     const [, archId, param, rawVal] = m;
-    const target = cloned.find(a => a.id === archId);
-    if (!target) throw Error(`--tweak references unknown archetype "${archId}".`);
-    const numVal = Number(rawVal);
-    target.headline[param] = Number.isFinite(numVal) ? numVal : rawVal;
-    target.studentTweaks.push(`${param}=${rawVal}`);
+    const cleanArchId = archId.trim();
+    const cleanParam = param.trim();
+    const cleanVal = rawVal.trim();
+    const target = cloned.find(a => a.id === cleanArchId);
+    if (!target) throw Error(`--tweak references unknown archetype "${cleanArchId}".`);
+    if (cleanParam === 'driverTier') {
+      target.driverTier = normalizeDriverTier(cleanVal);
+    } else {
+      const parsed = parseTweakScalar(cleanVal);
+      target.headline[cleanParam] = parsed;
+    }
+    target.studentTweaks = dedupeTweakList([...target.studentTweaks, `${cleanParam}=${cleanVal}`]);
   }
   return cloned;
 }
@@ -305,15 +558,28 @@ export function writeArchetypeApproval({
   const normalizedArchetypes = tweaked.map(a => {
     const botPin = typeof a.bot === 'string' ? pinFile(a.bot, outDir) : (a.bot?.sha256 ? a.bot : pinFile(a.bot.file, outDir));
     const behPin = typeof a.behavior === 'string' ? pinFile(a.behavior, outDir) : (a.behavior?.sha256 ? a.behavior : pinFile(a.behavior.file, outDir));
+    const botDoc = loadBotDocSafe(a.bot, outDir) ?? loadBotDocSafe(botPin, outDir);
+    let driverTier = normalizeDriverTier(a.driverTier);
+    const overrides = a.overrides && typeof a.overrides === 'object' ? {...a.overrides} : {};
+    for (const stamp of a.studentTweaks ?? []) {
+      const eq = String(stamp).indexOf('=');
+      if (eq <= 0) continue;
+      const p = String(stamp).slice(0, eq).trim();
+      const v = String(stamp).slice(eq + 1).trim();
+      const res = resolveArchetypeTweak(botDoc, p, v);
+      if (res.kind === 'driverTier') driverTier = res.value;
+      else if (res.kind === 'override') overrides[res.path] = res.value;
+    }
     return {
       id: String(a.id).trim(),
       name: String(a.name ?? a.id).trim(),
       roleSummary: String(a.roleSummary ?? '').trim(),
       bot: botPin,
       behavior: behPin,
-      driverTier: String(a.driverTier ?? 'veteran'),
+      driverTier,
       headline: a.headline ?? {},
       kneeCitations: Array.isArray(a.kneeCitations) ? a.kneeCitations : [],
+      ...(Object.keys(overrides).length ? {overrides} : {}),
       ...(Number.isFinite(a.soloScorePts) ? {soloScorePts: a.soloScorePts} : {}),
       ...(a.replayRunId ? {replayRunId: a.replayRunId} : {}),
       ...(Array.isArray(a.studentTweaks) && a.studentTweaks.length ? {studentTweaks: a.studentTweaks} : {}),
@@ -355,10 +621,17 @@ export function writeCandidatePool({
   if (roleDoc?.schema !== ROLE_SELECTION_SCHEMA) {
     throw Error(`Expected ${ROLE_SELECTION_SCHEMA} in ${roleSelectionFile}.`);
   }
+  const resolvePin = ref => {
+    if (typeof ref === 'string') return pinFile(ref, outDir);
+    if (ref?.sha256 && /^[a-f0-9]{64}$/.test(ref.sha256) && typeof ref.file === 'string') return {file: ref.file, sha256: ref.sha256};
+    return pinFile(ref.file, outDir);
+  };
   const normalizedCandidates = candidates.map(c => {
-    const conceptPin = typeof c.concept === 'string'
-      ? pinFile(c.concept, outDir)
-      : (c.concept?.sha256 ? c.concept : pinFile(c.concept.file, outDir));
+    const conceptPin = resolvePin(c.concept);
+    const behaviorPin = c.behavior ? resolvePin(c.behavior) : undefined;
+    const allowedBehaviors = Array.isArray(c.allowedBehaviors) && c.allowedBehaviors.length
+      ? c.allowedBehaviors.map(resolvePin)
+      : undefined;
     let checkReceipt;
     if (c.checkReceipt) {
       const crFile = typeof c.checkReceipt === 'string' ? c.checkReceipt : c.checkReceipt.file;
@@ -369,6 +642,9 @@ export function writeCandidatePool({
       id: String(c.id).trim(),
       name: String(c.name ?? c.id).trim(),
       concept: conceptPin,
+      ...(behaviorPin ? {behavior: behaviorPin} : {}),
+      ...(allowedBehaviors ? {allowedBehaviors} : {}),
+      ...(c.baselineControl === true ? {baselineControl: true} : {}),
       ...(checkReceipt ? {checkReceipt} : {}),
       betsOn: String(c.betsOn ?? '').trim(),
       givesUp: String(c.givesUp ?? '').trim(),
@@ -420,6 +696,171 @@ function readDirSafe(p) {
   }
 }
 
+function resolveFileSha(baseDir, ref) {
+  if (!ref) return null;
+  if (typeof ref === 'object' && typeof ref.sha256 === 'string' && /^[a-f0-9]{64}$/.test(ref.sha256)) {
+    return ref.sha256;
+  }
+  const rel = typeof ref === 'string' ? ref : ref?.file;
+  if (!rel || typeof rel !== 'string' || !baseDir) return null;
+  const abs = path.isAbsolute(rel) ? path.resolve(rel) : path.resolve(baseDir, rel);
+  if (!existsSync(abs)) return null;
+  try {
+    return sha256Bytes(readFileSync(abs));
+  } catch {
+    return null;
+  }
+}
+
+function readOptionalJson(baseDir, ref) {
+  const rel = typeof ref === 'string' ? ref : ref?.file;
+  if (!rel || typeof rel !== 'string' || !baseDir) return null;
+  const abs = path.isAbsolute(rel) ? path.resolve(rel) : path.resolve(baseDir, rel);
+  if (!existsSync(abs)) return null;
+  try {
+    return {doc: readJson(abs), dir: path.dirname(abs)};
+  } catch {
+    return null;
+  }
+}
+
+export function inspectStudyArchetypeCoverage({study, studyDir, cp2Doc, cp2Dir = null} = {}) {
+  if (!study || !cp2Doc || study.solo === true) {
+    return {multiRobotContextCount: 0, archetypeMatchedContextCount: 0, matchedContexts: [], unmatchedContexts: []};
+  }
+  const cp2Ids = new Set();
+  const cp2Pairs = new Set();
+  for (const a of cp2Doc.archetypes ?? []) {
+    if (typeof a?.id === 'string' && a.id.trim()) cp2Ids.add(a.id.trim());
+    const botSha = resolveFileSha(cp2Dir, a?.bot);
+    const behSha = resolveFileSha(cp2Dir, a?.behavior);
+    if (botSha && behSha) cp2Pairs.add(`${botSha}:${behSha}`);
+  }
+
+  const baseDir = studyDir ? path.resolve(studyDir) : process.cwd();
+  const partnerSets = Array.isArray(study.partnerSets) && study.partnerSets.length ? study.partnerSets : [null];
+  const studySide = typeof study.side === 'string' ? study.side.toUpperCase() : null;
+  const matchedContexts = [];
+  const unmatchedContexts = [];
+  let multiRobotContextCount = 0;
+
+  for (const ctx of study.contexts ?? []) {
+    if (!ctx || ctx.solo === true) continue;
+    const scenLoaded = readOptionalJson(baseDir, ctx.scenario);
+    if (!scenLoaded) continue;
+    const robots = Array.isArray(scenLoaded.doc?.robots) ? scenLoaded.doc.robots : [];
+    if (robots.length <= 1) continue;
+
+    const mirrorSet = new Set();
+    const addMirrorTarget = raw => {
+      if (typeof raw !== 'string') return;
+      const s = raw.trim();
+      if (!s) return;
+      const eq = s.indexOf('=');
+      const dst = eq >= 0 ? s.slice(eq + 1).trim() : s;
+      if (dst) mirrorSet.add(dst);
+    };
+    if (typeof ctx.mirrorSlot === 'string') addMirrorTarget(ctx.mirrorSlot);
+    if (Array.isArray(ctx.mirrorSlots)) {
+      for (const m of ctx.mirrorSlots) addMirrorTarget(m);
+    } else if (ctx.mirrorSlots && typeof ctx.mirrorSlots === 'object') {
+      for (const dst of Object.values(ctx.mirrorSlots)) addMirrorTarget(dst);
+    }
+
+    const isFocal = r => {
+      if (String(r?.id ?? '') === String(ctx.slot)) return true;
+      if (Number.isInteger(ctx.slot) && Number(r?.slot) === ctx.slot) {
+        if (!studySide) return true;
+        return String(r?.alliance ?? '').toUpperCase() === studySide;
+      }
+      return false;
+    };
+    const peers = robots.filter(r => !isFocal(r));
+
+    for (const ps of partnerSets) {
+      const ctxLabel = ps ? `${ctx.id}@partner:${ps.id}` : String(ctx.id ?? 'context');
+      multiRobotContextCount += 1;
+      const sameAsFocal = Boolean(ps?.sameAsFocal || ctx.sameAsFocal);
+      if (sameAsFocal) {
+        matchedContexts.push(ctxLabel);
+        continue;
+      }
+
+      const ecoRef = ps?.ecosystem ?? ctx.ecosystem ?? null;
+      const blueRef = (studySide === 'BLUE' ? ps?.alliance : null) ?? ps?.blueAlliance ?? ctx.blueAlliance ?? null;
+      const redRef = (studySide === 'RED' ? ps?.alliance : null) ?? ps?.redAlliance ?? ctx.redAlliance ?? null;
+
+      const ecoLoaded = ecoRef ? readOptionalJson(baseDir, ecoRef) : null;
+      const blueLoaded = blueRef ? readOptionalJson(baseDir, blueRef) : null;
+      const redLoaded = redRef ? readOptionalJson(baseDir, redRef) : null;
+      const ecoSlots = ecoLoaded?.doc?.slots && typeof ecoLoaded.doc.slots === 'object' ? ecoLoaded.doc.slots : {};
+      const bySlot = loaded => {
+        const map = new Map();
+        for (const m of loaded?.doc?.members ?? []) {
+          if (Number.isInteger(m?.slot)) map.set(m.slot, m);
+        }
+        return map;
+      };
+      const blueBySlot = bySlot(blueLoaded);
+      const redBySlot = bySlot(redLoaded);
+
+      let matched = false;
+      for (const r of peers) {
+        const rid = String(r?.id ?? '');
+        if (mirrorSet.has(rid)) {
+          matched = true;
+          break;
+        }
+        const allianceUpper = String(r?.alliance ?? '').toUpperCase();
+        const ecoSlot = ecoSlots[rid] ?? ecoSlots['*'] ?? null;
+        const alLoaded = allianceUpper === 'BLUE' ? blueLoaded : (allianceUpper === 'RED' ? redLoaded : null);
+        const alSlot = (allianceUpper === 'BLUE' ? blueBySlot : (allianceUpper === 'RED' ? redBySlot : null))?.get(Number(r?.slot)) ?? null;
+
+        const sources = [
+          {slot: alSlot, dir: alLoaded?.dir ?? null},
+          {slot: ecoSlot, dir: ecoLoaded?.dir ?? null},
+          {slot: r, dir: scenLoaded.dir},
+        ];
+
+        let archId = null;
+        let botRef = null;
+        let botDir = null;
+        let behRef = null;
+        let behDir = null;
+        for (const s of sources) {
+          if (!s.slot || typeof s.slot !== 'object') continue;
+          if (!archId && (s.slot.archetype || s.slot.archetypeId)) {
+            archId = String(s.slot.archetype ?? s.slot.archetypeId).trim();
+          }
+          if (!botRef && s.slot.bot) { botRef = s.slot.bot; botDir = s.dir; }
+          if (!behRef && s.slot.behavior) { behRef = s.slot.behavior; behDir = s.dir; }
+        }
+        if (archId && cp2Ids.has(archId)) {
+          matched = true;
+          break;
+        }
+        if (botRef && behRef) {
+          const botSha = resolveFileSha(botDir, botRef);
+          const behSha = resolveFileSha(behDir, behRef);
+          if (botSha && behSha && cp2Pairs.has(`${botSha}:${behSha}`)) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (matched) matchedContexts.push(ctxLabel);
+      else unmatchedContexts.push(ctxLabel);
+    }
+  }
+
+  return {
+    multiRobotContextCount,
+    archetypeMatchedContextCount: matchedContexts.length,
+    matchedContexts,
+    unmatchedContexts,
+  };
+}
+
 export function validateCheckpointChain({
   dir,
   upTo = 'CP3b',
@@ -428,14 +869,20 @@ export function validateCheckpointChain({
   archetypesPath = null,
   roleSelectionPath = null,
   candidatePoolPath = null,
+  studyRoles = null,
+  studyContextCheck = null,
+  strictArchetypes = false,
 } = {}) {
   const maxIdx = CP_ORDER.indexOf(upTo);
   if (maxIdx < 0) throw Error(`Invalid upTo checkpoint "${upTo}": expected one of ${CP_ORDER.join(', ')}.`);
   const baseDir = path.resolve(dir ?? 'kickoff');
   const issues = [];
+  const warnings = [];
   const exploratoryCheckpoints = [];
   const staleCheckpoints = [];
   const checkpoints = {};
+  let cp2Doc = null;
+  let cp2Dir = null;
 
   const checkStatusAndActor = (cpId, doc) => {
     const isExp = doc.status === 'exploratory' || doc.status === 'provisional' || doc.actor?.kind === 'agent-exploratory';
@@ -494,15 +941,16 @@ export function validateCheckpointChain({
     if (!existsSync(cp2Path)) {
       issues.push(`CP2 missing: ${cp2Path}`);
     } else {
-      const cp2Doc = readJson(cp2Path);
+      cp2Doc = readJson(cp2Path);
+      cp2Dir = path.dirname(cp2Path);
       if (cp2Doc.schema !== ARCHETYPE_APPROVAL_SCHEMA) issues.push(`CP2 invalid schema: ${cp2Doc.schema}`);
       checkStatusAndActor('CP2', cp2Doc);
-      const upScope = checkPin(path.dirname(cp2Path), cp2Doc.upstreamMotionScope, 'CP2 upstreamMotionScope');
+      const upScope = checkPin(cp2Dir, cp2Doc.upstreamMotionScope, 'CP2 upstreamMotionScope');
       if (!upScope.ok) {
         issues.push(upScope.reason);
         if (upScope.stale && !staleCheckpoints.includes('CP2')) staleCheckpoints.push('CP2');
       }
-      const upNar = checkPin(path.dirname(cp2Path), cp2Doc.motionNarratives, 'CP2 motionNarratives');
+      const upNar = checkPin(cp2Dir, cp2Doc.motionNarratives, 'CP2 motionNarratives');
       if (!upNar.ok) {
         issues.push(upNar.reason);
         if (upNar.stale && !staleCheckpoints.includes('CP2')) staleCheckpoints.push('CP2');
@@ -545,15 +993,54 @@ export function validateCheckpointChain({
         issues.push(upRole.reason);
         if (upRole.stale) staleCheckpoints.push('CP3b');
       }
+      const cp3bDir = path.dirname(cp3bPath);
       const poolDigests = new Map();
+      const poolEntries = [];
       for (const c of cp3bDoc.candidates ?? []) {
-        const cPin = checkPin(path.dirname(cp3bPath), c.concept, `CP3b candidate "${c.id}" concept`);
+        const cPin = checkPin(cp3bDir, c.concept, `CP3b candidate "${c.id}" concept`);
+        let conceptSha = null;
         if (!cPin.ok) {
           issues.push(cPin.reason);
           if (cPin.stale && !staleCheckpoints.includes('CP3b')) staleCheckpoints.push('CP3b');
         } else {
+          conceptSha = cPin.sha256;
           poolDigests.set(c.id, cPin.sha256);
         }
+        const pinnedBehShas = new Set();
+        let hasBehPin = false;
+        if (c.behavior !== undefined && c.behavior !== null) {
+          hasBehPin = true;
+          const bPin = checkPin(cp3bDir, c.behavior, `CP3b candidate "${c.id}" behavior`);
+          if (!bPin.ok) {
+            issues.push(bPin.reason);
+            if (bPin.stale && !staleCheckpoints.includes('CP3b')) staleCheckpoints.push('CP3b');
+          } else {
+            pinnedBehShas.add(bPin.sha256);
+          }
+        }
+        if (c.allowedBehaviors !== undefined) {
+          if (!Array.isArray(c.allowedBehaviors)) {
+            issues.push(`CP3b candidate "${c.id}" allowedBehaviors must be an array of {file, sha256} references.`);
+          } else if (c.allowedBehaviors.length) {
+            hasBehPin = true;
+            for (let bi = 0; bi < c.allowedBehaviors.length; bi++) {
+              const bPin = checkPin(cp3bDir, c.allowedBehaviors[bi], `CP3b candidate "${c.id}" allowedBehaviors[${bi}]`);
+              if (!bPin.ok) {
+                issues.push(bPin.reason);
+                if (bPin.stale && !staleCheckpoints.includes('CP3b')) staleCheckpoints.push('CP3b');
+              } else {
+                pinnedBehShas.add(bPin.sha256);
+              }
+            }
+          }
+        }
+        poolEntries.push({
+          id: c.id,
+          conceptSha,
+          hasBehPin,
+          pinnedBehShas,
+          baselineControl: c.baselineControl === true,
+        });
       }
       if (Array.isArray(candidateConcepts) && candidateConcepts.length) {
         const validShas = new Set(poolDigests.values());
@@ -564,7 +1051,47 @@ export function validateCheckpointChain({
           }
         }
       }
+      if (Array.isArray(studyRoles) && studyRoles.length) {
+        for (const sr of studyRoles) {
+          const byId = poolEntries.filter(e => e.id === sr.role);
+          const matched = byId.length ? byId : poolEntries.filter(e => sr.conceptSha256 && e.conceptSha === sr.conceptSha256);
+          for (const entry of matched) {
+            if (entry.hasBehPin) {
+              if (!sr.behaviorSha256 || !entry.pinnedBehShas.has(sr.behaviorSha256)) {
+                issues.push(
+                  `Study role "${sr.role}" behavior digest ${sr.behaviorSha256 ?? '(missing)'} does not match pinned behavior(s) for CP3b candidate "${entry.id}".`,
+                );
+                if (!staleCheckpoints.includes('CP3b')) staleCheckpoints.push('CP3b');
+              }
+            } else if (cp2Doc && !entry.baselineControl && sr.conceptSha256) {
+              const cp2Matches = (cp2Doc.archetypes ?? []).filter(a => resolveFileSha(cp2Dir, a?.bot) === sr.conceptSha256);
+              if (cp2Matches.length) {
+                const cp2BehShas = new Set(cp2Matches.map(a => resolveFileSha(cp2Dir, a?.behavior)).filter(Boolean));
+                if (cp2BehShas.size && (!sr.behaviorSha256 || !cp2BehShas.has(sr.behaviorSha256))) {
+                  const msg = `Study role "${sr.role}" behavior digest ${sr.behaviorSha256 ?? '(missing)'} does not match approved CP2 archetype behavior(s) for concept ${sr.conceptSha256.slice(0, 12)}.`;
+                  if (strictArchetypes) issues.push(msg);
+                  else warnings.push(msg);
+                }
+              }
+            }
+          }
+        }
+      }
       checkpoints.CP3b = {file: cp3bPath, sha256: sha256Bytes(readFileSync(cp3bPath)), status: cp3bDoc.status, actor: cp3bDoc.actor ?? null};
+    }
+  }
+
+  if (studyContextCheck && studyContextCheck.study && cp2Doc) {
+    const cov = inspectStudyArchetypeCoverage({
+      study: studyContextCheck.study,
+      studyDir: studyContextCheck.studyDir,
+      cp2Doc,
+      cp2Dir,
+    });
+    if (cov.multiRobotContextCount > 0 && cov.archetypeMatchedContextCount === 0) {
+      const msg = `No multi-robot context in study '${studyContextCheck.study.id}' uses approved CP2 archetypes (e.g. meta:discover --export-ecosystems); all peer slots fell back to unapproved cast bots.`;
+      if (strictArchetypes) issues.push(msg);
+      else warnings.push(msg);
     }
   }
 
@@ -572,7 +1099,7 @@ export function validateCheckpointChain({
   const status = !ok
     ? (staleCheckpoints.length ? 'stale' : 'blocked')
     : (exploratoryCheckpoints.length ? 'exploratory' : 'approved');
-  return {ok, status, checkpoints, issues, exploratoryCheckpoints, staleCheckpoints};
+  return {ok, status, checkpoints, issues, warnings, exploratoryCheckpoints, staleCheckpoints};
 }
 
 export function computeCheckpointDelta({dir = 'kickoff'} = {}) {

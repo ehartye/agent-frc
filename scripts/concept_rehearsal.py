@@ -60,6 +60,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 VIEWER_TEMPLATE_DIR = REPO_ROOT / "templates" / "concept-replay"
 FONTS_TEMPLATE_DIR = REPO_ROOT / "templates" / "preliminary-review-fonts"
 DRIVER_PRESETS = frozenset({"elite", "veteran", "rookie", "erratic"})
+_DRIVER_ALIASES = {"novice": "rookie", "standard": "veteran", "experienced": "elite"}
 
 
 def parse_scalar(text: str) -> Any:
@@ -393,8 +394,9 @@ def _resolve_driver(raw_spec: Any, base_dir: Path):
     if isinstance(raw_spec, dict):
         return load_driver_profile(raw_spec)
     text = str(raw_spec).strip()
-    if text.lower() in DRIVER_PRESETS:
-        return load_driver_profile(text.lower())
+    low = _DRIVER_ALIASES.get(text.lower(), text.lower())
+    if low in DRIVER_PRESETS:
+        return load_driver_profile(low)
     p = Path(text)
     if not p.is_absolute():
         p = base_dir / p
@@ -2689,17 +2691,30 @@ def _load_scenario_and_run(
         al_map, al_dir = (blue_al, blue_dir) if alliance_name == "BLUE" else (red_al, red_dir)
         al_slot = al_map.get(slot_num, {})
 
+        slot_overrides: dict[str, Any] = {}
         if rid in bot_swaps:
             bot_path = Path(bot_swaps[rid])
         elif "*" in bot_swaps:
             bot_path = Path(bot_swaps["*"])
         elif al_slot.get("bot") and al_dir is not None:
             bot_path = al_dir / al_slot["bot"]
+            if isinstance(al_slot.get("overrides"), dict):
+                slot_overrides.update(al_slot["overrides"])
         elif eco.get("bot") and eco_dir is not None:
             bot_path = eco_dir / eco["bot"]
+            if isinstance(eco.get("overrides"), dict):
+                slot_overrides.update(eco["overrides"])
+            if isinstance(al_slot.get("overrides"), dict):
+                slot_overrides.update(al_slot["overrides"])
         else:
             bot_path = base_dir / row["bot"]
+            if isinstance(eco.get("overrides"), dict):
+                slot_overrides.update(eco["overrides"])
+            if isinstance(al_slot.get("overrides"), dict):
+                slot_overrides.update(al_slot["overrides"])
         raw_bot = json.loads(bot_path.read_text(encoding="utf-8"))
+        for dot_path, val in slot_overrides.items():
+            raw_bot = apply_dot_override(raw_bot, dot_path, val)
         for target_id, dot_path, val in overrides:
             if target_id in ("*", rid, raw_bot.get("id")):
                 raw_bot = apply_dot_override(raw_bot, dot_path, val)
@@ -2727,10 +2742,12 @@ def _load_scenario_and_run(
             driver = _resolve_driver(drv_swaps[rid], Path.cwd())
         elif "*" in drv_swaps:
             driver = _resolve_driver(drv_swaps["*"], Path.cwd())
-        elif al_slot.get("driver") is not None and al_dir is not None:
-            driver = _resolve_driver(al_slot["driver"], al_dir)
-        elif eco.get("driver") is not None and eco_dir is not None:
-            driver = _resolve_driver(eco["driver"], eco_dir)
+        elif al_slot.get("driver") is not None:
+            driver = _resolve_driver(al_slot["driver"], al_dir or eco_dir or base_dir)
+        elif eco.get("driver") is not None:
+            driver = _resolve_driver(eco["driver"], eco_dir or al_dir or base_dir)
+        elif eco_meta.get("driver") is not None:
+            driver = _resolve_driver(eco_meta["driver"], eco_dir or al_dir or base_dir)
         else:
             driver = _resolve_driver(row.get("driver"), base_dir)
 

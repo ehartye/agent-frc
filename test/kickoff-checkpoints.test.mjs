@@ -7,6 +7,8 @@
  * @subject scripts/meta-discover.mjs
  * @subject scripts/role-select.mjs
  * @subject scripts/concept-tournament.mjs
+ * @subject scripts/concept-study-kernel.mjs
+ * @subject scripts/concept_rehearsal.py
  * @subject scripts/concept-select.mjs
  */
 import test from 'node:test';
@@ -25,6 +27,7 @@ import {
   MOTION_SCOPE_SCHEMA,
   MOTIONS_CATALOG_SCHEMA,
   computeCheckpointDelta,
+  inspectStudyArchetypeCoverage,
   validateActor,
   validateCheckpointChain,
   writeArchetypeApproval,
@@ -32,6 +35,7 @@ import {
   writeMotionNarratives,
   writeMotionScope,
 } from '../scripts/kickoff-checkpoints.mjs';
+import {resolveRoleOverrides} from '../scripts/concept-study-kernel.mjs';
 import {writeRoleSelection} from '../scripts/role-select.mjs';
 import {loadKickoffCheckpoints, renderCheckpointSectionsHtml} from '../scripts/kickoff-storyboard.mjs';
 import {runMetaDiscover} from '../scripts/meta-discover.mjs';
@@ -981,4 +985,745 @@ test('renderCp3Section uses pr.pressure label in data-param and heading when tit
   // Control 2: when id/name/title/pressure are all absent, falls back to generic heading.
   assert.match(html, /data-checkpoint="cp3a" data-param=""/);
   assert.match(html, /<h3 style="margin-bottom:6px">Pressure scenario<\/h3>/);
+});
+
+test('CP2 --tweak materializes concept@1 overrides, normalizes driverTier aliases, and keeps display keys headline-only', t => {
+  // Catches CP2 student tweaks staying display-only without materializing concept@1 overrides,
+  // failing to normalize legacy driverTier aliases, or leaking headline-only metadata into overrides.
+  const root = mkdtempSync(path.join(os.tmpdir(), 'kickoff-cp2-tweak-e2e-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+
+  const tree = buildFullCheckpointTree(root, {exploratory: false});
+  const botDoc = JSON.parse(readFileSync(tree.botA, 'utf8'));
+  const pieceKey = Object.keys(botDoc.storage.capacity)[0];
+  const behA = path.join(root, 'behaviors/cycler.json');
+  const archetypesInput = path.join(root, 'arch-input.json');
+  writeFileSync(archetypesInput, JSON.stringify([
+    {
+      id: 'arch-cycler',
+      name: 'Ranged Disc Cycler',
+      roleSummary: 'Fast cycle with ranged scoring.',
+      bot: tree.botA,
+      behavior: behA,
+      driverTier: 'standard',
+      headline: {topSpeedMps: 4.5, localZoneOnly: false, climbLevel: 1},
+      kneeCitations: [{motionId: 'score-high-goal-teleop', curveId: 'drive-speed', pointer: '/drive/topSpeed/value', value: 4.5, reason: 'Speed knee'}],
+    },
+  ], null, 2) + '\n', 'utf8');
+
+  const outCp2 = path.join(tree.kdir, 'archetype-approval.json');
+  const cli = spawnSync(process.execPath, [
+    path.join(REPO_ROOT, 'scripts', 'kickoff-checkpoints.mjs'),
+    'archetypes',
+    '--motion-scope', tree.cp1.outPath,
+    '--motion-narratives', tree.nar.outPath,
+    '--input', archetypesInput,
+    '--actor-kind', 'students',
+    '--who', 'Strategy Subteam',
+    '--rationale', 'Calibrate speed, capacity, intake, driverTier, and display metadata.',
+    '--tweak', 'arch-cycler:topSpeedMps=4.9',
+    '--tweak', 'arch-cycler:massMinKg=45',
+    '--tweak', `arch-cycler:${pieceKey}Capacity=12`,
+    '--tweak', 'arch-cycler:intakeSecondsPerPiece=0.35',
+    '--tweak', 'arch-cycler:driverTier=experienced',
+    '--tweak', 'arch-cycler:localZoneOnly=true',
+    '--tweak', 'arch-cycler:climbLevel=3',
+    '--tweak', 'arch-cycler:bankPort=true',
+    '--tweak', 'arch-cycler:turretDeg=180',
+    '--out', outCp2,
+  ], {encoding: 'utf8'});
+  assert.equal(cli.status, 0, cli.stderr);
+
+  const cp2Doc = JSON.parse(readFileSync(outCp2, 'utf8'));
+  const arch = cp2Doc.archetypes[0];
+  assert.equal(arch.driverTier, 'elite');
+  assert.ok(arch.overrides && typeof arch.overrides === 'object', 'expected materialized overrides object');
+  assert.ok(Number.isFinite(arch.overrides['drive.topSpeed']), 'drive.topSpeed must be materialized');
+  assert.ok(Number.isFinite(arch.overrides['mass.min']), 'mass.min must be materialized');
+  assert.equal(arch.overrides[`storage.capacity.${pieceKey}`], 12);
+  assert.equal(arch.overrides['inputs.0.secondsPerPiece'], 0.35);
+  // Display-only keys remain in headline and must never leak into concept@1 overrides.
+  assert.equal(arch.headline.localZoneOnly, true);
+  assert.equal(arch.headline.climbLevel, 3);
+  assert.equal(arch.headline.bankPort, true);
+  assert.equal(arch.headline.turretDeg, 180);
+  for (const key of ['localZoneOnly', 'climbLevel', 'bankPort', 'turretDeg', 'driverTier']) {
+    assert.equal(Object.hasOwn(arch.overrides, key), false, `${key} must stay out of overrides`);
+  }
+
+  // Verify novice and standard aliases normalize deterministically (without stale studentTweaks overriding them).
+  const cp2Nov = writeArchetypeApproval({
+    outPath: path.join(tree.kdir, 'arch-nov.json'),
+    motionScopeFile: tree.cp1.outPath,
+    motionNarrativesFile: tree.nar.outPath,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Verify novice alias.',
+    archetypes: [{...arch, driverTier: 'novice', overrides: undefined, studentTweaks: undefined}],
+    tweaks: [],
+  });
+  assert.equal(cp2Nov.document.archetypes[0].driverTier, 'rookie');
+  const cp2Std = writeArchetypeApproval({
+    outPath: path.join(tree.kdir, 'arch-std.json'),
+    motionScopeFile: tree.cp1.outPath,
+    motionNarrativesFile: tree.nar.outPath,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Verify standard alias.',
+    archetypes: [{...arch, driverTier: 'standard', overrides: undefined, studentTweaks: undefined}],
+    tweaks: ['arch-cycler:topSpeedMps=4.7'],
+  });
+  assert.equal(cp2Std.document.archetypes[0].driverTier, 'veteran');
+
+  // Regression check: reverting a numeric tweak (4.6 -> 5.0 -> 4.6) and driverTier (elite -> rookie -> elite)
+  // keeps the LAST occurrence so materialized overrides and driverTier match headline.
+  const cp2Revert = writeArchetypeApproval({
+    outPath: path.join(tree.kdir, 'arch-revert.json'),
+    motionScopeFile: tree.cp1.outPath,
+    motionNarrativesFile: tree.nar.outPath,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Revert speed and driverTier tweaks.',
+    archetypes: [{...arch, driverTier: 'elite', overrides: undefined, studentTweaks: undefined}],
+    tweaks: [
+      'arch-cycler:topSpeedMps=4.6',
+      'arch-cycler:topSpeedMps=5.0',
+      'arch-cycler:topSpeedMps=4.6',
+      'arch-cycler:driverTier=elite',
+      'arch-cycler:driverTier=rookie',
+      'arch-cycler:driverTier=elite',
+    ],
+  });
+  const revArch = cp2Revert.document.archetypes[0];
+  assert.equal(revArch.headline.topSpeedMps, 4.6);
+  assert.equal(revArch.driverTier, 'elite');
+  const cp2Revert46 = writeArchetypeApproval({
+    outPath: path.join(tree.kdir, 'arch-revert-46.json'),
+    motionScopeFile: tree.cp1.outPath,
+    motionNarrativesFile: tree.nar.outPath,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Baseline 4.6 check.',
+    archetypes: [{...arch, driverTier: 'elite', overrides: undefined, studentTweaks: undefined}],
+    tweaks: ['arch-cycler:topSpeedMps=4.6'],
+  });
+  assert.equal(revArch.overrides['drive.topSpeed'], cp2Revert46.document.archetypes[0].overrides['drive.topSpeed']);
+
+  // Negative control: malformed tweak syntax or unknown archetype fails with non-zero exit.
+  const badTweak = spawnSync(process.execPath, [
+    path.join(REPO_ROOT, 'scripts', 'kickoff-checkpoints.mjs'),
+    'archetypes',
+    '--motion-scope', tree.cp1.outPath,
+    '--motion-narratives', tree.nar.outPath,
+    '--input', archetypesInput,
+    '--actor-kind', 'students',
+    '--who', 'Strategy Subteam',
+    '--rationale', 'Should fail.',
+    '--tweak', 'arch-cycler-missing-colon-and-eq',
+    '--out', path.join(tree.kdir, 'arch-bad.json'),
+  ], {encoding: 'utf8'});
+  assert.notEqual(badTweak.status, 0, 'malformed --tweak must fail');
+});
+
+test('meta_discover.py enforces CP2 coverage, preserves exported ecosystems, and meta-discover.mjs forwards --archetypes', t => {
+  // Catches meta:discover silently ignoring CP2 archetypes/overrides, allowing unmatched non-baseline slots
+  // under strict checkpoints, dropping metadata during ecosystem export, or failing to forward --archetypes.
+  const root = mkdtempSync(path.join(os.tmpdir(), 'kickoff-meta-prop-e2e-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+
+  const tree = buildFullCheckpointTree(root, {exploratory: false});
+  // Update CP2 with driverTier tweak and concept@1 overrides
+  writeArchetypeApproval({
+    outPath: tree.cp2.outPath,
+    motionScopeFile: tree.cp1.outPath,
+    motionNarrativesFile: tree.nar.outPath,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Approve cycler with overrides and experienced driver.',
+    archetypes: tree.cp2.document.archetypes,
+    tweaks: ['arch-cycler:topSpeedMps=4.8', 'arch-cycler:driverTier=experienced'],
+  });
+
+  const alDir = path.join(root, 'alliances');
+  mkdirSync(alDir, {recursive: true});
+  const matchedAlPath = path.join(alDir, 'matched.json');
+  const unmatchedAlPath = path.join(alDir, 'unmatched.json');
+  const mixedBaselinePath = path.join(alDir, 'mixed-baseline.json');
+  const behOther = path.join(root, 'behaviors/other.json');
+  writeFileSync(behOther, JSON.stringify({schema: 'agent-frc/role-policy@1', behaviors: [{module: 'idle'}]}, null, 2) + '\n', 'utf8');
+
+  writeFileSync(matchedAlPath, JSON.stringify({
+    schema: 'agent-frc/concept-alliance@1',
+    id: 'matched-al',
+    name: 'Matched Alliance',
+    members: [
+      {slot: 1, archetype: 'arch-cycler', overrides: {'inputs.0.secondsPerPiece': 0.28}},
+      {slot: 2, bot: '../concepts/turret.json', behavior: '../behaviors/cycler.json', driver: 'novice'},
+      {slot: 3, archetype: 'arch-cycler', driver: 'standard'},
+    ],
+  }, null, 2) + '\n', 'utf8');
+
+  writeFileSync(unmatchedAlPath, JSON.stringify({
+    schema: 'agent-frc/concept-alliance@1',
+    id: 'unmatched-al',
+    name: 'Unmatched Alliance',
+    members: [
+      {slot: 1, bot: '../concepts/placer.json', behavior: '../behaviors/other.json', driver: 'standard'},
+    ],
+  }, null, 2) + '\n', 'utf8');
+
+  writeFileSync(mixedBaselinePath, JSON.stringify({
+    schema: 'agent-frc/concept-alliance@1',
+    id: 'mixed-baseline-al',
+    name: 'Baseline Control Alliance',
+    members: [
+      {slot: 1, archetype: 'arch-cycler'},
+      {slot: 2, bot: '../concepts/placer.json', behavior: '../behaviors/other.json', baselineControl: true, driver: 'experienced'},
+      {slot: 3, archetype: 'arch-cycler', overrides: {'drive.topSpeed': 5.1}},
+    ],
+  }, null, 2) + '\n', 'utf8');
+
+  const ecoDir = path.join(root, 'ecosystems');
+  const pyCode = `
+import json, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from meta_discover import resolve_alliances_with_archetypes, _materialize_alliances, export_balanced_ecosystems
+
+cp2 = Path(${JSON.stringify(tree.cp2.outPath)})
+p_match = Path(${JSON.stringify(matchedAlPath)})
+p_unmatch = Path(${JSON.stringify(unmatchedAlPath)})
+p_base = Path(${JSON.stringify(mixedBaselinePath)})
+eco_dir = Path(${JSON.stringify(ecoDir)})
+
+load = lambda p: (json.loads(p.read_text(encoding="utf-8"))["id"], p, json.loads(p.read_text(encoding="utf-8")))
+
+# Negative control: unmatched non-baseline slot MUST raise under require_checkpoints=True, exploratory=False.
+try:
+    resolve_alliances_with_archetypes([load(p_match), load(p_unmatch)], cp2, require_checkpoints=True, exploratory=False)
+    raise AssertionError("expected ValueError for unmatched non-baseline slot")
+except ValueError as exc:
+    assert "unmatched alliance slot" in str(exc), str(exc)
+
+# Exploratory mode downgrades unmatched slots to warnings instead of raising.
+_, cov_exp, warns_exp = resolve_alliances_with_archetypes([load(p_match), load(p_unmatch)], cp2, require_checkpoints=True, exploratory=True)
+assert cov_exp["unmatchedSlots"] and warns_exp, (cov_exp, warns_exp)
+
+# Passing case: CP2 archetype + intentional baselineControl: true.
+resolved, cov_ok, warns_ok = resolve_alliances_with_archetypes(
+    [load(p_match), load(p_base)], cp2, require_checkpoints=True, exploratory=False
+)
+assert not warns_ok and not cov_ok["unmatchedSlots"], (cov_ok, warns_ok)
+assert cov_ok["approvedArchetypeSlots"] == 5 and cov_ok["baselineControlSlots"] == 1, cov_ok
+
+by_id = {aid: (p, doc) for aid, p, doc in resolved}
+m1 = by_id["matched-al"][1]["members"][0]
+m2 = by_id["matched-al"][1]["members"][1]
+b2 = by_id["mixed-baseline-al"][1]["members"][1]
+b3 = by_id["mixed-baseline-al"][1]["members"][2]
+assert m1["archetypeId"] == "arch-cycler" and m1["overrides"]["inputs.0.secondsPerPiece"] == 0.28 and "drive.topSpeed" in m1["overrides"], m1
+# CP2 driverTier=experienced tweak normalizes to elite on slots without explicit override/with driverTier tweak.
+assert m1["driver"] == "elite" and m2["driver"] == "elite", (m1, m2)
+assert b2["baselineControl"] is True and b2["driver"] == "experienced", b2
+assert b3["overrides"]["drive.topSpeed"] == 5.1, b3
+
+# Materialize writes absolute POSIX paths and normalized driver tiers.
+with tempfile.TemporaryDirectory() as td:
+    mat_paths = _materialize_alliances(resolved, Path(td))
+    mat_doc = json.loads(mat_paths["mixed-baseline-al"].read_text(encoding="utf-8"))
+    assert Path(mat_doc["members"][0]["bot"]).is_absolute() and "\\\\" not in mat_doc["members"][0]["bot"]
+    assert Path(mat_doc["members"][0]["behavior"]).is_absolute()
+    assert mat_doc["members"][1]["driver"] == "elite", mat_doc["members"][1]
+
+# Export balanced ecosystems and verify preserved metadata + rookie_partners driver override.
+written = export_balanced_ecosystems(
+    eco_dir,
+    {"championId": "mixed-baseline-al", "topCounterId": "matched-al"},
+    by_id,
+)
+assert set(written) == {"emergent-champion-mirror.json", "emergent-best-counter.json", "quals-rookie-pressure.json"}, written
+champ = json.loads((eco_dir / "emergent-champion-mirror.json").read_text(encoding="utf-8"))
+assert champ["slots"]["B2"]["baselineControl"] is True and champ["slots"]["B2"]["driver"] == "elite", champ["slots"]["B2"]
+assert champ["slots"]["B3"]["archetypeId"] == "arch-cycler" and champ["slots"]["B3"]["overrides"]["drive.topSpeed"] == 5.1, champ["slots"]["B3"]
+assert champ["slots"]["R3"]["archetypeId"] == "arch-cycler" and "drive.topSpeed" in champ["slots"]["R3"]["overrides"], champ["slots"]["R3"]
+
+quals = json.loads((eco_dir / "quals-rookie-pressure.json").read_text(encoding="utf-8"))
+assert quals["slots"]["B2"]["driver"] == "erratic" and quals["slots"]["B2"]["baselineControl"] is True, quals["slots"]["B2"]
+assert quals["slots"]["B3"]["driver"] == "rookie" and quals["slots"]["B3"]["overrides"]["drive.topSpeed"] == 5.1, quals["slots"]["B3"]
+assert quals["slots"]["R1"]["driver"] == "rookie" and quals["slots"]["R1"]["overrides"]["inputs.0.secondsPerPiece"] == 0.28, quals["slots"]["R1"]
+print("META_PROP_OK")
+`;
+  const pyRes = spawnSync(PYTHON, ['-B', '-c', pyCode], {encoding: 'utf8'});
+  assert.equal(pyRes.status, 0, pyRes.stderr);
+  assert.match(pyRes.stdout, /META_PROP_OK/);
+
+  // Verify meta-discover.mjs forwards --archetypes when kickoff/archetype-approval.json exists.
+  const scenarioPath = path.join(root, 'scenario.json');
+  writeFileSync(scenarioPath, JSON.stringify({id: 'synth'}), 'utf8');
+  const stubDir = path.join(root, 'py-stub-meta');
+  mkdirSync(stubDir, {recursive: true});
+  writeFileSync(
+    path.join(stubDir, 'sitecustomize.py'),
+    'import json, os, sys\n' +
+      'if sys.argv and sys.argv[0].endswith("meta_discover.py"):\n' +
+      '    print(json.dumps(sys.argv[1:]), flush=True)\n' +
+      '    os._exit(0)\n',
+    'utf8',
+  );
+  const stubEnv = {...process.env, PYTHONPATH: stubDir};
+  const autoArgsRes = runMetaDiscover(['--scenario', scenarioPath, '--require-checkpoints'], {python: PYTHON, env: stubEnv});
+  assert.equal(autoArgsRes.status, 0, autoArgsRes.stderr);
+  const argv = JSON.parse(autoArgsRes.stdout.trim());
+  const archIdx = argv.indexOf('--archetypes');
+  assert.ok(archIdx >= 0, `expected --archetypes in forwarded args: ${JSON.stringify(argv)}`);
+  assert.equal(path.resolve(argv[archIdx + 1]), path.resolve(tree.cp2.outPath));
+  assert.equal(argv[argv.indexOf('--checkpoint-status') + 1], 'approved');
+  // Negative control: explicit --archetypes must not be duplicated.
+  const dupRes = runMetaDiscover(['--scenario', scenarioPath, '--archetypes', tree.cp2.outPath], {python: PYTHON, env: stubEnv});
+  assert.equal(dupRes.status, 0, dupRes.stderr);
+  const dupArgv = JSON.parse(dupRes.stdout.trim());
+  assert.equal(dupArgv.filter(a => a === '--archetypes').length, 1);
+});
+
+test('concept_rehearsal.py applies slot-level overrides before CLI set_overrides and resolves driver aliases', t => {
+  // Catches concept_rehearsal.py ignoring al_slot/eco overrides, letting slot overrides overwrite CLI --set,
+  // or failing to normalize novice/standard/experienced driver aliases.
+  const root = mkdtempSync(path.join(os.tmpdir(), 'kickoff-rehearsal-prop-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+
+  const botFile = path.join(root, 'bot.json');
+  const behFile = path.join(root, 'beh.json');
+  writeFileSync(botFile, readFileSync(path.join(REPO_ROOT, 'examples/concept-bots/turret-shooter.json')));
+  writeFileSync(behFile, JSON.stringify({schema: 'agent-frc/role-policy@1', behaviors: []}, null, 2) + '\n', 'utf8');
+
+  const ecoFile = path.join(root, 'eco.json');
+  writeFileSync(ecoFile, JSON.stringify({
+    schema: 'agent-frc/concept-ecosystem@1',
+    id: 'eco-test',
+    driver: 'standard',
+    slots: {
+      B1: {bot: 'bot.json', behavior: 'beh.json', overrides: {'drive.topSpeed': 3.3, 'inputs.0.secondsPerPiece': 0.55}},
+      B2: {bot: 'bot.json', behavior: 'beh.json', driver: 'novice', overrides: {'drive.topSpeed': 3.1}},
+    },
+  }, null, 2) + '\n', 'utf8');
+
+  const alFile = path.join(root, 'al.json');
+  writeFileSync(alFile, JSON.stringify({
+    schema: 'agent-frc/concept-alliance@1',
+    id: 'al-test',
+    members: [
+      {slot: 1, bot: 'bot.json', behavior: 'beh.json', driver: 'experienced', overrides: {'drive.topSpeed': 4.4}},
+      {slot: 2, bot: 'bot.json', behavior: 'beh.json', driver: 'novice', overrides: {'drive.topSpeed': 3.6}},
+    ],
+  }, null, 2) + '\n', 'utf8');
+
+  const graphFile = path.join(root, 'graph.json');
+  writeFileSync(graphFile, JSON.stringify({nodes: [{id: 'a', xy: [0, 0]}], edges: []}, null, 2) + '\n', 'utf8');
+
+  const scenFile = path.join(root, 'scenario.json');
+  writeFileSync(scenFile, JSON.stringify({
+    id: 'rehearsal-prop-synth',
+    season: 'synth-season',
+    corridorGraph: 'graph.json',
+    robots: [
+      {id: 'B1', alliance: 'BLUE', slot: 1, bot: 'bot.json', behavior: 'beh.json', startXY: [1, 1]},
+      {id: 'B2', alliance: 'BLUE', slot: 2, bot: 'bot.json', behavior: 'beh.json', startXY: [2, 1]},
+    ],
+    stock: [],
+    scoringTargets: {},
+  }, null, 2) + '\n', 'utf8');
+
+  const pyCode = `
+import json, sys, types
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+
+captured = {"drivers": [], "specs": [], "runs": []}
+
+# Minimal stub of frc_design_kernel & game_model packages used by _load_scenario_and_run and _resolve_driver.
+def _mk(name, is_pkg=False):
+    m = types.ModuleType(name)
+    if is_pkg:
+        m.__path__ = []
+    sys.modules[name] = m
+    return m
+
+_mk("frc_design_kernel", True)
+_mk("frc_design_kernel.trials", True)
+dp = _mk("frc_design_kernel.trials.driver_profile")
+def load_driver_profile(spec):
+    captured["drivers"].append(spec)
+    return {"profile": spec}
+dp.load_driver_profile = load_driver_profile
+
+rai = _mk("frc_design_kernel.trials.role_ai")
+rai.MODULE_CAPABILITIES = {}
+rai.load_role_policy = lambda raw, **kw: raw
+
+cn = _mk("frc_design_kernel.trials.corridor_nav")
+cn.load_corridor_graph = lambda raw: raw
+
+ce = _mk("frc_design_kernel.trials.concept_endgame")
+ce.discover_endgame_targets = lambda *a, **kw: []
+
+cgeo = _mk("frc_design_kernel.trials.concept_geometry")
+cgeo.extract_season_supplies = lambda *a, **kw: {}
+
+chr_mod = _mk("frc_design_kernel.trials.concept_human_routes")
+chr_mod.BankingTargetSpec = lambda **kw: kw
+chr_mod.extract_season_human_routes = lambda *a, **kw: []
+
+ck = _mk("frc_design_kernel.trials.concept_kinematic")
+def _fake_run_kin(*a, **kw):
+    return {"summary": {"blueMatchPoints": 0, "redMatchPoints": 0, "timeBuckets": {}}, "frames": []}
+ck.run_kinematic_concept_match = _fake_run_kin
+
+cm = _mk("frc_design_kernel.trials.concept_mujoco")
+cm.run_mujoco_concept_match = _fake_run_kin
+
+cs = _mk("frc_design_kernel.trials.concept_spec")
+class _Bag:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+class RobotEntry(_Bag):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        captured["runs"].append(kw)
+cs.ConceptMatchScenario = _Bag
+cs.EndgameTargetSpec = _Bag
+cs.RateLimits = _Bag
+cs.RobotEntry = RobotEntry
+cs.ScoringTargetSpec = _Bag
+cs.StaffedSupplySpec = _Bag
+cs.StockSeed = _Bag
+
+_mk("game_model", True)
+gg = _mk("game_model.geometry")
+gg.read_geometry = lambda *a, **kw: object()
+gg.season_geometry = lambda *a, **kw: object()
+gi = _mk("game_model.installed")
+gi.load_installed = lambda *a, **kw: object()
+gs = _mk("game_model.snapshots")
+gs.read_snapshot = lambda *a, **kw: object()
+
+import concept_rehearsal as mod
+# Stub SI converter so we inspect exact raw_bot dicts after slot + CLI overrides.
+def fake_si(raw_bot, src):
+    captured["specs"].append({
+        "topSpeed": raw_bot["drive"]["topSpeed"]["value"],
+        "intakeS": raw_bot["inputs"][0]["secondsPerPiece"]["value"],
+    })
+    return types.SimpleNamespace(endgame=types.SimpleNamespace(enabled=False))
+mod.concept_bot_to_si_spec = fake_si
+mod._remap_policy_for_alliance = lambda pol, *a, **kw: pol
+mod._build_robot_specs_and_candidates = lambda *a, **kw: ({}, [])
+
+# 1. Direct _resolve_driver alias checks
+assert mod._resolve_driver("novice", Path("."))["profile"] == "rookie"
+assert mod._resolve_driver("standard", Path("."))["profile"] == "veteran"
+assert mod._resolve_driver("experienced", Path("."))["profile"] == "elite"
+# Negative control: unknown non-file driver raises FileNotFoundError
+try:
+    mod._resolve_driver("nonexistent-driver-tier", Path("."))
+    raise AssertionError("expected failure for unknown driver profile")
+except (FileNotFoundError, OSError):
+    pass
+
+# 2. Full _load_scenario_and_run override precedence:
+#    al_slot overrides > eco overrides, and CLI set_overrides > slot overrides!
+captured["specs"].clear()
+captured["runs"].clear()
+mod._load_scenario_and_run(
+    Path(${JSON.stringify(scenFile)}),
+    "kinematic",
+    10.0,
+    ["B2:drive.topSpeed=5.9"],
+    [],
+    1,
+    [],
+    [],
+    Path(${JSON.stringify(ecoFile)}),
+    blue_alliance_path=Path(${JSON.stringify(alFile)}),
+    save_frames=False,
+)
+b1_run, b2_run = captured["runs"][0], captured["runs"][1]
+b1_spec, b2_spec = captured["specs"][0], captured["specs"][1]
+# B1: alliance slot overrides drive.topSpeed=4.4 (no CLI override), driver=experienced -> elite
+assert b1_spec["topSpeed"] == 4.4, b1_spec
+assert b1_run["driver"]["profile"] == "elite", b1_run["driver"]
+# B2: CLI set_override 5.9 beats alliance slot override 3.6, driver=novice -> rookie
+assert b2_spec["topSpeed"] == 5.9, b2_spec
+assert b2_run["driver"]["profile"] == "rookie", b2_run["driver"]
+
+# 3. Ecosystem-only run verifies eco.overrides & eco driver aliases
+captured["specs"].clear()
+captured["runs"].clear()
+mod._load_scenario_and_run(
+    Path(${JSON.stringify(scenFile)}),
+    "kinematic",
+    10.0,
+    ["B1:inputs.0.secondsPerPiece=0.19"],
+    [],
+    1,
+    [],
+    [],
+    Path(${JSON.stringify(ecoFile)}),
+    save_frames=False,
+)
+e1_run, e2_run = captured["runs"][0], captured["runs"][1]
+e1_spec, e2_spec = captured["specs"][0], captured["specs"][1]
+assert e1_spec["topSpeed"] == 3.3 and e1_spec["intakeS"] == 0.19, e1_spec
+assert e1_run["driver"]["profile"] == "veteran", e1_run["driver"]
+assert e2_spec["topSpeed"] == 3.1, e2_spec
+assert e2_run["driver"]["profile"] == "rookie", e2_run["driver"]
+print("REHEARSAL_PROP_OK")
+`;
+  const res = spawnSync(PYTHON, ['-B', '-c', pyCode], {encoding: 'utf8'});
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /REHEARSAL_PROP_OK/);
+});
+
+test('concept-tournament.mjs and concept-study-kernel.mjs enforce CP3b behavior pins, CP4 archetype coverage, and resolveRoleOverrides merging', async t => {
+  // Catches CP3b behavior/allowedBehaviors mismatch slipping past CP4, 100%-fallback multi-robot peer
+  // contexts failing to warn (non-strict) or block (strictArchetypes / --require-checkpoints), and
+  // resolveRoleOverrides failing to merge CP2 overrides or leaking swept pointer keys into variants.
+  const root = mkdtempSync(path.join(os.tmpdir(), 'kickoff-cp4-prop-e2e-'));
+  const origPython = process.env.PYTHON;
+  const origPythonPath = process.env.PYTHONPATH;
+  t.after(() => {
+    if (origPython === undefined) delete process.env.PYTHON;
+    else process.env.PYTHON = origPython;
+    if (origPythonPath === undefined) delete process.env.PYTHONPATH;
+    else process.env.PYTHONPATH = origPythonPath;
+    rmSync(root, {recursive: true, force: true});
+  });
+
+  const tree = buildFullCheckpointTree(root, {exploratory: false});
+  const behA = path.join(root, 'behaviors/cycler.json');
+  const behAllowed = path.join(root, 'behaviors/allowed.json');
+  const behBad = path.join(root, 'behaviors/bad.json');
+  writeFileSync(behAllowed, JSON.stringify({schema: 'agent-frc/role-policy@1', behaviors: [{module: 'score'}]}, null, 2) + '\n', 'utf8');
+  writeFileSync(behBad, JSON.stringify({schema: 'agent-frc/role-policy@1', behaviors: [{module: 'defend'}]}, null, 2) + '\n', 'utf8');
+
+  // Re-write CP2 with concrete overrides for arch-cycler
+  writeArchetypeApproval({
+    outPath: tree.cp2.outPath,
+    motionScopeFile: tree.cp1.outPath,
+    motionNarrativesFile: tree.nar.outPath,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Approve arch-cycler with topSpeed and intake overrides.',
+    archetypes: tree.cp2.document.archetypes,
+    tweaks: ['arch-cycler:topSpeedMps=4.8', 'arch-cycler:inputs.0.secondsPerPiece=0.31'],
+  });
+
+  // Re-write CP3a & CP3b pinning behavior + allowedBehaviors on turret
+  const metaEv = path.join(tree.kdir, 'meta-report.json');
+  const cp3a = writeRoleSelection({
+    outPath: tree.cp3a.outPath,
+    role: 'ranged-cycler',
+    title: 'Primary Ranged Cycler',
+    rationale: 'Best Nash share.',
+    evidenceFiles: [metaEv],
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    archetypesFile: tree.cp2.outPath,
+  });
+  writeCandidatePool({
+    outPath: tree.cp3b.outPath,
+    roleSelectionFile: cp3a.outPath,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Pin behavior and allowedBehaviors.',
+    candidates: [
+      {id: 'turret', name: 'Turret', concept: tree.botA, behavior: behA, allowedBehaviors: [behAllowed], betsOn: 'Ranged', givesUp: 'Complex'},
+      {id: 'placer', name: 'Placer', concept: tree.botB, betsOn: 'Simple', givesUp: 'Short range'},
+    ],
+  });
+
+  // Multi-robot scenario with unapproved peer fallback
+  const fallbackBot = path.join(root, 'concepts/fallback.json');
+  writeFileSync(fallbackBot, readFileSync(tree.botB));
+  const scenPath = path.join(root, 'multi-robot.json');
+  writeFileSync(scenPath, JSON.stringify({
+    id: 'multi-ctx',
+    robots: [
+      {id: 'B1', alliance: 'BLUE', slot: 1, bot: 'concepts/turret.json', behavior: 'behaviors/cycler.json'},
+      {id: 'B2', alliance: 'BLUE', slot: 2, bot: 'concepts/fallback.json', behavior: 'behaviors/bad.json'},
+      {id: 'R1', alliance: 'RED', slot: 1, bot: 'concepts/fallback.json', behavior: 'behaviors/bad.json'},
+    ],
+  }, null, 2) + '\n', 'utf8');
+
+  // Exported CP3a archetype ecosystem
+  const ecoPath = path.join(root, 'ecosystems/emergent-champion-mirror.json');
+  mkdirSync(path.dirname(ecoPath), {recursive: true});
+  writeFileSync(ecoPath, JSON.stringify({
+    schema: 'agent-frc/concept-ecosystem@1',
+    id: 'emergent-champion-mirror',
+    slots: {
+      B2: {bot: '../concepts/turret.json', behavior: '../behaviors/cycler.json', archetypeId: 'arch-cycler'},
+      R1: {bot: '../concepts/fallback.json', behavior: '../behaviors/bad.json', baselineControl: true},
+    },
+  }, null, 2) + '\n', 'utf8');
+
+  const botABytes = readFileSync(tree.botA);
+  const botBBytes = readFileSync(tree.botB);
+  const baseTopSpeed = JSON.parse(botABytes.toString('utf8')).drive.topSpeed.value;
+  const makeStudy = ({turretBehavior = behA, ecosystem = null, strictArchetypes = false, turretOverrides = undefined, sweepSpeed = false} = {}) => {
+    const studyPath = path.join(root, 'study.json');
+    const roleT = {
+      id: 'turret',
+      basis: 'Turret candidate',
+      concept: {file: 'concepts/turret.json', sha256: sha(botABytes)},
+      behavior: {file: path.relative(root, turretBehavior).split(path.sep).join('/'), sha256: sha(readFileSync(turretBehavior))},
+      archetype: 'arch-cycler',
+      ...(turretOverrides ? {overrides: turretOverrides} : {}),
+    };
+    const studyDoc = {
+      schema: 'agent-frc/concept-study@2',
+      id: 'cp4-prop-study',
+      side: 'blue',
+      roles: [
+        roleT,
+        {id: 'placer', basis: 'Placer candidate', concept: {file: 'concepts/placer.json', sha256: sha(botBBytes)}},
+      ],
+      ...(sweepSpeed ? {conceptSweeps: {defaults: false, axes: {turret: [{pointer: '/drive/topSpeed/value', values: [Math.max(1, baseTopSpeed - 1), baseTopSpeed, baseTopSpeed + 1]}]}}} : {}),
+      contexts: [{
+        id: 'multi',
+        scenario: 'multi-robot.json',
+        slot: 1,
+        basis: 'Multi-robot peer context.',
+        ...(ecosystem ? {ecosystem: {file: path.relative(root, ecosystem).split(path.sep).join('/'), sha256: sha(readFileSync(ecosystem))}} : {}),
+      }],
+      checkpoints: {
+        candidatePool: 'kickoff/candidate-pool.json',
+        roleSelection: 'kickoff/role-selection.json',
+        ...(strictArchetypes ? {strictArchetypes: true} : {}),
+      },
+    };
+    writeFileSync(studyPath, JSON.stringify(studyDoc, null, 2) + '\n', 'utf8');
+    return {studyPath, studyDoc};
+  };
+
+  // Control 1: CP3b behavior mismatch blocks CP4 even in non-strict mode.
+  const badBehStudy = makeStudy({turretBehavior: behBad, ecosystem: ecoPath});
+  const blockedBeh = await tournament.runTournament(badBehStudy.studyPath, {outDir: path.join(root, 'runs')});
+  assert.equal(blockedBeh.status, 'stopped');
+  assert.equal(blockedBeh.reason, 'checkpointsFailed');
+  assert.match(blockedBeh.checkpointCheck.issues.join(' '), /behavior/i);
+  assert.ok(blockedBeh.checkpointCheck.staleCheckpoints.includes('CP3b'));
+
+  // Control 2: allowedBehaviors match passes CP3b pin check.
+  const allowedStudy = makeStudy({turretBehavior: behAllowed, ecosystem: ecoPath});
+  const allowedCheck = validateCheckpointChain({
+    dir: tree.kdir,
+    upTo: 'CP3b',
+    studyRoles: allowedStudy.studyDoc.roles.map(r => ({
+      role: r.id, conceptSha256: r.concept.sha256, behaviorSha256: r.behavior?.sha256 ?? null,
+    })),
+    studyContextCheck: {study: allowedStudy.studyDoc, studyDir: root},
+    strictArchetypes: true,
+  });
+  assert.equal(allowedCheck.ok, true, allowedCheck.issues.join('; '));
+
+  // Control 3: 100%-fallback multi-robot peer context blocks under --require-checkpoints & strictArchetypes.
+  const fallbackStudy = makeStudy({turretBehavior: behA, ecosystem: null, strictArchetypes: false});
+  const blockedStrictFlag = await tournament.runTournament(fallbackStudy.studyPath, {
+    outDir: path.join(root, 'runs'),
+    requireCheckpoints: true,
+  });
+  assert.equal(blockedStrictFlag.status, 'stopped');
+  assert.equal(blockedStrictFlag.reason, 'checkpointsFailed');
+  assert.match(blockedStrictFlag.checkpointCheck.issues.join(' '), /No multi-robot context/i);
+
+  const fallbackStudyStrictCfg = makeStudy({turretBehavior: behA, ecosystem: null, strictArchetypes: true});
+  const blockedStrictCfg = await tournament.runTournament(fallbackStudyStrictCfg.studyPath, {
+    outDir: path.join(root, 'runs'),
+  });
+  assert.equal(blockedStrictCfg.status, 'stopped');
+  assert.equal(blockedStrictCfg.reason, 'checkpointsFailed');
+  assert.match(blockedStrictCfg.checkpointCheck.issues.join(' '), /No multi-robot context/i);
+
+  // Control 4: Exported CP3a archetype ecosystem satisfies inspectStudyArchetypeCoverage & strict check.
+  const ecoStudy = makeStudy({turretBehavior: behA, ecosystem: ecoPath, strictArchetypes: true});
+  const cov = inspectStudyArchetypeCoverage({
+    study: ecoStudy.studyDoc,
+    studyDir: root,
+    cp2Doc: tree.cp2.document,
+    cp2Dir: tree.kdir,
+  });
+  assert.equal(cov.multiRobotContextCount, 1);
+  assert.equal(cov.archetypeMatchedContextCount, 1);
+  assert.deepEqual(cov.unmatchedContexts, []);
+  const ecoCheck = validateCheckpointChain({
+    dir: tree.kdir,
+    upTo: 'CP3b',
+    studyContextCheck: {study: ecoStudy.studyDoc, studyDir: root},
+    strictArchetypes: true,
+  });
+  assert.equal(ecoCheck.ok, true, ecoCheck.issues.join('; '));
+  assert.deepEqual(ecoCheck.warnings, []);
+
+  // Control 5: resolveRoleOverrides merges CP2 overrides with explicit role.overrides (explicit wins).
+  const mergedOv = resolveRoleOverrides(
+    {id: 'turret', archetype: 'arch-cycler', overrides: {'inputs.0.secondsPerPiece': 0.22, 'mass.min': 48}},
+    root,
+    {kickoffDir: tree.kdir},
+  );
+  assert.ok(Number.isFinite(mergedOv['drive.topSpeed']));
+  assert.equal(mergedOv['inputs.0.secondsPerPiece'], 0.22);
+  assert.equal(mergedOv['mass.min'], 48);
+
+  // Control 6: Non-strict runTournament emits results.checkpointWarnings on 100%-fallback peer context,
+  // AND compareKernelConcepts sends merged overrides for base candidate while omitting swept pointer for variants.
+  const capturePath = path.join(root, 'eval-request.json');
+  const stubEvalDir = path.join(root, 'py-stub-eval');
+  mkdirSync(stubEvalDir, {recursive: true});
+  writeFileSync(path.join(stubEvalDir, 'sitecustomize.py'), `
+import json, os, sys
+args = sys.argv[1:]
+argv0 = sys.argv[0] if sys.argv else ""
+if argv0 == "-m" or ("game_model" in sys.argv and "robot" in sys.argv):
+    print(json.dumps({"readings": []}), flush=True)
+    os._exit(0)
+if "robot-limit-scope.py" in argv0:
+    print(json.dumps([]), flush=True)
+    os._exit(0)
+if "concept_study_eval.py" in argv0:
+    req_idx = args.index("--request") + 1
+    cmd = args[req_idx - 2]
+    req = json.loads(open(args[req_idx], encoding="utf-8").read())
+    rules = {"game": "synth", "season": "synth", "documents": {}, "eventContext": {"level": "qual", "events": []}}
+    if cmd == "inspect-basis":
+        print(json.dumps({"rules": rules, "firstSnapshotPath": None}), flush=True)
+        os._exit(0)
+    open(${JSON.stringify(capturePath)}, "w", encoding="utf-8").write(json.dumps(req))
+    cells = []
+    for ctx in req["contexts"]:
+        for cand in req["candidates"]:
+            cells.append({"role": cand["id"], "context": ctx["id"], "score": {"blue": 20, "red": 10}, "margin": 10.0, "trials": [{"seed": 1, "score": {"blue": 20, "red": 10}}]})
+    print(json.dumps({"status": "complete", "rules": rules, "contexts": [{"id": c["id"], "basis": c["basis"]} for c in req["contexts"]], "cells": cells, "plannedMatches": len(cells), "workers": 1}), flush=True)
+    os._exit(0)
+`, 'utf8');
+  process.env.PYTHON = PYTHON;
+  process.env.PYTHONPATH = stubEvalDir;
+  const warnStudy = makeStudy({
+    turretBehavior: behA,
+    ecosystem: null,
+    strictArchetypes: false,
+    turretOverrides: {'inputs.0.secondsPerPiece': 0.25},
+    sweepSpeed: true,
+  });
+  const warnRun = await tournament.runTournament(warnStudy.studyPath, {outDir: path.join(root, 'runs')});
+  assert.equal(warnRun.status, 'ok', warnRun.reason);
+  assert.ok(Array.isArray(warnRun.results.checkpointWarnings) && warnRun.results.checkpointWarnings.length >= 1, 'expected results.checkpointWarnings');
+  assert.match(warnRun.results.checkpointWarnings.join(' '), /No multi-robot context/i);
+  const capturedReq = JSON.parse(readFileSync(capturePath, 'utf8'));
+  const baseTurret = capturedReq.candidates.find(c => c.id === 'turret');
+  const varTurret = capturedReq.candidates.find(c => c.id.startsWith('turret@/drive/topSpeed/value='));
+  assert.ok(baseTurret?.overrides && Number.isFinite(baseTurret.overrides['drive.topSpeed']));
+  assert.equal(baseTurret.overrides['inputs.0.secondsPerPiece'], 0.25);
+  assert.ok(varTurret, 'expected swept speed variant candidate');
+  assert.equal(Object.hasOwn(varTurret.overrides ?? {}, 'drive.topSpeed'), false, 'swept pointer key must be omitted on variant');
+  assert.equal(varTurret.overrides?.['inputs.0.secondsPerPiece'], 0.25, 'non-swept merged override must remain on variant');
 });

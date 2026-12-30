@@ -11,6 +11,7 @@ import {compileConceptBot, fromSI, validateConceptBot} from './concept-bot.mjs';
 import {pinnedKernelRevision} from './game-runtime.mjs';
 import {
   computeCheckpointDelta,
+  normalizeDriverTier,
   writeArchetypeApproval,
   writeCandidatePool,
   writeMotionScope,
@@ -673,6 +674,8 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
     const existingArchPath = findFirstExisting(kickoffAbs, ['archetype-approval.json', 'archetypes.json']);
     const existingArchDoc = existingArchPath ? readJsonFile(existingArchPath) : null;
     const baseList = Array.isArray(existingArchDoc?.archetypes) ? structuredClone(existingArchDoc.archetypes) : [];
+    const origById = new Map(baseList.map(a => [a.id, a]));
+    const forwardedTweaks = [];
 
     let merged;
     if (Array.isArray(body.archetypes) && body.archetypes.length > 0) {
@@ -688,6 +691,7 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
             id,
             bot: botAbs,
             behavior: behAbs,
+            ...(inc.driverTier !== undefined ? {driverTier: normalizeDriverTier(inc.driverTier)} : {}),
             headline: inc.headline && typeof inc.headline === 'object' ? {...inc.headline} : {},
             studentTweaks: dedupeStrings(Array.isArray(inc.studentTweaks) ? inc.studentTweaks : []),
           };
@@ -696,6 +700,7 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
         merged = baseList.map(a => ({
           ...a,
           headline: a.headline && typeof a.headline === 'object' ? {...a.headline} : {},
+          overrides: a.overrides && typeof a.overrides === 'object' ? {...a.overrides} : undefined,
           studentTweaks: Array.isArray(a.studentTweaks) ? [...a.studentTweaks] : [],
         }));
         for (const inc of body.archetypes) {
@@ -703,11 +708,28 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
           const idx = merged.findIndex(a => a.id === id);
           if (idx >= 0) {
             const target = merged[idx];
+            const orig = origById.get(id);
             if (inc.name !== undefined) target.name = String(inc.name).trim();
             if (inc.roleSummary !== undefined) target.roleSummary = String(inc.roleSummary).trim();
-            if (inc.driverTier !== undefined) target.driverTier = String(inc.driverTier).trim();
+            if (inc.driverTier !== undefined) {
+              const normTier = normalizeDriverTier(inc.driverTier);
+              const prevTier = normalizeDriverTier(orig?.driverTier);
+              if (normTier !== prevTier) {
+                forwardedTweaks.push(`${id}:driverTier=${normTier}`);
+              }
+              target.driverTier = normTier;
+            }
             if (inc.headline && typeof inc.headline === 'object') {
+              const origHl = orig?.headline && typeof orig.headline === 'object' ? orig.headline : {};
+              for (const [k, v] of Object.entries(inc.headline)) {
+                if (String(v) !== String(origHl[k])) {
+                  forwardedTweaks.push(`${id}:${k}=${v}`);
+                }
+              }
               target.headline = {...target.headline, ...inc.headline};
+            }
+            if (inc.overrides && typeof inc.overrides === 'object') {
+              target.overrides = {...(target.overrides || {}), ...inc.overrides};
             }
             if (Array.isArray(inc.studentTweaks)) {
               target.studentTweaks = dedupeStrings([...target.studentTweaks, ...inc.studentTweaks]);
@@ -725,6 +747,7 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
               id,
               bot: botAbs,
               behavior: behAbs,
+              ...(inc.driverTier !== undefined ? {driverTier: normalizeDriverTier(inc.driverTier)} : {}),
               headline: inc.headline && typeof inc.headline === 'object' ? {...inc.headline} : {},
               studentTweaks: dedupeStrings(Array.isArray(inc.studentTweaks) ? inc.studentTweaks : []),
             });
@@ -735,6 +758,7 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
       merged = baseList.map(a => ({
         ...a,
         headline: a.headline && typeof a.headline === 'object' ? {...a.headline} : {},
+        overrides: a.overrides && typeof a.overrides === 'object' ? {...a.overrides} : undefined,
         studentTweaks: dedupeStrings(Array.isArray(a.studentTweaks) ? a.studentTweaks : []),
       }));
     }
@@ -743,20 +767,16 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
       throw new HttpError(400, 'CP2 requires at least one archetype.');
     }
 
-    // Apply tweak strings with deduped provenance entries.
+    // Validate explicit tweak strings and forward them plus headline/driverTier diffs to writeArchetypeApproval.
     const tweaks = Array.isArray(body.tweaks) ? body.tweaks : [];
     for (const raw of tweaks) {
       const m = /^([^:]+):([^=]+)=(.+)$/.exec(String(raw ?? '').trim());
       if (!m) throw new HttpError(400, `Invalid tweak "${raw}": expected <archetype-id>:<param>=<value>.`);
-      const [, archId, param, rawVal] = m;
-      const target = merged.find(a => a.id === archId.trim());
-      if (!target) throw new HttpError(400, `Tweak references unknown archetype "${archId}".`);
-      const cleanParam = param.trim();
-      const cleanVal = rawVal.trim();
-      const numVal = Number(cleanVal);
-      target.headline = target.headline && typeof target.headline === 'object' ? target.headline : {};
-      target.headline[cleanParam] = Number.isFinite(numVal) && cleanVal !== '' ? numVal : cleanVal;
-      target.studentTweaks = dedupeStrings([...(target.studentTweaks || []), `${cleanParam}=${cleanVal}`]);
+      const [, archId] = m;
+      if (!merged.find(a => a.id === archId.trim())) {
+        throw new HttpError(400, `Tweak references unknown archetype "${archId}".`);
+      }
+      forwardedTweaks.push(String(raw).trim());
     }
 
     const outPathTarget = path.join(kickoffAbs, 'archetype-approval.json');
@@ -768,7 +788,7 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
       who: body.who,
       rationale: body.rationale,
       archetypes: merged,
-      tweaks: [],
+      tweaks: dedupeStrings(forwardedTweaks),
     });
     const {rawState, payload} = buildLiveState();
     const {stepperHtml, sectionsHtml} = refreshIndexMarkers(resolvedRoot, rawState);
@@ -826,13 +846,24 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
     const modifiedConcepts = [];
     const nextById = new Map();
 
-    // Seed with existing candidates (re-pinned against current concept files on disk).
+    // Seed with existing candidates (re-pinned against current concept/behavior files on disk).
+    const resolveOptionalRef = (ref, label) => {
+      if (!ref) return undefined;
+      const rel = typeof ref === 'string' ? ref : ref?.file;
+      return rel ? resolveRefInside(kickoffAbs, projectRoot, rel, label) : undefined;
+    };
     for (const prev of existingPool?.candidates || []) {
-      const refFile = typeof prev.concept === 'string' ? prev.concept : prev.concept?.file;
-      const conceptAbs = refFile ? resolveRefInside(kickoffAbs, projectRoot, refFile, `candidate "${prev.id}" concept`) : null;
+      const conceptAbs = resolveOptionalRef(prev.concept, `candidate "${prev.id}" concept`);
+      const behaviorAbs = resolveOptionalRef(prev.behavior, `candidate "${prev.id}" behavior`);
+      const allowedBehAbs = Array.isArray(prev.allowedBehaviors) && prev.allowedBehaviors.length
+        ? prev.allowedBehaviors.map((b, i) => resolveOptionalRef(b, `candidate "${prev.id}" allowedBehaviors[${i}]`)).filter(Boolean)
+        : undefined;
       nextById.set(prev.id, {
         ...prev,
         concept: conceptAbs || prev.concept,
+        ...(behaviorAbs ? {behavior: behaviorAbs} : {}),
+        ...(allowedBehAbs?.length ? {allowedBehaviors: allowedBehAbs} : {}),
+        ...(prev.baselineControl === true ? {baselineControl: true} : {}),
       });
     }
 
@@ -891,10 +922,25 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
         }
       }
 
+      const behaviorRef = inc.behavior !== undefined ? inc.behavior : prev?.behavior;
+      const behaviorAbs = behaviorRef
+        ? resolveOptionalRef(behaviorRef, `candidate "${id}" behavior`)
+        : undefined;
+      const allowedBehSource = inc.allowedBehaviors !== undefined ? inc.allowedBehaviors : prev?.allowedBehaviors;
+      const allowedBehAbs = Array.isArray(allowedBehSource) && allowedBehSource.length
+        ? allowedBehSource.map((b, i) => resolveOptionalRef(b, `candidate "${id}" allowedBehaviors[${i}]`)).filter(Boolean)
+        : undefined;
+      const baselineControl = inc.baselineControl !== undefined
+        ? inc.baselineControl === true
+        : prev?.baselineControl === true;
+
       nextById.set(id, {
         id,
         name: inc.name !== undefined ? String(inc.name).trim() : (prev?.name ?? id),
         concept: conceptAbs,
+        ...(behaviorAbs ? {behavior: behaviorAbs} : {}),
+        ...(allowedBehAbs?.length ? {allowedBehaviors: allowedBehAbs} : {}),
+        ...(baselineControl ? {baselineControl: true} : {}),
         ...(checkReceipt ? {checkReceipt} : {}),
         betsOn: inc.betsOn !== undefined ? String(inc.betsOn).trim() : (prev?.betsOn ?? ''),
         givesUp: inc.givesUp !== undefined ? String(inc.givesUp).trim() : (prev?.givesUp ?? ''),

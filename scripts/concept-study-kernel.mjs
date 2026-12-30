@@ -1,7 +1,7 @@
 // Kernel CPython match evaluator & rules-basis verifier for agent-frc/concept-study@2.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -178,11 +178,59 @@ async function invokeEval(python, cmd, request, {timeoutMs = 300000, planned = 0
   }
 }
 
+export function resolveRoleOverrides(role, studyDir, {kickoffDir = null} = {}) {
+  const merged = {};
+  if (label(role?.archetype)) {
+    const candidates = [];
+    if (kickoffDir) candidates.push(path.resolve(kickoffDir));
+    if (studyDir) {
+      candidates.push(
+        path.resolve(studyDir),
+        path.join(path.resolve(studyDir), 'kickoff'),
+        path.join(path.dirname(path.resolve(studyDir)), 'kickoff'),
+      );
+    }
+    for (const dir of candidates) {
+      const cp2Path = path.join(dir, 'archetype-approval.json');
+      if (!existsSync(cp2Path)) continue;
+      try {
+        const cp2Doc = JSON.parse(readFileSync(cp2Path, 'utf8').replace(/^\uFEFF/, ''));
+        const arch = (Array.isArray(cp2Doc?.archetypes) ? cp2Doc.archetypes : []).find(a => a?.id === role.archetype);
+        if (arch?.overrides && typeof arch.overrides === 'object' && !Array.isArray(arch.overrides)) {
+          Object.assign(merged, arch.overrides);
+        }
+        break;
+      } catch {
+        // Ignore unreadable archetype-approval.json here; checkpoint validation owns reporting it.
+      }
+    }
+  }
+  if (role?.overrides !== undefined) {
+    if (!role.overrides || typeof role.overrides !== 'object' || Array.isArray(role.overrides)) {
+      throw Error('Candidate ' + (role?.id ?? '') + ' overrides must be a JSON object mapping dot-paths to values.');
+    }
+    Object.assign(merged, role.overrides);
+  }
+  return Object.keys(merged).length ? merged : null;
+}
+
+function variantOverridesFor(baseOverrides, variantRoleId) {
+  if (!baseOverrides || !Object.keys(baseOverrides).length) return null;
+  const atIdx = variantRoleId.indexOf('@');
+  if (atIdx < 0) return baseOverrides;
+  const rest = variantRoleId.slice(atIdx + 1);
+  const eqIdx = rest.indexOf('=');
+  if (eqIdx < 0) return baseOverrides;
+  const sweptDot = rest.slice(0, eqIdx).replace(/^\//, '').replace(/\/value$/, '').split('/').join('.');
+  const filtered = Object.fromEntries(Object.entries(baseOverrides).filter(([k]) => k !== sweptDot));
+  return Object.keys(filtered).length ? filtered : null;
+}
+
 export async function compareKernelConcepts(
   study,
   expansion,
   documents,
-  {dir, projectRoot, gameRuntime, maxMatches, allowLong, workers, budgetSeconds, outPath, strictQc, log = () => {}, runtimeResolver = resolveGameRuntime} = {},
+  {dir, projectRoot, gameRuntime, maxMatches, allowLong, workers, budgetSeconds, outPath, strictQc, kickoffDir = null, log = () => {}, runtimeResolver = resolveGameRuntime} = {},
 ) {
   if (study?.schema !== STUDY_SCHEMA || study.profile !== undefined || !label(study.id) || !['blue', 'red'].includes(study.side)) {
     throw Error('Supply an agent-frc/concept-study@2 concept study with an ID and focal side (blue or red).');
@@ -224,14 +272,25 @@ export async function compareKernelConcepts(
     throw Error('study.requireSoloFoundation must be a boolean when supplied.');
   }
 
+  const studyCpDir = kickoffDir ?? (
+    study.checkpoints?.candidatePool
+      ? path.dirname(path.resolve(dir, study.checkpoints.candidatePool))
+      : (study.checkpoints?.roleSelection ? path.dirname(path.resolve(dir, study.checkpoints.roleSelection)) : null)
+  );
   const behaviorByRole = new Map();
+  const overridesByRole = new Map();
   for (const role of studyRows(study.roles, 'candidate', 1, 8)) {
     if (
       !label(role.basis) ||
-      Object.keys(role).some(k => !['id', 'basis', 'concept', 'behavior', 'claims', 'limitEvidence'].includes(k))
+      Object.keys(role).some(k => !['id', 'basis', 'concept', 'behavior', 'claims', 'limitEvidence', 'archetype', 'overrides'].includes(k))
     ) {
       throw Error('Give candidate ' + role.id + ' a basis and concept pin.');
     }
+    if (role.archetype !== undefined && !label(role.archetype)) {
+      throw Error('Candidate ' + role.id + ' archetype must be a non-empty string id.');
+    }
+    const roleOv = resolveRoleOverrides(role, dir, {kickoffDir: studyCpDir});
+    if (roleOv) overridesByRole.set(role.id, roleOv);
     if (role.behavior !== undefined) {
       behaviorByRole.set(role.id, checkPin(dir, role.behavior, 'candidate ' + role.id + ' behavior'));
     }
@@ -472,12 +531,17 @@ export async function compareKernelConcepts(
     checkpointPath,
     studyKey,
     contexts,
-    candidates: activeCandidates.map(role => ({
-      id: role.id,
-      isVariant: !baseIdSet.has(role.id),
-      conceptDoc: expandedDocs.get(role.id),
-      behaviorPath: behaviorByRole.get(role.id) ?? behaviorByRole.get(role.id.split('@')[0]) ?? null,
-    })),
+    candidates: activeCandidates.map(role => {
+      const baseId = role.id.split('@')[0];
+      const baseOv = overridesByRole.get(role.id) ?? overridesByRole.get(baseId) ?? null;
+      return {
+        id: role.id,
+        isVariant: !baseIdSet.has(role.id),
+        conceptDoc: expandedDocs.get(role.id),
+        behaviorPath: behaviorByRole.get(role.id) ?? behaviorByRole.get(baseId) ?? null,
+        overrides: overridesByRole.has(role.id) ? baseOv : variantOverridesFor(baseOv, role.id),
+      };
+    }),
   }, {timeoutMs, planned, mode, allowLong: Boolean(allowLong), checkpointPath, log});
 
   if (evalOut.status === 'stopped') {
