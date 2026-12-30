@@ -4,10 +4,10 @@ import json
 import math
 from pathlib import Path
 
-from interface_consistency import inscribed_balls
-from mechanical_motion import bounds, common, distance, vec
-from mechanical_readiness import digest, named, number, pinned, read, require
-from placed_separation import direction
+from solid_primitives import inscribed_balls
+from solid_primitives import bounds, common, distance, vec
+from evidence_io import digest, named, number, pinned, read, require
+from solid_primitives import direction
 
 
 def interval(row, key):
@@ -86,7 +86,7 @@ def shared_ring(walls, neighbors, z, radius):
     from OCP.GeomAbs import GeomAbs_Circle
     from OCP.TopAbs import TopAbs_EDGE
     from OCP.TopoDS import TopoDS
-    from stock_sections import entities
+    from solid_primitives import entities
     other = [edge for face in neighbors for edge in entities(face, TopAbs_EDGE)]
     arcs = []
     for face in walls:
@@ -117,7 +117,7 @@ def complete_wall(faces, lo, hi, r0, r1):
     from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line, GeomAbs_Cylinder
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_WIRE
     from OCP.TopoDS import TopoDS
-    from stock_sections import entities
+    from solid_primitives import entities
     arcs = []
     for face in faces:
         if len(list(entities(face, TopAbs_WIRE))) != 1:
@@ -167,7 +167,7 @@ def trace_bore(host, radius, grip, *, through=False):
     from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Cone
     from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
     from OCP.TopoDS import TopoDS
-    from stock_sections import entities
+    from solid_primitives import entities
     cylinders, cones, entrances, shoulders = {}, {}, {}, []
     for part in entities(host,TopAbs_FACE):
         face = TopoDS.Face(part)
@@ -241,7 +241,7 @@ def closed_flat_floor(host, walls, end, radius):
     from OCP.BRepGProp import BRepGProp
     from OCP.GProp import GProp_GProps
     from OCP.TopAbs import TopAbs_EDGE
-    from stock_sections import entities
+    from solid_primitives import entities
     candidates = [face for face,_ in planar_faces(host,[end,end],-1)]
     edges_seen = []
     def edge_id(edge):
@@ -511,7 +511,7 @@ def review(root, inventory, shapes, step_sha, *, owners=None):
 
 
 if __name__ == "__main__":
-    from showcase_contacts import load_solids
+    from solid_primitives import load_solids
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("step", type=Path)

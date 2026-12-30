@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from mechanical_readiness import digest, named, number, pinned, read, require
+from evidence_io import digest, named, number, pinned, read, require
 
 
 BASES = {"measured", "supplier-nominal", "density-model", "model-assumption", "unknown"}
@@ -45,7 +45,7 @@ def placed_properties(root, reference, members):
     from OCP.BRepGProp import BRepGProp
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.GProp import GProp_GProps
-    from showcase_contacts import load_solids
+    from solid_primitives import load_solids
     step_ref = reference["step"]
     file = pinned(root, step_ref)
     ids = {}

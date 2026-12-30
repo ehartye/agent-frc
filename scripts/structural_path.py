@@ -5,8 +5,8 @@ import math
 from pathlib import Path
 import sys
 
-from mechanical_readiness import named,number,pinned,project_path,read,require
-from showcase_contacts import box_gap
+from evidence_io import named, number, pinned, project_path, read, require
+from solid_primitives import box_gap
 
 
 def route_exists(route,edges):
@@ -36,11 +36,13 @@ def potential(route,boxes):
 
 
 def evaluate(root,route,shapes,approved,anchor,archive,step,*,masses=None):
-    from support_equilibrium import applied,bearing_cells,properties,solve
+    from support_equilibrium import applied, bearing_cells, solve
+    from solid_primitives import properties
     import numpy as np
     permitted={"archiveSha256","stepSha256","configuration","case","loaded","chassis","members","direction","loadN","interfaces","appliedForces","appliedMomentsNmm","gravityMmS2","loadStates","historyLaw"}
     require(set(route)<=permitted,"Unrecognized structural operating condition or load model")
-    from mechanical_motion import bearing_area,common,distance,vec
+    from mechanical_motion import bearing_area
+    from solid_primitives import common, distance, vec
     require(route["archiveSha256"]==archive and route["stepSha256"]==step and route["chassis"]==anchor
             and set(route["members"])<=shapes.keys() and named(route["case"]),"Structural load route names another native issue, body or anchor")
     norm=route["direction"];demand=route["loadN"]

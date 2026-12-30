@@ -4,10 +4,11 @@ import json
 import math
 from pathlib import Path
 
-from mechanical_readiness import number, pinned, read, require
-from mechanical_motion import bounds
-from placed_separation import direction
-from stock_sections import entities, section_operation
+from evidence_io import number, pinned, read, require
+from solid_primitives import bounds
+from solid_primitives import direction
+from solid_primitives import entities
+from stock_sections import section_operation
 
 
 def measure(shape, case):
@@ -88,7 +89,7 @@ def measure(shape, case):
 
 
 def run(root, plan):
-    from showcase_contacts import load_solids
+    from solid_primitives import load_solids
     require(plan.get("schema") == "agent-frc/section-bending@1", "Expected a registered bending section plan")
     step = pinned(root,plan["step"])
     source = read(pinned(root,plan["loadCases"]))

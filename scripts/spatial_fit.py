@@ -105,7 +105,7 @@ def placed_sections(shapes, pair, region):
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
     from OCP.gp import gp_Ax2,gp_Dir,gp_Pnt
-    from component_shape import volume
+    from solid_primitives import volume
     def checked(s):
         if s.IsNull() or not BRepCheck_Analyzer(s).IsValid():
             raise ValueError("Invalid placed intersection topology")
@@ -192,7 +192,7 @@ def forbidden_probes(commission):
 
 
 def placed_forbidden(shapes, pair, commission):
-    from interface_consistency import inscribed_balls
+    from solid_primitives import inscribed_balls
     results = []
     for probe in forbidden_probes(commission):
         try:
@@ -249,7 +249,7 @@ def native_result(observation,commission):
 
 
 def review(root, cases, shapes, mapping, census, archive_sha, step_sha, configuration, allowance):
-    from mechanical_readiness import digest, named, require
+    from evidence_io import digest, named, require
     if not isinstance(cases,list):
         raise ValueError("Register spatial fits as a list")
     results=[]

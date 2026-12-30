@@ -3,10 +3,10 @@ import math
 from itertools import product
 import numpy as np
 
-from mechanical_readiness import require,number
-from mechanical_motion import bounds,distance,vec
-from release_onset import rigid,position
-from release_animation import rotation_vector
+from evidence_io import require, number
+from solid_primitives import bounds, distance, vec
+from release_onset import rigid, position
+from kinematic_math import rotation_vector
 
 
 def skew(v):

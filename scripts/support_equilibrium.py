@@ -4,17 +4,9 @@ import math
 from itertools import product
 import numpy as np
 
-from mechanical_readiness import require,number
-from mechanical_motion import common,distance,bounds,vec
-
-
-def properties(shape,volume=False):
-    from OCP.BRepGProp import BRepGProp
-    from OCP.GProp import GProp_GProps
-    g=GProp_GProps()
-    if volume:BRepGProp.VolumeProperties_s(shape,g,True)
-    else:BRepGProp.SurfaceProperties_s(shape,g)
-    return g.Mass(),list(g.CentreOfMass().Coord())
+from evidence_io import require, number
+from solid_primitives import common, distance, bounds, vec
+from solid_primitives import properties
 
 
 def bearing_cells(a,b,direction,pressure):
@@ -180,7 +172,7 @@ def applied(route,members,center_mass):
 
 def observed_supports(root,study):
     """Screen force/moment compatibility of directly observed, parallel finite seats."""
-    from mechanical_readiness import read,pinned,digest
+    from evidence_io import read, pinned, digest
     raw=read(pinned(root,study["observation"]))
     require(raw["archiveSha256"]==digest(pinned(root,study["archive"])) and
             raw["stepSha256"]==digest(pinned(root,study["step"])), "Support observation is for another native issue")

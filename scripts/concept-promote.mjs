@@ -12,10 +12,10 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { toSI } from './concept-bot.mjs';
 
+import {readJson, posix} from './lib/io-utils.mjs';
+
 const PHASES = ['acquire', 'retain', 'transfer', 'deliver', 'reset', 'endgame', 'park', 'service'];
 const USAGE = 'Usage: node "' + fileURLToPath(import.meta.url) + '" SELECTION.json --release MAJOR.MINOR [--design-name NAME] [--out-dir DIR] [--requirements FILE]';
-const posix = file => file.split(path.sep).join('/');
-const readJson = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 
 function resolvePinned(projectRoot, baseDir, ref) {
   const rel = typeof ref === 'string' ? ref : ref?.file;

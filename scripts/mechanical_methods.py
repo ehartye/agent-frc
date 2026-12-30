@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from mechanical_readiness import digest,named,pinned,project_path,read,require
+from evidence_io import digest, named, pinned, project_path, read, require
 
 PLUGIN=Path(__file__).resolve().parents[1]
 

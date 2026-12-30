@@ -7,11 +7,11 @@ from pathlib import Path
 import sys
 import numpy as np
 
-from component_shape import proper_rotation
-from mechanical_readiness import named,number,pinned,project_path,read,require
-from mechanical_motion import bounds,common,distance,vec
-from release_animation import rotation_vector
-from showcase_contacts import load_solids
+from solid_primitives import proper_rotation
+from evidence_io import named, number, pinned, project_path, read, require
+from solid_primitives import bounds, common, distance, vec
+from kinematic_math import rotation_vector
+from solid_primitives import load_solids
 
 
 def rigid(matrix):

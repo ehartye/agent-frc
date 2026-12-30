@@ -1,9 +1,9 @@
 """Reconcile commissioned mounting features with measured Fusion placement and the issued solid surface."""
 import math
 import numpy as np
-from component_shape import proper_rotation
-from mechanical_motion import distance,vec
-from mechanical_readiness import named,number,require
+from solid_primitives import proper_rotation
+from solid_primitives import distance, vec
+from evidence_io import named, number, require
 
 
 def verify(plan,registered,rows,shapes,*,purchased=()):
@@ -46,7 +46,7 @@ def verify(plan,registered,rows,shapes,*,purchased=()):
 
 def observe(root,study):
     """Screen saved physical landmarks when only a partial native inspection is available."""
-    from mechanical_readiness import pinned,read,digest
+    from evidence_io import pinned, read, digest
     raw=read(pinned(root,study["observation"]))
     def select(pointer):
         require(pointer.startswith("/"),"Need a JSON pointer into the native readback")
@@ -83,7 +83,7 @@ def observe(root,study):
 if __name__=="__main__":
     import argparse,json,sys
     from pathlib import Path
-    from mechanical_readiness import project_path,read
+    from evidence_io import project_path, read
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("root",type=Path);ap.add_argument("study");args=ap.parse_args()
     try:
         root=args.root.resolve();study=read(project_path(root,args.study))

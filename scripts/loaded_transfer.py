@@ -4,14 +4,15 @@ import json
 import math
 from pathlib import Path
 import sys
-from mechanical_readiness import digest,named,number,pinned,project_path,read,require
-from mechanical_motion import bounds,distance,evaluate,transform
-from showcase_contacts import load_solids
+from evidence_io import digest, named, number, pinned, project_path, read, require
+from solid_primitives import bounds, distance
+from mechanical_motion import evaluate, transform
+from solid_primitives import load_solids
 
 
 def replay(root,study,*,motion_model=None,mission=None):
     require(study.get("schema")=="agent-frc/loaded-transfer@1" and named(study.get("id")),"Missing loaded duty")
-    from transfer_trajectory import keys
+    from kinematic_math import keys
     keys(study,set("schema id step piece basis gravityMmS2 traceToleranceMm cases stock executionInventory".split()),"loaded study")
     keys(study["piece"],{"id","solid","file"},"admitted article")
     step=pinned(root,study["step"]);piece=study["piece"];shape=pinned(root,piece["file"])
@@ -58,7 +59,7 @@ def replay(root,study,*,motion_model=None,mission=None):
         def placed(shape,offset):return transform(shape,[{"kind":"translation","travelMm":offset}],1)
         def installed_at(frame,name):
             if motion_model and motion_model.get("linked") and not motion_error:
-                from linked_motion import segment_ops,coordinates
+                from linked_motion import segment_ops, coordinates
                 lm=motion_model["linked"];n=lm["owners"][name]
                 ops=segment_ops(lm,lm["paths"][n],lm["saved"],coordinates(motion_model,frame))
                 return transform(actual[name],ops,1)

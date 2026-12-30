@@ -20,24 +20,7 @@ const evalScript = fileURLToPath(new URL('./concept_study_eval.py', import.meta.
 const robotScopeScript = fileURLToPath(new URL('./robot-limit-scope.py', import.meta.url));
 const supportedSweeps = /^\/(drive\/(topSpeed|strafeSpeed|accel|rotation)|inputs\/\d+\/secondsPerPiece|storage\/(capacity\/[^/]+|transferTime)|outputs\/\d+\/(secondsPerPiece|successFraction|place\/liftRate|ranged\/firesWhileMoving\/successFraction)|endgame\/climbTime)\/value$/;
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-
-function checkPin(baseDir, ref, what) {
-  if (!ref || typeof ref !== 'object' || !label(ref.file) || !/^[a-f0-9]{64}$/.test(ref.sha256 ?? '')) {
-    throw Error(what + ' must be pinned as {file, sha256}.');
-  }
-  const file = path.resolve(baseDir, ref.file);
-  let bytes;
-  try {
-    bytes = readFileSync(file);
-  } catch {
-    throw Error(what + ' file ' + ref.file + ' cannot be read.');
-  }
-  if (sha256(bytes) !== ref.sha256) {
-    throw Error('Evidence digest changed for ' + ref.file + ' (' + what + ').');
-  }
-  return file;
-}
+import {assertPin as checkPin, readJson, sha256} from './lib/io-utils.mjs';
 
 function checkProjectPin(projectRoot, ref, what) {
   if (!ref || typeof ref !== 'object' || !label(ref.path) || !/^[a-f0-9]{64}$/.test(ref.sha256 ?? '')) {
@@ -193,14 +176,18 @@ export function resolveRoleOverrides(role, studyDir, {kickoffDir = null} = {}) {
       const cp2Path = path.join(dir, 'archetype-approval.json');
       if (!existsSync(cp2Path)) continue;
       try {
-        const cp2Doc = JSON.parse(readFileSync(cp2Path, 'utf8').replace(/^\uFEFF/, ''));
+        const cp2Doc = readJson(cp2Path);
         const arch = (Array.isArray(cp2Doc?.archetypes) ? cp2Doc.archetypes : []).find(a => a?.id === role.archetype);
         if (arch?.overrides && typeof arch.overrides === 'object' && !Array.isArray(arch.overrides)) {
           Object.assign(merged, arch.overrides);
         }
         break;
-      } catch {
-        // Ignore unreadable archetype-approval.json here; checkpoint validation owns reporting it.
+      } catch (err) {
+        if (err?.code === 'ENOENT' || err instanceof SyntaxError) {
+          // Ignore missing or unreadable archetype-approval.json here; checkpoint validation owns reporting it.
+        } else {
+          throw err;
+        }
       }
     }
   }

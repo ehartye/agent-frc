@@ -4,7 +4,8 @@ import json
 import os
 import sys
 
-from mechanical_readiness import digest, fill_digests, pinned, project_path, read, require, review, scan
+from evidence_io import digest, fill_digests, pinned, project_path, read, require
+from mechanical_readiness import review, scan
 
 
 def verify_candidate(root, study_path, source, derivatives, native=None, receipt=None, distribute_source=False):

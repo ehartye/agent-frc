@@ -1,5 +1,5 @@
 """Compare the selected vendor's current purchased configuration with the as-drawn supplier model."""
-from mechanical_readiness import digest,named,pinned,read,require
+from evidence_io import digest, named, pinned, read, require
 
 
 def compare(root,article):

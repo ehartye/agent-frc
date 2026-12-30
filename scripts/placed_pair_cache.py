@@ -6,16 +6,14 @@ import math
 from pathlib import Path
 import re
 
-from component_shape import boolean_measure
+from solid_primitives import boolean_measure
 from fusion_authority import register_path, verify
-from mechanical_motion import bearing_area, distance
-from mechanical_readiness import digest, named, pinned, read, require
+from mechanical_motion import bearing_area
+from solid_primitives import distance
+from evidence_io import digest, named, pinned, read, require
 from placed_solid_identity import binary_solid
-from showcase_contacts import load_solids
-
-
-def encoded(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+from solid_primitives import load_solids
+from evidence_io import encoded
 
 
 def binding(root, plan):

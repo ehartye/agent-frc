@@ -1,5 +1,5 @@
 """Follow the pinned governing records of a separately qualified load path."""
-from mechanical_readiness import number, pinned, read, require
+from evidence_io import number, pinned, read, require
 
 
 def verify(root, refs, pair, archive, step, configuration, require_measurement=False):

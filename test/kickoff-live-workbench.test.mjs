@@ -917,3 +917,20 @@ test('CP3b behavior pinning, partial preservation, and CP4 studyRoles/studyConte
   assert.equal(shaPairCov.multiRobotContextCount, 1);
   assert.equal(shaPairCov.archetypeMatchedContextCount, 1);
 });
+
+test('Live workbench wraps CP1, CP2, and CP3b approval panels in cp-wb-drawer with auto-open helper', () => {
+  // Catches regression to always-visible approval panels or missing auto-expand logic when unapproved/stale.
+  const clientSrc = readFileSync(new URL('../scripts/kickoff-workbench-client.mjs', import.meta.url), 'utf8');
+  assert.match(clientSrc, /function cpNeedsApproval\(key\)/);
+  assert.match(clientSrc, /return Boolean\(cp\.stale \|\| !cp\.present \|\| cp\.status !== 'approved'\)/);
+  for (const [fn, openVar, approveLabel, editLabel] of [
+    ['cp1', 'cp1Open', 'Approve Scope (CP1)', 'Edit / Re-Confirm Scope (CP1)'],
+    ['cp2', 'cp2Open', 'Approve Archetypes (CP2)', 'Edit / Re-Confirm Archetypes (CP2)'],
+    ['cp3b', 'cp3bOpen', 'Approve Candidate Pool (CP3b)', 'Edit / Re-Confirm Candidate Pool (CP3b)'],
+  ]) {
+    assert.ok(clientSrc.includes(`var ${openVar} = cpNeedsApproval('${fn}');`), `missing cpNeedsApproval('${fn}')`);
+    assert.ok(clientSrc.includes(`open: ${openVar}`), `missing open: ${openVar}`);
+    assert.ok(clientSrc.includes(approveLabel), `missing ${approveLabel}`);
+    assert.ok(clientSrc.includes(editLabel), `missing ${editLabel}`);
+  }
+});

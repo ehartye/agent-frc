@@ -1,6 +1,6 @@
 """Reconcile installed body identities, measured native interference and declared operating poses."""
 from pathlib import Path
-from mechanical_readiness import digest,named,number,pinned,read,require
+from evidence_io import digest, named, number, pinned, read, require
 
 
 def staged_census(digest_value):
@@ -114,7 +114,7 @@ def verify_stage(census, base, registered, anchor, tolerance, connections):
         matrices[solid] = (np.asarray(baseline[key]).reshape(4,4), np.asarray(body["worldTransform"]).reshape(4,4))
         motion[solid] = float(np.max(np.linalg.norm(observed-parked,axis=1)))
     require(anchor in motion and motion[anchor] <= tolerance, "Fixed chassis moved in the observed native pose")
-    from assembly_kinematics import relative_errors
+    from kinematic_math import relative_errors
     for group in changed:
         pairs = [edge["pair"] for edge in connections if edge.get("jointGroup") == group]
         require(pairs, f"Joint {group} has no registered material pair for observed travel")
@@ -166,8 +166,8 @@ def check_pose(root,study,c,registered,nominal,cold_shapes,find,missing):
             else:
                 from OCP.gp import gp_Trsf
                 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
-                from mechanical_motion import bounds
-                from showcase_contacts import load_solids
+                from solid_primitives import bounds
+                from solid_primitives import load_solids
                 if not cold_shapes:
                     cold_shapes.update(load_solids(pinned(root,study["step"]))[0])
                 a=gp_Trsf();b=gp_Trsf();a.SetValues(*m0[:12]);b.SetValues(*m1[:12])

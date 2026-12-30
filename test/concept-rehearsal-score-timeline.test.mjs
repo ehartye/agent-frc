@@ -307,8 +307,9 @@ with tempfile.TemporaryDirectory() as td:
 
   // Failing control (Hardening R1 Finding 2): extract_human_mannequins fallback must narrow to except ImportError (not broad except Exception)
   const rehearsalSrc = readFileSync(path.join(ROOT, 'scripts', 'concept_rehearsal.py'), 'utf8');
+  const rehearsalReplaySrc = readFileSync(path.join(ROOT, 'scripts', 'concept_rehearsal_replay.py'), 'utf8');
   assert.match(
-    rehearsalSrc,
+    rehearsalReplaySrc,
     /from frc_design_kernel\.trials\.concept_stations import extract_human_mannequins[\s\S]{0,200}except ImportError:/,
     'extract_human_mannequins fallback must catch ImportError only, not broad Exception',
   );

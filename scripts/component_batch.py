@@ -8,13 +8,10 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 
-from component_shape import compare_components, proper_rotation
-from mechanical_readiness import digest, named, number, pinned, read, require
-
-
-def encoded(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
-                      separators=(",", ":")).encode("utf-8")
+from component_shape import compare_components
+from solid_primitives import proper_rotation
+from evidence_io import digest, named, number, pinned, read, require
+from evidence_io import encoded
 
 
 def collector():

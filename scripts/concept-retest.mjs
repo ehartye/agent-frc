@@ -12,10 +12,9 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { fromSI } from './concept-bot.mjs';
 import { runTournament } from './concept-tournament.mjs';
 
+import {readJson, posix, sha256 as hash} from './lib/io-utils.mjs';
+
 const USAGE = 'Usage: node "' + fileURLToPath(import.meta.url) + '" SELECTION.json --judgement JUDGEMENT.json [--out DIR] [--game-runtime DIRECTORY]';
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const posix = file => file.split(path.sep).join('/');
-const readJson = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 
 function findLatestVerdict(recordsDir) {
   if (!existsSync(recordsDir)) throw Error('Records folder does not exist: ' + recordsDir);

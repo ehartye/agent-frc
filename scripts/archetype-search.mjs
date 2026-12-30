@@ -4,6 +4,7 @@ import {existsSync, mkdirSync, readFileSync, statSync, writeFileSync} from 'node
 import {dirname, isAbsolute, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual, parseArgs} from 'node:util';
+import {readJson as readJsonFile} from './lib/io-utils.mjs';
 
 const SCHEMA = 'archetype-search/v1';
 const REQUEST_KEYS = ['schema', 'before', 'grades', 'limit', 'piece', 'tolerances', 'conditions', 'knees', 'proposals'];
@@ -170,8 +171,7 @@ function toSlug(raw) {
 }
 
 function readJson(file) {
-  if (statSync(file).size > MAX_FILE_BYTES) throw Error(`File exceeds 5 MiB: ${file}`);
-  return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  return readJsonFile(file, {maxBytes: MAX_FILE_BYTES});
 }
 
 function checkUnknownKeys(obj, allowed, label) {

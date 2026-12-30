@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from mechanical_readiness import digest, number, pinned, read, require
+from evidence_io import digest, number, pinned, read, require
 
 
 def summarize(root, selection):

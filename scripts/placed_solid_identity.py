@@ -5,11 +5,12 @@ from io import BytesIO
 import json
 from pathlib import Path
 
-from component_shape import measured_difference, proper_rotation, volume
+from component_shape import measured_difference
+from solid_primitives import proper_rotation, volume
 from mechanical_methods import pointer
-from mechanical_readiness import named, pinned, read, require
-from showcase_contacts import load_solids
-from stock_sections import entities
+from evidence_io import named, pinned, read, require
+from solid_primitives import load_solids
+from solid_primitives import entities
 
 
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]

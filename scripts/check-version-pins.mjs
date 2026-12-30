@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
+import {posix} from './lib/io-utils.mjs';
+
 export const USAGE = 'Usage: node scripts/check-version-pins.mjs [--root DIR] [--release] [--json]';
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
@@ -22,8 +24,6 @@ const MARKETPLACE_MANIFESTS = [
   '.claude-plugin/marketplace.json',
   '.agents/plugins/marketplace.json',
 ];
-
-const posix = file => file.split(path.sep).join('/');
 
 function walkFiles(dir, root, filter, out = []) {
   if (!fs.existsSync(dir)) return out;

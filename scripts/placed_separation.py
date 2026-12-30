@@ -4,16 +4,7 @@ import json
 import math
 import sys
 from pathlib import Path
-
-
-def direction(values):
-    if (not isinstance(values, (tuple, list)) or len(values) != 3 or
-            not all(type(v) in (float, int) and math.isfinite(v) for v in values)):
-        raise ValueError("Use three finite world-space direction components")
-    length = math.hypot(*values)
-    if not math.isfinite(length) or length == 0:
-        raise ValueError("Use a nonzero projection direction")
-    return tuple(v / length for v in values)
+from solid_primitives import direction
 
 
 def registered_axes(rows, shapes):
@@ -84,7 +75,7 @@ def projected_clearance(shapes, pair, axes, clearance_mm=0):
 
 def main():
     import argparse
-    from showcase_contacts import load_solids
+    from solid_primitives import load_solids
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", type=Path)

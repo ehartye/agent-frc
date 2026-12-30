@@ -93,6 +93,7 @@
       "project-ci.test.mjs",
       "project-layout-evidence.test.mjs",
       "public-fusion-handoff.test.mjs",
+      "python-import-cycles.test.mjs",
       "refinement-evidence.test.mjs",
       "release-height.test.mjs",
       "replay-chapters.test.mjs",

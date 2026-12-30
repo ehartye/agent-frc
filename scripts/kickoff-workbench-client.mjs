@@ -377,6 +377,13 @@ function kickoffWorkbenchClientMain() {
     return Number.isFinite(n) && s !== '' ? n : s;
   }
 
+  function cpNeedsApproval(key) {
+    var st = (live && live.state) || {};
+    var cp = st.checkpoints && st.checkpoints[key];
+    if (!cp) return true;
+    return Boolean(cp.stale || !cp.present || cp.status !== 'approved');
+  }
+
   function mountCp1() {
     var section = document.getElementById('cp1-motions');
     if (!section) return;
@@ -535,11 +542,15 @@ function kickoffWorkbenchClientMain() {
         }, saveBtn);
       },
     });
-    section.appendChild(el('div', {className: 'cp-wb-panel', 'data-wb-only': 'true'}, [
-      el('div', {className: 'cp-wb-field'}, [el('label', {textContent: 'CP1 scope rationale'}), rationaleEl]),
-      el('div', {className: 'cp-wb-panel-row'}, [
-        el('span', {className: 'cp-wb-note', textContent: 'Writes kickoff/motion-scope.json and flags downstream checkpoints stale if changed.'}),
-        saveBtn,
+    var cp1Open = cpNeedsApproval('cp1');
+    section.appendChild(el('details', {className: 'cp-wb-drawer', 'data-wb-only': 'true', open: cp1Open}, [
+      el('summary', {textContent: cp1Open ? 'Approve Scope (CP1)' : 'Edit / Re-Confirm Scope (CP1)'}),
+      el('div', {className: 'cp-wb-drawer-body'}, [
+        el('div', {className: 'cp-wb-field'}, [el('label', {textContent: 'CP1 scope rationale'}), rationaleEl]),
+        el('div', {className: 'cp-wb-panel-row'}, [
+          el('span', {className: 'cp-wb-note', textContent: 'Writes kickoff/motion-scope.json and flags downstream checkpoints stale if changed.'}),
+          saveBtn,
+        ]),
       ]),
     ]));
   }
@@ -846,11 +857,15 @@ function kickoffWorkbenchClientMain() {
         }, saveBtn);
       },
     });
-    section.appendChild(el('div', {className: 'cp-wb-panel', 'data-wb-only': 'true'}, [
-      el('div', {className: 'cp-wb-field'}, [el('label', {textContent: 'CP2 archetype rationale'}), rationaleEl]),
-      el('div', {className: 'cp-wb-panel-row'}, [
-        el('span', {className: 'cp-wb-note', textContent: 'Writes kickoff/archetype-approval.json with tweak provenance and checks downstream staleness.'}),
-        saveBtn,
+    var cp2Open = cpNeedsApproval('cp2');
+    section.appendChild(el('details', {className: 'cp-wb-drawer', 'data-wb-only': 'true', open: cp2Open}, [
+      el('summary', {textContent: cp2Open ? 'Approve Archetypes (CP2)' : 'Edit / Re-Confirm Archetypes (CP2)'}),
+      el('div', {className: 'cp-wb-drawer-body'}, [
+        el('div', {className: 'cp-wb-field'}, [el('label', {textContent: 'CP2 archetype rationale'}), rationaleEl]),
+        el('div', {className: 'cp-wb-panel-row'}, [
+          el('span', {className: 'cp-wb-note', textContent: 'Writes kickoff/archetype-approval.json with tweak provenance and checks downstream staleness.'}),
+          saveBtn,
+        ]),
       ]),
     ]));
   }
@@ -1073,11 +1088,15 @@ function kickoffWorkbenchClientMain() {
         }, saveBtn);
       },
     });
-    poolWrap.appendChild(el('div', {className: 'cp-wb-panel', 'data-wb-only': 'true'}, [
-      el('div', {className: 'cp-wb-field'}, [el('label', {textContent: 'CP3b candidate pool rationale'}), rationaleEl]),
-      el('div', {className: 'cp-wb-panel-row'}, [
-        el('label', {className: 'cp-wb-check'}, [rerunCheck, 'Re-run concept:check on save']),
-        saveBtn,
+    var cp3bOpen = cpNeedsApproval('cp3b');
+    poolWrap.appendChild(el('details', {className: 'cp-wb-drawer', 'data-wb-only': 'true', open: cp3bOpen}, [
+      el('summary', {textContent: cp3bOpen ? 'Approve Candidate Pool (CP3b)' : 'Edit / Re-Confirm Candidate Pool (CP3b)'}),
+      el('div', {className: 'cp-wb-drawer-body'}, [
+        el('div', {className: 'cp-wb-field'}, [el('label', {textContent: 'CP3b candidate pool rationale'}), rationaleEl]),
+        el('div', {className: 'cp-wb-panel-row'}, [
+          el('label', {className: 'cp-wb-check'}, [rerunCheck, 'Re-run concept:check on save']),
+          saveBtn,
+        ]),
       ]),
     ]));
   }

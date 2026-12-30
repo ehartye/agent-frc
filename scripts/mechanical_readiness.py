@@ -10,25 +10,7 @@ import zipfile
 
 from kernel_layout.files import digest, named, number, pinned, project_path, read, require
 from showcase_contacts import candidate_pairs, measure
-
-
-def fill_digests(root, node):
-    """Give every file reference written without a SHA-256 the digest of the file it names, in place.
-
-    A study, roster or plan names its files by project-relative path. The checker reads each one here, before any
-    comparison, so the fields that repeat a digest downstream hold the one that was read."""
-    if isinstance(node, dict):
-        name = node.get("file")
-        if named(name) and node.get("sha256") is None and not Path(name).is_absolute():
-            target = (root/name).resolve()
-            if target.is_relative_to(root) and target.is_file():
-                node["sha256"] = digest(target)
-        for value in node.values():
-            fill_digests(root, value)
-    elif isinstance(node, list):
-        for value in node:
-            fill_digests(root, value)
-    return node
+from evidence_io import fill_digests, scope_digest, inspect_archive
 
 
 def components(nodes, edges):
@@ -51,11 +33,6 @@ def components(nodes, edges):
     return groups
 
 
-def scope_digest(study):
-    frozen={k:v for k,v in study.items() if k not in ("coverage","distribution","geometry")}
-    return sha256(json.dumps(frozen,sort_keys=True,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()).hexdigest()
-
-
 def component_inputs(root,study):
     if not study.get("reopen"):
         return []
@@ -76,7 +53,7 @@ def component_inputs(root,study):
         if occ.get("neutralSha256")!=digest(source):
             raise ValueError("Native occurrence does not identify the source neutral export")
         if source not in inventories:
-            from showcase_contacts import load_solids
+            from solid_primitives import load_solids
             source_shapes,other=load_solids(source)
             require(not other,"Source component includes unresolved non-solid leaves")
             inventories[source]=set(source_shapes)
@@ -102,24 +79,16 @@ def scan(root, study):
                                                           section_axes=study.get("componentSectionAxesWorld"))
     if study.get("connections"):
         from mechanical_motion import bearing_area
-        from showcase_contacts import load_solids
+        from solid_primitives import load_solids
         shapes,_=load_solids(step)
         result["seatAreasMm2"]=[dict(pair=list(pair),area=bearing_area(shapes[pair[0]],shapes[pair[1]])) for pair in sorted(probes)]
     result["stepSha256"]=digest(step)
     return result
 
 
-def evaluate_inputs(root,study, geometry=None):
-    root=root.resolve()
-    require(study.get("schema")=="agent-frc/mechanical-readiness@1","Unknown assembly review schema")
-    fill_digests(root, study)
-    findings=[]
-    def finding(domain,status,subject,reason):
-        findings.append(dict(domain=domain,status=status,subject=subject,reason=reason))
-    def missing(domain,subject,reason):
-        finding(domain,"open",subject,reason)
 
-    # A missing prerequisite leaves no acceptance. Invalidated or mismatched bytes throw.
+
+def _validate_geometry_scan(root, study, geometry, missing):
     step=pinned(root,study["step"])
     step_sha=digest(step)
     configuration=study.get("configuration")
@@ -200,28 +169,34 @@ def evaluate_inputs(root,study, geometry=None):
         missing("interference", [row["pair"] for row in observations],
                 "Identical solid definitions at the same relative placement yielded different common volumes. "
                 "Reconcile the named pairs against the native issue and independent geometry evidence.")
+    return step, step_sha, configuration, archive_sha, geometry, tol, boxes, bodies, unresolved, pairs
 
-    cache={}
+
+def _make_witness_loader(root, archive_sha, step_sha, configuration):
+    cache = {}
     def witness(ref):
-        file=pinned(root,ref)
+        file = pinned(root, ref)
         if file not in cache:
-            cache[file]=read(file)
-        record=cache[file]
-        require(record.get("archiveSha256")==archive_sha and archive_sha is not None and record.get("stepSha256")==step_sha
-                and record.get("configuration")==configuration,"Evidence names a different native issue or configuration")
-        rows=record.get("observations",{})
-        row=rows.get(ref.get("id"))
-        require(isinstance(row,dict),"Missing named observation")
-        refs=row.get("sources")
-        require(isinstance(refs,list) and refs,"An observation must cite its underlying source artifacts")
+            cache[file] = read(file)
+        record = cache[file]
+        require(record.get("archiveSha256") == archive_sha and archive_sha is not None and record.get("stepSha256") == step_sha
+                and record.get("configuration") == configuration, "Evidence names a different native issue or configuration")
+        rows = record.get("observations", {})
+        row = rows.get(ref.get("id"))
+        require(isinstance(row, dict), "Missing named observation")
+        refs = row.get("sources")
+        require(isinstance(refs, list) and refs, "An observation must cite its underlying source artifacts")
         for source in refs:
-            require(pinned(root,source)!=file,"A review cannot serve as its own supporting source")
+            require(pinned(root, source) != file, "A review cannot serve as its own supporting source")
         return row
+    return witness
 
+
+def _verify_native_and_census(root, study, geometry, boxes, bodies, archive_sha, step_sha, configuration, finding, missing):
     if not study.get("authority") or not study.get("lineage"):
         missing("native","source of truth","Identify the authoritative latest Fusion design and its one-way STEP issue.")
     else:
-        from fusion_authority import verify,register_path
+        from fusion_authority import verify, register_path
         authority=pinned(root,study["authority"])
         require(authority==register_path(root).resolve(),"A mechanical release must use the project's designated cad/fusion-authority.json")
         lineage=verify(root,authority,pinned(root,study["lineage"]))
@@ -273,7 +248,7 @@ def evaluate_inputs(root,study, geometry=None):
         saved_error=None
         saved_bytes_verified=False
         try:
-            from native_contact_review import allowed_census,pose_path
+            from native_contact_review import allowed_census, pose_path
             if not study.get("nativeCensus"):
                 raise FileNotFoundError("No native cold census provided")
             source=pose_path(root,study["nativeCensus"])
@@ -314,7 +289,10 @@ def evaluate_inputs(root,study, geometry=None):
         missing("native","assembly","No measured reopen/STEP export occurrence reconciliation.")
     if geometry.get("nonSolidLeaves"):
         missing("native","surface occurrences","Separate or resolve non-solid leaves before claiming the complete installed geometry.")
+    return native, registered, census, pose_reviews, motion_ids, motion_ranges, mission_ids
 
+
+def _verify_articles_and_materials(root, study, geometry, native, archive_sha, step_sha, finding, missing):
     articles=study.get("articles",{})
     issues=study.get("installed",{})
     if not native or set(issues)!=set(native):
@@ -347,7 +325,7 @@ def evaluate_inputs(root,study, geometry=None):
                 delta=errors.get(solid)
                 if solid in study.get("componentSectionAxesWorld", {}):
                     from stock_sections import compare_limit
-                    from placed_separation import direction
+                    from solid_primitives import direction
                     section = (delta or {}).get("stockSections", {})
                     axis = list(direction(study["componentSectionAxesWorld"][solid]))
                     decision = compare_limit(section, policy) if section.get("axisWorld") == axis else "open"
@@ -417,6 +395,10 @@ def evaluate_inputs(root,study, geometry=None):
         from fusion_body_materials import stock_results
         for reason in stock_results(material_checks):
             finding("identity","fail","constitutive material and density",reason)
+    return articles
+
+
+def _verify_operating_requirements(root, study, step, geometry, pairs, unresolved, bodies, native, registered, census, articles, witness, archive_sha, step_sha, configuration, finding, missing):
     evidence_plan={}
     roster_review=None
     spatial_results=[]
@@ -433,7 +415,7 @@ def evaluate_inputs(root,study, geometry=None):
     if study.get("operatingRequirements") and study.get("reopen"):
         from source_joint_roster import intended
         from interface_consistency import measure as check_interface
-        from showcase_contacts import load_solids
+        from solid_primitives import load_solids
         try:evidence_plan=intended(root,study,read(pinned(root,study["reopen"])))
         except (ValueError,KeyError,TypeError,OSError) as e:
             evidence_plan={}
@@ -454,7 +436,7 @@ def evaluate_inputs(root,study, geometry=None):
         mount_shapes={}
         if study.get("nativeCensus") and evidence_plan:
             from mount_datums import verify as verify_mounts
-            from showcase_contacts import load_solids
+            from solid_primitives import load_solids
             try:
                 mount_shapes=load_solids(step)[0] if evidence_plan.get("mountDatums") else {}
                 purchased=[path for path,obj in native.items() if articles.get(obj.get("article"),{}).get("kind")=="purchased"]
@@ -515,7 +497,10 @@ def evaluate_inputs(root,study, geometry=None):
         limit=allowance.get((a,b),0)
         if vol>limit:
             finding("interference","fail",[a,b],f"{vol:.9g} mm³ common material exceeds {limit:.9g} mm³.")
+    return evidence_plan, roster_review, spatial_results, allowance
 
+
+def _verify_retention_and_routes(root, study, step, geometry, pairs, tol, bodies, native, evidence_plan, witness, archive_sha, step_sha, configuration, finding, missing):
     geometric=components(bodies,[pair for pair,(gap,_) in pairs.items() if gap<=tol])
     structural=[]
     for joint in study.get("connections",[]):
@@ -578,7 +563,7 @@ def evaluate_inputs(root,study, geometry=None):
         missing("retention","structural duty inventory","Independently nominate structural chassis routes for loaded mounts, or state that none are claimed.")
     elif route_plan:
         from structural_path import evaluate as structural_check
-        from showcase_contacts import load_solids
+        from solid_primitives import load_solids
         installed=load_solids(step)[0];edges={frozenset(x) for x in structural}
         mass_rows=read(pinned(root,study["materialCensus"]))["bodies"] if study.get("materialCensus") else []
         native_masses={(r["path"],r["name"]):r["massKg"] for r in mass_rows}
@@ -591,8 +576,10 @@ def evaluate_inputs(root,study, geometry=None):
                 if result["status"]!="pass":finding("retention",result["status"],name,"No demonstrated balance of all simultaneous forces and moments on the qualified installed chassis route.")
             except (ValueError,KeyError,TypeError,OSError,RuntimeError) as e:
                 missing("retention",name,str(e))
-    # Numeric checks use project limits, part/operation identities and observed adverse cases.
-    # A digest binds the source; the measured value, units, case and subjects must also match.
+    return geometric, retained, structural, route_results
+
+
+def _verify_duties_and_coverage(root, study, bodies, motion_ids, motion_ranges, witness, archive_sha, step_sha, configuration, finding, missing):
     required_domains={"sweep","shop","assembly","service","strength","stiffness","impact","fatigue"}
     duties=study.get("duties",[])
     seen_domains=set()
@@ -729,6 +716,9 @@ def evaluate_inputs(root,study, geometry=None):
         # A scope review may record the digest of the criteria it read. It is compared when present and never required.
         if observed.get("criteriaSha256") not in (None,scope_digest(study)) or observed.get("kind")!="scope-review" or observed.get("scope")!=disposition or observed.get("complete") is not True or not named(observed.get("reviewer")) or not named(observed.get("basis")) or sorted(observed.get("bodies",[]))!=sorted(bodies) or sorted(observed.get("duties",[]))!=expected:
             missing(disposition,"coverage","Independent coverage did not reconcile all installed solids and registered duties.")
+
+
+def _verify_kinematics_transfers_and_issues(root, study, native, pose_reviews, mission_ids, archive_sha, step_sha, finding, missing):
     motion_model=None
     if native and any(r["status"] in ("rejected","unavailable") for r in pose_reviews):
         missing("native","installed kinematics","Restore the unavailable or rejected native pose receipts before evaluating joint travel.")
@@ -789,27 +779,48 @@ def evaluate_inputs(root,study, geometry=None):
             for row in issue_result["issues"]:
                 if row["status"]!="pass":
                     finding("build","fail",row["id"],"Installed method did not distinguish the failing control from the corrected candidate.")
-    any_failure=any(row["status"]=="fail" for row in findings)
-    engineering_domains={"native","identity","interference","retention","sweep","engineering"}
-    publication="fail" if any_failure else "open" if any(r["domain"] in engineering_domains for r in findings) else "pass"
-    build="fail" if any_failure else "open" if findings else "pass"
-    return {"schema":"agent-frc/mechanical-readiness-result@1","configuration":configuration,"archiveSha256":archive_sha,"stepSha256":step_sha,
-            "solids":len(bodies),"measuredPairs":len(pairs),"geometricGroups":geometric,"retainedGroups":retained,"articleFunctions":roster_review,"structuralRoutes":route_results,"loadedTransfers":transfer_results,
-            "nativePoseReviews":pose_reviews,"spatialFits":spatial_results,"engineeringGeometry":publication,"showcaseEligibility":build,"buildReadiness":build,"findings":findings}
+    return transfer_results
 
 
-def inspect_archive(path):
-    """Recognize the registered archive as a native Fusion design with BRep content."""
-    require(zipfile.is_zipfile(path),"Unrecognized Fusion archive")
-    with zipfile.ZipFile(path) as z:
-        names=z.namelist()
-        if path.suffix.lower()==".f3z":
-            require(any(n.lower().endswith(".f3d") for n in names),"Fusion distributed design contains no native design")
-            return
-        root="FusionAssetName[Active]/"
-        require(all(n in names and z.getinfo(n).file_size>0 for n in ("Manifest.dat",root+"Manifest.dat",root+"FusionDesignSegmentType1/BulkStream.dat"))
-                and any(n.startswith(root+"Breps.BlobParts/") and n.endswith((".smb",".smbh")) and z.getinfo(n).file_size>0 for n in names),
-                "Archive has no recognized native Fusion design and BRep content")
+def evaluate_inputs(root, study, geometry=None):
+    root = root.resolve()
+    require(study.get("schema") == "agent-frc/mechanical-readiness@1", "Unknown assembly review schema")
+    fill_digests(root, study)
+    findings = []
+    def finding(domain, status, subject, reason):
+        findings.append(dict(domain=domain, status=status, subject=subject, reason=reason))
+    def missing(domain, subject, reason):
+        finding(domain, "open", subject, reason)
+
+    step, step_sha, configuration, archive_sha, geometry, tol, boxes, bodies, unresolved, pairs = _validate_geometry_scan(
+        root, study, geometry, missing
+    )
+    witness = _make_witness_loader(root, archive_sha, step_sha, configuration)
+    native, registered, census, pose_reviews, motion_ids, motion_ranges, mission_ids = _verify_native_and_census(
+        root, study, geometry, boxes, bodies, archive_sha, step_sha, configuration, finding, missing
+    )
+    articles = _verify_articles_and_materials(
+        root, study, geometry, native, archive_sha, step_sha, finding, missing
+    )
+    evidence_plan, roster_review, spatial_results, allowance = _verify_operating_requirements(
+        root, study, step, geometry, pairs, unresolved, bodies, native, registered, census, articles, witness, archive_sha, step_sha, configuration, finding, missing
+    )
+    geometric, retained, _, route_results = _verify_retention_and_routes(
+        root, study, step, geometry, pairs, tol, bodies, native, evidence_plan, witness, archive_sha, step_sha, configuration, finding, missing
+    )
+    _verify_duties_and_coverage(
+        root, study, bodies, motion_ids, motion_ranges, witness, archive_sha, step_sha, configuration, finding, missing
+    )
+    transfer_results = _verify_kinematics_transfers_and_issues(
+        root, study, native, pose_reviews, mission_ids, archive_sha, step_sha, finding, missing
+    )
+    any_failure = any(row["status"] == "fail" for row in findings)
+    engineering_domains = {"native", "identity", "interference", "retention", "sweep", "engineering"}
+    publication = "fail" if any_failure else "open" if any(r["domain"] in engineering_domains for r in findings) else "pass"
+    build = "fail" if any_failure else "open" if findings else "pass"
+    return {"schema": "agent-frc/mechanical-readiness-result@1", "configuration": configuration, "archiveSha256": archive_sha, "stepSha256": step_sha,
+            "solids": len(bodies), "measuredPairs": len(pairs), "geometricGroups": geometric, "retainedGroups": retained, "articleFunctions": roster_review, "structuralRoutes": route_results, "loadedTransfers": transfer_results,
+            "nativePoseReviews": pose_reviews, "spatialFits": spatial_results, "engineeringGeometry": publication, "showcaseEligibility": build, "buildReadiness": build, "findings": findings}
 
 
 def issue_scope(root,study):

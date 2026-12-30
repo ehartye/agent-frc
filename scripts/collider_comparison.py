@@ -7,10 +7,10 @@ from pathlib import Path
 import numpy as np
 
 from fusion_authority import register_path, verify
-from mechanical_motion import bounds, vec
-from mechanical_readiness import digest, named, number, pinned, read, require
+from solid_primitives import bounds, vec
+from evidence_io import digest, named, number, pinned, read, require
 from release_onset import position, rigid
-from showcase_contacts import load_solids
+from solid_primitives import load_solids
 
 
 def observe_mujoco(model, data, geom, frame_body):

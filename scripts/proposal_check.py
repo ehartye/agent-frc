@@ -24,10 +24,7 @@ class ProposalInputError(ValueError):
     """Raised when a whiteboard proposal or match log is invalid or missing required fields."""
 
 
-def _si(obj: Any, default: float | None = None) -> float | None:
-    if isinstance(obj, dict) and isinstance(obj.get("si"), (int, float)):
-        return float(obj["si"])
-    return default
+from _kickoff_common import _si
 
 
 def _period_durations(answers_doc: dict[str, Any]) -> tuple[dict[str, float], float, int]:

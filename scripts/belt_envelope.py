@@ -4,9 +4,10 @@ import json
 import math
 from pathlib import Path
 
-from mechanical_readiness import number, pinned, read, require
-from placed_separation import direction
-from stock_sections import entities, stock_difference
+from evidence_io import number, pinned, read, require
+from solid_primitives import direction
+from solid_primitives import entities
+from stock_section_measure import stock_difference
 
 
 def pitch_loop(centers, radii):
@@ -89,7 +90,7 @@ def inspect(parts, plan):
     from OCP.GeomAbs import GeomAbs_Cylinder
     from OCP.TopAbs import TopAbs_FACE
     from OCP.TopoDS import TopoDS
-    from component_shape import boolean_measure, volume
+    from solid_primitives import boolean_measure, volume
     from stock_sections import compare_limit
     axis = direction(plan["axisWorld"])
     rows, belt = plan["pulleys"], plan["belt"]
@@ -152,7 +153,7 @@ def inspect(parts, plan):
 
 
 def run(root, plan):
-    from showcase_contacts import load_solids
+    from solid_primitives import load_solids
     require(plan.get("schema") == "agent-frc/belt-envelope@1", "Expected a belt-envelope plan")
     step = pinned(root, plan["step"])
     dims = read(pinned(root, plan["dimensionSource"]))

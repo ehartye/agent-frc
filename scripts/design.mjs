@@ -8,11 +8,11 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {createDesign,assertDesign,canonicalStringify,deriveGeometry,exportCad,frameReviewBasis,spatialChecks,rehearsalBudget,reviseDesign} from './design-artifact.mjs';
 import {resolveKernelCliPython,withPythonImportHint} from './game-runtime.mjs';
+import {readJson as readJsonFile} from './lib/io-utils.mjs';
 const args=process.argv.slice(2),[command,input,out,...rest]=args;
 function readJson(file) {
   if (!file) throw Error('Input JSON path required');
-  if (fs.statSync(file).size > 2_000_000) throw Error('Input exceeds 2 MB');
-  return JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
+  return readJsonFile(file, {maxBytes: 2_000_000});
 }
 function load(file) { return assertDesign(readJson(file)); }
 function write(file,text){checkDesignDestination(file);fs.writeFileSync(file,text,{encoding:'utf8',flag:'wx'})}

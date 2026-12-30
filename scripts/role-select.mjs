@@ -5,10 +5,10 @@ import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
+import {posix, sha256} from './lib/io-utils.mjs';
+
 export const ROLE_SELECTION_SCHEMA = 'agent-frc/role-selection@1';
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-const posix = file => file.split(path.sep).join('/');
 const VALID_ACTOR_KINDS = new Set(['students', 'mentor', 'agent-exploratory']);
 const AGENT_PLACEHOLDER = /^(agent|ai|bot|llm|assistant|auto|placeholder|tbd|n\/a|none|unknown|agent-exploratory)$/i;
 
