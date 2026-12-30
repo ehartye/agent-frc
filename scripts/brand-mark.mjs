@@ -4,8 +4,8 @@ const CHASSIS = 'M197.3 88H314.7A86 86 0 0 0 424 197.3V314.7A86 86 0 0 0 314.7 4
   'M256 134Q286 226 378 256Q286 286 256 378Q226 286 134 256Q226 226 256 134Z';
 const SPARK = 'M256 168Q270 242 344 256Q270 270 256 344Q242 270 168 256Q242 242 256 168Z';
 const WHEELS = 'M86.3 145.7 145.7 86.3M366.3 86.3 425.7 145.7M425.7 366.3 366.3 425.7M145.7 425.7 86.3 366.3';
-const shapes = `<path fill='#fff' fill-rule='evenodd' d='${CHASSIS}'/><path fill='#ffb282' d='${SPARK}'/>` +
-  `<path stroke='#ffb282' stroke-width='54' stroke-linecap='round' d='${WHEELS}'/>`;
+const shapes = `<path fill='#fff' fill-rule='evenodd' d='${CHASSIS}'/><path fill='#ff8c42' d='${SPARK}'/>` +
+  `<path stroke='#ff8c42' stroke-width='54' stroke-linecap='round' d='${WHEELS}'/>`;
 
 export const BRAND_MARK = `<svg class="site-mark" viewBox="56 56 400 400" aria-hidden="true">${shapes}</svg>`;
 
