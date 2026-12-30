@@ -859,13 +859,32 @@ test('CP3b behavior pinning, partial preservation, and CP4 studyRoles/studyConte
   assert.equal(matchedCov.archetypeMatchedContextCount, 1);
 
   const mirrorCov = inspectStudyArchetypeCoverage({
-    study: {id: 'mirrored', side: 'blue', contexts: [{id: 'c1', scenario: 'scen.json', slot: 'B1', mirrorSlot: 'B2'}]},
+    study: {id: 'mirrored', side: 'blue', contexts: [{id: 'c1', scenario: 'scen.json', slot: 'B1', mirrorSlot: 'B1=B2'}]},
     studyDir,
     cp2Doc,
     cp2Dir: proj.kickoffDir,
   });
   assert.equal(mirrorCov.multiRobotContextCount, 1);
   assert.equal(mirrorCov.archetypeMatchedContextCount, 1);
+
+  const mirrorObjCov = inspectStudyArchetypeCoverage({
+    study: {id: 'mirrored-obj', side: 'blue', contexts: [{id: 'c1', scenario: 'scen.json', slot: 'B1', mirrorSlots: {B1: 'B2'}}]},
+    studyDir,
+    cp2Doc,
+    cp2Dir: proj.kickoffDir,
+  });
+  assert.equal(mirrorObjCov.multiRobotContextCount, 1);
+  assert.equal(mirrorObjCov.archetypeMatchedContextCount, 1);
+
+  // Negative control: mirrorSlot targeting R1 must not match peer B2.
+  const mirrorMissCov = inspectStudyArchetypeCoverage({
+    study: {id: 'mirrored-miss', side: 'blue', contexts: [{id: 'c1', scenario: 'scen.json', slot: 'B1', mirrorSlot: 'B1=R1'}]},
+    studyDir,
+    cp2Doc,
+    cp2Dir: proj.kickoffDir,
+  });
+  assert.equal(mirrorMissCov.multiRobotContextCount, 1);
+  assert.equal(mirrorMissCov.archetypeMatchedContextCount, 0);
 
   const pairCov = inspectStudyArchetypeCoverage({
     study: {

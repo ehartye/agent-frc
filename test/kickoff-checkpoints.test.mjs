@@ -1075,6 +1075,40 @@ test('CP2 --tweak materializes concept@1 overrides, normalizes driverTier aliase
   });
   assert.equal(cp2Std.document.archetypes[0].driverTier, 'veteran');
 
+  // Regression check: reverting a numeric tweak (4.6 -> 5.0 -> 4.6) and driverTier (elite -> rookie -> elite)
+  // keeps the LAST occurrence so materialized overrides and driverTier match headline.
+  const cp2Revert = writeArchetypeApproval({
+    outPath: path.join(tree.kdir, 'arch-revert.json'),
+    motionScopeFile: tree.cp1.outPath,
+    motionNarrativesFile: tree.nar.outPath,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Revert speed and driverTier tweaks.',
+    archetypes: [{...arch, driverTier: 'elite', overrides: undefined, studentTweaks: undefined}],
+    tweaks: [
+      'arch-cycler:topSpeedMps=4.6',
+      'arch-cycler:topSpeedMps=5.0',
+      'arch-cycler:topSpeedMps=4.6',
+      'arch-cycler:driverTier=elite',
+      'arch-cycler:driverTier=rookie',
+      'arch-cycler:driverTier=elite',
+    ],
+  });
+  const revArch = cp2Revert.document.archetypes[0];
+  assert.equal(revArch.headline.topSpeedMps, 4.6);
+  assert.equal(revArch.driverTier, 'elite');
+  const cp2Revert46 = writeArchetypeApproval({
+    outPath: path.join(tree.kdir, 'arch-revert-46.json'),
+    motionScopeFile: tree.cp1.outPath,
+    motionNarrativesFile: tree.nar.outPath,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Baseline 4.6 check.',
+    archetypes: [{...arch, driverTier: 'elite', overrides: undefined, studentTweaks: undefined}],
+    tweaks: ['arch-cycler:topSpeedMps=4.6'],
+  });
+  assert.equal(revArch.overrides['drive.topSpeed'], cp2Revert46.document.archetypes[0].overrides['drive.topSpeed']);
+
   // Negative control: malformed tweak syntax or unknown archetype fails with non-zero exit.
   const badTweak = spawnSync(process.execPath, [
     path.join(REPO_ROOT, 'scripts', 'kickoff-checkpoints.mjs'),
@@ -1534,6 +1568,7 @@ test('concept-tournament.mjs and concept-study-kernel.mjs enforce CP3b behavior 
 
   const botABytes = readFileSync(tree.botA);
   const botBBytes = readFileSync(tree.botB);
+  const baseTopSpeed = JSON.parse(botABytes.toString('utf8')).drive.topSpeed.value;
   const makeStudy = ({turretBehavior = behA, ecosystem = null, strictArchetypes = false, turretOverrides = undefined, sweepSpeed = false} = {}) => {
     const studyPath = path.join(root, 'study.json');
     const roleT = {
@@ -1552,7 +1587,7 @@ test('concept-tournament.mjs and concept-study-kernel.mjs enforce CP3b behavior 
         roleT,
         {id: 'placer', basis: 'Placer candidate', concept: {file: 'concepts/placer.json', sha256: sha(botBBytes)}},
       ],
-      ...(sweepSpeed ? {sweeps: [{role: 'turret', pointer: '/drive/topSpeed/value', values: [4.2, 5.2]}]} : {}),
+      ...(sweepSpeed ? {conceptSweeps: {defaults: false, axes: {turret: [{pointer: '/drive/topSpeed/value', values: [Math.max(1, baseTopSpeed - 1), baseTopSpeed, baseTopSpeed + 1]}]}}} : {}),
       contexts: [{
         id: 'multi',
         scenario: 'multi-robot.json',

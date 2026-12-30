@@ -475,12 +475,13 @@ export function resolveArchetypeTweak(botDoc, rawParam, rawVal) {
 function dedupeTweakList(list) {
   const seen = new Set();
   const out = [];
-  for (const raw of list) {
-    const s = String(raw ?? '').trim();
+  for (let i = list.length - 1; i >= 0; i--) {
+    const s = String(list[i] ?? '').trim();
     if (!s || seen.has(s)) continue;
     seen.add(s);
     out.push(s);
   }
+  out.reverse();
   return out;
 }
 
@@ -750,10 +751,21 @@ export function inspectStudyArchetypeCoverage({study, studyDir, cp2Doc, cp2Dir =
     const robots = Array.isArray(scenLoaded.doc?.robots) ? scenLoaded.doc.robots : [];
     if (robots.length <= 1) continue;
 
-    const mirrorList = ctx.mirrorSlot
-      ? [ctx.mirrorSlot]
-      : (Array.isArray(ctx.mirrorSlots) ? ctx.mirrorSlots : []);
-    const mirrorSet = new Set(mirrorList.map(m => String(m)));
+    const mirrorSet = new Set();
+    const addMirrorTarget = raw => {
+      if (typeof raw !== 'string') return;
+      const s = raw.trim();
+      if (!s) return;
+      const eq = s.indexOf('=');
+      const dst = eq >= 0 ? s.slice(eq + 1).trim() : s;
+      if (dst) mirrorSet.add(dst);
+    };
+    if (typeof ctx.mirrorSlot === 'string') addMirrorTarget(ctx.mirrorSlot);
+    if (Array.isArray(ctx.mirrorSlots)) {
+      for (const m of ctx.mirrorSlots) addMirrorTarget(m);
+    } else if (ctx.mirrorSlots && typeof ctx.mirrorSlots === 'object') {
+      for (const dst of Object.values(ctx.mirrorSlots)) addMirrorTarget(dst);
+    }
 
     const isFocal = r => {
       if (String(r?.id ?? '') === String(ctx.slot)) return true;
