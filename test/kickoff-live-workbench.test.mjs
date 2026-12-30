@@ -6,6 +6,10 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  inspectStudyArchetypeCoverage,
+  normalizeDriverTier,
+  resolveArchetypeTweak,
+  validateCheckpointChain,
   writeArchetypeApproval,
   writeCandidatePool,
   writeMotionNarratives,
@@ -460,9 +464,10 @@ test('E2E live workbench chain: state -> cp1 -> cp2 -> cp3a -> cp3b updates rece
   const archOnDisk = JSON.parse(readFileSync(path.join(proj.kickoffDir, 'archetype-approval.json'), 'utf8'));
   const archBytes = readFileSync(path.join(proj.kickoffDir, 'archetype-approval.json'));
   const alphaArch = archOnDisk.archetypes.find(a => a.id === 'alpha');
-  assert.equal(alphaArch.driverTier, 'average');
+  assert.equal(alphaArch.driverTier, 'veteran', 'unknown driverTier "average" must normalize to "veteran"');
   assert.equal(alphaArch.headline.topSpeedMps, 4.6);
   assert.deepEqual(alphaArch.studentTweaks, ['topSpeedMps=4.6'], 'studentTweaks must be deduped');
+  assert.ok(alphaArch.overrides && Math.abs(alphaArch.overrides['drive.topSpeed'] * 0.3048 - 4.6) < 1e-4, 'CP2 tweak must materialize drive.topSpeed override in authored ft/s');
 
   // 4. POST /__kickoff/cp3a (re-pinning upstreamArchetypeApproval)
   const cp3aRes = await fetch(`${srv.baseUrl}/__kickoff/cp3a`, {
@@ -537,4 +542,359 @@ test('E2E live workbench chain: state -> cp1 -> cp2 -> cp3a -> cp3b updates rece
   assert.match(cp3b.sectionsHtml, /UNCHECKED/, 'CP3b card must honestly display UNCHECKED');
   assert.ok(existsSync(path.join(proj.showcaseDir, 'index.html')));
   assert.match(readFileSync(path.join(proj.showcaseDir, 'index.html'), 'utf8'), /SECTION_4_PRESERVED/);
+});
+
+test('normalizeDriverTier and resolveArchetypeTweak convert aliases, pointers, and display keys with controls', () => {
+  // Failure caught: legacy driver tiers failing to map to kernel presets or headline tweaks failing to materialize concept@1 overrides.
+  assert.equal(normalizeDriverTier('novice'), 'rookie');
+  assert.equal(normalizeDriverTier('standard'), 'veteran');
+  assert.equal(normalizeDriverTier('experienced'), 'elite');
+  assert.equal(normalizeDriverTier('ERRATIC'), 'erratic');
+  assert.equal(normalizeDriverTier('rookie'), 'rookie');
+  assert.equal(normalizeDriverTier('veteran'), 'veteran');
+  assert.equal(normalizeDriverTier('elite'), 'elite');
+  assert.equal(normalizeDriverTier(''), 'veteran');
+  assert.equal(normalizeDriverTier('unknown-tier'), 'veteran');
+
+  const bot = makeConceptDoc('gamma', 'Gamma Bot', {topSpeedFtS: 14, capPieces: 4});
+  bot.drive.strafeSpeed = {value: 10, unit: 'ft/s', label: 'assumed', basis: 'synthetic'};
+  bot.outputs[0].place.liftRate = {value: 2, unit: 'm/s', label: 'assumed', basis: 'synthetic'};
+  bot.inputs.push({
+    id: 'aux-intake',
+    face: 'back',
+    width: {value: 12, unit: 'in', label: 'assumed', basis: 'synthetic'},
+    extension: {value: 2, unit: 'in', label: 'assumed', basis: 'synthetic'},
+    pieces: ['disk-beta'],
+    headingTolerance: {value: 20, unit: 'deg', label: 'assumed', basis: 'synthetic'},
+    acquireHeight: {min: 0, max: 4, unit: 'in', label: 'assumed', basis: 'synthetic'},
+    secondsPerPiece: {value: 0.9, unit: 's', label: 'assumed', basis: 'synthetic'},
+    requiresStop: false,
+  });
+  bot.storage.capacity['disk-beta'] = {value: 2, unit: 'pieces', label: 'assumed', basis: 'synthetic'};
+  bot.outputs.push({
+    id: 'aux-out',
+    face: 'back',
+    kind: 'place',
+    pieces: ['disk-beta'],
+    secondsPerPiece: {value: 0.8, unit: 's', label: 'assumed', basis: 'synthetic'},
+    requiresStop: true,
+    successFraction: {value: 0.9, unit: '1', label: 'assumed', basis: 'synthetic'},
+    place: {
+      standOff: {min: 0, max: 8, unit: 'in', label: 'assumed', basis: 'synthetic'},
+      headingTolerance: {value: 15, unit: 'deg', label: 'assumed', basis: 'synthetic'},
+      releaseHeight: {min: 12, max: 24, unit: 'in', label: 'assumed', basis: 'synthetic'},
+    },
+  });
+
+  assert.deepEqual(resolveArchetypeTweak(bot, 'driverTier', 'experienced'), {kind: 'driverTier', value: 'elite'});
+  assert.deepEqual(resolveArchetypeTweak(bot, '/drive/topSpeed/value', '15'), {kind: 'override', path: 'drive.topSpeed', value: 15});
+  assert.deepEqual(resolveArchetypeTweak(bot, 'drive.type', 'mecanum'), {kind: 'override', path: 'drive.type', value: 'mecanum'});
+  assert.deepEqual(resolveArchetypeTweak(bot, 'mass.min', '100'), {kind: 'override', path: 'mass.min', value: 100});
+
+  const spd = resolveArchetypeTweak(bot, 'topSpeedMps', '4.572');
+  assert.equal(spd.kind, 'override');
+  assert.equal(spd.path, 'drive.topSpeed');
+  assert.ok(Math.abs(spd.value - 15) < 1e-4, `expected 15 ft/s, got ${spd.value}`);
+
+  assert.equal(resolveArchetypeTweak(bot, 'driveTopSpeedMps', '4.572').path, 'drive.topSpeed');
+  assert.equal(resolveArchetypeTweak(bot, 'strafeSpeedMps', '3.048').path, 'drive.strafeSpeed');
+  assert.equal(resolveArchetypeTweak(bot, 'storageCapacity', '5.7').value, 6);
+  assert.deepEqual(resolveArchetypeTweak(bot, 'diskBetaCapacity', '3'), {kind: 'override', path: 'storage.capacity.disk-beta', value: 3});
+  assert.deepEqual(resolveArchetypeTweak(bot, 'diskBetaIntakeS', '0.4'), {kind: 'override', path: 'inputs.1.secondsPerPiece', value: 0.4});
+  assert.deepEqual(resolveArchetypeTweak(bot, 'diskBetaOutS', '0.35'), {kind: 'override', path: 'outputs.1.secondsPerPiece', value: 0.35});
+  assert.deepEqual(resolveArchetypeTweak(bot, 'diskBetaPlaceS', '0.5'), {kind: 'override', path: 'outputs.1.secondsPerPiece', value: 0.5});
+  assert.deepEqual(resolveArchetypeTweak(bot, 'liftRateMps', '1.8'), {kind: 'override', path: 'outputs.0.place.liftRate', value: 1.8});
+
+  const massMax = resolveArchetypeTweak(bot, 'massMaxKg', '45.359237');
+  assert.equal(massMax.path, 'mass.max');
+  assert.ok(Math.abs(massMax.value - 100) < 1e-4);
+
+  // Controls: non-concept display keys and missing endgame return headlineOnly
+  for (const key of ['localZoneOnly', 'climbLevel', 'bankPort', 'turretDeg', 'firesWhileMoving', 'climbTimeS', 'reachHeightM']) {
+    assert.deepEqual(resolveArchetypeTweak(bot, key, '12'), {kind: 'headlineOnly'}, `${key} must be headlineOnly without endgame`);
+  }
+
+  bot.endgame = {climbTime: {value: 4, unit: 's', label: 'assumed', basis: 'synthetic'}, reachHeight: {value: 30, unit: 'in', label: 'assumed', basis: 'synthetic'}};
+  assert.deepEqual(resolveArchetypeTweak(bot, 'climbTimeS', '3.5'), {kind: 'override', path: 'endgame.climbTime', value: 3.5});
+  const reach = resolveArchetypeTweak(bot, 'reachHeightM', '0.762');
+  assert.equal(reach.path, 'endgame.reachHeight');
+  assert.ok(Math.abs(reach.value - 30) < 1e-4);
+
+  // Ranged firesWhileMoving control
+  const rangedBot = makeConceptDoc('ranged', 'Ranged Bot');
+  rangedBot.outputs[0] = {
+    id: 'launcher',
+    face: 'front',
+    kind: 'ranged',
+    pieces: ['orb'],
+    secondsPerPiece: {value: 0.25, unit: 's', label: 'assumed', basis: 'synthetic'},
+    requiresStop: false,
+    successFraction: {value: 0.9, unit: '1', label: 'assumed', basis: 'synthetic'},
+    ranged: {
+      releaseHeight: {value: 20, unit: 'in', label: 'assumed', basis: 'synthetic'},
+      launchSpeed: {min: 6, max: 12, unit: 'm/s', label: 'assumed', basis: 'synthetic'},
+      elevation: {min: 45, max: 70, unit: 'deg', label: 'assumed', basis: 'synthetic'},
+      elevationSlew: {value: 120, unit: 'deg/s', label: 'assumed', basis: 'synthetic'},
+      aimTolerance: {value: 5, unit: 'deg', label: 'assumed', basis: 'synthetic'},
+      firesWhileMoving: {
+        maxRobotSpeed: {value: 3, unit: 'm/s', label: 'assumed', basis: 'synthetic'},
+        successFraction: {value: 0.72, unit: '1', label: 'assumed', basis: 'synthetic'},
+      },
+    },
+  };
+  assert.deepEqual(
+    resolveArchetypeTweak(rangedBot, 'movingAccuracy', '0.85'),
+    {kind: 'override', path: 'outputs.0.ranged.firesWhileMoving.successFraction', value: 0.85},
+  );
+  assert.deepEqual(resolveArchetypeTweak(rangedBot, 'liftRateMps', '2.0'), {kind: 'headlineOnly'});
+});
+
+test('Live workbench CP2 headline/driverTier diffs materialize overrides and client supports /value Snap to Knee', async t => {
+  // Failure caught: browser edits saving only headline values without materializing overrides or normalizing driverTier,
+  // or Snap to Knee failing on /drive/topSpeed/value pointers and thresholdValue fields.
+  const clientSrc = readFileSync(new URL('../scripts/kickoff-workbench-client.mjs', import.meta.url), 'utf8');
+  assert.match(clientSrc, /DRIVER_TIERS\s*=\s*\['erratic',\s*'rookie',\s*'veteran',\s*'elite'\]/);
+  assert.match(clientSrc, /parts\[parts\.length - 1\] === 'value'/);
+  assert.match(clientSrc, /kc\.thresholdValue/);
+  assert.match(clientSrc, /tweaks:\s*cp2Tweaks/);
+
+  const proj = createSyntheticProject();
+  const srv = await startServer(proj.showcaseDir);
+  t.after(() => {
+    srv.server.close();
+    rmSync(proj.projRoot, {recursive: true, force: true});
+  });
+
+  const cp2Res = await fetch(`${srv.baseUrl}/__kickoff/cp2`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: srv.baseUrl, 'Sec-Fetch-Site': 'same-origin'},
+    body: JSON.stringify({
+      actorKind: 'students',
+      who: 'Strategy Subteam',
+      rationale: 'Update headline and driver tier without explicit tweaks array.',
+      archetypes: [{
+        id: 'alpha',
+        driverTier: 'experienced',
+        headline: {topSpeedMps: 4.8, storageCapacity: 6, localZoneOnly: true},
+      }],
+    }),
+  });
+  assert.equal(cp2Res.status, 200);
+  const archDoc = JSON.parse(readFileSync(path.join(proj.kickoffDir, 'archetype-approval.json'), 'utf8'));
+  const alpha = archDoc.archetypes.find(a => a.id === 'alpha');
+  assert.equal(alpha.driverTier, 'elite');
+  assert.equal(alpha.overrides['storage.capacity.orb'], 6);
+  assert.ok(Math.abs(alpha.overrides['drive.topSpeed'] * 0.3048 - 4.8) < 1e-4);
+  assert.equal(alpha.overrides.localZoneOnly, undefined, 'display-only key must not appear in overrides');
+  assert.ok(alpha.studentTweaks.includes('topSpeedMps=4.8'));
+  assert.ok(alpha.studentTweaks.includes('driverTier=elite'));
+});
+
+test('CP3b behavior pinning, partial preservation, and CP4 studyRoles/studyContextCheck verification with controls', async t => {
+  // Failure caught: CP3b silently losing behavior/allowedBehaviors/baselineControl pins,
+  // unpinned divergent behaviors or 100%-unapproved peer ecosystems passing strict CP4 validation,
+  // or pinned behavior mismatches failing to block CP3b.
+  const proj = createSyntheticProject();
+  const srv = await startServer(proj.showcaseDir);
+  t.after(() => {
+    srv.server.close();
+    rmSync(proj.projRoot, {recursive: true, force: true});
+  });
+
+  const altBehPath = path.join(proj.seededDir, 'alt-behavior.json');
+  const otherBehPath = path.join(proj.seededDir, 'other-behavior.json');
+  const alphaBehPath = path.join(proj.seededDir, 'alpha-behavior.json');
+  writeFileSync(altBehPath, JSON.stringify({id: 'alt-behavior', role: 'support'}) + '\n', 'utf8');
+  writeFileSync(otherBehPath, JSON.stringify({id: 'other-behavior', role: 'defense'}) + '\n', 'utf8');
+
+  const alphaConceptSha = sha256(readFileSync(proj.alphaConceptPath));
+  const betaConceptSha = sha256(readFileSync(proj.betaConceptPath));
+  const alphaBehSha = sha256(readFileSync(alphaBehPath));
+  const altBehSha = sha256(readFileSync(altBehPath));
+  const otherBehSha = sha256(readFileSync(otherBehPath));
+
+  // Pin behavior + allowedBehaviors on alpha and baselineControl on beta via writeCandidatePool
+  const roleFile = path.join(proj.kickoffDir, 'role-selection.json');
+  const poolFile = path.join(proj.kickoffDir, 'candidate-pool.json');
+  writeCandidatePool({
+    outPath: poolFile,
+    roleSelectionFile: roleFile,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Pin candidate behaviors and control flag.',
+    candidates: [
+      {
+        id: 'alpha',
+        name: 'Alpha Hopper',
+        concept: proj.alphaConceptPath,
+        behavior: alphaBehPath,
+        allowedBehaviors: [altBehPath],
+        betsOn: 'Fast loop.',
+        givesUp: 'Mass.',
+      },
+      {
+        id: 'beta',
+        name: 'Seeded Beta',
+        concept: proj.betaConceptPath,
+        baselineControl: true,
+        betsOn: 'Control baseline.',
+        givesUp: 'Capacity.',
+      },
+    ],
+  });
+
+  // Partial live update through handleCp3b must preserve behavior, allowedBehaviors, baselineControl
+  const partialRes = await fetch(`${srv.baseUrl}/__kickoff/cp3b`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Origin: srv.baseUrl, 'Sec-Fetch-Site': 'same-origin'},
+    body: JSON.stringify({
+      actorKind: 'students',
+      who: 'Strategy Subteam',
+      rationale: 'Update betsOn text only.',
+      candidates: [{id: 'alpha', betsOn: 'Refined fast loop.'}],
+    }),
+  });
+  assert.equal(partialRes.status, 200);
+  const poolAfter = JSON.parse(readFileSync(poolFile, 'utf8'));
+  const alphaEntry = poolAfter.candidates.find(c => c.id === 'alpha');
+  const betaEntry = poolAfter.candidates.find(c => c.id === 'beta');
+  assert.equal(alphaEntry.behavior.sha256, alphaBehSha);
+  assert.equal(alphaEntry.allowedBehaviors[0].sha256, altBehSha);
+  assert.equal(betaEntry.baselineControl, true);
+
+  // Matching behavior and allowedBehaviors pass
+  const okCheck = validateCheckpointChain({
+    dir: proj.kickoffDir,
+    upTo: 'CP3b',
+    studyRoles: [
+      {role: 'alpha', conceptSha256: alphaConceptSha, behaviorSha256: altBehSha},
+      {role: 'beta', conceptSha256: betaConceptSha, behaviorSha256: otherBehSha},
+    ],
+  });
+  assert.equal(okCheck.ok, true);
+  assert.deepEqual(okCheck.warnings, []);
+
+  // Control: wrong behavior digest against pinned CP3b candidate blocks and marks CP3b stale
+  const badPinCheck = validateCheckpointChain({
+    dir: proj.kickoffDir,
+    upTo: 'CP3b',
+    studyRoles: [{role: 'alpha', conceptSha256: alphaConceptSha, behaviorSha256: otherBehSha}],
+  });
+  assert.equal(badPinCheck.ok, false);
+  assert.ok(badPinCheck.staleCheckpoints.includes('CP3b'));
+  assert.ok(badPinCheck.issues.some(i => i.includes('does not match pinned behavior')));
+
+  // Unpinned CP3b candidate matching CP2 bot with divergent behavior: warn vs strict block
+  writeCandidatePool({
+    outPath: poolFile,
+    roleSelectionFile: roleFile,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+    rationale: 'Unpinned behavior test.',
+    candidates: [
+      {id: 'alpha', name: 'Alpha Hopper', concept: proj.alphaConceptPath, betsOn: 'x', givesUp: 'y'},
+      {id: 'beta', name: 'Seeded Beta', concept: proj.alphaConceptPath, baselineControl: true, betsOn: 'c', givesUp: 'd'},
+    ],
+  });
+  const warnBeh = validateCheckpointChain({
+    dir: proj.kickoffDir,
+    upTo: 'CP3b',
+    studyRoles: [
+      {role: 'alpha', conceptSha256: alphaConceptSha, behaviorSha256: otherBehSha},
+      {role: 'beta', conceptSha256: alphaConceptSha, behaviorSha256: otherBehSha},
+    ],
+  });
+  assert.equal(warnBeh.ok, true, 'non-strict mode should warn, not block');
+  assert.equal(warnBeh.warnings.length, 1, 'baselineControl candidate beta must be exempt');
+
+  const strictBeh = validateCheckpointChain({
+    dir: proj.kickoffDir,
+    upTo: 'CP3b',
+    strictArchetypes: true,
+    studyRoles: [{role: 'alpha', conceptSha256: alphaConceptSha, behaviorSha256: otherBehSha}],
+  });
+  assert.equal(strictBeh.ok, false, 'strictArchetypes must block divergent CP2 behavior');
+
+  // studyContextCheck + inspectStudyArchetypeCoverage
+  const studyDir = path.join(proj.projRoot, 'study');
+  mkdirSync(studyDir, {recursive: true});
+  writeFileSync(path.join(studyDir, 'scen.json'), JSON.stringify({
+    id: 'multi',
+    robots: [
+      {id: 'B1', alliance: 'BLUE', slot: 1, bot: '../seeded-cast/beta.json', behavior: '../seeded-cast/other-behavior.json'},
+      {id: 'B2', alliance: 'BLUE', slot: 2, bot: '../seeded-cast/beta.json', behavior: '../seeded-cast/other-behavior.json'},
+    ],
+  }) + '\n', 'utf8');
+  writeFileSync(path.join(studyDir, 'eco-match.json'), JSON.stringify({
+    schema: 'agent-frc/concept-ecosystem@1',
+    slots: {B2: {archetypeId: 'alpha'}},
+  }) + '\n', 'utf8');
+
+  const unapprovedStudy = {id: 'synthetic-study', side: 'blue', contexts: [{id: 'c1', scenario: 'scen.json', slot: 'B1'}]};
+  const warnCtx = validateCheckpointChain({
+    dir: proj.kickoffDir,
+    upTo: 'CP3b',
+    studyContextCheck: {study: unapprovedStudy, studyDir},
+  });
+  assert.equal(warnCtx.ok, true);
+  assert.ok(warnCtx.warnings.some(w => w.includes("No multi-robot context in study 'synthetic-study' uses approved CP2 archetypes")));
+
+  const strictCtx = validateCheckpointChain({
+    dir: proj.kickoffDir,
+    upTo: 'CP3b',
+    strictArchetypes: true,
+    studyContextCheck: {study: unapprovedStudy, studyDir},
+  });
+  assert.equal(strictCtx.ok, false);
+  assert.ok(strictCtx.issues.some(i => i.includes("No multi-robot context in study 'synthetic-study' uses approved CP2 archetypes")));
+
+  const cp2Doc = JSON.parse(readFileSync(path.join(proj.kickoffDir, 'archetype-approval.json'), 'utf8'));
+  const matchedCov = inspectStudyArchetypeCoverage({
+    study: {id: 'matched', side: 'blue', contexts: [{id: 'c1', scenario: 'scen.json', slot: 'B1', ecosystem: 'eco-match.json'}]},
+    studyDir,
+    cp2Doc,
+    cp2Dir: proj.kickoffDir,
+  });
+  assert.equal(matchedCov.multiRobotContextCount, 1);
+  assert.equal(matchedCov.archetypeMatchedContextCount, 1);
+
+  const mirrorCov = inspectStudyArchetypeCoverage({
+    study: {id: 'mirrored', side: 'blue', contexts: [{id: 'c1', scenario: 'scen.json', slot: 'B1', mirrorSlot: 'B2'}]},
+    studyDir,
+    cp2Doc,
+    cp2Dir: proj.kickoffDir,
+  });
+  assert.equal(mirrorCov.multiRobotContextCount, 1);
+  assert.equal(mirrorCov.archetypeMatchedContextCount, 1);
+
+  const pairCov = inspectStudyArchetypeCoverage({
+    study: {
+      id: 'paired',
+      side: 'blue',
+      contexts: [{id: 'c1', scenario: 'scen.json', slot: 'B1'}],
+      partnerSets: [{id: 'same', sameAsFocal: true}],
+    },
+    studyDir,
+    cp2Doc,
+    cp2Dir: proj.kickoffDir,
+  });
+  assert.equal(pairCov.multiRobotContextCount, 1);
+  assert.equal(pairCov.archetypeMatchedContextCount, 1);
+
+  // Pair match by (botSha256, behaviorSha256)
+  writeFileSync(path.join(studyDir, 'scen-pair.json'), JSON.stringify({
+    id: 'multi-pair',
+    robots: [
+      {id: 'B1', alliance: 'BLUE', slot: 1, bot: '../seeded-cast/beta.json', behavior: '../seeded-cast/other-behavior.json'},
+      {id: 'B2', alliance: 'BLUE', slot: 2, bot: '../kickoff/concepts/alpha.json', behavior: '../seeded-cast/alpha-behavior.json'},
+    ],
+  }) + '\n', 'utf8');
+  const shaPairCov = inspectStudyArchetypeCoverage({
+    study: {id: 'sha-pair', side: 'blue', contexts: [{id: 'c1', scenario: 'scen-pair.json', slot: 'B1'}]},
+    studyDir,
+    cp2Doc,
+    cp2Dir: proj.kickoffDir,
+  });
+  assert.equal(shaPairCov.multiRobotContextCount, 1);
+  assert.equal(shaPairCov.archetypeMatchedContextCount, 1);
 });
