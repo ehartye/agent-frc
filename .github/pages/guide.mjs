@@ -44,6 +44,7 @@ export const stages = [
       ['Conceptual design and field rehearsal', 'docs/design-phase-detail.md'],
       ['Live Kickoff workbench (showcase:serve) vs. static GitHub Pages', 'docs/kickoff-checkpoints.md#live-interactive-workbench-showcaseserve-vs-static-github-pages'],
       ['Compare the task before choosing a motor', 'docs/design-fit.md#conceptual-design'],
+      ['Compare gearing and motor count before selecting a prototype', 'docs/design-fit.md#mechanism-trade-studies'],
       ['Exchange a private conceptual study with a browser workbench', 'docs/design-fit.md#exchange-a-private-study'],
       ['Compare historical design examples', 'docs/concept-examples.md'],
       ['Describe and rehearse a concept bot', 'docs/concept-bots.md'],
@@ -60,6 +61,7 @@ export const stages = [
     docs: [
       ['Three design phases and their exit criteria', 'docs/design-phase-detail.md'],
       ['Sweep candidate gearing and geometry against the original task', 'docs/design-fit.md#preliminary-design'],
+      ['Check the prototype trade against blockout geometry and load', 'docs/design-fit.md#mechanism-trade-studies'],
       ['Exchange a private preliminary study with a browser workbench', 'docs/design-fit.md#exchange-a-private-study'],
       ['Compare a calculated lift or launch with cited examples', 'docs/preliminary-motion.md'],
       ['Run the layout check and read the issued verdict', 'docs/preliminary-design.md#run-the-check'],

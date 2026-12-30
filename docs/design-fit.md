@@ -91,3 +91,30 @@ The report keeps imported calculations and pins under `workbench`. Only the requ
 Set `FRC_EXAMPLE_PROVIDER` in the agent environment to an absolute path to an operator-approved Python 3.14+ script. The adapter runs `python -B -X utf8 SCRIPT fit --json` with just the request on standard input. It expects a UTF-8 JSON object with schema, exact request, mechanism, matches, gaps, tests and envelope. Each cited match needs a season-prefixed ID, season, grade, score, HTTP(S) sources, comparisons by field and missing field names. A task-only envelope is null. A model returns samples with inputs, outputs and gaps, numeric min/max ranges and limitations.
 
 Missing, rejected, timed-out or invalid responses produce `status: gap` with the task retained. Empty history leaves a separate history gap while preserving calculations. Malformed plans exit with code 2. Continue from first principles and document missing evidence. A review supplies no measured result, automatic selection or release credit. Keep the provider out of project code and CI.
+
+## Mechanism trade studies
+
+For a synthetic roller study, keep the original candidate, task, active cutoff and evidence scope. Use one geometry and load. In the model replace reduction with `[2,4,6]` and motors with `[1,2]`. Use a single gap. Add this field beside `request` in a conceptual plan, beside `model` in a preliminary refinement, or beside `scenario` in a workbench study.
+
+```json
+"trade": {"schema":"trade-study/v1","limit":1.5,"weight":60}
+```
+
+Run a fresh comparison and retain the original report.
+
+```sh
+node scripts/design-fit.mjs conceptual plan.json > concept.json
+node scripts/design-fit.mjs export concept.json > study.json
+node scripts/design-fit.mjs import edited.json > selected.json
+node scripts/design-fit.mjs preliminary selected.json refinement.json > sizing.json
+node scripts/design-fit.mjs export sizing.json > sizing-study.json
+node scripts/design-fit.mjs import tuned.json selected.json > revised.json
+```
+
+Compare 2–64 combinations. All other model inputs are scalar. A positive limit is a minimum for intake surface/approach ratio, arm horizontal speed (°/s) and unloaded drive speed (m/s). It is a maximum in seconds for shooter recovery, elevator or climber lift and turret acquisition. Inspect the complete task independently. An unloaded ceiling cannot prove sustained speed. The arm pose leaves travel conditional. Other model gaps reject the row. An unavailable metric cannot earn a score.
+
+Inspect `comparison.rows` for signed headroom (positive is better), failures and unknowns. A Pareto option has no alternative that improves performance or reduces motor count without worsening the other. Both criteria range from 0 to 1 within eligible rows, with a constant criterion worth 1. Weight performance from 0 to 100 and give the remaining points to fewer motors. Change priorities and compare the resulting order. These scores depend on the grid. Motor count says little about total cost, mass or reliability.
+
+After student review, add an optional `choice` inside `trade`, for example `{"motors":1,"reduction":2,"reason":"Leaves space for the feeder"}` if that pair clears the screen. Use 1–240 characters for the reason. The adapter validates the pair and uses only fresh provider samples for ranking. With no provider, `comparison` stays null and the choice remains unverified. Test the chosen configuration against the limit at the stated load and record failures.
+
+At preliminary design review `conceptTrade` for the original grid and rationale. Supply the actual blockout model in the refinement. For a new comparison explicitly include a new trade and explain any change from the original choice. Omit the trade to size one configuration or run an ordinary sweep. A preferred option confers no approval, measured performance or readiness credit.
