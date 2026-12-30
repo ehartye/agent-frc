@@ -115,7 +115,7 @@ def _run_single_trial_task(task: dict[str, Any]) -> dict[str, Any]:
         Path(task["scenarioPath"]),
         task["mode"],
         float(task["seconds"]) if task["seconds"] is not None else None,
-        [],
+        list(task.get("setOverrides") or ()),
         list(task["swapBots"]),
         seed_override=int(task["seed"]),
         swap_behaviors=list(task["swapBehaviors"]),
@@ -390,6 +390,15 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                 cid = str(cand["id"])
                 swap_bots = [f"{focal_id}={cand_files[cid]}"]
                 swap_beh = [f"{focal_id}={cand['behaviorPath']}"] if cand.get("behaviorPath") else []
+                raw_ov = cand.get("overrides")
+                set_overrides = (
+                    [
+                        f"{focal_id}:{k}={str(v).lower() if isinstance(v, bool) else v}"
+                        for k, v in raw_ov.items()
+                    ]
+                    if isinstance(raw_ov, dict) and raw_ov
+                    else []
+                )
                 for seed in seeds:
                     tasks.append({
                         "studyId": req.get("studyId") or study_key or None,
@@ -399,6 +408,7 @@ def evaluate_study(req: dict[str, Any]) -> dict[str, Any]:
                         "scenarioPath": sc_path,
                         "mode": mode,
                         "seconds": seconds,
+                        "setOverrides": set_overrides,
                         "swapBots": swap_bots,
                         "swapBehaviors": swap_beh,
                         "ecosystemPath": eco_path,
