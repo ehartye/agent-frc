@@ -72,7 +72,7 @@ Skill ownership flows cleanly from single-robot closed-loop circuits to 6-robot 
 
 3. **Build 4–6 paired Hardware + Behavior + Driver Archetype Cards.** Combine a reference concept bot, composable behavior, and driver tier into 4–6 contrasting archetypes (for example: fast low-profile cycler, high-capacity open-lane scorer, ferry/feeder support, and counter-defense specialist). Optionally run the [whole-robot archetype search (`archetype-search/v1`)](archetype-search.md) (`node scripts/archetype-search.mjs --from-kickoff kickoff --before <YYYY> --proposals kickoff/cp2-archetypes.json`) to check morphological diversity and flag `"split_across_robots"` co-packaging gaps around resolved CP2 knees; keep raw citations private and continue from first principles on `status: "gap"`. Cite the CP2 knees (`kneeCitations`) that justify each archetype's headline parameters, and inspect 3D replays (`?run=<replayRunId>`) with students.
 
-4. **Apply conversational parameter tweaks and approve CP2 (`kickoff/archetype-approval.json`).** Students can adjust archetype parameters in conversation with repeatable `--tweak <id>:<param>=<val>` flags without losing provenance:
+4. **Apply conversational parameter tweaks and approve CP2 (`kickoff/archetype-approval.json`).** Students can adjust archetype parameters in conversation with repeatable `--tweak <id>:<param>=<val>` flags (or in the live workbench's parameter drawer and **Snap to Knee** chips) without losing provenance:
 
    ```sh
    npm run kickoff:checkpoint -- archetypes \
@@ -86,11 +86,16 @@ Skill ownership flows cleanly from single-robot closed-loop circuits to 6-robot 
      --out kickoff/archetype-approval.json
    ```
 
+   `archetypes` loads each card's `bot` JSON and materializes tweaks directly into `archetypes[].overrides` as `frc-design-kernel/concept@1` dot-path entries (preserving any explicit `overrides` object):
+   - **`driverTier` normalization:** accepts `erratic`, `rookie`, `veteran`, or `elite` (default `veteran`), aliasing `novice` → `rookie`, `standard` → `veteran`, and `experienced` → `elite`.
+   - **Supported parameter forms:** JSON pointers (for example `/drive/topSpeed/value` → `drive.topSpeed`), direct `concept@1` dot paths (`drive.topSpeed`, `drive.strafeSpeed`, `drive.accel`, `drive.type`, `body.stowedHeight`, `body.maxHeight`, `inputs.0.secondsPerPiece`, `outputs.0.secondsPerPiece`, `outputs.0.ranged.firesWhileMoving.successFraction`, `outputs.0.place.liftRate`, `endgame.climbTime`, `endgame.reachHeight`, `storage.capacity.<PIECE>`, `mass.min`, `mass.max`), and common headline aliases (such as `topSpeedMps` / `driveTopSpeedMps`, `strafeSpeedMps`, `accelMps2`, `stowedHeightM`, `maxHeightM`, `massMinKg`, `massMaxKg`, `storageCapacity` / `<piece>Capacity`, `intakeSecondsPerPiece` / `<piece>IntakeS`, `outputSecondsPerPiece` / `<piece>OutS` / `<piece>PlaceS`, `outputSuccessFraction`, `movingAccuracy`, `liftRateMps`, `climbTimeS`, and `reachHeightM`), converting SI units into the bot JSON's authored unit when present.
+   - **Headline-only display keys:** non-concept metadata (such as `localZoneOnly`, `climbLevel`, `bankPort`, `turretDeg`, or `firesWhileMoving`) stays headline-only without erroring.
+
 ---
 
 ## CP3a — Discover emergent alliance roles and select a match role (`frc-season-meta`)
 
-1. **Run the empirical meta matrix (`meta:discover`) pinned to CP2.** Pass `--archetypes kickoff/archetype-approval.json` (and optionally `--require-checkpoints`) so `meta:discover` verifies an approved, non-stale CP1 → CP2 chain before simulating:
+1. **Run the empirical meta matrix (`meta:discover`) pinned to CP2.** When `kickoff/archetype-approval.json` exists alongside the scenario (or `--archetypes` is passed), `meta:discover` verifies an approved, non-stale CP1 → CP2 chain and automatically forwards `--archetypes` into `meta_discover.py`:
 
    ```sh
    npm run meta:discover -- \
@@ -102,6 +107,8 @@ Skill ownership flows cleanly from single-robot closed-loop circuits to 6-robot 
      --json-out kickoff/meta-matrix.json \
      --text
    ```
+
+   During simulation, non-baseline alliance slots match approved CP2 archetypes by explicit `"archetype"` / `"archetypeId"` or `(bot, behavior)` SHA-256/path, inherit materialized CP2 `overrides` (merged beneath any slot `overrides` and CLI `--set` / pressure sweeps) and resolved `driverTier` (normalizing `novice` / `standard` / `experienced` aliases), and record `archetypeCoverage` (`approvedArchetypeSlots`, `baselineControlSlots`, `unmatchedSlots`, `appliedOverrides`) on the report. Intentional benchmark control alliances or slots declare `"baselineControl": true`. Unmatched slots or zero approved archetype slots warn in non-strict mode and **fail** under `--require-checkpoints` (when not `--exploratory`). Exported `concept-ecosystem@1` files (`--export-ecosystems`) preserve `archetypeId` (or `baselineControl: true`), `overrides`, and resolved `driver` (with `quals-rookie-pressure.json` overriding driver tiers while retaining `overrides`).
 
    `meta:discover` runs 6-seed paired Tier-1 `kinematic` alliance matrices anchored to 3D-verified CP2 archetypes (never pooling Tier-1 and Tier-2 scores on one curve or ranking table), reporting per-cell standard errors (`cellSeMatrix`), leaderboard `meanSe` and `headToHeadSe` (`±SE`), and a `settled` boolean (`seeds >= 2` and deciding margin `> 1.96 * SE`). Any leader or matchup inside the noise band is flagged `unsettled-leader` or `unsettled` so students know when to add seeds rather than over-interpreting a single noisy draw. Back selected ecosystems with packed Tier-2 `physics3d` consequential replays.
 
@@ -129,7 +136,7 @@ Before running a full concept tournament, students and mentors co-design **3–4
 1. **Anchor each candidate to CP2 knees.** Set drive speed, storage capacity, port cadences, and clearance envelopes from the verified CP2 curves rather than arbitrary guesses.
 2. **Pre-screen every candidate with `concept:check`.** Verify official robot limits, volumetric storage capacity, and launcher/turret self-clearance before putting a candidate into the pool.
 3. **Write explicit "Bets on / Gives up" narratives.** State plainly what each allocation bets on (for example, low-arch access or multi-piece burst scoring) and what it deliberately gives up (such as turret range or peak hopper capacity).
-4. **Approve the candidate pool (`kickoff/candidate-pool.json`).**
+4. **Approve the candidate pool (`kickoff/candidate-pool.json`).** Each candidate may carry optional `behavior` (path or `{file, sha256}` pin), `allowedBehaviors[]` (array of pinned behavior files), and `baselineControl: true` (for benchmark controls exempt from CP2 behavior-divergence checks). Partial edits via the live workbench (`POST ./__kickoff/cp3b`) preserve existing pins and flags.
 
    ```sh
    npm run kickoff:checkpoint -- candidates \
@@ -141,7 +148,10 @@ Before running a full concept tournament, students and mentors co-design **3–4
      --out kickoff/candidate-pool.json
    ```
 
-When `concept:study` runs on a non-solo study with `--candidate-pool` / `--require-checkpoints` (or when `kickoff/candidate-pool.json` or `kickoff/motion-scope.json` exists alongside the study), it verifies the complete CP1 → CP2 → CP3a → CP3b SHA-256 chain and every candidate's concept digest before playing matches.
+When `concept:study` runs on a non-solo study with `--candidate-pool` / `--require-checkpoints` (or when `kickoff/candidate-pool.json` or `kickoff/motion-scope.json` exists alongside the study), it verifies the complete CP1 → CP2 → CP3a → CP3b SHA-256 chain and passes `studyRoles`, `studyContextCheck`, and `strictArchetypes` (`--require-checkpoints` or `checkpoints.strictArchetypes`):
+- **Pinned CP3b behaviors:** any mismatch between a study role's behavior SHA-256 and a CP3b candidate's pinned `behavior` or `allowedBehaviors[]` **blocks `CP3b`**.
+- **CP2 behavior divergence & unapproved peer ecosystems:** divergences from CP2 bot behaviors (when no CP3b behavior pin is set and `baselineControl` is not `true`) or multi-robot studies where zero peer contexts match approved CP2 archetypes warn in non-strict mode (`results.checkpointWarnings`) and **block** under `--require-checkpoints` / `strictArchetypes`.
+- **Optional role overrides:** study roles also accept optional `archetype` and `overrides`, merging CP2 `archetype-approval.json` overrides beneath explicit `role.overrides` (omitting swept pointer keys for sweep variants) and applied via `set_overrides` in evaluation and `--set` during replay packing.
 
 ---
 
@@ -258,7 +268,7 @@ The same `docs/concept/index.html` works in both modes—interactive locally dur
 `showcase:serve` auto-discovers a sibling or ancestor `kickoff/` folder (up to 3 levels up, or use `--kickoff-dir DIR` explicitly) and unlocks progressive-enhancement controls directly on `docs/concept/index.html`:
 
 - **CP1 (`#cp1-motions`):** inline `Analyze / Defer / Exclude` disposition toggles, editable reason text, optional `param=val` tweak chips, and section rationale saved via `POST ./__kickoff/cp1`.
-- **CP2 (`#cp2-archetypes`):** interactive SVG sensitivity curve scrubbing (live preview dot, interpolated score, and *below knee / at knee / past knee* feedback) plus an archetype **Tweak Parameters** drawer with one-click **Snap to Knee** chips, `driverTier` / `roleSummary` / `headline` edits, and automatic `studentTweaks` provenance saved via `POST ./__kickoff/cp2`.
+- **CP2 (`#cp2-archetypes`):** interactive SVG sensitivity curve scrubbing (live preview dot, interpolated score, and *below knee / at knee / past knee* feedback) plus an archetype **Tweak Parameters** drawer with one-click **Snap to Knee** chips (`value`/`thresholdValue` citations with trailing `/value`, `/min`, `/max` stripped and headline-alias matching), `driverTier` (`erratic | rookie | veteran | elite`, default `veteran`) / `roleSummary` / `headline` edits, and automatic `studentTweaks` + materialized `concept@1` `overrides` saved via `POST ./__kickoff/cp2` identically to CLI `--tweak`.
 - **CP3a (`#cp3-role-candidates`):** match role selection and re-confirmation drawer (`role`, `title`, `fallbackRole`, `patternNarrative`, `rationale`) saved via `POST ./__kickoff/cp3a`.
 - **CP3b (`#cp3-role-candidates`):** candidate tradeoff (`Bets on` / `Gives up`) editor and numeric `concept@1` allocation tweaks for editable files under `kickoff/concepts/` (never `seeded-cast/`), with an optional **Re-run `concept:check` on save** toggle saved via `POST ./__kickoff/cp3b`. When that box is unchecked and a parameter changes, the stale `checkReceipt` is cleared so the card honestly shows `UNCHECKED` instead of a stale `PASS`.
 
