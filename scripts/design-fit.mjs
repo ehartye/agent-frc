@@ -5,7 +5,7 @@ import {isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 
-import {grids,synthesis,exampleProject} from './project.mjs';
+import {grids,synthesis,exampleProject,exampleBounds} from './project.mjs';
 import {validateTrade,compareTrade} from './trade.mjs';
 
 const schema = 'design-fit/v1';
@@ -183,6 +183,7 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
       envelopes.push(batch.result.envelope);
     }
     base.search = synthesis(request,project,()=>envelopes.shift());
+    if (project.robustness) base.cautions.push(base.search.robustness.advisory);
     base.search.taskLeads = result.matches.map(({id,grade,sources,missing})=>({id,grade,sources,missing}));
     base.search.advisory = 'These leads share task properties only. Verify hardware and measure loaded performance independently.';
   }
@@ -321,7 +322,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       if (stage === 'suggest') {
         const request = {grades:['A','B','C'],limit:3,...doc.request};
         validateScenario(doc.candidate,request);
-        const project = exampleProject(request);
+        const project = {...exampleProject(request),robustness:exampleBounds(request.mechanism)};
         for (const model of grids(request,project)) validateScenario(doc.candidate,{...request,model});
         result = {candidate:doc.candidate,request,project};
       } else if (stage === 'import') {

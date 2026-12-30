@@ -20,6 +20,8 @@ Before alliance meta at CP2, [compare whole-robot archetypes](docs/archetype-sea
 
 [Compare a task and size a mechanism](docs/design-fit.md) across both milestones. Set `FRC_EXAMPLE_PROVIDER` to the absolute path of a trusted local Python script supporting `fit --json`. From the plugin root, run `node scripts/design-fit.mjs conceptual plan.json > concept-report.json` for candidate `roller-a`, then `node scripts/design-fit.mjs preliminary concept-report.json refinement.json` to compare roller gaps and gearing. Keep both reports private. Without a provider, the command preserves the task and identifies the evidence gap.
 
+[Stress-test the search](docs/design-fit.md#robustness-and-sensitivity) across seven mechanism families. Compare the nominal leader with the greatest remaining performance margin under combined losses. Use the leading sensitivity to choose a trial. Rerun with measured tolerances in preliminary design.
+
 [Search hardware from requirements](docs/design-fit.md#guided-hardware-search) with `node scripts/design-fit.mjs suggest plan.json`. Edit the synthetic motor profiles and geometry, screen alternatives at conceptual design and reconsider them against the preliminary blockout. Keep the prototype rationale, test evidence and risks private.
 
 [Run a mechanism trade study](docs/design-fit.md#mechanism-trade-studies) with the same commands. Compare gearing and motor counts, inspect failed limits and Pareto alternatives, then carry the student’s reasoning into preliminary sizing. The adapter recalculates from a trusted provider and leaves an explicit gap when unavailable.

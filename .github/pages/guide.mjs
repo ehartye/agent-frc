@@ -44,6 +44,7 @@ export const stages = [
       ['Conceptual design and field rehearsal', 'docs/design-phase-detail.md'],
       ['Live Kickoff workbench (showcase:serve) vs. static GitHub Pages', 'docs/kickoff-checkpoints.md#live-interactive-workbench-showcaseserve-vs-static-github-pages'],
       ['Compare the task before choosing a motor', 'docs/design-fit.md#conceptual-design'],
+      ['Compare nominal and stressed alternatives', 'docs/design-fit.md#robustness-and-sensitivity'],
       ['Generate hardware from task limits and inspect rejected alternatives', 'docs/design-fit.md#guided-hardware-search'],
       ['Compare gearing and motor count before selecting a prototype', 'docs/design-fit.md#mechanism-trade-studies'],
       ['Exchange a private conceptual study with a browser workbench', 'docs/design-fit.md#exchange-a-private-study'],
@@ -62,6 +63,7 @@ export const stages = [
     docs: [
       ['Three design phases and their exit criteria', 'docs/design-phase-detail.md'],
       ['Sweep candidate gearing and geometry against the original task', 'docs/design-fit.md#preliminary-design'],
+      ['Repeat the stress screen with measured tolerances', 'docs/design-fit.md#robustness-and-sensitivity'],
       ['Refine hardware against the original prototype threshold', 'docs/design-fit.md#guided-hardware-search'],
       ['Check the prototype trade against blockout geometry and load', 'docs/design-fit.md#mechanism-trade-studies'],
       ['Exchange a private preliminary study with a browser workbench', 'docs/design-fit.md#exchange-a-private-study'],
