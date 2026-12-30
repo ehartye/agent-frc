@@ -156,3 +156,31 @@ Run the conceptual command above. Each complete provider search supplies nominal
 Ranked `sensitivity` isolates each factor at nominal, ordering adverse status before maximum absolute margin shift. A null impact means an unavailable endpoint. A small shift can hide a combined failure. Counts describe a deterministic sample, never a probability or continuous guarantee.
 
 For preliminary review supply the revised project alongside the replacement model. Set each axis to the actual dimension for a single design, include its motor pair, set the cap and inspect the exact matching row. Rerun conceptual inputs to compare reserves. `conceptProject` retains original intent only. Clear previous decisions and trial evidence before reassessment. Test the worst combination, vary the leading driver separately and log measurements, repeat count and residual risks. A missing check remains open even with favorable margins.
+
+## Prototype trials
+
+Record one outcome per independent run. Save a private study with a top-level `notebook` and use the existing import command. A conceptual plan may also supply the notebook directly. Here is a synthetic measurement for a roller.
+
+```json
+{
+  "schema":"prototype/v1",
+  "series":[{
+    "conditions":"Fixture A, dry surface, 12 V",
+    "scope":{
+      "mechanism":"intake",
+      "task":{"diameter_mm":105,"approach_m_s":1},
+      "model":{"free_rpm":5400,"stall_nm":2,"motors":1,"reduction":3,"efficiency":0.7,"radius_m":0.04,"gap_mm":90,"load_nm":0.5},
+      "limit":2,"metric":"approach_ratio","unit":"ratio"
+    },
+    "runs":[{"id":"A1","source":"timer sheet row 1","instrument":"manual","channel":"approach_ratio","rawUnit":"ratio","factor":1,"raw":2.2,"samples":1,"method":"single","role":"fit"}]
+  }]
+}
+```
+
+Copy the scalar task and hardware, limit and optional `robustness` bounds for that run. Use recovery_s, lift_s or acquisition_s in s, free_m_s in m/s, loaded_deg_s in deg/s or approach_ratio in ratio, according to the trade criterion. Keep 1–24 series of 1–64 runs. Use unique IDs and record the fixture, supply, load and source. Set instrument to manual, video, motor, encoder or sensor. Reduce an isolated channel before import with single for one sample or mean, min, max or delta (last minus first) for multiple samples. Multiply the reduced raw value by a positive factor to reach the criterion unit. Keep the recording private.
+
+The CLI recomputes `trials` in series order from observations and original scalar inputs even if the provider is unavailable. A provider gap remains a gap. Each error is actual minus predicted. Check misses separately from results outside the sampled range. Inspect mean absolute error, bias and sample standard deviation. A single run has no repeatability estimate.
+
+Use two or more fit runs to estimate an additive offset. Freeze it before collecting independent holdout runs. Compare originalMAE with correctedMAE on those runs only. Check units and calibration, isolate a loss and repeat before revising an assumption. The tool cannot verify independence. An offset applies only to the recorded conditions and never changes a ranking or readiness decision.
+
+Preliminary review inherits the notebook by default. To add measurements supply it in the refinement with existing series and runs intact, appending new series for changed setups. Keep the original concept report for preliminary import. Inspect each scope explicitly. An old measurement cannot verify a replacement design. Export saves observations without computed summaries.

@@ -1,3 +1,4 @@
+import {analyze} from './trials.mjs';
 /** Optional, read-only task comparison and candidate physics for two design stages. */
 import {spawnSync} from 'node:child_process';
 import {readFileSync, statSync} from 'node:fs';
@@ -104,8 +105,14 @@ function validResponse(result, request) {
       consistentComparison(row,request.task) && validEvidence(row));
 }
 
+function observations(notebook,candidate,request) {
+  return analyze(notebook,scope=>validateScenario(candidate,{
+    schema,before:request.before,limit:3,grades:['A'],...scope
+  }));
+}
+
 export function review(stage, plan, refinement, provider = process.env.FRC_EXAMPLE_PROVIDER, run = spawnSync) {
-  if (!object(plan) || (stage === 'conceptual' && Object.keys(plan).some(k => !['candidate','request','trade','project'].includes(k)))) {
+  if (!object(plan) || (stage === 'conceptual' && Object.keys(plan).some(k => !['candidate','request','trade','project','notebook'].includes(k)))) {
     throw Error('Expected a candidate and request in the plan.');
   }
   const {candidate} = plan;
@@ -113,7 +120,7 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
   checkPlan({candidate,request});
   if (stage === 'preliminary') {
     if (plan.stage !== 'conceptual' || !['review','gap'].includes(plan.status) || refinement?.candidate !== candidate ||
-        !populated(refinement.model) || Object.keys(refinement).some(k => !['candidate','model','trade','project'].includes(k))) {
+        !populated(refinement.model) || Object.keys(refinement).some(k => !['candidate','model','trade','project','notebook'].includes(k))) {
       throw Error('Supply a conceptual report and matching candidate with a replacement model.');
     }
     request = {...request,model:refinement.model};
@@ -142,6 +149,22 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
     action:stage === 'conceptual'
     ? 'Compare alternatives and record unknowns before student selection.'
     : 'Verify the limiting case in a loaded trial against mission thresholds before committing geometry.'};
+  const notebook = stage==='conceptual' ? plan.notebook :
+    refinement.notebook===undefined ? plan.notebook : refinement.notebook;
+  if (stage==='preliminary' && plan.notebook!==undefined) {
+    observations(plan.notebook,candidate,request);
+    for (const [i,series] of plan.notebook.series.entries()) {
+      const next=notebook?.series?.[i];
+      if (!Array.isArray(next?.runs) ||
+          !isDeepStrictEqual({...next,runs:next.runs.slice(0,series.runs.length)},series))
+        throw Error('Preserve conceptual series and runs. Append preliminary observations.');
+    }
+  }
+  if (notebook!==undefined) {
+    base.notebook=notebook;
+    base.trials=observations(notebook,candidate,request);
+    base.cautions.push('Each comparison belongs only to its recorded setup and conditions. Retest revised hardware. No readiness credit.');
+  }
   if (stage==='preliminary' && plan.project!==undefined) {
     grids(plan.request,plan.project);
     base.conceptProject = {project:plan.project,model:plan.request.model,
@@ -277,11 +300,12 @@ export function exportStudy(report) {
   const metadata = checkMetadata(workbench,request.model);
   const results = checkCalculations(report.result?.envelope ?? workbench.results,request.model);
   if (report.project!==undefined) grids(request,report.project);
-  return {schema:'workbench/v1',scenario:request,...(report.project && {project:report.project}),study:{candidate,stage},...metadata,results,...(report.trade && {trade:report.trade})};
+  if (report.notebook!==undefined) observations(report.notebook,candidate,request);
+  return {schema:'workbench/v1',scenario:request,...(report.notebook && {notebook:report.notebook}),...(report.project && {project:report.project}),study:{candidate,stage},...metadata,results,...(report.trade && {trade:report.trade})};
 }
 
 export function importStudy(doc,extra,provider,run) {
-  if (!only(doc,['schema','scenario','study','pins','filters','results','refs','caseIndex','trade','project']) || doc.schema !== 'workbench/v1' ||
+  if (!only(doc,['schema','scenario','study','pins','filters','results','refs','caseIndex','trade','project','notebook']) || doc.schema !== 'workbench/v1' ||
       !object(doc.scenario) || (doc.study !== undefined && !only(doc.study,['candidate','stage']))) {
     throw Error('Expected a workbench/v1 study.');
   }
@@ -295,10 +319,10 @@ export function importStudy(doc,extra,provider,run) {
   if (stage === 'preliminary') {
     if (!object(extra) || !isDeepStrictEqual({...extra.request,model:request.model},request))
       throw Error('Supply the original conceptual report. Revisit conceptual design if the task or evidence scope changed.');
-    report = review(stage,extra,{candidate,model:request.model,trade:doc.trade,project:doc.project},provider,run);
+    report = review(stage,extra,{candidate,model:request.model,trade:doc.trade,project:doc.project,notebook:doc.notebook},provider,run);
   } else {
     if (stage !== 'conceptual' || (doc.study && extra !== undefined)) throw Error('Check study stage and candidate.');
-    report = review(stage,{candidate,request,trade:doc.trade,project:doc.project},undefined,provider,run);
+    report = review(stage,{candidate,request,trade:doc.trade,project:doc.project,notebook:doc.notebook},undefined,provider,run);
   }
   report.workbench = {...metadata,results,advisory:'Unverified browser calculations and reference leads. Use the separate provider result for a fresh comparison.',
     references:metadata.pins.map(id => ({id,providerSources:report.result?.matches.find(row=>row.id===id)?.sources ?? []}))};
