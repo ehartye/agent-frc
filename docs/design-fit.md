@@ -200,3 +200,31 @@ The input uses `schema` equal to `whole-robot/v1`, a short `candidate`, assumpti
 Review each signed margin. The arithmetic uses mass-weighted centers, minimum wall clearance per axis, largest separating axis gap per pair (zero touches), background plus overlapping active loads over half-open intervals and elapsed time from zero through the last finish. A negative margin needs attention. Recheck the drive task at the combined mass. Inspect the optional archetype provider's same-robot leads at the chosen cutoff. The proposal compares type tags across all earlier robots regardless of piece or grade. Split evidence and missing coverage leave integration open.
 
 For preliminary review, edit a copy and retain the original concept report. Both summaries are computed from inputs. Changing the candidate, families, tasks or search scope requires a fresh concept. Keep the reports private. Check actual wiring and current traces, moving clearances in Fusion, loaded center of gravity and repeated scoring cycles before drawing conclusions. This screen grants no readiness credit.
+
+## Engineering record
+
+Keep one private `engineering-record/v1` file per candidate and task. After conceptual review, write `reflection.json` with six short statements. The following synthetic notes illustrate the format. Use 1–360 characters per statement. Optionally add a sibling `robot` containing the exact whole-robot/v1 assembly with the same candidate, cutoff and plotted mechanism case.
+
+```json
+{"notes":{
+  "change":"Narrowed the roller gap to investigate slip.",
+  "assumptions":"The applied torque stays constant.",
+  "lesson":"Compare slip and damage before reducing the gap again.",
+  "applies":"Only for the tested contact material and speed.",
+  "review":"The reviewer questioned surface wear.",
+  "next":"The test lead will count misses and damage over ten fresh runs."
+}}
+```
+
+```sh
+node scripts/design-fit.mjs record concept-report.json reflection.json > concept-record.json
+node scripts/design-fit.mjs read concept-record.json > concept.md
+node scripts/design-fit.mjs resume concept-record.json > baseline.json
+node scripts/design-fit.mjs preliminary baseline.json refinement.json > preliminary-report.json
+node scripts/design-fit.mjs record preliminary-report.json revised-notes.json concept-record.json > revised.json
+node scripts/design-fit.mjs read revised.json > review.md
+```
+
+Review the previous lesson before sizing. Update assumptions, trial discrepancies, applicability and open checks with the student. Keep the original file and redirect to a fresh name. Append up to 12 revisions within 4 MiB. The first must be conceptual. Keep candidate, task, tolerances, grades, result count and cutoff fixed. Preserve earlier trial series and append observations. A revised task needs a new conceptual record.
+
+The JSON contains editable study inputs, source leads, optional observations and reflections. Open it in the browser workbench or use `read` for a private Markdown copy. Each read recomputes estimates, trade screens, stress bounds, trial comparisons and optional assembly margins locally. `resume` reruns the latest report using its conceptual baseline and the configured example provider. Only the mechanism request enters the lookup. Without a provider, the report retains a gap. Check source coverage and permissions independently. Student annotations, estimated values and imported citations never establish approval or readiness.

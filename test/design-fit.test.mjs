@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
-import {review,reviewRobot,exportStudy,importStudy} from '../scripts/design-fit.mjs';
+import {review,reviewRobot,exportStudy,importStudy,captureRecord,recordMarkdown,resumeRecord} from '../scripts/design-fit.mjs';
 
 const provider = resolve('synthetic.py');
 const plan = {candidate:'roller-a',request:{schema:'design-fit/v1',mechanism:'intake',
@@ -217,4 +217,25 @@ test('assembly rechecks both budgets and refuses task drift or injected results'
   assert.throws(()=>reviewRobot({...robot,parts:[{...part,request:{...request,task:{...request.task,diameter_mm:110}}}]},concept,''),/conceptual/);
   assert.throws(()=>reviewRobot({...robot,summary:{}},undefined,''));
   assert.throws(()=>reviewRobot({...robot,parts:[{...part,request:{...request,model:refinement.model}}]},undefined,''));
+});
+
+test('record replays original scope and ignores reported calculations',()=>{
+  const reflection={notes:{change:'Adjust gap',assumptions:'Constant load',lesson:'Check slip',applies:'Under load',review:'Pending',next:'Time the roller'}};
+  const concept=review('conceptual',plan,undefined,provider,mock());
+  const first=captureRecord(concept,reflection);
+  const refined=review('preliminary',concept,refinement,provider,mock());
+  refined.result.envelope.samples[0].outputs.compression_mm=99999;
+  const record=captureRecord(refined,reflection,first);
+  assert.match(recordMarkdown(record),/compression .*15/);
+  assert.doesNotMatch(recordMarkdown(record),/99999/);
+  assert.equal(resumeRecord(record,provider,mock()).stage,'preliminary');
+  assert.throws(()=>captureRecord(refined,reflection),/Begin with a concept/);
+  for(const mutate of [
+    s=>s.scenario.task.shape='cube',s=>s.scenario.before--,s=>s.study.candidate='other',
+    s=>s.scenario.grades=['B'],s=>s.results={},s=>s.pins=['3001-1/late']
+  ]){
+    const doc=structuredClone(record);
+    mutate(doc.revisions[1].study);
+    assert.throws(()=>resumeRecord(doc,provider,mock()));
+  }
 });
