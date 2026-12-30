@@ -104,13 +104,14 @@ Skill ownership flows cleanly from single-robot closed-loop circuits to 6-robot 
      --archetypes kickoff/archetype-approval.json \
      --pressures driver=rookie,veteran,elite \
      --export-ecosystems kickoff/ecosystems \
+     --pack-replays docs/concept/replays \
      --json-out kickoff/meta-matrix.json \
      --text
    ```
 
    During simulation, non-baseline alliance slots match approved CP2 archetypes by explicit `"archetype"` / `"archetypeId"` or `(bot, behavior)` SHA-256/path, inherit materialized CP2 `overrides` (merged beneath any slot `overrides` and CLI `--set` / pressure sweeps) and resolved `driverTier` (normalizing `novice` / `standard` / `experienced` aliases), and record `archetypeCoverage` (`approvedArchetypeSlots`, `baselineControlSlots`, `unmatchedSlots`, `appliedOverrides`) on the report. Intentional benchmark control alliances or slots declare `"baselineControl": true`. Unmatched slots or zero approved archetype slots warn in non-strict mode and **fail** under `--require-checkpoints` (when not `--exploratory`). Exported `concept-ecosystem@1` files (`--export-ecosystems`) preserve `archetypeId` (or `baselineControl: true`), `overrides`, and resolved `driver` (with `quals-rookie-pressure.json` overriding driver tiers while retaining `overrides`).
 
-   `meta:discover` runs 6-seed paired Tier-1 `kinematic` alliance matrices anchored to 3D-verified CP2 archetypes (never pooling Tier-1 and Tier-2 scores on one curve or ranking table), reporting per-cell standard errors (`cellSeMatrix`), leaderboard `meanSe` and `headToHeadSe` (`±SE`), and a `settled` boolean (`seeds >= 2` and deciding margin `> 1.96 * SE`). Any leader or matchup inside the noise band is flagged `unsettled-leader` or `unsettled` so students know when to add seeds rather than over-interpreting a single noisy draw. Back selected ecosystems with packed Tier-2 `physics3d` consequential replays.
+   `meta:discover` runs 6-seed paired Tier-1 `kinematic` alliance matrices anchored to 3D-verified CP2 archetypes (never pooling Tier-1 and Tier-2 scores on one curve or ranking table), reporting per-cell standard errors (`cellSeMatrix`), leaderboard `meanSe` and `headToHeadSe` (`±SE`), and a `settled` boolean (`seeds >= 2` and deciding margin `> 1.96 * SE`). Any leader or matchup inside the noise band is flagged `unsettled-leader` or `unsettled` so students know when to add seeds rather than over-interpreting a single noisy draw. Passing `--pack-replays docs/concept/replays` (alias of `--pack-top-replays`) packs one champion-vs-counter confirmation replay per pressure slice into the unified replay viewer under `cp3a-*` run IDs (`--replay-mode physics3d` default when MuJoCo is installed, else `kinematic`), writes `featuredReplays[]` onto each pressure slice, preserves existing `manifest.json` `seasonLabel` and non-`cp3a-*` runs while pruning stale `cp3a-*` runs, and keeps `cp3a-*` out of CP4's saved consequential matches reel.
 
 2. **Review emergent patterns and commit to a match role (`kickoff/role-selection.json`).** Discuss which alliances win, which counter-picks hold up across driver tiers, and what happens if a partner stalls. Record a non-provisional role selection pinned to `archetype-approval.json`:
 
@@ -234,7 +235,7 @@ Whenever a team revises an upstream decision (for example, tweaking an archetype
 npm run kickoff:checkpoint -- status --dir kickoff --diff
 ```
 
-`status --diff` verifies every SHA-256 link across CP1 → CP4 and reports `changedCheckpoints`, `staleCheckpoints`, `deltaActions`, and a plain-English `diffNarrative`. Teams can then perform a **surgical delta rerun**—re-running and re-confirming only the stale downstream steps instead of restarting Kickoff from scratch.
+`status --diff` verifies every SHA-256 link across CP1 → CP4 and reports `changedCheckpoints`, `staleCheckpoints`, `deltaActions`, and a plain-English `diffNarrative`. CP3a also checks every SHA-256 `{file, sha256}` entry in `role-selection.json`'s `evidence[]` array (such as `meta-matrix.json`) in both `validateCheckpointChain` and `loadKickoffCheckpoints`, marking `CP3a` stale if the matrix changes after role sign-off. Teams can then perform a **surgical delta rerun**—re-running and re-confirming only the stale downstream steps instead of restarting Kickoff from scratch.
 
 ---
 
@@ -250,7 +251,7 @@ As checkpoints accumulate, `docs/concept/index.html` grows progressively:
 - **Top 4-checkpoint progress stepper:** displays live badges (`APPROVED · <who>`, `EXPLORATORY`, `STALE — NEEDS RE-CONFIRM`, or `NEXT UP`) and short SHA-256 hashes computed directly on read.
 - **CP1 (`#cp1-motions`):** analyzed, deferred, and excluded closed-loop circuit cards with rule citations, points/RP, supply caps, ceiling clearances, round-trip geometry, student rationale, and `?sketch=1` links to the repeating 3D rough-cut circuit loops once `--pack-rough-cuts` runs.
 - **CP2 (`#cp2-archetypes`):** inline SVG sensitivity curves with explicit engine pills (`Kinematic · Solid-OBB` or `3D Physics · MuJoCo`) and scope tooltips, `±SE` bands, dashed `kneeValue` markers with SE-gated `kneeStatus` (`resolved` vs. `flat_within_noise`), marginal-gain and dominant-bottleneck callouts, verified diminishing-returns bullets, and 4–6 Archetype Cards with `studentTweaks` badges and `?run=<replayRunId>` 3D replay links.
-- **CP3 (`#cp3-role-candidates`):** `meta:discover` `±SE` leaderboard with `settled` / `unsettled` pills, chosen match role, fallback role, pattern narrative, and Candidate Concept Pool cards showing **Bets on / Gives up** and `concept:check` status badges.
+- **CP3 (`#cp3-role-candidates`):** full-width single-column `meta:discover` leaderboard cards (`Alliance`, `W-L-T`, `Mean (±SE)`, `Nash%`, `Best Counter`, `Bottlenecks`, `SETTLED`/`UNSETTLED` pills, `Class`) with embedded `cp3a-*` confirmation replay rows (`3D Physics · MuJoCo` / `Kinematic · Solid-OBB` pill, single-seed score clearly separated from Tier-1 `Mean ±SE`, and `▶ Watch 3D Match` modal link), chosen match role, fallback role, pattern narrative, and Candidate Concept Pool cards showing **Bets on / Gives up** and `concept:check` status badges.
 - **CP4:** full concept tournament rankings, partner versatility, break-even fragility, solo expectation audit, and selected concept handoff.
 
 ---

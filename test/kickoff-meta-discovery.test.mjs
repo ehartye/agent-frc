@@ -452,3 +452,134 @@ test('shipped example concept-rehearsal scenario runs cleanly and invalid propos
     }
   }
 });
+
+test('discover_meta --pack-replays writes cp3a-* runs per pressure, preserves seasonLabel/cp1-keep, and prunes stale cp3a-old-run', () => {
+  // Failure caught: CP3a replay packing overwriting existing seasonLabel, losing cp1-* runs, leaking stale cp3a-* files,
+  // or failing to emit cp3a-<pressure>-<champ>-vs-<counter> IDs and featuredReplays[].
+  const helpRes = runMetaDiscover(['--help'], { python: PYTHON });
+  assert.equal(helpRes.status, 0, helpRes.stderr);
+  assert.match(helpRes.stdout, /--pack-replays/);
+  assert.match(helpRes.stdout, /--replay-mode/);
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-cp3a-pack-'));
+  try {
+    const script = `
+import gzip, json, sys, types
+from pathlib import Path
+
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from meta_discover import _resolve_meta_replay_mode, _slugify_token, discover_meta, main as meta_main
+import concept_rehearsal
+import concept_rehearsal_replay
+
+# Control: mode resolution & slugify
+assert _resolve_meta_replay_mode("physics3d") == "physics3d"
+assert _resolve_meta_replay_mode("kinematic") == "kinematic"
+assert _slugify_token("driver=rookie") == "driver-rookie"
+assert _slugify_token("!!!") == "default"
+
+root = Path(${JSON.stringify(tmp)})
+scenario_path = root / "kickoff" / "scenario.json"
+scenario_path.parent.mkdir(parents=True, exist_ok=True)
+scenario_path.write_text(json.dumps({"id": "synth-cp3a", "scoringTargets": {}}), encoding="utf-8")
+
+al_dir = root / "kickoff" / "alliances"
+al_dir.mkdir(parents=True, exist_ok=True)
+for aid in ("alpha", "bravo"):
+    (al_dir / f"{aid}.json").write_text(json.dumps({
+        "schema": "agent-frc/concept-alliance@1",
+        "id": aid,
+        "name": aid.title(),
+        "authors": [aid],
+        "members": [{"slot": 1, "driver": "veteran"}],
+    }), encoding="utf-8")
+
+replay_dir = root / "docs" / "concept" / "replays"
+replay_dir.mkdir(parents=True, exist_ok=True)
+# Pre-seed an existing manifest with custom seasonLabel, a non-cp3a run (cp1-keep), and a stale cp3a-old-run.
+cp1_gz = replay_dir / "cp1-keep.trace.json.gz"
+cp1_gz.write_bytes(gzip.compress(b'{"id":"cp1-keep"}\\n', mtime=0))
+cp1_nat = replay_dir / "cp1-keep.native.json"
+cp1_nat.write_text('{"nativeOutcome": null}\\n', encoding="utf-8")
+old_gz = replay_dir / "cp3a-old-run.trace.json.gz"
+old_gz.write_bytes(gzip.compress(b'{"id":"cp3a-old-run"}\\n', mtime=0))
+old_nat = replay_dir / "cp3a-old-run.native.json"
+old_nat.write_text('{"nativeOutcome": null}\\n', encoding="utf-8")
+orphan_raw = replay_dir / "orphan.trace.json"
+orphan_raw.write_text('{}', encoding="utf-8")
+
+(replay_dir / "manifest.json").write_text(json.dumps({
+    "schema": "agent-frc/concept-replay-manifest@1",
+    "seasonLabel": "2099 SYNTHETIC",
+    "runs": [
+        {"id": "cp1-keep", "title": "CP1 Keep", "mode": "kinematic", "trace": "cp1-keep.trace.json.gz", "native": "cp1-keep.native.json", "score": {"blue": 0, "red": 0}},
+        {"id": "cp3a-old-run", "title": "Stale CP3a", "mode": "kinematic", "trace": "cp3a-old-run.trace.json.gz", "native": "cp3a-old-run.native.json", "score": {"blue": 10, "red": 5}},
+    ],
+}, indent=2) + "\\n", encoding="utf-8")
+
+def fake_run(sc_path, mode, seconds, overrides, *args, blue_alliance_path=None, red_alliance_path=None, save_frames=False, **kwargs):
+    b_id = json.loads(Path(blue_alliance_path).read_text(encoding="utf-8"))["id"]
+    r_id = json.loads(Path(red_alliance_path).read_text(encoding="utf-8"))["id"]
+    b_pts = 40.0 if b_id == "alpha" else 20.0
+    r_pts = 40.0 if r_id == "alpha" else 20.0
+    return {
+        "scenarioId": "synth-cp3a",
+        "summary": {
+            "mode": mode,
+            "blueMatchPoints": b_pts,
+            "redMatchPoints": r_pts,
+            "timeBuckets": {"B1": {"windowWaitS": 2.0, "defendS": 0.0, "doubleCommits": 0.0, "corridorBlocks": 0.0}},
+        },
+        "frames": [] if save_frames else None,
+        "nativeOutcome": None,
+    }
+
+orig_run = concept_rehearsal._load_scenario_and_run
+concept_rehearsal._load_scenario_and_run = fake_run
+try:
+    json_out = root / "kickoff" / "meta-matrix.json"
+    rc = meta_main([
+        "--scenario", str(scenario_path),
+        "--alliances-dir", str(al_dir),
+        "--pressures", "driver=rookie,elite",
+        "--workers", "1",
+        "--pack-replays", str(replay_dir),
+        "--replay-mode", "kinematic",
+        "--json-out", str(json_out),
+    ])
+    assert rc == 0, rc
+finally:
+    concept_rehearsal._load_scenario_and_run = orig_run
+
+rep = json.loads(json_out.read_text(encoding="utf-8"))
+assert rep["packedReplayDir"] == "docs/concept/replays", rep["packedReplayDir"]
+assert len(rep["pressures"]) == 2
+expected_ids = ["cp3a-driver-rookie-alpha-vs-bravo", "cp3a-driver-elite-alpha-vs-bravo"]
+for slice_rep, exp_id in zip(rep["pressures"], expected_ids):
+    fr = slice_rep["featuredReplays"]
+    assert len(fr) == 1, fr
+    assert fr[0]["runId"] == exp_id, fr
+    assert fr[0]["kind"] == "champion-vs-counter"
+    assert fr[0]["mode"] == "kinematic"
+    assert fr[0]["score"] == {"blue": 40.0, "red": 20.0}
+
+manifest = json.loads((replay_dir / "manifest.json").read_text(encoding="utf-8"))
+assert manifest["seasonLabel"] == "2099 SYNTHETIC", manifest["seasonLabel"]
+run_ids = [r["id"] for r in manifest["runs"]]
+assert "cp1-keep" in run_ids, run_ids
+assert "cp3a-old-run" not in run_ids, run_ids
+for exp_id in expected_ids:
+    assert exp_id in run_ids, run_ids
+    row = next(r for r in manifest["runs"] if r["id"] == exp_id)
+    assert row.get("phase") == "cp3a", row
+assert cp1_gz.is_file() and cp1_nat.is_file()
+assert not old_gz.exists() and not old_nat.exists() and not orphan_raw.exists()
+print("CP3A_PACK_OK")
+`;
+    const res = spawnSync(PYTHON, ['-B', '-c', script], { encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /CP3A_PACK_OK/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

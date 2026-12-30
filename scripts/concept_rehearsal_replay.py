@@ -1292,6 +1292,8 @@ def pack_replay_viewer(
         }
         if trace.get("candidates"):
             entry["candidates"] = trace["candidates"]
+        if trace.get("phase"):
+            entry["phase"] = str(trace["phase"])
         if why:
             entry["why"] = str(why)
         if role_id:

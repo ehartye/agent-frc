@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {buildConceptShowcase, refreshShowcaseStoryboardHtml, renderConceptShowcaseHtml} from '../scripts/concept-showcase.mjs';
-import {loadKickoffCheckpoints, renderCurveSvg} from '../scripts/kickoff-storyboard.mjs';
+import {loadKickoffCheckpoints, renderCp3Section, renderCurveSvg} from '../scripts/kickoff-storyboard.mjs';
 import {scanText} from '../scripts/branch-scan.mjs';
 import {checkSite, relativeLinks} from '../templates/project-ci/site-check.mjs';
 
@@ -1116,6 +1116,126 @@ test('kickoff-storyboard: CP4 marks STALE on changed ranking.json and suppresses
     assert.match(expHtml, /EXPLORATORY SELECTION — NOT APPROVED/);
     assert.doesNotMatch(expHtml, /SELECTED FOR PRELIMINARY DESIGN/);
     assert.doesNotMatch(expHtml, /<h1>Conceptual Design Showcase<\/h1>/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('renderCp3Section shows extended alliance metrics and confirmation replays while buildConceptShowcase excludes cp3a-* from CP4 match reel', () => {
+  // Failure caught: CP3a dropping W-L-T/Nash%/Best Counter/Bottlenecks or confirmation replay CTA,
+  // or cp3a-* confirmation replays leaking into CP4 Saved consequential matches (#match-reel / runCount).
+  const state = {
+    metaReport: {
+      pressures: [
+        {
+          pressure: 'driver=veteran',
+          leaderboard: [
+            {
+              rank: 1,
+              id: 'alpha-rush',
+              name: 'Alpha Rush',
+              wins: 4,
+              losses: 1,
+              ties: 0,
+              meanMargin: 12.5,
+              meanSe: 2.1,
+              nashWeight: 0.62,
+              settled: true,
+              roleClass: 'meta-staple',
+              bestCounter: {id: 'bravo-wall', margin: -3.2},
+              diagnostics: {meanWindowWaitS: 4.5, meanDefendS: 8.2, meanDoubleCommits: 0.25, meanCorridorBlocks: 1.5},
+            },
+          ],
+          featuredReplays: [
+            {
+              runId: 'cp3a-driver-veteran-alpha-rush-vs-bravo-wall',
+              kind: 'champion-vs-counter',
+              pressure: 'driver=veteran',
+              mode: 'physics3d',
+              seed: 1,
+              blueAllianceId: 'alpha-rush',
+              redAllianceId: 'bravo-wall',
+              title: 'CP3a Meta (driver=veteran): alpha-rush (BLUE) vs bravo-wall (RED)',
+              score: {blue: 58.0, red: 45.0},
+            },
+          ],
+        },
+      ],
+    },
+    roleSelection: null,
+    candidatePool: null,
+    checkpoints: {cp3a: {status: 'next-up', label: 'NEXT UP', stale: false, staleReasons: []}, cp3b: {status: 'next-up', label: 'NEXT UP', stale: false, staleReasons: []}},
+  };
+  const allRuns = [
+    {
+      id: 'cp3a-driver-veteran-alpha-rush-vs-bravo-wall',
+      phase: 'cp3a',
+      title: 'CP3a Meta (driver=veteran): alpha-rush (BLUE) vs bravo-wall (RED)',
+      mode: 'physics3d',
+      score: {blue: 58.0, red: 45.0},
+    },
+  ];
+  const cp3Html = renderCp3Section(state, {hasReplays: true, replayHrefPrefix: 'replays/index.html', allRuns});
+  assert.match(cp3Html, /<th>Alliance<\/th>/);
+  assert.doesNotMatch(cp3Html, /<th>Archetype<\/th>/);
+  assert.match(cp3Html, /W-L-T/);
+  assert.match(cp3Html, /4-1-0/);
+  assert.match(cp3Html, /Nash%/);
+  assert.match(cp3Html, /62%/);
+  assert.match(cp3Html, /Best Counter/);
+  assert.match(cp3Html, /bravo-wall/);
+  assert.match(cp3Html, /Bottlenecks/);
+  assert.match(cp3Html, /Wait 4\.5s/);
+  assert.match(cp3Html, /Def 8\.2s/);
+  assert.match(cp3Html, /Dbl 0\.25/);
+  assert.match(cp3Html, /Blk 1\.5/);
+  assert.match(cp3Html, /class="cta cp-watch-btn"/);
+  assert.match(cp3Html, /replays\/index\.html\?run=cp3a-driver-veteran-alpha-rush-vs-bravo-wall/);
+  assert.match(cp3Html, /3D Physics/);
+
+  // Control: compact fallback without extended fields still uses Alliance header and omits W-L-T/Nash%.
+  const compactHtml = renderCp3Section({
+    ...state,
+    metaReport: {pressures: [{pressure: 'default', leaderboard: [{rank: 1, id: 'solo-a', meanMargin: 5.0, meanSe: 1.0, settled: false}]}]},
+  }, {hasReplays: false});
+  assert.match(compactHtml, /<th>Alliance<\/th>/);
+  assert.doesNotMatch(compactHtml, /W-L-T/);
+  assert.doesNotMatch(compactHtml, /Nash%/);
+
+  // buildConceptShowcase must exclude cp3a-* runs from CP4 Saved consequential matches (#match-reel & runCount).
+  const dir = mkdtempSync(path.join(tmpdir(), 'agent-frc-cp3a-showcase-'));
+  try {
+    const kickoffDir = path.join(dir, 'kickoff');
+    const replaysDir = path.join(dir, 'docs', 'concept', 'replays');
+    const outDir = path.join(dir, 'docs', 'concept');
+    mkdirSync(kickoffDir, {recursive: true});
+    mkdirSync(replaysDir, {recursive: true});
+    writeJsonWithSha(path.join(kickoffDir, 'meta-matrix.json'), {
+      schema: 'agent-frc/meta-discovery-report@1',
+      ...state.metaReport,
+    });
+    writeFileSync(path.join(replaysDir, 'index.html'), '<!doctype html><title>Viewer</title>\n', 'utf8');
+    writeJsonWithSha(path.join(replaysDir, 'manifest.json'), {
+      schema: 'agent-frc/concept-replay-manifest@1',
+      seasonLabel: 'Synthetic Season',
+      runs: [
+        {id: 'cp1-rough-cut', title: 'CP1 Loop', mode: 'kinematic', score: {blue: 0, red: 0}},
+        ...allRuns,
+        {id: 'cp4-match-1', title: 'CP4 Consequential Match', mode: 'physics3d', score: {blue: 60, red: 50}, candidates: [{id: 'cand-a', name: 'Cand A', slots: ['B1']}]},
+      ],
+    });
+    const built = buildConceptShowcase({kickoffDir, replaysDir, outDir});
+    assert.equal(built.runCount, 1);
+    const html = readFileSync(built.indexPath, 'utf8');
+    const reelStart = html.indexOf('id="match-reel"');
+    assert.ok(reelStart >= 0, 'expected #match-reel');
+    const reelEnd = html.indexOf('</section>', reelStart);
+    const reelSlice = html.slice(reelStart, reelEnd);
+    assert.match(reelSlice, /cp4-match-1/);
+    assert.doesNotMatch(reelSlice, /cp3a-driver-veteran-alpha-rush-vs-bravo-wall/);
+    assert.doesNotMatch(reelSlice, /cp1-rough-cut/);
+    assert.match(html, /class="cta cp-watch-btn" href="replays\/index\.html\?run=cp3a-driver-veteran-alpha-rush-vs-bravo-wall"/);
+    assert.match(html, /\.cp-meta-grid\{display:grid;grid-template-columns:minmax\(0,1fr\)/);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

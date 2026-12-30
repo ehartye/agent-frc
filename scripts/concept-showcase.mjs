@@ -234,6 +234,10 @@ export function isSoloReplayRun(run) {
   return slots.length === 1 && run.score != null && Number(run.score.red) === 0;
 }
 
+const isCp1PreviewRun = r => String(r?.id || '').startsWith('cp1-');
+const isCp3aMetaRun = r => String(r?.id || '').startsWith('cp3a-') || r?.phase === 'cp3a';
+const isKickoffPhaseRun = r => isCp1PreviewRun(r) || isCp3aMetaRun(r);
+
 export function formatReplayTitle(run) {
   const titleStr = String(run?.title || run?.id || '');
   const hasScore = run?.score && run.score.blue != null && run.score.red != null;
@@ -574,9 +578,8 @@ export function renderConceptShowcaseHtml({
     return (a.rank ?? 999) - (b.rank ?? 999);
   });
 
-  const isCp1PreviewRun = r => String(r?.id || '').startsWith('cp1-');
-  const matchRuns = runs.filter(r => !isSoloReplayRun(r) && !isCp1PreviewRun(r));
-  const splitSoloRuns = (soloRuns.length ? soloRuns : runs.filter(r => isSoloReplayRun(r))).filter(r => !isCp1PreviewRun(r));
+  const matchRuns = runs.filter(r => !isSoloReplayRun(r) && !isKickoffPhaseRun(r));
+  const splitSoloRuns = (soloRuns.length ? soloRuns : runs.filter(r => isSoloReplayRun(r))).filter(r => !isKickoffPhaseRun(r));
   const topSoloRun = soloCandidates.length && splitSoloRuns.length
     ? (splitSoloRuns.find(r => matchSoloRunCandidates(r, soloCandidates).some(m => m.id === soloCandidates[0].id)) || splitSoloRuns[0])
     : null;
@@ -1412,9 +1415,8 @@ export function buildConceptShowcase({
       : oppMatchedRunIds.has(r?.id)
   );
 
-  const isCp1PreviewRun = r => String(r?.id || '').startsWith('cp1-');
-  const matchRuns = allMatchRuns.filter(r => !isOpportunityOnlyRun(r) && !isCp1PreviewRun(r));
-  const soloRuns = allSoloRuns.filter(r => !isOpportunityOnlyRun(r) && !isCp1PreviewRun(r));
+  const matchRuns = allMatchRuns.filter(r => !isOpportunityOnlyRun(r) && !isKickoffPhaseRun(r));
+  const soloRuns = allSoloRuns.filter(r => !isOpportunityOnlyRun(r) && !isKickoffPhaseRun(r));
 
   const capacityByConcept = discoverConceptCapacities({
     conceptsDir,
@@ -1673,7 +1675,7 @@ export function buildConceptShowcase({
     soloExpectation = JSON.parse(readFileSync(path.resolve(soloExpectationFile), 'utf8'));
   } else {
     soloExpectation = synthesizeSoloExpectation({
-      manifestRuns: allRuns.filter(r => !isCp1PreviewRun(r)),
+      manifestRuns: allRuns.filter(r => !isKickoffPhaseRun(r)),
       soloStudies: parsedSoloStudies.map(p => p.doc),
       opportunityStudies: parsedOpportunityStudies.map(p => p.doc),
     });

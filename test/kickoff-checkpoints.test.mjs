@@ -1733,3 +1733,41 @@ if "concept_study_eval.py" in argv0:
   assert.equal(Object.hasOwn(varTurret.overrides ?? {}, 'drive.topSpeed'), false, 'swept pointer key must be omitted on variant');
   assert.equal(varTurret.overrides?.['inputs.0.secondsPerPiece'], 0.25, 'non-swept merged override must remain on variant');
 });
+
+test('mutating meta-matrix.json after writeRoleSelection marks CP3a stale in loadKickoffCheckpoints and validateCheckpointChain', t => {
+  // Failure caught: CP3a remaining approved/clean after its pinned evidence[] file (e.g., meta-matrix.json) changes on disk.
+  const root = mkdtempSync(path.join(os.tmpdir(), 'agent-frc-cp3a-ev-stale-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const tree = buildFullCheckpointTree(root, {exploratory: false});
+  const metaPath = path.join(tree.kdir, 'meta-matrix.json');
+  writeFileSync(metaPath, JSON.stringify({schema: 'agent-frc/meta-discovery-report@1', pressures: [{pressure: 'default', leaderboard: []}]}, null, 2) + '\n', 'utf8');
+  writeRoleSelection({
+    outPath: path.join(tree.kdir, 'role-selection.json'),
+    role: 'fast-cycler',
+    title: 'Fast Cycler',
+    rationale: 'Chosen from meta-matrix.json evidence.',
+    evidenceFiles: [metaPath],
+    archetypesFile: tree.cp2.outPath,
+    actorKind: 'students',
+    who: 'Strategy Subteam',
+  });
+
+  // Control: matching hash passes in both validator and storyboard loader.
+  const okChain = validateCheckpointChain({dir: tree.kdir, upTo: 'CP3a'});
+  assert.equal(okChain.ok, true, okChain.issues.join('; '));
+  assert.equal(okChain.staleCheckpoints.includes('CP3a'), false);
+  const okBoard = loadKickoffCheckpoints({kickoffDir: tree.kdir});
+  assert.equal(okBoard.checkpoints.cp3a.stale, false);
+  assert.equal(okBoard.checkpoints.cp3a.status, 'approved');
+
+  // Mutate meta-matrix.json -> both must mark CP3a stale.
+  writeFileSync(metaPath, JSON.stringify({schema: 'agent-frc/meta-discovery-report@1', pressures: [{pressure: 'driver=rookie', leaderboard: []}]}, null, 2) + '\n', 'utf8');
+  const staleChain = validateCheckpointChain({dir: tree.kdir, upTo: 'CP3a'});
+  assert.equal(staleChain.ok, false);
+  assert.equal(staleChain.staleCheckpoints.includes('CP3a'), true, JSON.stringify(staleChain));
+  assert.match(staleChain.issues.join(' '), /CP3a evidence digest mismatch/);
+  const staleBoard = loadKickoffCheckpoints({kickoffDir: tree.kdir});
+  assert.equal(staleBoard.checkpoints.cp3a.stale, true);
+  assert.equal(staleBoard.checkpoints.cp3a.status, 'stale');
+  assert.match(staleBoard.checkpoints.cp3a.staleReasons.join(' '), /meta-matrix\.json changed/);
+});

@@ -13,10 +13,12 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import copy
 import hashlib
+import importlib.util
 import json
 import math
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from time import perf_counter
@@ -40,6 +42,47 @@ def _normalize_driver(raw: Any, default: str = "veteran") -> str:
 
 def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _resolve_meta_replay_mode(requested: str | None) -> str:
+    if requested in ("physics3d", "kinematic"):
+        return requested
+    return "physics3d" if importlib.util.find_spec("mujoco") is not None else "kinematic"
+
+
+def _slugify_token(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "default"
+
+
+def _prune_stale_cp3a_runs(replay_dir: Path, keep_ids: set[str]) -> None:
+    manifest_path = replay_dir / "manifest.json"
+    if not manifest_path.is_file():
+        return
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    runs = manifest.get("runs")
+    if not isinstance(runs, list):
+        return
+    kept_runs = [
+        r for r in runs
+        if not (isinstance(r, dict) and str(r.get("id") or "").startswith("cp3a-") and str(r.get("id")) not in keep_ids)
+    ]
+    manifest["runs"] = kept_runs
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    referenced: set[str] = set()
+    for r in kept_runs:
+        if not isinstance(r, dict):
+            continue
+        for key in ("trace", "native"):
+            val = r.get(key)
+            if isinstance(val, str) and val:
+                referenced.add(val)
+    for pattern in ("*.trace.json", "*.trace.json.gz", "*.native.json"):
+        for fp in replay_dir.glob(pattern):
+            if fp.is_file() and fp.name not in referenced:
+                fp.unlink()
 
 
 def _resolve_ref_path(base_dir: Path, ref: Any) -> Path | None:
@@ -716,6 +759,7 @@ def discover_meta(
     allow_long: bool = False,
     export_ecosystems_dir: Path | None = None,
     pack_top_replays_dir: Path | None = None,
+    replay_mode: str | None = None,
     archetypes_path: Path | None = None,
     require_checkpoints: bool = False,
     exploratory: bool = False,
@@ -746,18 +790,70 @@ def discover_meta(
         pressure_reports = _aggregate_pressure_reports(alliance_ids, meta_by_id, pressures, completed, n_seeds)
         primary = pressure_reports[-1]
         exported = export_balanced_ecosystems(export_ecosystems_dir, primary, alliance_files) if export_ecosystems_dir else []
-        if pack_top_replays_dir is not None and primary["championId"]:
-            c_id = primary["championId"]
-            o_id = primary["topCounterId"] or (alliance_ids[1] if len(alliance_ids) > 1 else c_id)
-            trace = _load_scenario_and_run(
-                scenario_path, "kinematic", seconds, pressures[-1]["overrides"], [], 1,
-                [], pressures[-1]["swap_drivers"], None,
-                blue_alliance_path=sim_paths[c_id], red_alliance_path=sim_paths[o_id], save_frames=True,
-            )
-            trace["scenarioId"] = f"{c_id}-vs-{o_id}"
-            trace["title"] = f"Featured Match: {c_id} (BLUE) vs {o_id} (RED)"
-            pack_replay_viewer(pack_top_replays_dir, [trace], "Kickoff Alliance Tournament")
-            replay_packed = str(pack_top_replays_dir)
+        if pack_top_replays_dir is not None:
+            eff_replay_mode = _resolve_meta_replay_mode(replay_mode)
+            traces_to_pack: list[dict[str, Any]] = []
+            keep_cp3a_ids: set[str] = set()
+            for pres, slice_rep in zip(pressures, pressure_reports):
+                c_id = slice_rep.get("championId")
+                if not c_id:
+                    slice_rep["featuredReplays"] = []
+                    continue
+                o_id = slice_rep.get("topCounterId") or (alliance_ids[1] if len(alliance_ids) > 1 else c_id)
+                p_slug = _slugify_token(pres["label"])
+                run_id = (
+                    f"cp3a-{c_id}-vs-{o_id}"
+                    if (len(pressures) == 1 and p_slug == "default")
+                    else f"cp3a-{p_slug}-{c_id}-vs-{o_id}"
+                )
+                trace = _load_scenario_and_run(
+                    scenario_path, eff_replay_mode, seconds, pres["overrides"], [], 1,
+                    [], pres["swap_drivers"], None,
+                    blue_alliance_path=sim_paths[c_id], red_alliance_path=sim_paths[o_id], save_frames=True,
+                )
+                summary = trace.get("summary") or {}
+                title = (
+                    f"CP3a Meta ({pres['label']}): {c_id} (BLUE) vs {o_id} (RED)"
+                    if pres["label"] != "default"
+                    else f"CP3a Meta: {c_id} (BLUE) vs {o_id} (RED)"
+                )
+                trace["runId"] = run_id
+                trace["scenarioId"] = run_id
+                trace["phase"] = "cp3a"
+                trace["title"] = title
+                slice_rep["featuredReplays"] = [{
+                    "runId": run_id,
+                    "kind": "champion-vs-counter",
+                    "pressure": pres["label"],
+                    "mode": summary.get("mode", eff_replay_mode),
+                    "seed": 1,
+                    "blueAllianceId": c_id,
+                    "redAllianceId": o_id,
+                    "title": title,
+                    "score": {
+                        "blue": summary.get("blueMatchPoints"),
+                        "red": summary.get("redMatchPoints"),
+                    },
+                }]
+                traces_to_pack.append(trace)
+                keep_cp3a_ids.add(run_id)
+            if traces_to_pack:
+                _prune_stale_cp3a_runs(pack_top_replays_dir, keep_cp3a_ids)
+                season_label = "Kickoff Alliance Tournament"
+                existing_manifest_path = pack_top_replays_dir / "manifest.json"
+                if existing_manifest_path.is_file():
+                    try:
+                        existing_doc = json.loads(existing_manifest_path.read_text(encoding="utf-8"))
+                        if isinstance(existing_doc, dict) and str(existing_doc.get("seasonLabel") or "").strip():
+                            season_label = "Season rehearsal"
+                    except (OSError, json.JSONDecodeError):
+                        pass
+                pack_replay_viewer(pack_top_replays_dir, traces_to_pack, season_label)
+                project_root = scenario_path.resolve().parent.parent
+                try:
+                    replay_packed = pack_top_replays_dir.resolve().relative_to(project_root).as_posix()
+                except ValueError:
+                    replay_packed = pack_top_replays_dir.as_posix()
 
     warnings.extend(_collect_behavior_warnings(scenario_path, alliance_files))
     return {
@@ -807,7 +903,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--budget-seconds", type=float, default=300.0, help="Probe-projected time budget in seconds (default: 300)")
     parser.add_argument("--allow-long", action="store_true", help="Continue even when the probe projection exceeds --budget-seconds")
     parser.add_argument("--export-ecosystems", type=Path, default=None, help="Directory to write balanced agent-frc/concept-ecosystem@1 casts")
-    parser.add_argument("--pack-top-replays", type=Path, default=None, help="Directory to pack the featured championship 3D replay viewer")
+    parser.add_argument("--pack-top-replays", "--pack-replays", dest="pack_top_replays", type=Path, default=None, help="Directory to pack featured CP3a champion-vs-counter replay(s) into the viewer")
+    parser.add_argument("--replay-mode", choices=("physics3d", "kinematic"), default=None, help="Simulation mode for packed CP3a replays (default: physics3d if MuJoCo is installed, else kinematic)")
     parser.add_argument("--archetypes", type=Path, default=None, help="Optional CP2 kickoff/archetype-approval.json")
     parser.add_argument("--require-checkpoints", action="store_true", help="Require approved non-stale CP1->CP2 checkpoints")
     parser.add_argument("--exploratory", action="store_true", help="Allow exploratory CP1->CP2 checkpoints and stamp report exploratory")
@@ -823,6 +920,7 @@ def main(argv: list[str] | None = None) -> int:
         workers=args.workers, max_matches=args.max_matches,
         budget_seconds=args.budget_seconds, allow_long=args.allow_long,
         export_ecosystems_dir=args.export_ecosystems, pack_top_replays_dir=args.pack_top_replays,
+        replay_mode=args.replay_mode,
         archetypes_path=args.archetypes, require_checkpoints=args.require_checkpoints,
         exploratory=args.exploratory,
     )

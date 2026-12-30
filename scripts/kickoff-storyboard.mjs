@@ -162,8 +162,15 @@ a.cp-step:focus-visible{outline:2px solid var(--accent,#ff8c42);outline-offset:-
 .cp-tbar-legend i{display:inline-block;width:9px;height:9px;border-radius:2px}
 .cp-archetype-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:14px;margin-top:.8rem}
 .cp-archetype-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--blue);padding:14px 15px;display:flex;flex-direction:column;gap:9px}
-.cp-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:14px;margin:.8rem 0 1.2rem}
-.cp-meta-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--navy);padding:13px 15px}
+.cp-meta-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin:.8rem 0 1.2rem}
+.cp-meta-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--navy);padding:13px 15px;min-width:0}
+.cp-diag-chips{display:flex;flex-wrap:wrap;gap:4px;font-variant-numeric:tabular-nums}
+.cp-diag-chips .cp-tag{font-size:.69rem;padding:1px 6px;white-space:nowrap}
+.cp-meta-replays{margin-top:10px;padding-top:10px;border-top:1px solid #d5e0e6;display:grid;gap:8px}
+.cp-meta-replay-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:9px 11px;border:1px solid #c9d8e2;border-radius:4px;background:#f4f8fb;font-variant-numeric:tabular-nums}
+.cp-meta-replay-meta{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 260px}
+.cp-meta-replay-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.cp-meta-replay-note{font:600 .8rem var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
 .cp-role-card{background:#eef7f2;border:1px solid #96ccb4;border-left:5px solid var(--good);padding:14px 16px;margin:1rem 0 1.3rem}
 .cp-role-card.exploratory{background:#fdf3e9;border-color:#d79b68;border-left-color:#c96d27}
 .cp-role-card.stale{background:#fff5f4;border-color:#d98b7c;border-left-color:#b3261e}
@@ -423,6 +430,21 @@ export function loadKickoffCheckpoints({
   if (roleEntry) {
     const m = checkUpstreamHash(roleEntry.doc.upstreamArchetypeApproval, archetypesEntry, 'archetype-approval.json');
     if (m) cp3aStale.push(m);
+    if (Array.isArray(roleEntry.doc.evidence)) {
+      const roleDir = path.dirname(roleEntry.file);
+      const roleRoot = path.dirname(roleDir);
+      for (const ev of roleEntry.doc.evidence) {
+        if (ev && typeof ev === 'object' && typeof ev.file === 'string' && typeof ev.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(ev.sha256)) {
+          const candidates = path.isAbsolute(ev.file)
+            ? [ev.file]
+            : [path.resolve(roleDir, ev.file), path.resolve(roleRoot, ev.file)];
+          const found = candidates.find(f => existsSync(f)) ?? null;
+          const actualEntry = found ? readJsonWithHash(found) : null;
+          const evErr = checkUpstreamHash(ev, actualEntry, path.basename(ev.file));
+          if (evErr) cp3aStale.push(evErr);
+        }
+      }
+    }
     if (cp2.stale) cp3aStale.push('CP2 archetype-approval.json is stale');
   }
   const cp3a = computeCheckpointBadge(roleEntry, cp3aStale);
@@ -1212,13 +1234,16 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = [], is
   </section>`;
 }
 
-function renderCp3Section(state, {isHidden = false} = {}) {
+export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 'replays/index.html', allRuns = [], isHidden = false} = {}) {
   const {metaReport, roleSelection, candidatePool, checkpoints} = state;
   if (!metaReport && !roleSelection && !candidatePool) return '';
   const {cp3a, cp3b} = checkpoints;
+  const runById = new Map((Array.isArray(allRuns) ? allRuns : []).filter(r => r?.id).map(r => [String(r.id), r]));
 
   const metaCardsHtml = (metaReport?.pressures || []).map(pr => {
-    const rowsHtml = (pr.leaderboard || []).map((row, idx) => {
+    const leaderboard = Array.isArray(pr.leaderboard) ? pr.leaderboard : [];
+    const hasExtended = leaderboard.some(r => r.wins != null || r.nashWeight != null || r.bestCounter || r.diagnostics);
+    const rowsHtml = leaderboard.map((row, idx) => {
       const meanVal = row.meanMargin ?? row.meanScore ?? row.score ?? row.margin;
       const seVal = row.meanSe ?? row.se ?? null;
       const seText = Number.isFinite(Number(seVal)) ? ` ± ${num(seVal)}` : '';
@@ -1228,22 +1253,93 @@ function renderCp3Section(state, {isHidden = false} = {}) {
           ? '<span class="cp-pill cp-pill--exploratory">UNSETTLED</span>'
           : '<span class="muted">—</span>';
       const roleClassHtml = row.roleClass ? `<span class="cp-tag">${esc(row.roleClass)}</span>` : '<span class="muted">—</span>';
+      const allianceHtml = `<strong>${esc(row.name || row.role || row.id)}</strong>${row.name && row.id && row.name !== row.id ? `<br><small class="muted"><code>${esc(row.id)}</code></small>` : ''}`;
+      if (!hasExtended) {
+        return `<tr>
+          <td>#${esc(row.rank ?? idx + 1)}</td>
+          <td>${allianceHtml}</td>
+          <td class="n">${esc(num(meanVal))}${esc(seText)}</td>
+          <td>${settledPill}</td>
+          <td>${roleClassHtml}</td>
+        </tr>`;
+      }
+      const wltText = (row.wins != null || row.losses != null || row.ties != null)
+        ? `${row.wins ?? 0}-${row.losses ?? 0}-${row.ties ?? 0}`
+        : '—';
+      const nashText = Number.isFinite(Number(row.nashWeight))
+        ? `${Math.round(Number(row.nashWeight) * 100)}%`
+        : '—';
+      const ctr = row.bestCounter;
+      const ctrHtml = ctr && ctr.id
+        ? `<code>${esc(ctr.id)}</code>${Number.isFinite(Number(ctr.margin)) ? ` (${Number(ctr.margin) >= 0 ? '+' : ''}${esc(num(ctr.margin))})` : ''}`
+        : '<span class="muted">—</span>';
+      const d = row.diagnostics;
+      let diagHtml = '<span class="muted">—</span>';
+      if (d && typeof d === 'object') {
+        const chips = [
+          d.meanWindowWaitS != null ? `Wait ${num(d.meanWindowWaitS, 1)}s` : null,
+          d.meanDefendS != null ? `Def ${num(d.meanDefendS, 1)}s` : null,
+          d.meanDoubleCommits != null ? `Dbl ${num(d.meanDoubleCommits, 2)}` : null,
+          d.meanCorridorBlocks != null ? `Blk ${num(d.meanCorridorBlocks, 2)}` : null,
+        ].filter(Boolean);
+        if (chips.length) {
+          diagHtml = `<div class="cp-diag-chips">${chips.map(c => `<span class="cp-tag">${esc(c)}</span>`).join('')}</div>`;
+        }
+      }
       return `<tr>
         <td>#${esc(row.rank ?? idx + 1)}</td>
-        <td><strong>${esc(row.name || row.role || row.id)}</strong></td>
+        <td>${allianceHtml}</td>
+        <td class="n">${esc(wltText)}</td>
         <td class="n">${esc(num(meanVal))}${esc(seText)}</td>
+        <td class="n">${esc(nashText)}</td>
+        <td>${ctrHtml}</td>
+        <td>${diagHtml}</td>
         <td>${settledPill}</td>
         <td>${roleClassHtml}</td>
       </tr>`;
     }).join('\n');
+    const headHtml = hasExtended
+      ? '<tr><th>Rank</th><th>Alliance</th><th class="n">W-L-T</th><th class="n">Mean (±SE)</th><th class="n">Nash%</th><th>Best Counter</th><th>Bottlenecks</th><th>Status</th><th>Class</th></tr>'
+      : '<tr><th>Rank</th><th>Alliance</th><th class="n">Mean (±SE)</th><th>Status</th><th>Class</th></tr>';
+    const emptyColspan = hasExtended ? 9 : 5;
+    const featured = Array.isArray(pr.featuredReplays) ? pr.featuredReplays : [];
+    const replaysHtml = featured.length
+      ? `<div class="cp-meta-replays">${featured.map(fr => {
+          const mRun = fr?.runId ? runById.get(String(fr.runId)) : null;
+          const canWatch = Boolean(hasReplays && fr?.runId && (allRuns.length === 0 || mRun));
+          const mode = mRun?.mode || fr?.mode || 'physics3d';
+          const blueScore = mRun?.score?.blue ?? fr?.score?.blue;
+          const redScore = mRun?.score?.red ?? fr?.score?.red;
+          const scoreText = (blueScore != null && redScore != null)
+            ? `Confirmation seed: BLUE ${num(blueScore, 1)} – RED ${num(redScore, 1)}`
+            : `Confirmation seed ${fr?.seed ?? 1}`;
+          const tierLabel = String(mode).toLowerCase() === 'physics3d' ? 'Tier-2 confirmation replay' : 'Kinematic confirmation replay';
+          const titleText = fr?.title || `CP3a: ${fr?.blueAllianceId ?? 'BLUE'} vs ${fr?.redAllianceId ?? 'RED'}`;
+          const watchBtn = canWatch
+            ? `<a class="cta cp-watch-btn" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(fr.runId)}`)}" data-motion-title="${esc(titleText)}">▶ Watch 3D Match</a>`
+            : '';
+          return `<div class="cp-meta-replay-row" data-replay-run="${esc(fr?.runId || '')}">
+            <div class="cp-meta-replay-meta">
+              <div class="cp-meta-replay-head">
+                <strong>${esc(titleText)}</strong>
+                ${renderEnginePill(mode)}
+              </div>
+              <span class="cp-meta-replay-note">${esc(scoreText)} · ${esc(tierLabel)} (distinct from Tier-1 Mean ±SE above)</span>
+              ${renderRunFoulBadges(mRun)}
+            </div>
+            ${watchBtn}
+          </div>`;
+        }).join('\n')}</div>`
+      : '';
     return `<article class="cp-meta-card" data-checkpoint="cp3a" data-param="${esc(pr.id || pr.name || pr.pressure || '')}">
       <h3 style="margin-bottom:6px">${esc(pr.title || pr.name || pr.id || pr.pressure || 'Pressure scenario')}</h3>
       <div style="overflow-x:auto">
         <table class="opp-table">
-          <thead><tr><th>Rank</th><th>Archetype</th><th class="n">Mean (±SE)</th><th>Status</th><th>Class</th></tr></thead>
-          <tbody>${rowsHtml || '<tr><td colspan="5" class="muted">No leaderboard entries.</td></tr>'}</tbody>
+          <thead>${headHtml}</thead>
+          <tbody>${rowsHtml || `<tr><td colspan="${emptyColspan}" class="muted">No leaderboard entries.</td></tr>`}</tbody>
         </table>
       </div>
+      ${replaysHtml}
     </article>`;
   }).join('\n');
 
@@ -1704,7 +1800,7 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
   return [
     renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp1')}),
     renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp2')}),
-    renderCp3Section(state, {isHidden: Boolean(resolvedActive && resolvedActive !== 'cp3')}),
+    renderCp3Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp3')}),
     sketchModalHtml,
     modalHtml,
   ].filter(Boolean).join('\n');
