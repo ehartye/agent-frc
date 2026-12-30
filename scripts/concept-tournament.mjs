@@ -1137,7 +1137,10 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
             '--context-id',pick.contextId,
             '--study-id',studyIdStr,
           ];
-          if(effectiveReplayMode==='physics3d' || effectiveStrictQc)cmdArgs.push('--strict-qc');
+          if(effectiveReplayMode==='physics3d' || effectiveStrictQc){
+            cmdArgs.push('--strict-qc');
+            if(strictQcAllBots || studyDoc.strictQcAllBots)cmdArgs.push('--strict-qc-all-bots');
+          }
           if(effectiveIsolateSolo)cmdArgs.push('--isolate-solo');
           if(roleDoc.behavior?.file)cmdArgs.push('--swap-behavior',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.behavior.file)}`);
           const replayKickoffDir=candidatePool

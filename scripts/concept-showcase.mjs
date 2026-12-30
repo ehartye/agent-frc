@@ -12,6 +12,7 @@ import {
   loadKickoffCheckpoints,
   renderCheckpointSectionsHtml,
   renderCheckpointStepperHtml,
+  resolveDefaultActiveCheckpoint,
   STORYBOARD_STYLE,
 } from './kickoff-storyboard.mjs';
 import {
@@ -27,69 +28,75 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const num = n => Number.isFinite(n) ? String(Number(n.toFixed(1))) : '—';
 
 const STYLE = `:root{
-  --ink:#182e49;--muted:#516677;--paper:#f7faf8;--card:#ffffff;--line:#b7c9d0;
-  --navy:#142f63;--blue:#194fb0;--orange:#ffb282;--good:#0f5132;--good-bg:#d4efe3;
+  --ink:#13263e;--muted:#4c6278;--paper:#f2f6f9;--card:#ffffff;--line:#c2d1dc;
+  --navy:#0f2447;--rail-bg:rgba(15,36,71,.96);--subnav-bg:#e8eff6;
+  --blue:#1850b5;--accent:#ff8c42;--orange:#ff9d5c;--good:#0e6245;--good-bg:#dcf3ea;
   --display:"Barlow Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;
   --body:"Source Sans 3","Segoe UI",sans-serif;
   --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
 }
 *{box-sizing:border-box}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 var(--body)}
+body{margin:0;background-color:var(--paper);background-image:radial-gradient(rgba(15,36,71,.06) 1px,transparent 1px);background-size:24px 24px;color:var(--ink);font:16px/1.5 var(--body)}
 a{color:var(--blue)}
-header.site-header{background:var(--navy);color:#ffffff;border-bottom:4px solid var(--orange)}
-.site-bar{max-width:78rem;margin:0 auto;padding:0 clamp(14px,3vw,40px);min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:14px 24px}
-.site-brand{display:inline-flex;align-items:center;gap:.7rem;font:700 21px/1 var(--body);letter-spacing:-.03em;color:#ffffff}
+header.site-header{background:var(--navy);color:#ffffff;border-bottom:1px solid rgba(255,255,255,.12)}
+.site-bar{max-width:78rem;margin:0 auto;padding:0 clamp(14px,3vw,40px);min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:10px 20px}
+.site-brand{display:inline-flex;align-items:center;gap:.65rem;font:700 18px/1 var(--body);letter-spacing:-.025em;color:#ffffff}
 .site-mark{display:flex;align-items:flex-end;gap:2px;transform:skew(-14deg)}
-.site-mark i{display:block;width:6px;height:18px;background:var(--orange)}
-.site-mark i:nth-child(2){height:25px}.site-mark i:nth-child(3){height:13px}
-.site-context{font:500 .8rem var(--mono);color:#dfeaf4}
-main{max-width:78rem;margin:0 auto;padding:1.6rem clamp(14px,3vw,40px) 3.2rem}
+.site-mark i{display:block;width:5px;height:14px;background:var(--accent)}
+.site-mark i:nth-child(2){height:20px}.site-mark i:nth-child(3){height:10px}
+.site-bar-right{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.site-context{font:500 .74rem var(--mono);color:#c6d8ec;letter-spacing:.02em}
+.site-top-link{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:3px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08);color:#ffffff;text-decoration:none;font:600 .74rem var(--mono)}
+.site-top-link:hover{background:rgba(255,140,66,.22);border-color:var(--accent);color:#ffffff}
+main{max-width:78rem;margin:0 auto;padding:1.25rem clamp(14px,3vw,40px) 3.6rem}
 h1,h2,h3{font-family:var(--display);color:var(--navy);margin:0;line-height:1.08}
-h1{font-size:clamp(2.2rem,4vw,3.4rem);letter-spacing:-.02em}
-h2{font-size:1.65rem;margin:1.8rem 0 .7rem}
-h3{font-size:1.3rem}
-.eyebrow{margin:0 0 4px;font:600 .78rem var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
-.lead{margin:.5rem 0 1.2rem;color:var(--muted);max-width:76ch}
-.status-banner{padding:12px 16px;border-left:5px solid var(--blue);background:#eaf2fb;margin:1rem 0 1.4rem;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px}
-.status-banner.selected{border-left-color:var(--good);background:var(--good-bg)}
-.status-pill{display:inline-block;padding:3px 9px;border-radius:3px;font:700 .74rem var(--mono);letter-spacing:.05em;background:var(--navy);color:#ffffff}
+h1{font-size:clamp(2.05rem,3.6vw,3.05rem);letter-spacing:-.02em}
+h2{font-size:1.65rem;margin:1.6rem 0 .65rem}
+h3{font-size:1.28rem}
+.eyebrow{margin:0 0 3px;font:600 .74rem var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.lead{margin:.35rem 0 .95rem;color:var(--muted);max-width:76ch;font-size:.98rem}
+.status-banner{padding:11px 15px;border:1px solid #bfd3e7;border-left:4px solid var(--blue);border-radius:4px;background:#eef5fc;margin:.6rem 0 1.05rem;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px}
+.status-banner.selected{border-color:#96ccb4;border-left-color:var(--good);background:var(--good-bg)}
+.status-pill{display:inline-block;padding:2px 8px;border-radius:3px;font:700 .7rem var(--mono);letter-spacing:.06em;background:var(--navy);color:#ffffff}
 .status-banner.selected .status-pill{background:var(--good)}
 .candidate-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px}
-.cand-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--navy);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
-.cand-card.is-selected{border:2px solid var(--good);border-top:6px solid var(--good);box-shadow:0 6px 20px rgba(15,81,50,.10)}
+.cand-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--navy);border-radius:4px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 2px 8px rgba(15,36,71,.04)}
+.cand-card.is-selected{border:2px solid var(--good);border-top:6px solid var(--good);box-shadow:0 6px 20px rgba(14,98,69,.11)}
 .cand-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
-.rank-badge{font:700 .76rem var(--mono);padding:3px 7px;background:#e8eef3;color:var(--navy);border-radius:3px}
-.selected-badge{font:700 .74rem var(--mono);padding:3px 8px;background:var(--good);color:#ffffff;border-radius:3px}
+.rank-badge{font:700 .74rem var(--mono);padding:3px 7px;background:#e8eff6;color:var(--navy);border-radius:3px}
+.selected-badge{font:700 .72rem var(--mono);padding:3px 8px;background:var(--good);color:#ffffff;border-radius:3px}
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:8px;padding:8px 0;border-top:1px solid #e4ecef;border-bottom:1px solid #e4ecef;font-variant-numeric:tabular-nums}
 .metrics div{display:flex;flex-direction:column}
-.metrics dt{font:600 .68rem var(--mono);color:var(--muted);text-transform:uppercase}
-.metrics dd{margin:2px 0 0;font:700 1.05rem var(--mono);color:var(--ink)}
+.metrics dt{font:600 .66rem var(--mono);color:var(--muted);text-transform:uppercase}
+.metrics dd{margin:2px 0 0;font:700 1.04rem var(--mono);color:var(--ink)}
 .match-links{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:7px}
-.match-link{display:block;padding:8px 10px;border:1px solid var(--line);background:#f9fbfc;color:var(--ink);text-decoration:none;border-radius:4px}
+.match-link{display:block;padding:8px 10px;border:1px solid var(--line);background:#f7fafc;color:var(--ink);text-decoration:none;border-radius:4px;transition:border-color .12s ease,background .12s ease}
 .match-link:hover{border-color:var(--blue);background:#eef5fc}
 .match-link strong{color:var(--blue);font-weight:700}
 .match-link small{display:block;color:var(--muted);font-size:.82rem;margin-top:2px}
-.cta-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:.8rem}
-.cta{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:4px;font:700 .9rem var(--body);text-decoration:none;background:var(--orange);color:var(--ink);border:1px solid var(--ink)}
+.cta-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:.65rem}
+.cta{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:4px;font:700 .88rem var(--body);text-decoration:none;background:var(--accent);color:var(--ink);border:1px solid #b55414;cursor:pointer;transition:background .12s ease,border-color .12s ease}
+.cta:hover{background:#ff9f5e;border-color:var(--ink)}
 .cta.secondary{background:var(--card);color:var(--navy);border-color:var(--line)}
+.cta.secondary:hover{background:#eef5fc;border-color:var(--blue);color:var(--blue)}
 .reel{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
-.reel-card{background:var(--card);border:1px solid var(--line);padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.reel-card{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;box-shadow:0 2px 6px rgba(15,36,71,.03)}
 .reel-card a{color:var(--blue);font-weight:700;text-decoration:none}
 .reel-card a:hover{text-decoration:underline}
 .muted{color:var(--muted);font-size:.9rem}
 .opp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr));gap:16px}
-.opp-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--blue);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.opp-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--blue);border-radius:4px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
 .opp-pills{display:flex;flex-wrap:wrap;gap:5px}
 .opp-pill{display:inline-block;padding:2px 7px;border-radius:3px;font:600 .74rem var(--mono);background:var(--good-bg);color:var(--good);border:1px solid #96ccb4}
-.opp-pill.warn{background:#fae3ce;color:#8a4018;border-color:#d79b68}
-.opp-pill.bad{background:#fbe1dc;color:#932917;border-color:#d98b7c}
+.opp-pill.warn{background:#fde9d6;color:#a34812;border-color:#d79b68}
+.opp-pill.bad{background:#fce3e0;color:#9f2218;border-color:#d98b7c}
 .foul-badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
-.foul-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:3px;font:700 .72rem var(--mono);white-space:nowrap;border:1px solid #d79b68;background:#fae3ce;color:#8a4018}
-.foul-badge--focal{border-color:#d98b7c;background:#fbe1dc;color:#932917}
-.foul-badge--off-focal{border-color:#d79b68;background:#fae3ce;color:#8a4018}
+.foul-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:3px;font:700 .72rem var(--mono);white-space:nowrap;border:1px solid #d79b68;background:#fde9d6;color:#a34812}
+.foul-badge--focal{border-color:#d98b7c;background:#fce3e0;color:#9f2218}
+.foul-badge--off-focal{border-color:#d79b68;background:#fde9d6;color:#a34812}
 .opp-table{width:100%;border-collapse:collapse;font-size:.86rem;font-variant-numeric:tabular-nums}
 .opp-table th,.opp-table td{padding:6px 8px;border-bottom:1px solid #e4ecef;text-align:left;vertical-align:top}
-.opp-table th{background:#f0f5f8;font:700 .72rem var(--mono);text-transform:uppercase;color:var(--navy)}
+.opp-table th{background:#edf3f8;font:700 .71rem var(--mono);text-transform:uppercase;color:var(--navy)}
 .opp-table td.n{text-align:right}
 .opp-table a{color:var(--blue);font-weight:700;text-decoration:none}
 .opp-table a:hover{text-decoration:underline}
@@ -748,7 +755,7 @@ export function renderConceptShowcaseHtml({
     : '';
 
   const soloSectionHtml = (soloCandidates.length || splitSoloRuns.length || soloStudyHref || expAuditHtml)
-    ? `<section id="solo-scoring-study">
+    ? `<section id="solo-scoring-study" data-cp-subnav="Solo Baseline (${soloCandidates.length || splitSoloRuns.length})">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:10px">
           <h2>Solo Bot Scoring Study</h2>
           ${soloStudyHref ? `<a class="cta secondary" href="${esc(soloStudyHref)}">Open full solo study table</a>` : ''}
@@ -800,7 +807,7 @@ export function renderConceptShowcaseHtml({
   }).join('\n');
 
   const oppSectionHtml = opportunityStudies.length
-    ? `<section id="scoring-opportunity-studies">
+    ? `<section id="scoring-opportunity-studies" data-cp-subnav="Opportunity Studies (${opportunityStudies.length})">
         <h2>Scoring-Opportunity Studies (${opportunityStudies.length})</h2>
         <p class="muted" style="margin:0 0 12px">Targeted capability studies covering Ranking Point thresholds, staged climbs, and human/robot delivery routes.</p>
         <div class="opp-grid">${oppCardsHtml}</div>
@@ -820,13 +827,14 @@ export function renderConceptShowcaseHtml({
   }).join('\n');
 
   const studiesHtml = studies.length
-    ? `<section><h2>Concept study reports</h2><div class="cta-row">${studies.map(s => `<a class="cta secondary" href="${esc(s.href)}">${esc(s.label)}</a>`).join('')}</div></section>`
+    ? `<section id="study-reports" data-cp-subnav="Reports (${studies.length})"><h2>Concept study reports</h2><div class="cta-row">${studies.map(s => `<a class="cta secondary" href="${esc(s.href)}">${esc(s.label)}</a>`).join('')}</div></section>`
     : '';
 
-  const hasCp4CandidatesOrMatches = ordered.length > 0 || matchRuns.length > 0 || hasSelection || Boolean(oppSectionHtml);
-  const stepperHtml = hasKickoff ? renderCheckpointStepperHtml(kickoffState, {hasCp4Section: hasCp4CandidatesOrMatches}) : '';
+  const hasCp4CandidatesOrMatches = ordered.length > 0 || matchRuns.length > 0 || hasSelection || Boolean(oppSectionHtml) || Boolean(soloSectionHtml) || Boolean(studiesHtml);
+  const defaultActiveCp = hasKickoff ? resolveDefaultActiveCheckpoint(kickoffState, {hasCp4Section: hasCp4CandidatesOrMatches}) : null;
+  const stepperHtml = hasKickoff ? renderCheckpointStepperHtml(kickoffState, {hasCp4Section: hasCp4CandidatesOrMatches, activeCp: defaultActiveCp}) : '';
   const checkpointSectionsHtml = hasKickoff
-    ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: replayHrefBase, allRuns: allRunsForLookup})
+    ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: replayHrefBase, allRuns: allRunsForLookup, activeCp: defaultActiveCp, hasCp4Section: hasCp4CandidatesOrMatches})
     : '';
   const stepperBlockHtml = hasKickoff
     ? `${STEPPER_MARKER_START}${stepperHtml}${STEPPER_MARKER_END}`
@@ -836,24 +844,74 @@ export function renderConceptShowcaseHtml({
     : '';
   const workbenchBootstrapHtml = hasKickoff ? renderKickoffWorkbenchBootstrapHtml() : '';
 
-  const jumpLinks = [];
-  if (hasKickoff && (kickoffState.motionCatalog || kickoffState.motionScope)) {
-    jumpLinks.push('<a class="cta secondary" href="#cp1-motions">CP1 Motions</a>');
+  // Non-Kickoff standalone showcase keeps its flat section jump bar inside a sticky shelf.
+  const standaloneLinks = [];
+  if (!hasKickoff) {
+    if (soloSectionHtml) standaloneLinks.push(`<a class="cp-subnav-link" href="#solo-scoring-study">Solo Baseline (${soloCandidates.length})</a>`);
+    if (ordered.length) standaloneLinks.push(`<a class="cp-subnav-link" href="#candidates">Candidates (${ordered.length})</a>`);
+    if (oppSectionHtml) standaloneLinks.push(`<a class="cp-subnav-link" href="#scoring-opportunity-studies">Opportunity Studies (${opportunityStudies.length})</a>`);
+    if (studies.length) standaloneLinks.push(`<a class="cp-subnav-link" href="#study-reports">Reports (${studies.length})</a>`);
+    if (matchRuns.length) standaloneLinks.push(`<a class="cp-subnav-link" href="#match-reel">Saved Matches (${matchRuns.length})</a>`);
+    if (preliminaryHref) standaloneLinks.push(`<a class="cp-subnav-link cp-subnav-link--ext" href="${esc(preliminaryHref)}">Preliminary Review ↗</a>`);
   }
-  if (hasKickoff && (kickoffState.motionNarratives || kickoffState.archetypes)) {
-    jumpLinks.push('<a class="cta secondary" href="#cp2-archetypes">CP2 Curves &amp; Archetypes</a>');
-  }
-  if (hasKickoff && (kickoffState.metaReport || kickoffState.roleSelection || kickoffState.candidatePool)) {
-    jumpLinks.push('<a class="cta secondary" href="#cp3-role-candidates">CP3 Meta &amp; Pool</a>');
-  }
-  if (soloSectionHtml) jumpLinks.push(`<a class="cta secondary" href="#solo-scoring-study">Solo Bot Baseline (${soloCandidates.length})</a>`);
-  if (ordered.length) jumpLinks.push(`<a class="cta secondary" href="#candidates">Alliance Candidate Pool (${ordered.length})</a>`);
-  if (oppSectionHtml) jumpLinks.push(`<a class="cta secondary" href="#scoring-opportunity-studies">Opportunity Studies (${opportunityStudies.length})</a>`);
-  if (matchRuns.length) jumpLinks.push(`<a class="cta secondary" href="#match-reel">Saved Matches (${matchRuns.length})</a>`);
-  if (preliminaryHref) jumpLinks.push(`<a class="cta secondary" href="${esc(preliminaryHref)}">Preliminary Review</a>`);
-  const jumpNavHtml = jumpLinks.length >= 2
-    ? `<nav class="cta-row" aria-label="Page sections" style="margin:0 0 1.2rem">${jumpLinks.join('')}</nav>`
+  const standaloneStickyBar = !hasKickoff && standaloneLinks.length >= 2
+    ? `<div class="cp-console-sticky" id="cp-console-sticky"><nav class="cp-subnav-shelf" aria-label="Page sections"><span class="cp-subnav-label">Sections</span><div class="cp-subnav-links">${standaloneLinks.join('')}</div></nav></div>`
     : '';
+
+  // Server-render initial Tier-2 sub-nav items strictly for defaultActiveCp so there is no layout shift.
+  const initialSubnavItems = [];
+  if (hasKickoff && defaultActiveCp === 'cp1') {
+    const supplyN = Array.isArray(kickoffState.motionCatalog?.supplyContext) ? kickoffState.motionCatalog.supplyContext.length : 0;
+    if (supplyN) initialSubnavItems.push({href: '#cp1-supply', label: `Field Supply (${supplyN})`});
+    const mList = kickoffState.motionCatalog?.motions || [];
+    const scN = mList.filter(m => m.kind === 'scoring' || m.kind === 'feed_route').length;
+    const egN = mList.filter(m => m.kind === 'endgame').length;
+    const trN = mList.filter(m => m.kind === 'traversal').length;
+    const otN = mList.filter(m => !['scoring', 'feed_route', 'endgame', 'traversal'].includes(m.kind)).length;
+    const gCount = [scN, egN, trN, otN].filter(n => n > 0).length;
+    if (gCount > 1) {
+      if (scN) initialSubnavItems.push({href: '#cp1-group-scoring', label: `Scoring (${scN})`});
+      if (egN) initialSubnavItems.push({href: '#cp1-group-endgame', label: `Endgame (${egN})`});
+      if (trN) initialSubnavItems.push({href: '#cp1-group-traversal', label: `Traversal (${trN})`});
+      if (otN) initialSubnavItems.push({href: '#cp1-group-other', label: `Other (${otN})`});
+    } else if (mList.length) {
+      initialSubnavItems.push({href: '#cp1-group-all', label: `Motions (${mList.length})`});
+    }
+  } else if (hasKickoff && defaultActiveCp === 'cp2') {
+    const stN = (kickoffState.motionNarratives?.studies || []).length;
+    const cbN = (kickoffState.motionNarratives?.routineCombinations || []).length;
+    const arN = (kickoffState.archetypes?.archetypes || []).length;
+    if (stN) initialSubnavItems.push({href: '#cp2-curves', label: `Sensitivity Curves (${stN})`});
+    if (cbN) initialSubnavItems.push({href: '#cp2-routine-combinations', label: `Combinations (${cbN})`});
+    if (arN) initialSubnavItems.push({href: '#cp2-archetype-roster', label: `Archetypes (${arN})`});
+  } else if (hasKickoff && defaultActiveCp === 'cp3') {
+    const prN = (kickoffState.metaReport?.pressures || []).length;
+    const plN = (kickoffState.candidatePool?.candidates || []).length;
+    if (prN) initialSubnavItems.push({href: '#cp3-meta', label: `Meta Leaderboards (${prN})`});
+    if (kickoffState.roleSelection) initialSubnavItems.push({href: '#cp3a-role', label: 'Match Role (CP3a)'});
+    if (plN) initialSubnavItems.push({href: '#cp3b-pool', label: `Candidate Pool (${plN})`});
+  } else if (hasKickoff && defaultActiveCp === 'cp4') {
+    if (soloSectionHtml) initialSubnavItems.push({href: '#solo-scoring-study', label: `Solo Baseline (${soloCandidates.length || splitSoloRuns.length})`});
+    if (ordered.length > 0 || hasSelection) initialSubnavItems.push({href: '#candidates-section', label: `Candidates (${ordered.length})`});
+    if (oppSectionHtml) initialSubnavItems.push({href: '#scoring-opportunity-studies', label: `Opportunity Studies (${opportunityStudies.length})`});
+    if (studies.length) initialSubnavItems.push({href: '#study-reports', label: `Reports (${studies.length})`});
+    if (matchRuns.length) initialSubnavItems.push({href: '#match-reel-section', label: `Saved Matches (${matchRuns.length})`});
+  }
+  const subnavLabelText = defaultActiveCp ? `${defaultActiveCp.toUpperCase()} Jump` : 'Sections';
+  const prelimExtHtml = preliminaryHref
+    ? `<a class="cp-subnav-link cp-subnav-link--ext" href="${esc(preliminaryHref)}">Preliminary Review ↗</a>`
+    : '';
+  const stickyConsoleHtml = hasKickoff
+    ? `<div id="cp-console-sentinel" style="height:0;margin:0;padding:0" aria-hidden="true"></div>
+    <div class="cp-console-sticky" id="cp-console-sticky">
+      ${stepperBlockHtml}
+      <nav class="cp-subnav-shelf" id="cp-subnav-shelf" aria-label="Active checkpoint sections">
+        <span class="cp-subnav-label" id="cp-subnav-label">${esc(subnavLabelText)}</span>
+        <div class="cp-subnav-links" id="cp-subnav-links">${initialSubnavItems.map((it, idx) => `<a class="cp-subnav-link${idx === 0 ? ' is-active' : ''}" href="${esc(it.href)}">${esc(it.label)}</a>`).join('')}</div>
+        ${prelimExtHtml}
+      </nav>
+    </div>`
+    : standaloneStickyBar;
 
   const effectiveTitle = title || (hasSelection
     ? 'Conceptual Design Showcase'
@@ -867,30 +925,199 @@ export function renderConceptShowcaseHtml({
       ? 'Working team notebook for scoping game motions, testing sensitivity curves, choosing an alliance role, and co-designing robot concepts.'
       : 'Candidate pool under evaluation, linked directly to the consequential 3D matches and capability studies.');
 
+  const cp4BodyParts = [
+    soloSectionHtml,
+    (ordered.length > 0 || hasSelection)
+      ? `<div id="candidates-section" data-cp-subnav="Candidates (${ordered.length})"><h2>Candidate pool</h2>\n    <section class="candidate-grid" id="candidates" data-checkpoint="cp4">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section></div>`
+      : '',
+    oppSectionHtml,
+    studiesHtml,
+    matchRuns.length > 0
+      ? `<div id="match-reel-section" data-cp-subnav="Saved Matches (${matchRuns.length})"><h2>Saved consequential matches (${matchRuns.length})</h2>\n    <section class="reel" id="match-reel">${reelHtml}</section></div>`
+      : '',
+  ].filter(Boolean);
+  const cp4Hidden = Boolean(defaultActiveCp && defaultActiveCp !== 'cp4');
   const tournamentSectionHtml = hasKickoff
-    ? [
-        (ordered.length > 0 || hasSelection)
-          ? `<h2>Candidate pool</h2>\n    <section class="candidate-grid" id="candidates" data-checkpoint="cp4">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section>`
-          : '',
-        oppSectionHtml,
-        studiesHtml,
-        matchRuns.length > 0
-          ? `<h2>Saved consequential matches (${matchRuns.length})</h2>\n    <section class="reel" id="match-reel">${reelHtml}</section>`
-          : '',
-      ].filter(Boolean).join('\n    ')
-    : `<h2>Candidate pool</h2>
+    ? (cp4BodyParts.length
+        ? `<section class="cp-section cp-panel" id="cp4-tournament" data-checkpoint="cp4" data-cp-panel="cp4" role="tabpanel" aria-labelledby="cp-tab-cp4"${cp4Hidden ? ' hidden' : ''}>
+      <div class="cp-section-head">
+        <div>
+          <p class="eyebrow">Checkpoint 4 · Tournament Evaluation &amp; Concept Selection</p>
+          <h2>4. Tournament &amp; Selection</h2>
+        </div>
+      </div>
+      ${cp4BodyParts.join('\n      ')}
+    </section>`
+        : '')
+    : `${soloSectionHtml}
+    <h2>Candidate pool</h2>
     <section class="candidate-grid" id="candidates" data-checkpoint="cp4">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section>
     ${oppSectionHtml}
     ${studiesHtml}
     <h2>Saved consequential matches (${matchRuns.length})</h2>
     <section class="reel" id="match-reel">${reelHtml || '<p class="muted">No saved matches found in replays/manifest.json.</p>'}</section>`;
 
+  const cpNavScript = hasKickoff
+    ? `<script>(function(){
+      var STORAGE_KEY='agent-frc:active-cp:'+(window.location.pathname||'');
+      var activeCp=null,spy=null;
+      function tabs(){return Array.prototype.slice.call(document.querySelectorAll('.cp-stepper a.cp-step[data-checkpoint]'));}
+      function panels(){return Array.prototype.slice.call(document.querySelectorAll('[data-cp-panel]'));}
+      function cpForHash(raw){
+        var id=String(raw||'').replace(/^#/,'');
+        if(!id)return null;
+        if(/^cp[1-4]$/.test(id))return id;
+        var el=document.getElementById(id);
+        if(!el)return null;
+        var p=el.closest('[data-cp-panel]');
+        return p?p.getAttribute('data-cp-panel'):null;
+      }
+      function readSaved(){try{return sessionStorage.getItem(STORAGE_KEY);}catch(_e){return null;}}
+      function writeSaved(cp){try{sessionStorage.setItem(STORAGE_KEY,cp);}catch(_e){}}
+      function updateSubnav(panel,cp){
+        var linksEl=document.getElementById('cp-subnav-links');
+        var labelEl=document.getElementById('cp-subnav-label');
+        var shelf=document.getElementById('cp-subnav-shelf');
+        if(!linksEl)return;
+        if(labelEl)labelEl.textContent=(cp?cp.toUpperCase():'CP')+' Jump';
+        if(spy){spy.disconnect();spy=null;}
+        linksEl.innerHTML='';
+        var items=panel?Array.prototype.slice.call(panel.querySelectorAll('[data-cp-subnav][id]')):[];
+        items.forEach(function(node,idx){
+          var a=document.createElement('a');
+          a.className='cp-subnav-link'+(idx===0?' is-active':'');
+          a.href='#'+node.id;
+          a.textContent=node.getAttribute('data-cp-subnav')||node.id;
+          a.addEventListener('click',function(ev){
+            ev.preventDefault();
+            var target=document.getElementById(node.id);
+            if(target)target.scrollIntoView({behavior:'smooth',block:'start'});
+            try{history.replaceState(null,'','#'+node.id);}catch(_e){}
+            setActiveSubLink(node.id);
+          });
+          linksEl.appendChild(a);
+        });
+        if(shelf){
+          var hasExt=Boolean(shelf.querySelector('.cp-subnav-link--ext'));
+          shelf.hidden=(items.length===0&&!hasExt);
+        }
+        if(items.length>1&&typeof IntersectionObserver==='function'){
+          spy=new IntersectionObserver(function(entries){
+            var best=null;
+            for(var i=0;i<entries.length;i++){
+              var en=entries[i];
+              if(en.isIntersecting&&(!best||en.boundingClientRect.top<best.boundingClientRect.top))best=en;
+            }
+            if(best&&best.target&&best.target.id)setActiveSubLink(best.target.id);
+          },{rootMargin:'-140px 0px -65% 0px',threshold:[0,0.05]});
+          items.forEach(function(n){spy.observe(n);});
+        }
+      }
+      function setActiveSubLink(id){
+        var linksEl=document.getElementById('cp-subnav-links');
+        if(!linksEl)return;
+        var all=linksEl.querySelectorAll('a.cp-subnav-link');
+        for(var i=0;i<all.length;i++){
+          all[i].classList.toggle('is-active',all[i].getAttribute('href')==='#'+id);
+        }
+      }
+      function pickDefault(){
+        var ts=tabs();
+        if(!ts.length)return null;
+        var fromHash=cpForHash(window.location.hash);
+        if(fromHash&&ts.some(function(t){return t.getAttribute('data-checkpoint')===fromHash;}))return fromHash;
+        var saved=readSaved();
+        if(saved&&ts.some(function(t){return t.getAttribute('data-checkpoint')===saved;}))return saved;
+        var ssr=ts.find(function(t){return t.getAttribute('aria-selected')==='true';});
+        if(ssr)return ssr.getAttribute('data-checkpoint');
+        return ts[ts.length-1].getAttribute('data-checkpoint');
+      }
+      function activate(cp,opts){
+        opts=opts||{};
+        var ts=tabs();
+        var ps=panels();
+        if(!ts.length)return;
+        var target=cp&&ts.some(function(t){return t.getAttribute('data-checkpoint')===cp;})?cp:pickDefault();
+        activeCp=target;
+        writeSaved(target);
+        ts.forEach(function(t){
+          var isAct=t.getAttribute('data-checkpoint')===target;
+          t.setAttribute('aria-selected',isAct?'true':'false');
+          t.classList.toggle('is-active',isAct);
+          t.setAttribute('tabindex',isAct?'0':'-1');
+        });
+        var activePanel=null;
+        ps.forEach(function(p){
+          var isAct=p.getAttribute('data-cp-panel')===target;
+          p.hidden=!isAct;
+          if(isAct)activePanel=p;
+        });
+        updateSubnav(activePanel,target);
+        if(opts.scrollTo){
+          var node=document.getElementById(opts.scrollTo);
+          if(node)node.scrollIntoView({behavior:'auto',block:'start'});
+          else window.scrollTo({top:0,behavior:'auto'});
+        }else if(opts.scrollTop){
+          var sentinel=document.getElementById('cp-console-sentinel')||document.getElementById('cp-console-sticky');
+          var topY=sentinel?Math.max(0,sentinel.getBoundingClientRect().top+window.scrollY):0;
+          if(window.scrollY>topY+2)window.scrollTo({top:topY,behavior:'instant'});
+        }
+      }
+      function bindTabs(){
+        var ts=tabs();
+        ts.forEach(function(tab,idx){
+          if(tab.dataset.cpBound==='1')return;
+          tab.dataset.cpBound='1';
+          tab.addEventListener('click',function(ev){
+            if(ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button!==0)return;
+            ev.preventDefault();
+            var nextCp=tab.getAttribute('data-checkpoint');
+            activate(nextCp,{scrollTop:true});
+            try{history.replaceState(null,'','#'+nextCp);}catch(_e){}
+          });
+          tab.addEventListener('keydown',function(ev){
+            var curTabs=tabs();
+            var pos=curTabs.indexOf(tab);
+            var move=null;
+            if(ev.key==='ArrowRight')move=(pos+1)%curTabs.length;
+            else if(ev.key==='ArrowLeft')move=(pos-1+curTabs.length)%curTabs.length;
+            else if(ev.key==='Home')move=0;
+            else if(ev.key==='End')move=curTabs.length-1;
+            if(move!=null){
+              ev.preventDefault();
+              var nextTab=curTabs[move];
+              nextTab.focus();
+              var nextCp=nextTab.getAttribute('data-checkpoint');
+              activate(nextCp,{scrollTop:true});
+              try{history.replaceState(null,'','#'+nextCp);}catch(_e){}
+            }
+          });
+        });
+      }
+      function sync(preferredCp){
+        bindTabs();
+        activate(preferredCp||activeCp||pickDefault());
+      }
+      window.__agentFrcGetActiveCheckpoint=function(){return activeCp;};
+      window.__agentFrcSyncCheckpointNav=sync;
+      window.addEventListener('hashchange',function(){
+        var h=String(window.location.hash||'').replace(/^#/,'');
+        var cp=cpForHash(h);
+        if(cp)activate(cp,{scrollTo:(h&&h!==cp)?h:null});
+      });
+      var initHash=String(window.location.hash||'').replace(/^#/,'');
+      var initCp=pickDefault();
+      bindTabs();
+      activate(initCp,{scrollTo:(initHash&&cpForHash(initHash)===initCp&&initHash!==initCp)?initHash:null});
+    })();</script>`
+    : '';
+
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#142f63">
+  <meta name="theme-color" content="#0f2447">
   <link rel="icon" href="data:,">
   <title>${esc(effectiveTitle)} · Agent FRC</title>
   <style>${inlineThemeFonts()}${STYLE}${STORYBOARD_STYLE}${hasKickoff ? WORKBENCH_STYLE : ''}</style>
@@ -899,7 +1126,10 @@ export function renderConceptShowcaseHtml({
   <header class="site-header">
     <div class="site-bar">
       <span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span>
-      <span class="site-context">${esc(siteContext)}</span>
+      <div class="site-bar-right">
+        <span class="site-context">${esc(siteContext)}</span>
+        ${preliminaryHref ? `<a class="site-top-link" href="${esc(preliminaryHref)}">Preliminary Review ↗</a>` : ''}
+      </div>
     </div>
   </header>
   <main>
@@ -908,12 +1138,11 @@ export function renderConceptShowcaseHtml({
     <p class="lead">${esc(leadText)}</p>
     ${bannerHtml}
     ${workbenchBootstrapHtml}
-    ${stepperBlockHtml}
-    ${jumpNavHtml}
+    ${stickyConsoleHtml}
     ${checkpointSectionsBlockHtml}
-    ${soloSectionHtml}
     ${tournamentSectionHtml}
   </main>
+  ${cpNavScript}
 </body>
 </html>
 `;
