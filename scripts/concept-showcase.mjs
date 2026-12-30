@@ -6,6 +6,7 @@
 import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {BRAND_ICON,BRAND_MARK} from './brand-mark.mjs';
 import {inlineThemeFonts} from './theme-fonts.mjs';
 import {resultsPage} from './concept-results-page.mjs';
 import {
@@ -41,10 +42,8 @@ body{margin:0;background-color:var(--paper);background-image:radial-gradient(rgb
 a{color:var(--blue)}
 header.site-header{background:var(--navy);color:#ffffff;border-bottom:1px solid rgba(255,255,255,.12)}
 .site-bar{max-width:78rem;margin:0 auto;padding:0 clamp(14px,3vw,40px);min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:10px 20px}
-.site-brand{display:inline-flex;align-items:center;gap:.65rem;font:700 18px/1 var(--body);letter-spacing:-.025em;color:#ffffff}
-.site-mark{display:flex;align-items:flex-end;gap:2px;transform:skew(-14deg)}
-.site-mark i{display:block;width:5px;height:14px;background:var(--accent)}
-.site-mark i:nth-child(2){height:20px}.site-mark i:nth-child(3){height:10px}
+.site-brand{display:inline-flex;white-space:nowrap;align-items:center;gap:.65rem;font:700 18px/1 var(--body);letter-spacing:-.025em;color:#ffffff}
+.site-mark{display:block;flex:none;width:32px;height:32px}
 .site-bar-right{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .site-context{font:500 .74rem var(--mono);color:#c6d8ec;letter-spacing:.02em}
 .site-top-link{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:3px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08);color:#ffffff;text-decoration:none;font:600 .74rem var(--mono)}
@@ -355,7 +354,7 @@ function renderSoloStudyPageHtml({
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#142f63">
-  <link rel="icon" href="data:,">
+  ${BRAND_ICON}
   <title>${esc(title)} · Agent FRC</title>
   <style>${inlineThemeFonts()}${STYLE}
     table.solo-table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);margin-top:1rem}
@@ -368,7 +367,7 @@ function renderSoloStudyPageHtml({
 <body>
   <header class="site-header">
     <div class="site-bar">
-      <span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span>
+      <span class="site-brand">${BRAND_MARK}Agent FRC</span>
       <span class="site-context">Conceptual design · Solo scoring baseline</span>
     </div>
   </header>
@@ -506,11 +505,11 @@ function renderOpportunityStudyPageHtml({
   const hasContextCol = Boolean((study.cells || []).length);
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#142f63"><link rel="icon" href="data:,">
+<meta name="theme-color" content="#142f63">${BRAND_ICON}
 <title>${esc(study.title)} · Agent FRC</title>
 <style>${inlineThemeFonts()}${STYLE}</style></head>
 <body>
-  <header class="site-header"><div class="site-bar"><span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span><span class="site-context">Conceptual design · Scoring-opportunity study</span></div></header>
+  <header class="site-header"><div class="site-bar"><span class="site-brand">${BRAND_MARK}Agent FRC</span><span class="site-context">Conceptual design · Scoring-opportunity study</span></div></header>
   <main>
     <p class="eyebrow">${esc(seasonLabel)} · ${esc(study.mode || 'physics3d')}</p>
     <h1>${esc(study.title)}</h1>
@@ -1164,14 +1163,14 @@ export function renderConceptShowcaseHtml({
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0f2447">
-  <link rel="icon" href="data:,">
+  ${BRAND_ICON}
   <title>${esc(effectiveTitle)} · Agent FRC</title>
   <style>${inlineThemeFonts()}${STYLE}${STORYBOARD_STYLE}${hasKickoff ? WORKBENCH_STYLE : ''}</style>
 </head>
 <body>
   <header class="site-header">
     <div class="site-bar">
-      <span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span>
+      <span class="site-brand">${BRAND_MARK}Agent FRC</span>
       <div class="site-bar-right">
         <span class="site-context">${esc(siteContext)}</span>
         ${preliminaryHref ? `<a class="site-top-link" href="${esc(preliminaryHref)}">Preliminary Review ↗</a>` : ''}

@@ -78,21 +78,11 @@ header.site-header.standalone-bar {
 }
 
 .site-mark {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  transform: skew(-14deg);
-}
-
-.site-mark i {
   display: block;
-  width: 6px;
-  height: 18px;
-  background: var(--replay-orange);
+  flex: none;
+  width: 32px;
+  height: 32px;
 }
-
-.site-mark i:nth-child(2) { height: 25px; }
-.site-mark i:nth-child(3) { height: 13px; }
 
 .site-context {
   font: 500 0.78rem var(--replay-mono);

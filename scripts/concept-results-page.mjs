@@ -2,6 +2,7 @@
 // the margin in each match context and one margin curve per swept quantity with its competitive range and
 // break-even values. It reads only the summary fields of agent-frc/concept-results@1, never comparison.cells.
 import {writeFileSync} from 'node:fs';
+import {BRAND_ICON,BRAND_MARK} from './brand-mark.mjs';
 import {inlineThemeFonts} from './theme-fonts.mjs';
 
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -18,10 +19,8 @@ const STYLE=`:root{--ink:#182e49;--muted:#516677;--paper:#f7faf8;--card:#ffffff;
 a{color:var(--blue);font-weight:600;text-underline-offset:2px}a:hover{color:var(--navy)}a:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:3px}
 header.site-header{background:#142f63;color:#ffffff;border-bottom:4px solid #ffb282}
 .site-bar{max-width:72rem;margin:0 auto;padding:0 clamp(14px,3vw,48px);min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:14px 24px}
-.site-brand{display:inline-flex;align-items:center;gap:.7rem;font:700 21px/1 var(--body);letter-spacing:-.03em;color:#ffffff}
-.site-mark{display:flex;align-items:flex-end;gap:2px;transform:skew(-14deg)}
-.site-mark i{display:block;width:6px;height:18px;background:#ffb282}
-.site-mark i:nth-child(2){height:25px}.site-mark i:nth-child(3){height:13px}
+.site-brand{display:inline-flex;white-space:nowrap;align-items:center;gap:.7rem;font:700 21px/1 var(--body);letter-spacing:-.03em;color:#ffffff}
+.site-mark{display:block;flex:none;width:32px;height:32px}
 .site-context{font:500 .8rem var(--mono);color:#dfeaf4}
 main{max-width:72rem;margin:0 auto;padding:1.5rem clamp(14px,3vw,48px) 3rem}
 .eyebrow{margin:0 0 4px;font:600 .78rem var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
@@ -341,9 +340,9 @@ ${oppCellRows ? `<details style="margin-top:.75rem"><summary>Per-context opportu
   const backCta=backHref?`<div class="cta-row"><a class="cta secondary" href="${esc(backHref)}">${esc(backLabel)}</a></div>`:'';
   const inlineScript=`<script>(()=>{const openTarget=h=>{if(!h||!h.startsWith('#robot-limits-'))return;const el=document.getElementById(decodeURIComponent(h.slice(1)))||document.getElementById(h.slice(1));if(el&&el.tagName==='DETAILS')el.open=true};document.addEventListener('click',e=>{const a=e.target&&e.target.closest&&e.target.closest('a.limits-link');if(a)openTarget(a.getAttribute('href'))});window.addEventListener('hashchange',()=>openTarget(location.hash));openTarget(location.hash)})()</script>`;
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${BRAND_ICON}
 <title>${esc(pageTitle)}</title><style>${inlineThemeFonts()}${STYLE}</style></head>
-<body><header class="site-header"><div class="site-bar"><span class="site-brand"><span class="site-mark" aria-hidden="true"><i></i><i></i><i></i></span>Agent FRC</span><span class="site-context">Conceptual design · Study results</span></div></header><main>
+<body><header class="site-header"><div class="site-bar"><span class="site-brand">${BRAND_MARK}Agent FRC</span><span class="site-context">Conceptual design · Study results</span></div></header><main>
 <p class="eyebrow">CONCEPTUAL DESIGN · STUDY REPORT</p>
 <h1>${esc(pageTitle)}</h1>
 ${backCta}

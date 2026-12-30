@@ -1,4 +1,4 @@
-# Agent FRC
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/agent-frc-logo-on-dark.svg"><img src="docs/brand/agent-frc-logo-on-light.svg" alt="Agent FRC" height="96"></picture></h1>
 
 [![From game rules to robot design. Kickoff to Conceptual, Conceptual to Preliminary, and Preliminary to Detailed.](docs/workflow.webp)](https://ehartye.github.io/agent-frc/)
 
