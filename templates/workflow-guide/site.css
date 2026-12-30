@@ -79,10 +79,7 @@ nav.site-nav {
   font-weight: 750;
   letter-spacing: -.04em;
 }
-.site-mark { display: flex; align-items: flex-end; gap: 2px; transform: skew(-14deg); }
-.site-mark i { display: block; width: 6px; height: 18px; background: var(--orange); }
-.site-mark i:nth-child(2) { height: 25px; }
-.site-mark i:nth-child(3) { height: 13px; }
+.site-mark { display: block; flex: none; width: 32px; height: 32px; }
 
 .site-footer {
   padding: 22px 0;

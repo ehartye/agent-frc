@@ -214,7 +214,7 @@ test('the results page shows the ranking, the fragility banner, the context tabl
   await page.writeResultsPage(results,file);
   const html=readFileSync(file,'utf8');
   assert.match(html,/id="ranking"/);assert.match(html,/id="fragility"/);assert.match(html,/id="contexts"/);
-  assert.equal((html.match(/<svg/g)??[]).length,results.competitiveRanges.length);
+  assert.equal((html.match(/<svg (?!class="site-mark")/g)??[]).length,results.competitiveRanges.length);
   assert.doesNotMatch(html,/EVERY-CELL-MARKER/);
   assert.doesNotMatch(html,/<script[^>]*\bsrc=/);
   assert.match(html,/Official robot-limit screening/);

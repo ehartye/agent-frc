@@ -40,6 +40,7 @@
       "concept-replay-parity-trace.test.mjs",
       "concept-replay-parity-ui.test.mjs",
       "concept-select.test.mjs",
+      "brand-mark.test.mjs",
       "concept-study.test.mjs",
       "concept-tournament.test.mjs",
       "concept-wave3.test.mjs",
