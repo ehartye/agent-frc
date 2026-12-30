@@ -11,18 +11,49 @@ const num = (n, digits = 1) => Number.isFinite(Number(n)) ? String(Number(Number
 const shortHash = h => (typeof h === 'string' && h.length >= 8 ? h.slice(0, 8) : '');
 
 export const STORYBOARD_STYLE = `
-.cp-stepper{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;margin:1.1rem 0 1.5rem}
-.cp-step{display:flex;flex-direction:column;gap:6px;padding:11px 13px;background:var(--card);border:1px solid var(--line);border-top:4px solid var(--line);border-radius:4px;text-decoration:none;color:var(--ink)}
-a.cp-step:hover{border-color:var(--blue)}
-.cp-step[data-status="approved"]{border-top-color:var(--good)}
-.cp-step[data-status="exploratory"]{border-top-color:#c96d27}
-.cp-step[data-status="stale"]{border-top-color:#b3261e;background:#fff7f6}
-.cp-step[data-status="next-up"]{border-top-color:var(--orange);background:#fffdf9;box-shadow:0 3px 10px rgba(20,47,99,.07)}
-.cp-step[data-status="upcoming"]{border-top-color:#cad6dc;opacity:.68}
-.cp-step-head{display:flex;justify-content:space-between;align-items:center;gap:6px}
-.cp-step-num{font:700 .72rem var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
-.cp-step-title{font:700 1.02rem var(--display);color:var(--navy);line-height:1.15}
-.cp-step-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:auto}
+.cp-console-sticky{position:sticky;top:0;z-index:40;margin:0 calc(clamp(14px,3vw,40px) * -1) 1.4rem;padding:0;background:var(--rail-bg,rgba(15,36,71,.96));backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid #091833;border-bottom:1px solid #c2d1dc;box-shadow:0 10px 26px rgba(9,24,51,.14)}
+.cp-stepper{display:grid;grid-template-columns:repeat(4,minmax(160px,1fr));gap:0;overflow-x:auto;scrollbar-width:thin;padding:0;margin:0;border-bottom:1px solid rgba(255,255,255,.12)}
+.cp-step{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 14px 11px;min-width:0;overflow:hidden;background:transparent;border:0;border-right:1px solid rgba(255,255,255,.09);border-bottom:3px solid transparent;text-decoration:none;color:#dbe6f4;transition:background .14s ease,border-color .14s ease,color .14s ease}
+.cp-step:last-child{border-right:0}
+a.cp-step{cursor:pointer}
+a.cp-step:hover{background:rgba(255,255,255,.07);color:#ffffff}
+a.cp-step:focus-visible{outline:2px solid var(--accent,#ff8c42);outline-offset:-2px;z-index:2}
+.cp-step[aria-selected="true"],.cp-step.is-active{background:rgba(255,255,255,.11);border-bottom-color:var(--accent,#ff8c42);color:#ffffff;box-shadow:inset 0 -10px 20px -14px rgba(255,140,66,.45)}
+.cp-step[data-status="upcoming"],.cp-step[aria-disabled="true"]{opacity:.56;cursor:default}
+.cp-step-head{display:flex;justify-content:space-between;align-items:center;gap:6px;min-width:0}
+.cp-step-num{display:inline-flex;align-items:center;gap:6px;font:700 .66rem var(--mono);text-transform:uppercase;letter-spacing:.09em;color:#a9bfd8;white-space:nowrap}
+.cp-step[aria-selected="true"] .cp-step-num,.cp-step.is-active .cp-step-num{color:var(--accent,#ff8c42)}
+.cp-step-dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:#6d849f}
+.cp-step[data-status="approved"] .cp-step-dot{background:#34d399;box-shadow:0 0 0 2px rgba(52,211,153,.24)}
+.cp-step[data-status="exploratory"] .cp-step-dot{background:#fbbf24;box-shadow:0 0 0 2px rgba(251,191,36,.24)}
+.cp-step[data-status="stale"] .cp-step-dot{background:#f87171;box-shadow:0 0 0 2px rgba(248,113,113,.28)}
+.cp-step[data-status="next-up"] .cp-step-dot{background:var(--accent,#ff8c42);box-shadow:0 0 0 2px rgba(255,140,66,.3)}
+.cp-step-title{font:700 1.02rem var(--display);letter-spacing:.01em;color:inherit;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-step-meta{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:nowrap;overflow:hidden}
+.cp-step-hash{font:500 .63rem var(--mono);color:#9eb5cf;background:rgba(255,255,255,.08);padding:1px 5px;border-radius:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.cp-step-hashes{display:flex;gap:4px;min-width:0;overflow:hidden;flex:0 1 auto}
+.cp-step-stale-hint{font:600 .66rem var(--mono);color:#fecaca;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-step .cp-pill{padding:1px 6px;font-size:.63rem;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.cp-step .cp-pill--approved{background:rgba(52,211,153,.18);color:#a7f3d0;border-color:rgba(52,211,153,.42)}
+.cp-step .cp-pill--exploratory{background:rgba(251,191,36,.18);color:#fde68a;border-color:rgba(251,191,36,.42)}
+.cp-step .cp-pill--stale{background:rgba(248,113,113,.22);color:#fecaca;border-color:rgba(248,113,113,.5)}
+.cp-step .cp-pill--next{background:rgba(255,140,66,.22);color:#ffd5b5;border-color:rgba(255,140,66,.5)}
+.cp-step .cp-pill--upcoming{background:rgba(255,255,255,.08);color:#cbd5e1;border-color:rgba(255,255,255,.16)}
+.cp-subnav-shelf{margin:0;padding:7px 14px;background:var(--subnav-bg,#e8eff6);border-top:0;border-bottom:0;display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:thin;min-height:42px}
+.cp-subnav-label{font:700 .66rem var(--mono);text-transform:uppercase;letter-spacing:.09em;color:#4a6075;white-space:nowrap;padding-right:6px;margin-right:2px;border-right:1px solid #c2d1dc;flex:0 0 auto}
+.cp-subnav-links{display:flex;align-items:center;gap:5px;flex:1 1 auto;min-width:0}
+.cp-subnav-link{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font:600 .78rem var(--body);color:#203956;text-decoration:none;white-space:nowrap;border:1px solid transparent;transition:background .12s ease,border-color .12s ease,color .12s ease}
+.cp-subnav-link:hover{background:#dce7f2;border-color:#b2c6d8;color:var(--navy)}
+.cp-subnav-link:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.cp-subnav-link.is-active{background:var(--navy);color:#ffffff;border-color:var(--navy)}
+.cp-subnav-link--ext{margin-left:auto;background:#ffffff;border-color:#b8c8d6;color:var(--navy);font-weight:700}
+.cp-subnav-link--ext:hover{background:#fff3ea;border-color:var(--accent,#ff8c42);color:#7c3409}
+.cp-panel[hidden]{display:none!important}
+.cp-panel{animation:cpPanelReveal .16s ease-out}
+@keyframes cpPanelReveal{from{opacity:.35;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+[data-cp-subnav],.cp-section,#solo-scoring-study,#candidates,#scoring-opportunity-studies,#match-reel{scroll-margin-top:138px}
+@media (max-width:760px){.cp-console-sticky{margin:0 -14px 1.1rem;border-left:0;border-right:0}.cp-stepper{grid-template-columns:repeat(4,minmax(160px,1fr))}.cp-step{padding:8px 11px 9px}.cp-step-hashes{display:none}.cp-subnav-shelf{padding:6px 12px}}
+@media (prefers-reduced-motion:reduce){.cp-step,.cp-subnav-link{transition:none}.cp-panel{animation:none}}
 .cp-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:3px;font:700 .71rem var(--mono);letter-spacing:.04em;text-transform:uppercase;border:1px solid transparent}
 .cp-pill--approved{background:var(--good-bg);color:var(--good);border-color:#96ccb4}
 .cp-pill--exploratory{background:#fae3ce;color:#8a4018;border-color:#d79b68}
@@ -65,7 +96,7 @@ a.cp-step:hover{border-color:var(--blue)}
 .cp-sketch-scrub input[type="range"]{width:160px;accent-color:var(--orange)}
 .cp-sketch-tag{display:inline-block;padding:2px 7px;border-radius:3px;font:600 .7rem var(--mono);background:rgba(255,178,130,.18);color:var(--orange);border:1px solid rgba(255,178,130,.45);letter-spacing:.04em}
 .cp-hash{font:500 .72rem var(--mono);color:var(--muted);background:#f0f5f8;padding:1px 5px;border-radius:3px}
-.cp-section{margin:1.8rem 0 2.2rem;padding-top:1.2rem;border-top:2px solid #dbe5ea}
+.cp-section{margin:.5rem 0 2.4rem;padding-top:.5rem;border-top:0}
 .cp-section-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px 16px;margin-bottom:.8rem}
 .cp-section-head h2{margin:0}
 .cp-rationale{background:#f1f6f9;border-left:4px solid var(--navy);padding:10px 14px;margin:.6rem 0 1rem;font-size:.94rem}
@@ -607,7 +638,38 @@ export function renderCurveSvg(curve) {
   </figure>`;
 }
 
-export function renderCheckpointStepperHtml(state, {hasCp4Section = null} = {}) {
+export function resolveDefaultActiveCheckpoint(state, {hasCp4Section = null} = {}) {
+  if (!state || !Array.isArray(state.steps)) return null;
+  const present = {
+    cp1: Boolean(state.motionCatalog || state.motionScope),
+    cp2: Boolean(state.motionNarratives || state.archetypes),
+    cp3: Boolean(state.metaReport || state.roleSelection || state.candidatePool),
+    cp4: hasCp4Section != null ? Boolean(hasCp4Section) : Boolean(state.selection),
+  };
+  const available = state.steps.filter(s => present[s.id]);
+  if (!available.length) return null;
+  const stale = available.find(s => s.stale);
+  if (stale) return stale.id;
+  const activeReview = available.find(s => s.status === 'next-up' && s.hasInputs);
+  if (activeReview) return activeReview.id;
+  return available[available.length - 1].id;
+}
+
+const CP_SHORT_TITLES = {
+  cp1: '1. Motions & Scope',
+  cp2: '2. Curves & Archetypes',
+  cp3: '3. Meta & Pool',
+  cp4: '4. Tournament',
+};
+
+const CP_PANEL_IDS = {
+  cp1: 'cp1-motions',
+  cp2: 'cp2-archetypes',
+  cp3: 'cp3-role-candidates',
+  cp4: 'cp4-tournament',
+};
+
+export function renderCheckpointStepperHtml(state, {hasCp4Section = null, activeCp = null} = {}) {
   if (!state || !Array.isArray(state.steps)) return '';
   const sectionPresent = {
     cp1: Boolean(state.motionCatalog || state.motionScope),
@@ -615,36 +677,42 @@ export function renderCheckpointStepperHtml(state, {hasCp4Section = null} = {}) 
     cp3: Boolean(state.metaReport || state.roleSelection || state.candidatePool),
     cp4: hasCp4Section != null ? Boolean(hasCp4Section) : Boolean(state.selection),
   };
+  const resolvedActive = activeCp && sectionPresent[activeCp]
+    ? activeCp
+    : resolveDefaultActiveCheckpoint(state, {hasCp4Section});
   const items = state.steps.map(step => {
-    const hashes = step.subHashes?.length
-      ? step.subHashes.map(h => `<span class="cp-hash">${esc(h)}</span>`).join('')
-      : (step.sha256 ? `<span class="cp-hash">${esc(shortHash(step.sha256))}</span>` : '');
+    const hashesInner = step.subHashes?.length
+      ? step.subHashes.map(h => `<span class="cp-step-hash">${esc(h)}</span>`).join('')
+      : (step.sha256 ? `<span class="cp-step-hash">${esc(shortHash(step.sha256))}</span>` : '');
+    const hashes = hashesInner ? `<span class="cp-step-hashes">${hashesInner}</span>` : '';
     const staleHint = step.stale && step.staleReasons?.length
-      ? `<span class="muted" style="font-size:.76rem;color:#932917">${esc(step.staleReasons[0])}</span>`
+      ? `<span class="cp-step-stale-hint" title="${esc(step.staleReasons[0])}">${esc(step.staleReasons[0])}</span>`
       : '';
+    const isActive = step.id === resolvedActive;
+    const panelId = CP_PANEL_IDS[step.id] || step.href.replace(/^#/, '');
     const inner = `
       <div class="cp-step-head">
-        <span class="cp-step-num">Checkpoint ${esc(step.number)}</span>
+        <span class="cp-step-num"><i class="cp-step-dot" aria-hidden="true"></i>CP${esc(step.number)}</span>
         ${hashes}
       </div>
-      <div class="cp-step-title">${esc(step.title)}</div>
+      <div class="cp-step-title" title="${esc(step.title)}">${esc(CP_SHORT_TITLES[step.id] || step.title)}</div>
       <div class="cp-step-meta">
         <span class="${pillClass(step.status)}">${esc(step.label)}</span>
       </div>
       ${staleHint}`;
     return sectionPresent[step.id]
-      ? `<a class="cp-step" href="${esc(step.href)}" data-checkpoint="${esc(step.id)}" data-status="${esc(step.status)}">${inner}
+      ? `<a class="cp-step${isActive ? ' is-active' : ''}" href="${esc(step.href)}" role="tab" id="cp-tab-${esc(step.id)}" aria-controls="${esc(panelId)}" aria-selected="${isActive ? 'true' : 'false'}" data-checkpoint="${esc(step.id)}" data-status="${esc(step.status)}">${inner}
     </a>`
-      : `<div class="cp-step" data-checkpoint="${esc(step.id)}" data-status="${esc(step.status)}">${inner}
+      : `<div class="cp-step" data-checkpoint="${esc(step.id)}" data-status="${esc(step.status)}" aria-disabled="true">${inner}
     </div>`;
   }).join('\n');
 
-  return `<nav class="cp-stepper" aria-label="Kickoff checkpoint progress" data-checkpoint-stepper="true">
+  return `<nav class="cp-stepper" role="tablist" aria-label="Kickoff checkpoint progress" data-checkpoint-stepper="true">
     ${items}
   </nav>`;
 }
 
-function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
+function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = [], isHidden = false}) {
   const {motionCatalog, motionScope, checkpoints} = state;
   if (!motionCatalog && !motionScope) return '';
   const cp1 = checkpoints.cp1;
@@ -695,7 +763,7 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
 
   const supplyItems = Array.isArray(motionCatalog?.supplyContext) ? motionCatalog.supplyContext : [];
   const supplyHtml = supplyItems.length
-    ? `<aside class="cp-supply-box">
+    ? `<aside class="cp-supply-box" id="cp1-supply" data-cp-subnav="Field Supply (${supplyItems.length})">
         <h3>Field Supply &amp; Human Feed Context (Not Robot Mechanisms)</h3>
         <ul class="cp-supply-list">
           ${supplyItems.map(s => `<li><strong>${esc(s.title || `${s.fromLocation} -> ${s.toLocation}`)}:</strong> ${esc(s.summary || '')}</li>`).join('\n')}
@@ -774,21 +842,21 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
   };
 
   const groups = [
-    {label: 'Scoring & Piece-Handling Motions', items: mergedMotions.filter(x => x.motion.kind === 'scoring' || x.motion.kind === 'feed_route')},
-    {label: 'Endgame & Climb Motions', items: mergedMotions.filter(x => x.motion.kind === 'endgame')},
-    {label: 'Midfield Route & Envelope Regimes', items: mergedMotions.filter(x => x.motion.kind === 'traversal')},
-    {label: 'Other Motions', items: mergedMotions.filter(x => !['scoring', 'feed_route', 'endgame', 'traversal'].includes(x.motion.kind))},
+    {slug: 'scoring', short: 'Scoring', label: 'Scoring & Piece-Handling Motions', items: mergedMotions.filter(x => x.motion.kind === 'scoring' || x.motion.kind === 'feed_route')},
+    {slug: 'endgame', short: 'Endgame', label: 'Endgame & Climb Motions', items: mergedMotions.filter(x => x.motion.kind === 'endgame')},
+    {slug: 'traversal', short: 'Traversal', label: 'Midfield Route & Envelope Regimes', items: mergedMotions.filter(x => x.motion.kind === 'traversal')},
+    {slug: 'other', short: 'Other', label: 'Other Motions', items: mergedMotions.filter(x => !['scoring', 'feed_route', 'endgame', 'traversal'].includes(x.motion.kind))},
   ].filter(g => g.items.length > 0);
 
   const groupedHtml = groups.length > 1
-    ? groups.map(g => `<h3 class="cp-group-head">${esc(g.label)} (${g.items.length})</h3><div class="cp-motion-grid">${g.items.map(renderCard).join('\n')}</div>`).join('\n')
-    : `<div class="cp-motion-grid">${mergedMotions.map(renderCard).join('\n') || '<p class="muted">No candidate motions listed.</p>'}</div>`;
+    ? groups.map(g => `<div id="cp1-group-${esc(g.slug)}" data-cp-subnav="${esc(`${g.short} (${g.items.length})`)}"><h3 class="cp-group-head">${esc(g.label)} (${g.items.length})</h3><div class="cp-motion-grid">${g.items.map(renderCard).join('\n')}</div></div>`).join('\n')
+    : `<div id="cp1-group-all" data-cp-subnav="Motions (${mergedMotions.length})"><div class="cp-motion-grid">${mergedMotions.map(renderCard).join('\n') || '<p class="muted">No candidate motions listed.</p>'}</div></div>`;
 
   const explorerLink = hasReplays
     ? `<a class="cta secondary" href="${esc(replayHrefPrefix)}">Open 3D Field Explorer</a>`
     : '';
 
-  return `<section class="cp-section" id="cp1-motions" data-checkpoint="cp1">
+  return `<section class="cp-section cp-panel" id="cp1-motions" data-checkpoint="cp1" data-cp-panel="cp1" role="tabpanel" aria-labelledby="cp-tab-cp1"${isHidden ? ' hidden' : ''}>
     <div class="cp-section-head">
       <div>
         <p class="eyebrow">Checkpoint 1 · Candidate Robot Motions &amp; Scope</p>
@@ -832,7 +900,7 @@ function renderRunFoulBadges(run) {
   }).join('')}</div>`;
 }
 
-function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
+function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = [], isHidden = false}) {
   const runById = new Map((Array.isArray(allRuns) ? allRuns : []).filter(r => r?.id).map(r => [String(r.id), r]));
   const {motionNarratives, archetypes, checkpoints, narrativesStaleReasons} = state;
   if (!motionNarratives && !archetypes) return '';
@@ -956,7 +1024,7 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
             <td style="white-space:nowrap">${replayHtml}</td>
           </tr>`;
         }).join('\n');
-        return `<div class="cp-combo-block" data-checkpoint="cp2" id="cp2-routine-combinations">
+        return `<div class="cp-combo-block" data-checkpoint="cp2" id="cp2-routine-combinations" data-cp-subnav="Combinations (${combos.length})">
           <div class="cp-card-top">
             <div>
               <p class="eyebrow" style="margin-bottom:2px">Whole-Match 1-Robot Playbooks</p>
@@ -983,8 +1051,15 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
     : '';
 
   const staleMsgs = [...cp2.staleReasons, ...(cp2.present ? [] : narrativesStaleReasons || [])];
+  const studyCount = (motionNarratives?.studies || []).length;
+  const curvesBlockHtml = studiesHtml
+    ? `<div id="cp2-curves" data-cp-subnav="Sensitivity Curves (${studyCount})">${studiesHtml}</div>`
+    : '';
+  const archRosterHtml = archCardsHtml
+    ? `<div id="cp2-archetype-roster" data-cp-subnav="Archetypes (${archetypes.archetypes.length})"><h3 style="margin:1.2rem 0 .4rem">Approved Archetype Roster (${archetypes.archetypes.length})</h3><div class="cp-archetype-grid">${archCardsHtml}</div></div>`
+    : '';
 
-  return `<section class="cp-section" id="cp2-archetypes" data-checkpoint="cp2">
+  return `<section class="cp-section cp-panel" id="cp2-archetypes" data-checkpoint="cp2" data-cp-panel="cp2" role="tabpanel" aria-labelledby="cp-tab-cp2"${isHidden ? ' hidden' : ''}>
     <div class="cp-section-head">
       <div>
         <p class="eyebrow">Checkpoint 2 · Motion Sensitivity &amp; Archetype Cards</p>
@@ -997,13 +1072,13 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = []}) {
     </div>
     ${staleMsgs.length ? `<div class="cp-stale-alert"><strong>Stale checkpoint:</strong> ${esc(staleMsgs.join('; '))}</div>` : ''}
     ${archetypes?.rationale ? `<div class="cp-rationale"><strong>Archetype approval rationale:</strong> ${esc(archetypes.rationale)}</div>` : ''}
-    ${studiesHtml}
+    ${curvesBlockHtml}
     ${combosHtml}
-    ${archCardsHtml ? `<h3 style="margin:1.2rem 0 .4rem">Approved Archetype Roster (${archetypes.archetypes.length})</h3><div class="cp-archetype-grid">${archCardsHtml}</div>` : ''}
+    ${archRosterHtml}
   </section>`;
 }
 
-function renderCp3Section(state) {
+function renderCp3Section(state, {isHidden = false} = {}) {
   const {metaReport, roleSelection, candidatePool, checkpoints} = state;
   if (!metaReport && !roleSelection && !candidatePool) return '';
   const {cp3a, cp3b} = checkpoints;
@@ -1039,7 +1114,7 @@ function renderCp3Section(state) {
   }).join('\n');
 
   const roleHtml = roleSelection
-    ? `<article class="cp-role-card${cp3a.stale ? ' stale' : (cp3a.status === 'exploratory' ? ' exploratory' : '')}" data-checkpoint="cp3a" data-param="${esc(roleSelection.role || '')}">
+    ? `<article class="cp-role-card${cp3a.stale ? ' stale' : (cp3a.status === 'exploratory' ? ' exploratory' : '')}" id="cp3a-role" data-cp-subnav="Match Role (CP3a)" data-checkpoint="cp3a" data-param="${esc(roleSelection.role || '')}">
         <div class="cp-card-top">
           <div>
             <p class="eyebrow" style="margin-bottom:3px">CP3a · Match Role Selection</p>
@@ -1084,7 +1159,7 @@ function renderCp3Section(state) {
   }).join('\n');
 
   const poolHtml = candidatePool
-    ? `<div data-checkpoint="cp3b" style="margin-top:1.2rem">
+    ? `<div id="cp3b-pool" data-cp-subnav="Candidate Pool (${(candidatePool.candidates || []).length})" data-checkpoint="cp3b" style="margin-top:1.2rem">
         <div class="cp-section-head" style="margin-bottom:.4rem">
           <div>
             <p class="eyebrow">CP3b · Pre-Screened Candidate Concept Pool</p>
@@ -1101,21 +1176,23 @@ function renderCp3Section(state) {
       </div>`
     : '';
 
-  return `<section class="cp-section" id="cp3-role-candidates" data-checkpoint="cp3">
+  const metaCount = (metaReport?.pressures || []).length;
+  return `<section class="cp-section cp-panel" id="cp3-role-candidates" data-checkpoint="cp3" data-cp-panel="cp3" role="tabpanel" aria-labelledby="cp-tab-cp3"${isHidden ? ' hidden' : ''}>
     <div class="cp-section-head">
       <div>
         <p class="eyebrow">Checkpoint 3 · Meta Discovery, Match Role &amp; Candidate Pool</p>
         <h2>3. Meta, Role &amp; Candidate Pool</h2>
       </div>
     </div>
-    ${metaCardsHtml ? `<div class="cp-meta-grid">${metaCardsHtml}</div>` : ''}
+    ${metaCardsHtml ? `<div class="cp-meta-grid" id="cp3-meta" data-cp-subnav="Meta Leaderboards (${metaCount})">${metaCardsHtml}</div>` : ''}
     ${roleHtml}
     ${poolHtml}
   </section>`;
 }
 
-export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayHrefPrefix = 'replays/index.html', allRuns = []} = {}) {
+export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayHrefPrefix = 'replays/index.html', allRuns = [], activeCp = null, hasCp4Section = null} = {}) {
   if (!state || !state.hasAnyCheckpoints) return '';
+  const resolvedActive = activeCp || resolveDefaultActiveCheckpoint(state, {hasCp4Section});
   const sketchMotions = {};
   for (const m of state.motionCatalog?.motions || []) {
     if (m?.id && m?.roughCut && typeof m.roughCut === 'object') {
@@ -1477,9 +1554,9 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
       <script>(function(){function bindReplayModal(){var dlg=document.getElementById('cp-replay-modal');if(!dlg||dlg.dataset.bound==='1')return;dlg.dataset.bound='1';var closeBtn=document.getElementById('cp-replay-modal-close');function clearStage(){var st=document.getElementById('cp-replay-modal-stage');if(st)st.innerHTML='';}dlg.addEventListener('close',clearStage);dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close();});if(closeBtn)closeBtn.addEventListener('click',function(){dlg.close();});}bindReplayModal();if(!window.__agentFrcReplayDelegated){window.__agentFrcReplayDelegated=true;document.addEventListener('click',function(e){var link=e.target&&e.target.closest?e.target.closest('a.cp-watch-btn'):null;if(!link||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;var dlg=document.getElementById('cp-replay-modal');if(!dlg||typeof dlg.showModal!=='function')return;bindReplayModal();e.preventDefault();var url=link.getAttribute('href')||'';var titleEl=document.getElementById('cp-replay-modal-title');var openEl=document.getElementById('cp-replay-modal-open');var stage=document.getElementById('cp-replay-modal-stage');if(titleEl)titleEl.textContent=link.dataset.motionTitle||'3D Motion Preview';if(openEl)openEl.setAttribute('href',url);if(stage){var f=document.createElement('iframe');f.className='cp-replay-modal-iframe';f.src=url;f.title=link.dataset.motionTitle||'3D motion preview';stage.innerHTML='';stage.appendChild(f);}dlg.showModal();});}window.__agentFrcBindReplayModal=bindReplayModal;window.__agentFrcBindModals=function(){if(typeof window.__agentFrcBindSketchModal==='function')window.__agentFrcBindSketchModal();bindReplayModal();};})();</script>`
     : '';
   return [
-    renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns}),
-    renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns}),
-    renderCp3Section(state),
+    renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp1')}),
+    renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp2')}),
+    renderCp3Section(state, {isHidden: Boolean(resolvedActive && resolvedActive !== 'cp3')}),
     sketchModalHtml,
     modalHtml,
   ].filter(Boolean).join('\n');

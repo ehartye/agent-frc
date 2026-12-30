@@ -3416,7 +3416,8 @@ def main(argv: list[str] | None = None) -> int:
     p_match.add_argument("--caption", default=None, help="Optional viewer caption/caveat text (or @path/to/file)")
     p_match.add_argument("--project-score", default=None, help="Optional project-scored JSON object (or @path/to/file) shown beside native receipt")
     p_match.add_argument("--no-hydrate-field", action="store_true", help="Skip hydrating the local viewer field GLB cache when packing a replay viewer")
-    p_match.add_argument("--strict-qc", action="store_true", help="Exit with code 1 if summary.matchQc reports any QA/QC failure")
+    p_match.add_argument("--strict-qc", action="store_true", help="Exit with code 1 if summary.matchQc reports any focal QA/QC failure (or any bot with --strict-qc-all-bots)")
+    p_match.add_argument("--strict-qc-all-bots", action="store_true", help="With --strict-qc, fail on off-focal partner/opponent QC failures and violations too")
     p_match.add_argument("--isolate-solo", action="store_true", help="Run solo-cycle stage fault isolation on the focal robot and attach soloCycleReport")
     p_match.add_argument("--json-out", type=Path, default=None)
 
@@ -3558,7 +3559,19 @@ def _dispatch(args: argparse.Namespace) -> int:
                 **common_kw,
             )
         qc = (res.get("summary") or {}).get("matchQc") or {}
-        strict_failed = bool(getattr(args, "strict_qc", False) and qc and not qc.get("passed", True))
+        if getattr(args, "strict_qc", False):
+            if getattr(args, "strict_qc_all_bots", False):
+                strict_failed = bool(qc and not qc.get("passed", True))
+            else:
+                inc = attribute_match_incidents(
+                    qc if isinstance(qc, dict) else None,
+                    None,
+                    getattr(args, "focal_slot", None),
+                    is_solo=bool(want_iso),
+                )
+                strict_failed = not bool(inc.get("focalQcPassed", True))
+        else:
+            strict_failed = False
         if args.pack_viewer is not None and not strict_failed:
             cad_json_path, field_cad_sha256 = _resolve_scenario_cad_map(args.scenario)
             pack_replay_viewer(
@@ -3616,7 +3629,19 @@ def _dispatch(args: argparse.Namespace) -> int:
         _surface_diagnostics(res)
         _apply_strict_solo_audit_qc(res, args.bot, bool(getattr(args, "strict_qc", False)))
         qc = (res.get("summary") or {}).get("matchQc") or {}
-        strict_failed = bool(getattr(args, "strict_qc", False) and qc and not qc.get("passed", True))
+        if getattr(args, "strict_qc", False):
+            if getattr(args, "strict_qc_all_bots", False):
+                strict_failed = bool(qc and not qc.get("passed", True))
+            else:
+                inc = attribute_match_incidents(
+                    qc if isinstance(qc, dict) else None,
+                    None,
+                    getattr(args, "focal_slot", None),
+                    is_solo=bool(want_iso),
+                )
+                strict_failed = not bool(inc.get("focalQcPassed", True))
+        else:
+            strict_failed = False
         if args.pack_viewer is not None and not strict_failed:
             cad_json_path, field_cad_sha256 = _resolve_scenario_cad_map(args.scenario)
             pack_replay_viewer(

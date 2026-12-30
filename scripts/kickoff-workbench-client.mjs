@@ -253,6 +253,7 @@ function kickoffWorkbenchClientMain() {
       })
       .then(function (body) {
         live = body;
+        var prevActiveCp = typeof window.__agentFrcGetActiveCheckpoint === 'function' ? window.__agentFrcGetActiveCheckpoint() : null;
         if (typeof body.stepperHtml === 'string') {
           if (!replaceBetweenComments('agent-frc:cp-stepper', '/agent-frc:cp-stepper', body.stepperHtml)) {
             var oldStepper = document.querySelector('[data-checkpoint-stepper="true"]');
@@ -271,6 +272,7 @@ function kickoffWorkbenchClientMain() {
         var staleCount = body.delta && Array.isArray(body.delta.staleCheckpoints) ? body.delta.staleCheckpoints.length : 0;
         setToast(staleCount > 0 ? (savedLabel + ' · ' + staleCount + ' downstream stale') : savedLabel, 'ok');
         mountAll();
+        if (typeof window.__agentFrcSyncCheckpointNav === 'function') window.__agentFrcSyncCheckpointNav(prevActiveCp);
         window.scrollTo({top: savedY, behavior: 'instant'});
       })
       .catch(function (err) {

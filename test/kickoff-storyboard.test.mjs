@@ -832,6 +832,22 @@ test('kickoff-storyboard: Phase C markers, hidden static workbench chrome, site-
       if (type && type !== 'text/javascript') continue;
       assert.doesNotThrow(() => new Function(body), 'inline script syntax error');
     }
+
+    // Sticky two-tier Pit Console: single active panel + active-checkpoint-scoped sub-nav.
+    assert.match(html, /id="cp-console-sticky"/);
+    assert.match(html, /role="tablist"/);
+    assert.match(html, /id="cp-subnav-shelf"/);
+    assert.match(html, /window\.__agentFrcSyncCheckpointNav=/);
+    assert.match(html, /id="cp-tab-cp3"[^>]*aria-selected="true"/);
+    assert.match(html, /id="cp1-motions"[^>]*hidden/);
+    assert.match(html, /id="cp2-archetypes"[^>]*hidden/);
+    assert.match(html, /id="cp3-role-candidates"[^>]*role="tabpanel"[^>]*>/);
+    assert.doesNotMatch(html, /id="cp3-role-candidates"[^>]*hidden/);
+    const subnavMatch = html.match(/id="cp-subnav-links">([\s\S]*?)<\/div>/);
+    assert.ok(subnavMatch, 'expected SSR sub-nav links container');
+    assert.match(subnavMatch[1], /href="#cp3a-role"|href="#cp3b-pool"|href="#cp3-meta"/);
+    assert.doesNotMatch(subnavMatch[1], /href="#cp1-|href="#cp2-/);
+    assert.doesNotMatch(html, /aria-label="Page sections"/);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
