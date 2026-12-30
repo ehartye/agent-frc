@@ -62,9 +62,16 @@ function checkMetaCheckpoints(args) {
   }
 
   const stamped = (exploratory || check.status === 'exploratory') ? 'exploratory' : 'approved';
+  const resolvedCp2Path = archetypesPath
+    ? path.resolve(archetypesPath)
+    : (kickoffDir ? path.join(kickoffDir, 'archetype-approval.json') : null);
+  const hasArchetypesArg = args.some(a => a === '--archetypes' || a.startsWith('--archetypes='));
+  const forwardedArgs = (resolvedCp2Path && existsSync(resolvedCp2Path) && !hasArchetypesArg)
+    ? [...args, '--archetypes', resolvedCp2Path, '--checkpoint-status', stamped]
+    : [...args, '--checkpoint-status', stamped];
   return {
     ok: true,
-    forwardedArgs: [...args, '--checkpoint-status', stamped],
+    forwardedArgs,
   };
 }
 

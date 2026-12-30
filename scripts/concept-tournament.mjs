@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {LABELS, toSI} from './concept-bot.mjs';
 import {expandConceptStudy} from './concept-study.mjs';
-import {STUDY_SCHEMA,compareKernelConcepts,KERNEL_CONCEPT_SCOPE} from './concept-study-kernel.mjs';
+import {STUDY_SCHEMA,compareKernelConcepts,KERNEL_CONCEPT_SCOPE,resolveRoleOverrides} from './concept-study-kernel.mjs';
 import {resolveKernelCliPython} from './game-runtime.mjs';
 import {discoverKickoffDir,validateCheckpointChain} from './kickoff-checkpoints.mjs';
 
@@ -704,6 +704,8 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   const isSoloStudy=Boolean(study.solo || isolateSolo || runIdPrefix==='solo-');
   let checkpointStatus=null;
   let checkpointChain=null;
+  let checkpointWarnings=null;
+  let resolvedKickoffDir=null;
   if(!isSoloStudy){
     const studyCp=study.checkpoints && typeof study.checkpoints==='object'?study.checkpoints:null;
     const effPool=candidatePool ?? (studyCp?.candidatePool?path.resolve(dir,studyCp.candidatePool):null);
@@ -720,6 +722,14 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
     const shouldEnforce=Boolean(requireCheckpoints || effPool || effRole || studyCp || kickoffDir);
     if(shouldEnforce){
       const resolvedDir=kickoffDir ?? discoverKickoffDir(studyPath) ?? path.join(dir,'kickoff');
+      resolvedKickoffDir=resolvedDir;
+      const studyRoles=(Array.isArray(study.roles)?study.roles:[])
+        .filter(r=>r?.concept!==undefined)
+        .map(r=>({
+          role:r.id,
+          conceptSha256:r.concept?.sha256??null,
+          behaviorSha256:r.behavior?.sha256??null,
+        }));
       const cpCheck=validateCheckpointChain({
         dir:resolvedDir,
         upTo:'CP3b',
@@ -727,6 +737,9 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
         candidateConcepts:concepts,
         roleSelectionPath:effRole,
         candidatePoolPath:effPool,
+        studyRoles,
+        studyContextCheck:{study,studyDir:dir},
+        strictArchetypes:Boolean(requireCheckpoints || studyCp?.strictArchetypes),
       });
       if(!cpCheck.ok){
         return {
@@ -745,6 +758,9 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
             side:study.side,
           },
         };
+      }
+      if(Array.isArray(cpCheck.warnings) && cpCheck.warnings.length){
+        checkpointWarnings=cpCheck.warnings;
       }
       checkpointStatus=(exploratory || cpCheck.status==='exploratory')?'exploratory':'approved';
       checkpointChain={
@@ -790,7 +806,7 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
       },
     };
   }
-  const played=await compareKernelConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,workers,budgetSeconds,outPath,strictQc,log});
+  const played=await compareKernelConcepts(study,expansion,documents,{dir,projectRoot,gameRuntime,maxMatches,full,allowLong,workers,budgetSeconds,outPath,strictQc,kickoffDir:resolvedKickoffDir,log});
   if(played.status!=='ok')return played;
   const {comparison,axes,variants,openAxes,partnerSets=[],referenceCandidate=null,scenarioSweeps=[],openRefereeTests=[],incompleteScoreNotes=[],rules,officialLimits}=played;
   const contexts=comparison.contexts.map(({id,basis,baseContext,partnerSet,baseOnly,scenarioAxis,scenarioValue})=>({
@@ -840,6 +856,7 @@ export async function runTournament(studyFile,{maxMatches=DEFAULT_MAX_MATCHES,al
   if(soloFoundationVerdict)results.soloFoundation=soloFoundationVerdict;
   if(checkpointStatus)results.checkpointStatus=checkpointStatus;
   if(checkpointChain)results.checkpointChain=checkpointChain;
+  if(checkpointWarnings?.length)results.checkpointWarnings=checkpointWarnings;
   return {status:'ok',results};
 }
 
@@ -1118,6 +1135,19 @@ export async function main(args,{now,log=console.log,error=console.error}={}) {
           if(effectiveReplayMode==='physics3d' || effectiveStrictQc)cmdArgs.push('--strict-qc');
           if(effectiveIsolateSolo)cmdArgs.push('--isolate-solo');
           if(roleDoc.behavior?.file)cmdArgs.push('--swap-behavior',`${pick.focalSlot}=${path.resolve(studyDir,roleDoc.behavior.file)}`);
+          const replayKickoffDir=candidatePool
+            ? path.dirname(path.resolve(candidatePool))
+            : (roleSelection
+              ? path.dirname(path.resolve(roleSelection))
+              : (studyDoc.checkpoints?.candidatePool
+                ? path.dirname(path.resolve(studyDir,studyDoc.checkpoints.candidatePool))
+                : (studyDoc.checkpoints?.roleSelection ? path.dirname(path.resolve(studyDir,studyDoc.checkpoints.roleSelection)) : null)));
+          const roleOverrides=resolveRoleOverrides(roleDoc,studyDir,{kickoffDir:replayKickoffDir});
+          if(roleOverrides){
+            for(const [dotPath,val] of Object.entries(roleOverrides)){
+              cmdArgs.push('--set',`${pick.focalSlot}:${dotPath}=${val}`);
+            }
+          }
           const ecoFile=psDoc?.ecosystem?.file ?? (typeof psDoc?.ecosystem==='string'?psDoc.ecosystem:null) ?? ctxDoc?.ecosystem?.file ?? (typeof ctxDoc?.ecosystem==='string'?ctxDoc.ecosystem:null);
           if(ecoFile)cmdArgs.push('--ecosystem',path.resolve(studyDir,ecoFile));
           const allianceFile=psDoc?.alliance?.file ?? (typeof psDoc?.alliance==='string'?psDoc.alliance:null);
