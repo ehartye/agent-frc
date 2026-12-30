@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
-import {review,reviewRobot,exportStudy,importStudy,captureRecord,recordMarkdown,resumeRecord} from '../scripts/design-fit.mjs';
+import {refinementTemplate,review,reviewRobot,exportStudy,importStudy,captureRecord,recordMarkdown,resumeRecord} from '../scripts/design-fit.mjs';
 
 const provider = resolve('synthetic.py');
 const plan = {candidate:'roller-a',request:{schema:'design-fit/v1',mechanism:'intake',
@@ -238,4 +238,30 @@ test('record replays original scope and ignores reported calculations',()=>{
     mutate(doc.revisions[1].study);
     assert.throws(()=>resumeRecord(doc,provider,mock()));
   }
+});
+
+test('a preliminary study binds the conceptual decision even without a provider',()=>{
+  const concept=review('conceptual',plan,undefined,'');
+  const file=exportStudy(review('preliminary',concept,refinement,''));
+  const other={...concept,workbench:{pins:['2998-123/sample']}};
+  assert.throws(()=>importStudy(file,other,''),/revision mismatch/);
+  assert.throws(()=>importStudy({...file,scenario:{...file.scenario,before:2999}},concept,''),/3000 → 2999/);
+  assert.equal(importStudy(file,concept,'').status,'gap');
+  delete file.study.conceptRevision;
+  assert.throws(()=>importStudy(file,concept,''),/recover/);
+});
+
+test('guided refinement retains dimensions and clears private decision fields',()=>{
+  const project={schema:'guided-project/v1',maxMotors:2,weight:50,limit:1,
+    profiles:[[5400,2]],axes:{reduction:[3],efficiency:[0.7],radius_m:[0.04],gap_mm:[90],load_nm:[0.5]},
+    risk:'Wear',plan:'Inspect',evidence:'Trial pending'};
+  const concept=review('conceptual',{...plan,project},undefined,'');
+  const draft=refinementTemplate(concept);
+  assert.equal(draft.model.gap_mm,90);
+  assert.deepEqual(draft.project.axes.gap_mm,[90]);
+  for (const k of ['risk','plan','evidence']) assert(!(k in draft.project));
+  project.shortlist=[draft.model];
+  assert.deepEqual(importStudy(exportStudy(concept),undefined,'').project.shortlist,[draft.model]);
+  project.shortlist[0].motors=3;
+  assert.throws(()=>exportStudy(concept),/Shortlist/);
 });
