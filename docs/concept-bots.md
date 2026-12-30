@@ -47,7 +47,7 @@ Each number must lie inside its range. Capacities are whole numbers. These range
 | `body.maxReach` | 0 to 7.62 m (0 to 300 in) |
 | `mass` | 0 to 226.8 kg (0 to 500 lb) |
 | `drive.topSpeed` | 0.025 to 12.7 m/s (1 to 500 in/s) |
-| `drive.strafeSpeed` *(optional, `mecanum`/`other` only)* | 0.025 to 12.7 m/s (1 to 500 in/s) |
+| `drive.strafeSpeed` *(optional, `mecanum`/`other`; applied anisotropically on `mecanum`)* | 0.025 to 12.7 m/s (1 to 500 in/s) |
 | `drive.accel` | 0.025 to 50.8 m/s² (1 to 2000 in/s²) |
 | `drive.rotation` | 1 to 2000 deg/s |
 | `inputs[].width` | 0.025 to 7.62 m (1 to 300 in) |
@@ -92,9 +92,9 @@ Four-module swerve remains the default drivetrain for a new robot unless the pro
 | --- | --- | --- |
 | `differential` / `tank` | `topSpeed` 10–18 ft/s (3.0–5.5 m/s); `accel` 3.0–8.5 m/s² (118–335 in/s²); `rotation` 180–450 deg/s; no `strafeSpeed` (rejected by schema) | Lower part count, simpler wiring/controls, and strong straight-line pushing with a 6-wheel drop-center chassis. Nonholonomic skid-steer cannot strafe: `left`/`right` input ports or fixed (non-turret) output ports trigger a non-blocking `drivetrainAdvisories[]` warning because the robot must drive longitudinally and pivot on approach. |
 | `mecanum` | `topSpeed` 10–16 ft/s (3.0–4.9 m/s); `strafeSpeed` defaults to `0.80 × topSpeed` when omitted (typically 0.65–0.85× due to 45° roller geometry and slip); `accel` 2.5–7.0 m/s² (98–276 in/s²); `rotation` 180–420 deg/s | Holonomic translation with lower mechanical cost than swerve, but reduced lateral traction, anisotropic acceleration, and sensitivity to bumps or side pushing. Triggers a non-blocking `drivetrainAdvisories[]` reminder to verify crabbed-ramp slip and lateral defense pushing in Tier-2 `physics3d`. |
-| `other` | Uses the project's own bounds; optional `strafeSpeed` accepted | Preserves the concept label while falling back to holonomic swerve kinematics and 3D dynamics, emitting a non-blocking `drivetrainAdvisories[]` note. |
+| `other` | Uses the project's own bounds; optional `strafeSpeed` accepted by schema (simulation uses isotropic `topSpeed`) | Preserves the concept label while falling back to holonomic swerve kinematics and 3D dynamics, emitting a non-blocking `drivetrainAdvisories[]` note. |
 
-`drive.strafeSpeed` is rejected on `swerve` (isotropic holonomic) and `differential`/`tank` (nonholonomic). On `concept:promote`, lowering builds matching non-floating chassis solids (`4` `module_*` pods for `swerve`/`other`, `6` `wheel_*` solids for `differential`/`tank`, and `4` `mecanum_*` solids for `mecanum`).
+`drive.strafeSpeed` is rejected on `swerve` (isotropic holonomic) and `differential`/`tank` (nonholonomic), and is applied anisotropically only on `mecanum` (`other` falls back to isotropic `topSpeed`). On `concept:promote`, lowering builds matching non-floating chassis solids and drive keys (`4` `module_*` pods with `swerve_drive` for `swerve` or `drivetrain` for `other`, `6` `wheel_*` solids with `differential_drive` for `differential`/`tank`, and `4` `mecanum_*` solids with `mecanum_drive` for `mecanum`).
 
 ## Choose serial indexing vs. a bulk hopper
 
