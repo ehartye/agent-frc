@@ -224,6 +224,9 @@ def _rng(lo: float, hi: float, unit: str, basis: str, label: str = "assumed") ->
     return {"min": round(lo, 4), "max": round(hi, 4), "unit": unit, "label": label, "basis": basis}
 
 
+DRIVE_TYPES = ("swerve", "differential", "tank", "mecanum")
+
+
 def _make_concept(
     bot_id: str,
     name: str,
@@ -238,9 +241,12 @@ def _make_concept(
     turret: bool,
     fires_while_moving: bool,
     endgame: bool,
+    drive_type: str = "swerve",
     out_cadence_s: float | None = None,
     out_success: float | None = None,
 ) -> dict[str, Any]:
+    if drive_type not in DRIVE_TYPES:
+        raise ValueError(f"Unsupported drive_type {drive_type!r}; choose one of {', '.join(DRIVE_TYPES)}.")
     stowed_m = lim["stowed_height_m"]
     max_h_m = lim["max_height_m"]
     side_m = lim["frame_side_m"]
@@ -314,9 +320,9 @@ def _make_concept(
             f"{int(round(mass_frac[0]*100))}-{int(round(mass_frac[1]*100))}% assumed budget of {lim['max_mass_kg']} kg robot mass limit ({lim['mass_rule']})",
         ),
         "drive": {
-            "type": "swerve",
-            "topSpeed": _qty(top_speed_mps, "m/s", "Seeded swerve loaded cruise speed"),
-            "accel": _qty(accel_mps2, "m/s2", "Seeded swerve acceleration"),
+            "type": drive_type,
+            "topSpeed": _qty(top_speed_mps, "m/s", f"Seeded {drive_type} loaded cruise speed"),
+            "accel": _qty(accel_mps2, "m/s2", f"Seeded {drive_type} acceleration"),
             "rotation": _qty(280.0, "deg/s", "Seeded yaw rate"),
         },
         "inputs": [
@@ -451,8 +457,12 @@ def seed_cast_from_answers(
     native_areas: list[str] | None = None,
     field: Any = None,
     season: Any = None,
+    *,
+    drive_type: str = "swerve",
 ) -> dict[str, dict[str, Any]]:
     """Generate starter concept@1 bots, modular behaviors, and concept-alliance@1 trios from ``answers``."""
+    if drive_type not in DRIVE_TYPES:
+        raise ValueError(f"Unsupported drive_type {drive_type!r}; choose one of {', '.join(DRIVE_TYPES)}.")
     lim = _extract_limits(answers_doc, field=field)
     if _is_primary_front_opening(field, answers_doc, season=season):
         lim["primary_front_opening"] = True
@@ -475,9 +485,10 @@ def seed_cast_from_answers(
 
     strong_bot = _make_concept(
         "strong-cycler", "Strong Championship Cycler (Seeded Reference)",
-        "High-tempo swerve cycler seeded from native season limits for strong-partner versatility sweeps.",
+        f"High-tempo {drive_type} cycler seeded from native season limits for strong-partner versatility sweeps.",
         lim, mass_frac=(0.86, 0.96), top_speed_mps=5.1, accel_mps2=5.2,
         capacity=lim["cycler_cap"], ranged=primary_ranged, turret=primary_ranged, fires_while_moving=primary_ranged, endgame=True,
+        drive_type=drive_type,
         out_cadence_s=0.18 if primary_ranged else 0.35, out_success=0.96,
     )
     sec_key = lim.get("secondary_piece_key")
@@ -510,13 +521,15 @@ def seed_cast_from_answers(
             "Conservative baseline robot seeded from native season limits and target mode.",
             lim, mass_frac=(0.75, 0.84), top_speed_mps=3.6, accel_mps2=3.6,
             capacity=lim["kit_cap"], ranged=primary_ranged, turret=False, fires_while_moving=False, endgame=False,
+            drive_type=drive_type,
             out_cadence_s=0.45 if primary_ranged else 0.70, out_success=0.82,
         ),
         "bots/median-cycler.json": _make_concept(
             "median-cycler", "Median Regional Cycler (Seeded Reference)",
-            "Mid-pack multi-piece swerve cycler seeded from native season limits and piece volume.",
+            f"Mid-pack multi-piece {drive_type} cycler seeded from native season limits and piece volume.",
             lim, mass_frac=(0.82, 0.92), top_speed_mps=4.4, accel_mps2=4.5,
             capacity=lim["cycler_cap"], ranged=primary_ranged, turret=primary_ranged, fires_while_moving=primary_ranged, endgame=True,
+            drive_type=drive_type,
         ),
         "bots/strong-cycler.json": strong_bot,
         "behaviors/independent-cycler.json": _role_policy(
@@ -1335,6 +1348,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", required=True, type=Path, help="Output directory for bots/, behaviors/, alliances/, and starter scenario")
     parser.add_argument("--area", action="append", default=[], dest="areas", help="Explicit native area key(s) for stock_selector")
     parser.add_argument("--route-mode", action="append", default=[], dest="route_modes", help="Optional human/banking route mode(s) to discover")
+    parser.add_argument("--drive-type", choices=DRIVE_TYPES, default="swerve", help="Drivetrain type for seeded starter bots (default: swerve)")
     args = parser.parse_args(argv)
 
     from game_model.answers import answers
@@ -1346,7 +1360,7 @@ def main(argv: list[str] | None = None) -> int:
     answers_doc = answers(season)
     field = season_geometry(season)
     resolved_areas = list(args.areas) if args.areas else _extract_floor_area_keys(field, answers_doc)
-    files = seed_cast_from_answers(answers_doc, resolved_areas, field=field, season=season)
+    files = seed_cast_from_answers(answers_doc, resolved_areas, field=field, season=season, drive_type=args.drive_type)
     if field is not None and not p.exists() and args.season != "example":
         files.update(build_starter_scenario_and_graph(
             args.season, season, field, answers_doc, resolved_areas,

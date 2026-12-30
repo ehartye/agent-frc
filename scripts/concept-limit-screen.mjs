@@ -2,7 +2,7 @@ import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
-import {toSI} from './concept-bot.mjs';
+import {canonicalDriveType, toSI} from './concept-bot.mjs';
 import {evidenceReader, label, readStudy} from './study-evidence.mjs';
 
 const posix = file => file.split(path.sep).join('/');
@@ -192,6 +192,53 @@ export function screenCapacityLimits(document, pieceMetrics, {
   return checks;
 }
 
+export function drivetrainAdvisoriesFor(document) {
+  const driveType = document?.drive?.type ?? 'swerve';
+  const canon = canonicalDriveType(driveType);
+  const advisories = [];
+  if (canon === 'differential') {
+    for (const p of document?.inputs ?? []) {
+      if (p?.face === 'left' || p?.face === 'right') {
+        advisories.push({
+          code: 'nonholonomic_side_input',
+          severity: 'advisory',
+          driveType,
+          portId: p.id,
+          face: p.face,
+          message: `Differential/tank chassis declares ${p.face}-face input port "${p.id}": nonholonomic drivetrain cannot strafe into a side face and must pivot on approach.`,
+        });
+      }
+    }
+    for (const p of document?.outputs ?? []) {
+      if ((p?.face === 'left' || p?.face === 'right') && !p?.ranged?.turret) {
+        advisories.push({
+          code: 'nonholonomic_side_output',
+          severity: 'advisory',
+          driveType,
+          portId: p.id,
+          face: p.face,
+          message: `Differential/tank chassis declares fixed ${p.face}-face output port "${p.id}" without a turret: nonholonomic drivetrain cannot strafe into a side face and must pivot on approach.`,
+        });
+      }
+    }
+  } else if (canon === 'mecanum') {
+    advisories.push({
+      code: 'mecanum_physics3d_check',
+      severity: 'advisory',
+      driveType,
+      message: 'Mecanum drivetrain: verify crabbed-ramp slip and lateral defense pushing resistance in physics3d.',
+    });
+  } else if (canon === 'other') {
+    advisories.push({
+      code: 'other_drive_holonomic_fallback',
+      severity: 'advisory',
+      driveType,
+      message: 'drive.type "other" falls back to holonomic swerve kinematics/dynamics during simulation; interpret mobility limits accordingly.',
+    });
+  }
+  return advisories;
+}
+
 /** Keep native claim evaluation and evidence coverage side by side. Coverage never changes a kernel finding. */
 export function screenConceptLimits(document, {runtime, selection, edition, reading, root, claimInput, limitEvidence, pieceMetrics, launcherClearance}) {
   const claims=input(root,claimInput), evidence=input(root,limitEvidence);
@@ -248,6 +295,7 @@ export function screenConceptLimits(document, {runtime, selection, edition, read
     ?? scopes.find(row => selectedReading === undefined || row.reading === selectedReading)?.launcherClearance
     ?? scopes[0]?.launcherClearance
     ?? null;
+  const drivetrainAdvisories = drivetrainAdvisoriesFor(document);
   return {
     basis:{kernelRevision:runtime.provenance.revision,season:selection.season??null,edition,events:selection.events,
       ...(selection.snapshot?{snapshot:{file:posix(path.relative(root,selection.snapshot)),sha256:readStudy(selection.snapshot).sha256}}:{}),
@@ -258,6 +306,7 @@ export function screenConceptLimits(document, {runtime, selection, edition, read
     designIntent,
     capacityChecks,
     launcherClearance:resolvedLauncherClearance,
+    drivetrainAdvisories,
     massBudget:assumedMass(document,scopes,selectedReading),
   };
 }
