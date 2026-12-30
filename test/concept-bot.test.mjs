@@ -21,7 +21,7 @@ test('the three invented examples validate and compile to exact SI rehearsal rec
     height:toSI(24,'body.stowedHeight','in'),bumper:toSI(3,'body.bumper','in'),
     speed:toSI(180,'drive.topSpeed','in/s'),frameProfile:{kind:'rear-chamfer',shortSideFractions:[0.1,0.1]},
     concept:{id:'turret-shooter',digest:'x',
-      drive:{type:'swerve',topSpeed:toSI(180,'drive.topSpeed','in/s'),accel:toSI(250,'drive.accel','in/s2'),rotation:360},
+      drive:{type:'swerve',topSpeed:toSI(180,'drive.topSpeed','in/s'),strafeSpeed:toSI(180,'drive.topSpeed','in/s'),accel:toSI(250,'drive.accel','in/s2'),rotation:360},
       body:{frameLength:toSI(28,'body.frameLength','in'),frameWidth:toSI(28,'body.frameWidth','in'),
         bumper:toSI(3,'body.bumper','in'),stowedHeight:toSI(24,'body.stowedHeight','in'),
         maxHeight:toSI(30,'body.maxHeight','in'),maxReach:toSI(6,'body.maxReach','in')},
@@ -66,7 +66,7 @@ test('mixed imperial and metric per-quantity units normalize to exact SI',()=>{
 
 test('invalid concepts name the offending field',()=>{
   rejects(edit(turret,d=>delete d.drive.topSpeed),/drive\.topSpeed/);
-  rejects(edit(turret,d=>{d.drive.type='mecanum';}),/drive\.type/);
+  rejects(edit(turret,d=>{d.drive.type='hovercraft';}),/drive\.type/);
   rejects(edit(turret,d=>{d.drive.accel.label='guess';}),/drive\.accel\.label/);
   rejects(edit(turret,d=>{d.drive.accel.basis=' ';}),/drive\.accel\.basis/);
   rejects(edit(turret,d=>{d.drive.rotation=360;}),/drive\.rotation/);

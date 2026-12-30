@@ -6,7 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const kernelRepository = 'https://github.com/ehartye/frc-design-kernel.git';
-export const pinnedKernelRevision = '4b41457e06850392f27f1fe10c00f76ce4ba7289';
+export const pinnedKernelRevision = 'bbce5459102dc6cf79b5e49f4d473e533c2f412c';
 export const supportedKernelFormats = Object.freeze({model: 33, answers: 3});
 export const runtimeFormat = 'agent-frc/game-runtime@1';
 export const recovery = 'Run node scripts/check-environment.mjs --task game-model --prepare-game-runtime with Node 22+. Use --python PYTHON_EXECUTABLE for a Python 3.14 or later bootstrap and reuse --game-runtime DIRECTORY if supplied.';

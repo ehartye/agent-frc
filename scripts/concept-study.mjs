@@ -15,7 +15,7 @@
 //                    id `<role>@<pointer>=<value>`, a basis that names the sweep and `concept: {id: <variant concept id>}`.
 //                    Plans and endgame are the base role's.
 //
-// Sweepable quantities are JSON Pointers to a quantity's value: /drive/topSpeed/value, /drive/accel/value,
+// Sweepable quantities are JSON Pointers to a quantity's value: /drive/topSpeed/value, /drive/strafeSpeed/value, /drive/accel/value,
 // /drive/rotation/value, /inputs/<i>/secondsPerPiece/value, /storage/capacity/<type>/value,
 // /storage/transferTime/value, /outputs/<i>/secondsPerPiece/value, /outputs/<i>/successFraction/value,
 // /outputs/<i>/place/liftRate/value, /outputs/<i>/ranged/firesWhileMoving/successFraction/value and /endgame/climbTime/value. Ranges ({min, max}) are never swept.
@@ -55,6 +55,7 @@ export function sweepableQuantities(doc) {
       integer:field==='storage.capacity.*',label:q.label,base:q.value});
   };
   for(const k of ['topSpeed','accel','rotation'])add(['drive',k],'drive.'+k,doc.drive?.[k]);
+  if(doc.drive?.strafeSpeed!==undefined)add(['drive','strafeSpeed'],'drive.strafeSpeed',doc.drive.strafeSpeed);
   (doc.inputs??[]).forEach((p,i)=>add(['inputs',i,'secondsPerPiece'],'inputs[].secondsPerPiece',p?.secondsPerPiece));
   for(const [type,q] of Object.entries(doc.storage?.capacity??{}))add(['storage','capacity',type],'storage.capacity.*',q);
   add(['storage','transferTime'],'storage.transferTime',doc.storage?.transferTime);

@@ -35,9 +35,9 @@ function fixture(label='assumed'){
     variants:[variant('A',transfer,0.5),variant('A',transfer,0.75),variant('A',transfer,1.25),variant('A',transfer,1.5),
       variant('C',speed,0.5,'invalid'),variant('C',speed,2)],
     signals:{
-      A:{massLbMax:100,inputPorts:1,outputPorts:1,ranged:false,turret:false,adjustableElevation:false,firesWhileMoving:false,assumedShare:0.5},
-      B:{massLbMax:120,inputPorts:1,outputPorts:1,ranged:true,turret:true,adjustableElevation:true,firesWhileMoving:true,assumedShare:0.9},
-      C:{massLbMax:80,inputPorts:1,outputPorts:1,ranged:false,turret:false,adjustableElevation:false,firesWhileMoving:false,assumedShare:0.5}}
+      A:{driveType:'swerve',massLbMax:100,inputPorts:1,outputPorts:1,ranged:false,turret:false,adjustableElevation:false,firesWhileMoving:false,assumedShare:0.5},
+      B:{driveType:'swerve',massLbMax:120,inputPorts:1,outputPorts:1,ranged:true,turret:true,adjustableElevation:true,firesWhileMoving:true,assumedShare:0.9},
+      C:{driveType:'swerve',massLbMax:80,inputPorts:1,outputPorts:1,ranged:false,turret:false,adjustableElevation:false,firesWhileMoving:false,assumedShare:0.5}}
   };
 }
 

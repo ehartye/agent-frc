@@ -18,7 +18,7 @@ export const KERNEL_CONCEPT_SCOPE =
 
 const evalScript = fileURLToPath(new URL('./concept_study_eval.py', import.meta.url));
 const robotScopeScript = fileURLToPath(new URL('./robot-limit-scope.py', import.meta.url));
-const supportedSweeps = /^\/(drive\/(topSpeed|accel|rotation)|inputs\/\d+\/secondsPerPiece|storage\/(capacity\/[^/]+|transferTime)|outputs\/\d+\/(secondsPerPiece|successFraction|place\/liftRate|ranged\/firesWhileMoving\/successFraction)|endgame\/climbTime)\/value$/;
+const supportedSweeps = /^\/(drive\/(topSpeed|strafeSpeed|accel|rotation)|inputs\/\d+\/secondsPerPiece|storage\/(capacity\/[^/]+|transferTime)|outputs\/\d+\/(secondsPerPiece|successFraction|place\/liftRate|ranged\/firesWhileMoving\/successFraction)|endgame\/climbTime)\/value$/;
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
