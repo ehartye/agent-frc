@@ -1,6 +1,6 @@
 # Describe and rehearse a concept bot
 
-A concept bot is one candidate robot for conceptual design, written as one JSON document. It records the body, the swerve drive, the faces that pick pieces up and the outputs that place or shoot them. Every number carries a label and a basis. The Field Lab then drives the robot the way that robot would drive. It accelerates, rotates, acquires only through its declared input faces and scores only from poses its outputs can reach.
+A concept bot is one candidate robot for conceptual design, written as one JSON document. It records the body, the drivetrain (`swerve` by default, or `differential`/`tank`, `mecanum`, or `other`), the faces that pick pieces up and the outputs that place or shoot them. Every number carries a label and a basis. The Field Lab then drives the robot the way that robot would drive. It accelerates, rotates, acquires only through its declared input faces and scores only from poses its outputs can reach.
 
 The project owns each document. The plugin ships only invented examples: [a turret shooter](../examples/concept-bots/turret-shooter.json), [a fixed shooter](../examples/concept-bots/fixed-shooter.json) and [a front-intake placer](../examples/concept-bots/front-intake-placer.json). Replace every number in them with the team's own evidence or a labelled assumption.
 
@@ -24,7 +24,7 @@ Every physical number is one of two shapes:
 | `schema`, `id`, `name`, `basis` | `frc-design-kernel/concept@1`. A lower-case slug ID, display name, and concept basis |
 | `body` | `frameLength`, `frameWidth`, `bumper`, `stowedHeight`, `maxHeight` (not below stowed height), `maxReach` beyond the frame perimeter, optional `groundClearance`, and optional `frameProfile` ([frame profile](frame-profile.md)) |
 | `mass` | An optional range or scalar (`lb` or `kg`). See [Mass and physical design checks](#mass-and-physical-design-checks) |
-| `drive` | `type` (`swerve`, `tank`, or `other`) plus `topSpeed`, `accel`, and `rotation` |
+| `drive` | Optional `type` (**defaults to `"swerve"`**; supported values: `swerve`, `differential`, `tank` alias of `differential`, `mecanum`, `other` holonomic fallback with advisory) plus `topSpeed`, `accel`, `rotation`, and optional `strafeSpeed` (allowed only on `mecanum`/`other`; defaults to `0.80 × topSpeed` on `mecanum`, rejected on `swerve`/`differential`/`tank`) |
 | `inputs[]` | Each has `id`, `face`, `width` (must fit the bumpered face), `extension` beyond the bumper, `pieces[]`, `headingTolerance`, `acquireHeight`, `secondsPerPiece`, and `requiresStop` |
 | `storage` | `capacity` (a `pieces` quantity per piece type) and `transferTime` (`s`). Every piece type a port handles needs a capacity |
 | `outputs[]` | Each has `id`, `face`, `kind` (`place` or `ranged`), `pieces[]`, `secondsPerPiece`, `requiresStop`, and `successFraction` (`unit: "1"`) |
@@ -47,6 +47,7 @@ Each number must lie inside its range. Capacities are whole numbers. These range
 | `body.maxReach` | 0 to 7.62 m (0 to 300 in) |
 | `mass` | 0 to 226.8 kg (0 to 500 lb) |
 | `drive.topSpeed` | 0.025 to 12.7 m/s (1 to 500 in/s) |
+| `drive.strafeSpeed` *(optional, `mecanum`/`other`; applied anisotropically on `mecanum`)* | 0.025 to 12.7 m/s (1 to 500 in/s) |
 | `drive.accel` | 0.025 to 50.8 m/s² (1 to 2000 in/s²) |
 | `drive.rotation` | 1 to 2000 deg/s |
 | `inputs[].width` | 0.025 to 7.62 m (1 to 300 in) |
@@ -82,6 +83,18 @@ Start a drive from these bounds when the team has no module, gearing or current 
 **Acceleration.** Traction limits acceleration to the wheel friction coefficient times g ([Choreo theoretical panel](https://raw.githubusercontent.com/SleipnirGroup/Choreo/717f5f151b1a644a7ca6f6e41886e8d152752482/src/components/config/robotconfig/TheoreticalPanel.tsx)). The planners' default coefficients are 1.2 ([PathPlanner defaults](https://raw.githubusercontent.com/mjansen4857/pathplanner/e02bbf3176588166e8fe5192ab8dea85f6d62f7a/lib/util/prefs.dart)) and 1.5 ([Choreo defaults](https://raw.githubusercontent.com/SleipnirGroup/Choreo/717f5f151b1a644a7ca6f6e41886e8d152752482/src/document/RobotConfigStore.ts)), which give about 460–580 in/s². Current limits cut the deliverable torque well below that ([CTRE current limits](https://v6.docs.ctr-electronics.com/en/stable/docs/hardware-reference/talonfx/improving-performance-with-current-limits.html)). The path defaults of 3 m/s² (about 118 in/s²) sit below the bound: PathPlanner's defaults above, and the [WPILib swerve controller example](https://raw.githubusercontent.com/wpilibsuite/allwpilib/v2026.2.1/wpilibjExamples/src/main/java/edu/wpi/first/wpilibj/examples/swervecontrollercommand/Constants.java).
 
 **Rotation.** The [WPILib swerve example](https://raw.githubusercontent.com/wpilibsuite/allwpilib/v2026.2.1/wpilibjExamples/src/main/java/edu/wpi/first/wpilibj/examples/swervebot/Drivetrain.java) caps rotation at half a turn per second (180 deg/s). The [CTRE Phoenix 6 swerve example](https://raw.githubusercontent.com/CrossTheRoadElec/Phoenix6-Examples/b5d4978b3ee59bf463dc19281648ed06a2d74190/java/SwerveWithPathPlanner/src/main/java/frc/robot/RobotContainer.java) caps it at three quarters of a turn (270 deg/s). The PathPlanner defaults above cap it at 540 deg/s. These are drivability caps, below what the wheels could reach.
+
+### Differential/tank and mecanum starting bounds & trade-offs
+
+Four-module swerve remains the default drivetrain for a new robot unless the project or historical archetype calls for another architecture. When comparing `differential` (`tank` is an accepted alias; authored value is preserved while simulation and lowering treat it as `differential`) or `mecanum` candidates, label starting bounds `assumed` and replace them with the project's own motor, gearbox, wheel, and current limits as soon as those are selected.
+
+| Drive type | Starting bounds (`assumed`) | Trade-offs & advisories |
+| --- | --- | --- |
+| `differential` / `tank` | `topSpeed` 10–18 ft/s (3.0–5.5 m/s); `accel` 3.0–8.5 m/s² (118–335 in/s²); `rotation` 180–450 deg/s; no `strafeSpeed` (rejected by schema) | Lower part count, simpler wiring/controls, and strong straight-line pushing with a 6-wheel drop-center chassis. Nonholonomic skid-steer cannot strafe: `left`/`right` input ports or fixed (non-turret) output ports trigger a non-blocking `drivetrainAdvisories[]` warning because the robot must drive longitudinally and pivot on approach. |
+| `mecanum` | `topSpeed` 10–16 ft/s (3.0–4.9 m/s); `strafeSpeed` defaults to `0.80 × topSpeed` when omitted (typically 0.65–0.85× due to 45° roller geometry and slip); `accel` 2.5–7.0 m/s² (98–276 in/s²); `rotation` 180–420 deg/s | Holonomic translation with lower mechanical cost than swerve, but reduced lateral traction, anisotropic acceleration, and sensitivity to bumps or side pushing. Triggers a non-blocking `drivetrainAdvisories[]` reminder to verify crabbed-ramp slip and lateral defense pushing in Tier-2 `physics3d`. |
+| `other` | Uses the project's own bounds; optional `strafeSpeed` accepted by schema (simulation uses isotropic `topSpeed`) | Preserves the concept label while falling back to holonomic swerve kinematics and 3D dynamics, emitting a non-blocking `drivetrainAdvisories[]` note. |
+
+`drive.strafeSpeed` is rejected on `swerve` (isotropic holonomic) and `differential`/`tank` (nonholonomic), and is applied anisotropically only on `mecanum` (`other` falls back to isotropic `topSpeed`). On `concept:promote`, lowering builds matching non-floating chassis solids and drive keys (`4` `module_*` pods with `swerve_drive` for `swerve` or `drivetrain` for `other`, `6` `wheel_*` solids with `differential_drive` for `differential`/`tank`, and `4` `mecanum_*` solids with `mecanum_drive` for `mecanum`).
 
 ## Choose serial indexing vs. a bulk hopper
 
@@ -134,7 +147,7 @@ Read `limits.designIntent` for direct screening of the concept bot's own `body` 
 
 ## Rehearse it in the Field Lab
 
-Pass each candidate to the team Field Lab. The robot-card selector applies its compiled dimensions, swerve drive and compatible ports to that roster slot and resets playback to the opening state.
+Pass each candidate to the team Field Lab. The robot-card selector applies its compiled dimensions, drivetrain model and compatible ports to that roster slot and resets playback to the opening state.
 
 ```sh
 node "<plugin>/scripts/concept-rehearsal.mjs" match --scenario kickoff/team-scenario.json --swap-bot B1=turret.json --mode physics3d --pack-viewer kickoff/field-lab
@@ -150,7 +163,7 @@ Choose the same focal slot and task for each trial. Use the [concept study](conc
 - No input trajectory and no piece orientation at pickup. Acquisition is modelled by face, heading tolerance, mouth geometry and `acquireHeight`.
 - Mass is a budget only in Tier-1 kinematic mode and does not include wheel-slip traction or battery sag models.
 - Kinematic collision while rotating is conservative; Tier-2 `physics3d` uses continuous 3D OBB/mesh contact.
-- Motion is optimistic. Acceleration follows a trapezoid with no traction or current model. Rotation runs independently of translation, although a real swerve at top speed has less wheel speed left to turn, so fast turning sprints come out too quick.
-- Concept-study kinematics assume swerve holonomic motion (`tank` and `other` drive types are schema-accepted), and acquisition faces are planar perimeter faces (`front`, `back`, `left`, `right`; underbody and top acquisition faces are not modelled). Robot-to-robot OBB pushing/collisions and modular defense (`corridor_warden`, `source_denier`, `pin_and_release`, `defend_zone`) are modelled in both rehearsal tiers.
+- Motion is optimistic. Acceleration follows a trapezoid with no battery sag or worn-carpet slip curve. On `swerve`, Tier-1 rotation runs independently of translation, although a real swerve at top speed has less wheel speed left to turn, so fast turning sprints come out too quick.
+- Drivetrain models cover both tiers: `swerve` (and `other` as a holonomic fallback with advisory) uses isotropic holonomic Tier-1 kinematics and 4 corner `azimuth`+`spin` MuJoCo modules (`swerve_drive`); `differential`/`tank` uses nonholonomic skid-steer Tier-1 kinematics (zero body-frame lateral velocity, bidirectional forward/reverse selection, in-place pivot above 55° heading error, coupled linear/angular demand) and a 6-wheel drop-center (`2 mm` middle-axle drop) fixed-axle MuJoCo chassis (`differential_drive_3d`); `mecanum` uses anisotropic 4-wheel X-mecanum Tier-1 kinematics (`vx_max = topSpeed`, `vy_max = effective strafeSpeed`, coupled translation/rotation saturation budget, anisotropic acceleration) and 4 corner 45°-roller `ball`-jointed MuJoCo wheel spheres (`mecanum_drive_3d`). Remaining limits include side-face pivot dwell on `differential`/`tank`, crabbed-ramp slip and lateral defense pushing on `mecanum` (verify in `physics3d` and physical tests), and planar perimeter acquisition faces (`front`, `back`, `left`, `right`; underbody and top acquisition faces are not modelled). Robot-to-robot OBB pushing/collisions and modular defense (`corridor_warden`, `source_denier`, `pin_and_release`, `defend_zone`) are modelled in both rehearsal tiers.
 
 Every number is a premise to test. A concept that wins on assumed numbers has only shown which assumptions to measure first.
