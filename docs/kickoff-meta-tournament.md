@@ -44,11 +44,22 @@ npm run meta:discover -- \
   --budget-seconds 300 \
   --max-matches 2000 \
   --export-ecosystems kickoff/ecosystems \
-  --pack-top-replays kickoff/tournament-replay \
+  --pack-replays docs/concept/replays \
   --text
 ```
 
-Passing `--archetypes` or `--require-checkpoints` (or running when `kickoff/motion-scope.json` / `kickoff/archetype-approval.json` already exist alongside the scenario) verifies an approved, non-stale CP1 → CP2 chain and automatically forwards `archetype-approval.json` into `meta_discover.py`; `--exploratory` is reserved for explicit user-requested dry runs and stamps `checkpointStatus: "exploratory"`. Refresh the progressive living storyboard after each checkpoint with `npm run concept:showcase -- --kickoff-dir kickoff --out docs/concept`.
+Passing `--archetypes` or `--require-checkpoints` (or running when `kickoff/motion-scope.json` / `kickoff/archetype-approval.json` already exist alongside the scenario) verifies an approved, non-stale CP1 → CP2 chain and automatically forwards `archetype-approval.json` into `meta_discover.py`; `--exploratory` is reserved for explicit user-requested dry runs and stamps `checkpointStatus: "exploratory"`.
+
+### Unified CP3a confirmation replays (`--pack-replays`)
+
+Passing `--pack-replays docs/concept/replays` (alias of `--pack-top-replays`) packs one featured champion-vs-counter confirmation replay per pressure slice into the unified replay viewer using `cp3a-*` run IDs (`cp3a-<champ>-vs-<counter>` for a single default pressure, or `cp3a-<pressure>-<champ>-vs-<counter>` across pressure sweeps) and stamps `phase: "cp3a"`:
+
+- **Default replay mode:** `--replay-mode` defaults to `physics3d` when MuJoCo is installed (otherwise `kinematic`). Pass `--replay-mode physics3d` or `--replay-mode kinematic` explicitly to override.
+- **Report binding:** Each pressure slice writes `featuredReplays[]` (`runId`, `kind`, `pressure`, `mode`, `seed`, `blueAllianceId`, `redAllianceId`, `title`, `score`) so the CP3a leaderboard card renders the matching confirmation replay row and `▶ Watch 3D Match` link distinctly from Tier-1 `Mean (±SE)`.
+- **Manifest preservation & pruning:** Existing `manifest.json` `seasonLabel` and non-`cp3a-*` runs (such as `cp1-*` rough-cuts, `solo-*` baselines, and CP4 match runs) are preserved, while stale `cp3a-*` entries and orphaned trace/native files are pruned. `cp3a-*` runs are filtered out of CP4's saved consequential matches reel.
+- **Evidence staleness:** `role-selection.json` `evidence[]` SHA-256 entries (such as `meta-matrix.json`) are checked on read in both `validateCheckpointChain` and `loadKickoffCheckpoints`; mutating `meta-matrix.json` after role sign-off marks `CP3a` stale.
+
+Refresh the progressive living storyboard after each checkpoint with `npm run concept:showcase -- --kickoff-dir kickoff --replays docs/concept/replays --out docs/concept`.
 
 ### CP2 Archetype binding, overrides, and `archetypeCoverage`
 
@@ -62,7 +73,7 @@ When `archetype-approval.json` is supplied or auto-discovered, `meta:discover` p
 
 ### Running a Kickoff Day Student-Pod Alliance Tournament
 
-To keep students actively engaged on Kickoff Day, split the group into **pods of 3 students**. Each pod copies a starter file into `kickoff/alliances/pod-<name>.json`, sets `"authors"`, customizes its 3 robot slots (referencing shared or pod-authored `bots/`, `behaviors/`, `custom_behaviors/`, and `drivers/`), and commits its file to the repo. Running `npm run meta:discover -- --alliances-dir kickoff/alliances --text --pack-top-replays ...` automatically enters every alliance in the folder into the round-robin tournament and packs the featured championship 3D replay for the room to watch. See [examples/concept-alliances/](../examples/concept-alliances/pod-alpha-cyclers.json).
+To keep students actively engaged on Kickoff Day, split the group into **pods of 3 students**. Each pod copies a starter file into `kickoff/alliances/pod-<name>.json`, sets `"authors"`, customizes its 3 robot slots (referencing shared or pod-authored `bots/`, `behaviors/`, `custom_behaviors/`, and `drivers/`), and commits its file to the repo. Running `npm run meta:discover -- --alliances-dir kickoff/alliances --text --pack-replays docs/concept/replays` automatically enters every alliance in the folder into the round-robin tournament and packs one featured champion-vs-counter confirmation replay per pressure slice into the unified viewer (`cp3a-*`). See [examples/concept-alliances/](../examples/concept-alliances/pod-alpha-cyclers.json).
 
 ## 4. Export balanced ecosystems and mirror slots for Conceptual Design
 

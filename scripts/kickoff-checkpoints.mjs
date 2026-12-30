@@ -955,6 +955,22 @@ export function validateCheckpointChain({
           if (upArch.stale) staleCheckpoints.push('CP3a');
         }
       }
+      if (Array.isArray(cp3aDoc.evidence)) {
+        const cp3aDir = path.dirname(cp3aPath);
+        const cp3aRoot = path.dirname(cp3aDir);
+        for (const ev of cp3aDoc.evidence) {
+          if (ev && typeof ev === 'object' && typeof ev.file === 'string' && typeof ev.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(ev.sha256)) {
+            const relDirAbs = path.resolve(cp3aDir, ev.file);
+            const relRootAbs = path.resolve(cp3aRoot, ev.file);
+            const resolvedBaseDir = existsSync(relDirAbs) ? cp3aDir : (existsSync(relRootAbs) ? cp3aRoot : cp3aDir);
+            const evPin = checkPin(resolvedBaseDir, {...ev, sha256: ev.sha256.toLowerCase()}, 'CP3a evidence');
+            if (!evPin.ok) {
+              issues.push(evPin.reason);
+              if (!staleCheckpoints.includes('CP3a')) staleCheckpoints.push('CP3a');
+            }
+          }
+        }
+      }
       checkpoints.CP3a = {file: cp3aPath, sha256: sha256Bytes(readFileSync(cp3aPath)), status: cp3aDoc.status, actor: cp3aDoc.actor ?? null};
     }
   }
