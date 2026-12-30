@@ -184,3 +184,19 @@ The CLI recomputes `trials` in series order from observations and original scala
 Use two or more fit runs to estimate an additive offset. Freeze it before collecting independent holdout runs. Compare originalMAE with correctedMAE on those runs only. Check units and calibration, isolate a loss and repeat before revising an assumption. The tool cannot verify independence. An offset applies only to the recorded conditions and never changes a ranking or readiness decision.
 
 Preliminary review inherits the notebook by default. To add measurements supply it in the refinement with existing series and runs intact, appending new series for changed setups. Keep the original concept report for preliminary import. Inspect each scope explicitly. An old measurement cannot verify a replacement design. Export saves observations without computed summaries.
+
+## Whole robot review
+
+At concept selection, assemble one plotted case per family in the Robot workspace and save the private file. Keep each mechanism study for its rationale and trials. Run from the plugin root.
+
+```sh
+node scripts/design-fit.mjs robot assembly.json > concept-robot.json
+node scripts/design-fit.mjs export concept-robot.json > editable.json
+node scripts/design-fit.mjs robot revised.json concept-robot.json > preliminary-robot.json
+```
+
+The input uses `schema` equal to `whole-robot/v1`, a short `candidate`, assumption `basis`, exclusive year `before`, `limits` and `parts`. Set limits in kg, amps, idle_A, cycle_s and length, width, height in mm. Each part contains a scalar design-fit/v1 `request`, archive design `type` from [the family list](../scripts/robot.mjs), kg, active amps above background, start_s, duration_s, x, y, z and length, width, height. Use box centers as mass centers, in mm from the floor under the envelope center, X forward, Y left and Z up. Budget the chassis, battery and all other mass once. Use measured supply current and allow time for transit and resets.
+
+Review each signed margin. The arithmetic uses mass-weighted centers, minimum wall clearance per axis, largest separating axis gap per pair (zero touches), background plus overlapping active loads over half-open intervals and elapsed time from zero through the last finish. A negative margin needs attention. Recheck the drive task at the combined mass. Inspect the optional archetype provider's same-robot leads at the chosen cutoff. The proposal compares type tags across all earlier robots regardless of piece or grade. Split evidence and missing coverage leave integration open.
+
+For preliminary review, edit a copy and retain the original concept report. Both summaries are computed from inputs. Changing the candidate, families, tasks or search scope requires a fresh concept. Keep the reports private. Check actual wiring and current traces, moving clearances in Fusion, loaded center of gravity and repeated scoring cycles before drawing conclusions. This screen grants no readiness credit.

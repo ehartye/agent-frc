@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
-import {review,exportStudy,importStudy} from '../scripts/design-fit.mjs';
+import {review,reviewRobot,exportStudy,importStudy} from '../scripts/design-fit.mjs';
 
 const provider = resolve('synthetic.py');
 const plan = {candidate:'roller-a',request:{schema:'design-fit/v1',mechanism:'intake',
@@ -199,4 +199,22 @@ test('trial history survives refinement without trusting saved summaries or rela
   assert.throws(()=>review('preliminary',concept,{...refinement,notebook:altered},provider,mock()),/Preserve/);
   scope.unit='rpm';
   assert.throws(()=>review('conceptual',{...plan,notebook},undefined,''),/units/);
+});
+
+test('assembly rechecks both budgets and refuses task drift or injected results',()=>{
+  const request={...plan.request,model:{...refinement.model,gap_mm:90}};
+  const part={request,type:'roller-contact',kg:5,amps:40,start_s:0,duration_s:1,
+    x:0,y:0,z:200,length:100,width:100,height:100};
+  const robot={schema:'whole-robot/v1',candidate:'roller-a',basis:'Synthetic',before:3000,
+    limits:{kg:40,amps:80,idle_A:5,cycle_s:2,length:600,width:600,height:600},parts:[part]};
+  const concept=reviewRobot(robot,undefined,'');
+  assert.equal(concept.history.status,'gap');
+  concept.summary.peak_A=0;
+  const revised=reviewRobot({...robot,parts:[{...part,amps:90}]},concept,'');
+  assert.equal(revised.baseline.summary.peak_A,45);
+  assert.equal(revised.summary.margins.amps,-15);
+  assert.throws(()=>reviewRobot({...robot,before:3001},concept,''),/conceptual/);
+  assert.throws(()=>reviewRobot({...robot,parts:[{...part,request:{...request,task:{...request.task,diameter_mm:110}}}]},concept,''),/conceptual/);
+  assert.throws(()=>reviewRobot({...robot,summary:{}},undefined,''));
+  assert.throws(()=>reviewRobot({...robot,parts:[{...part,request:{...request,model:refinement.model}}]},undefined,''));
 });

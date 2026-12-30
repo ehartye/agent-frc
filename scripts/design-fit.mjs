@@ -1,3 +1,5 @@
+import {integrate,proposal} from './robot.mjs';
+import {searchArchetypes} from './archetype-search.mjs';
 import {analyze} from './trials.mjs';
 /** Optional, read-only task comparison and candidate physics for two design stages. */
 import {spawnSync} from 'node:child_process';
@@ -329,21 +331,49 @@ export function importStudy(doc,extra,provider,run) {
   return report;
 }
 
+function screen(robot) {
+  return integrate(robot,request=>validateScenario(robot.candidate,
+    {before:robot.before,limit:3,grades:['A','B','C'],...request}));
+}
+
+export function reviewRobot(robot,concept,provider,run) {
+  const summary=screen(robot);
+  let baseline;
+  if (concept!==undefined) {
+    if (concept?.schema!=='robot-review/v1' || concept.stage!=='conceptual')
+      throw Error('Supply the original conceptual robot review.');
+    const original=concept.robot;
+    baseline={robot:original,summary:screen(original)};
+    const scope=r=>({candidate:r.candidate,before:r.before,
+      requests:Object.fromEntries(r.parts.map(({request:{model,...rest}})=>[rest.mechanism,rest]))});
+    if (!isDeepStrictEqual(scope(original),scope(robot)))
+      throw Error('Candidate, mechanism tasks or evidence scope changed. Revisit conceptual design.');
+  }
+  const lookup=searchArchetypes(proposal(robot),provider,run);
+  const history=lookup.result?.proposal_checks[0] ?? {status:'gap',reason:lookup.reason};
+  return {schema:'robot-review/v1',stage:baseline?'preliminary':'conceptual',
+    robot,summary,baseline,history,caution:'Check design types together across all earlier robots. Leads only, independent of piece and evidence grade.'};
+}
+
 function read(file) {
   if (statSync(file).size > 5*1024*1024) throw Error('File exceeds 5 MiB.');
   return JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/,''));
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const usage = 'Usage: node scripts/design-fit.mjs suggest PLAN.json | conceptual PLAN.json | preliminary CONCEPT_REPORT.json REFINEMENT.json | export REPORT.json | import STUDY.json [CANDIDATE_OR_CONCEPT_REPORT]';
+  const usage = 'Usage: node scripts/design-fit.mjs robot STUDY.json [CONCEPT_REVIEW.json] | suggest PLAN.json | conceptual PLAN.json | preliminary CONCEPT_REPORT.json REFINEMENT.json | export REPORT.json | import STUDY.json [CANDIDATE_OR_CONCEPT_REPORT]';
   try {
     const [stage,file,extra,...rest] = process.argv.slice(2);
     if (stage === '--help') console.log(usage);
     else {
-      if (!file || rest.length || (stage !== 'import' && Boolean(extra) !== (stage === 'preliminary'))) throw Error(usage);
+      if (!file || rest.length || (!['import','robot'].includes(stage) && Boolean(extra) !== (stage === 'preliminary'))) throw Error(usage);
       const doc = read(file);
       let result;
-      if (stage === 'suggest') {
+      if (stage === 'robot') result=reviewRobot(doc,extra ? read(extra) : undefined);
+      else if (stage === 'export' && doc?.schema==='robot-review/v1') {
+        screen(doc.robot);
+        result=doc.robot;
+      } else if (stage === 'suggest') {
         const request = {grades:['A','B','C'],limit:3,...doc.request};
         validateScenario(doc.candidate,request);
         const project = {...exampleProject(request),robustness:exampleBounds(request.mechanism)};
