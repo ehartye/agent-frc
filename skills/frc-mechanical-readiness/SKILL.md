@@ -79,7 +79,8 @@ python PLUGIN/scripts/mechanical_readiness.py review . STUDY.json --rescan --req
 `--output` refuses to overwrite a file, so remove the earlier result first. The result lists each finding with its parts and reason. It reports one verdict under two names, `showcaseEligibility` and `buildReadiness`: `fail` when a finding fails, `open` when any finding is open, otherwise `pass`. `engineeringGeometry` is the same verdict for geometry findings alone. [Study fields and the checker](../../docs/mechanical-readiness.md#run-the-checker)
 
 - Run `node PLUGIN/scripts/bench-tests.mjs check . --design ID`. Each `before-build` test needs a passing result and each `on-robot` test an owner and a plan. Marking the design effective is refused otherwise.
-- On `pass` with the bench tests resolved, check in, then mark the design effective with the commands in `frc-detailed-design` step 7.
+- The 5 steps above map directly to **DD3 — 5-Step Mechanical Readiness & Effective Gate** (`agent-frc/detailed-readiness-gate-checkpoint@1`) in the Detailed Pit Control Deck (`npm run showcase:serve -- --dir docs`, `/__detailed/*`), where the 5-Step Readiness Checklist Card and 3D Interference & Contact Pair Inspector read strictly from authoritative `readiness.json`, `layout-verdict.json`, and `bench-tests.json` (never synthesizing a `pass` badge from UI state).
+- On `pass` with the bench tests resolved, check in, record student/mentor `DD3` sign-off (`npm run detailed:checkpoint -- dd3 --design ID --actor-kind students|mentor --who "..." --rationale "..." --emit-handoff`), and mark the design effective with the commands in `frc-detailed-design` step 7.
 - On `open` or `fail`, record the failing pair or duty and the next test that would settle it. The design stays `in-progress` and the current effective design stays published.
 
 ## Defaults: do these without being asked

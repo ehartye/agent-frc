@@ -22,7 +22,8 @@ When asked to apply an agreed layout, keep a working GradleRIO project at its ex
 | `sim/` | Authored field and robot simulation scenarios and inputs |
 | `experiments/<study>/` | One design question or tightly coupled historical campaign, with its inputs, results and boundaries |
 | `tests/` and `scripts/` | Regression entry points and project maintenance commands |
-| `docs/` | Student-facing guidance and the robot showcase; put the published CAD view in `docs/robot/cad/` |
+| `docs/` | Student-facing guidance, the unified project hub (`docs/index.html` + `docs/phases.json`), and phase showcases (`docs/concept/`, `docs/preliminary-design/`, `docs/detailed-design/`) |
+| `returns/` | Structured inter-phase return records (`agent-frc/phase-return@1`) when a downstream phase kicks a bound or reservation back upstream |
 | `artifacts/` | Ignored local runs and restricted supplier material, with durable evidence captured before cleanup |
 
 Use `node <plugin>/scripts/project-layout.mjs init <project>` when asked for the full design scaffold. For a smaller adoption, create the agreed folders and use `node <plugin>/scripts/project-layout.mjs agents <project>` when the project needs the design instructions. Record additional exact IDE or tool paths under `toolchainFiles` in `project-layout.json`. Record a top-level folder of pinned trial inputs, traces or field models under `evidenceFolders` if they need to stay where their records expect them. Check the resulting layout with `node <plugin>/scripts/project-layout.mjs check <project>`. The agent runs the checker from the plugin.
@@ -45,6 +46,8 @@ Use [Test Strategy](../frc-test-strategy/SKILL.md) to choose checks and evidence
 Keep each completed analysis, strategic narrative, constraint register, design review and verification report in the project checkout, beside its subject. A private wiki can carry team history and research. Students should be able to read the deliverables from a clean checkout. Link the project workflow from the README and showcase.
 
 Full initialization creates `docs/workflow.md`. Its table uses the columns **Agent FRC skill**, **Project output** and **Supporting evidence**. Use the invoked skill name, relative Markdown links to committed outputs, and relevant evidence or an em dash. Link an agreed interface to its design source, implementation and verification evidence. The layout check verifies index references when the index exists. For the standard showcase, add the pinned [workflow link configuration](../../docs/showcase-evidence.md).
+
+Generate or refresh the unified multi-phase entry page and phase manifest with `npm run project:hub -- --project . --site docs` (writes `docs/index.html` and `docs/phases.json` powering the Top Phase Switcher across Conceptual, Preliminary, Detailed and Robot Code). Check advisory cross-phase sync and Git tracking of contract inputs with `npm run handoff:status`. Serve the whole multi-phase Pit Control Deck locally with `npm run showcase:serve -- --dir docs` (auto-discovers `kickoff/`, `cad/preliminary-design/` and `cad/detailed-design/` and mounts `/__kickoff/*`, `/__prelim/*`, `/__detailed/*` and `/__field-cache/*`; pass `--read-only` to match static GitHub Pages).
 
 For a publicly downloadable whole robot, bind the student archive to its own reopened component, feature and joint evidence. [Verify the public Fusion handoff](../../docs/public-fusion-handoff.md).
 
