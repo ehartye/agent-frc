@@ -1,6 +1,6 @@
 {
   "name": "agent-frc",
-  "version": "0.225.0",
+  "version": "0.226.0",
   "private": true,
   "type": "module",
   "description": "Season-aware high-school FRC engineering guidance with explicit evidence and optional local vault grounding.",
@@ -41,6 +41,8 @@
     "robot-code:seed": "node scripts/phase-contracts.mjs robot-code-seed",
     "handoff:status": "node scripts/phase-contracts.mjs status",
     "phase:return": "node scripts/phase-contracts.mjs return",
+    "prelim:checkpoint": "node scripts/prelim-checkpoints.mjs",
+    "detailed:checkpoint": "node scripts/detailed-checkpoints.mjs",
     "project:hub": "node scripts/project-hub.mjs",
     "native:export": "node scripts/check-native-export.mjs",
     "native:articulation": "node scripts/check-native-articulation.mjs",

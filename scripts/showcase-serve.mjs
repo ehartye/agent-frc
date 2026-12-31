@@ -7,6 +7,8 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {constants as zlibConstants, createGzip} from 'node:zlib';
 import {createKickoffLiveHandler} from './kickoff-live-api.mjs';
+import {createPrelimLiveHandler} from './prelim-live-api.mjs';
+import {createDetailedLiveHandler} from './detailed-live-api.mjs';
 import {sendJson} from './ui/workbench-core.mjs';
 
 const MIME = {
@@ -29,7 +31,7 @@ const MIME = {
 };
 
 const FIELD_CACHE_ROUTE = /^\/__field-cache\/([0-9a-f]{64})\/viewer-field\.glb$/;
-const SERVICE_ROUTE_RE = /^\/(?:([^/]+)\/)?(__kickoff|__prelim|__detailed|__field-cache)(\/.*)?$/;
+const SERVICE_ROUTE_RE = /^\/(?:(.+?)\/)?(__kickoff|__prelim|__detailed|__field-cache)(\/.*)?$/;
 
 function isDir(dirPath) {
   const st = statSync(dirPath, {throwIfNoEntry: false});
@@ -72,7 +74,7 @@ export function extractServiceRoute(decodedPath) {
   const m = SERVICE_ROUTE_RE.exec(decodedPath);
   if (!m) return null;
   const phasePrefix = m[1] || null;
-  if (phasePrefix === '.' || phasePrefix === '..') return null;
+  if (phasePrefix && phasePrefix.split('/').some(seg => !seg || seg === '.' || seg === '..')) return null;
   const namespace = m[2];
   const suffix = m[3] || '';
   return {
@@ -195,8 +197,14 @@ export function createShowcaseServer(
   const cacheRoot = resolveFieldCacheDir(fieldCacheDir);
   const phaseDirs = discoverPhaseDirs(root, {kickoffDir, prelimDir, detailedDir});
   const kickoffLive = createKickoffLiveHandler({rootDir: root, kickoffDir: kickoffDir || phaseDirs.kickoffDir, readOnly});
-  const activePrelimLive = readOnly === true ? null : prelimLiveHandler;
-  const activeDetailedLive = readOnly === true ? null : detailedLiveHandler;
+  const activePrelimLive =
+    readOnly === true
+      ? null
+      : (prelimLiveHandler ?? createPrelimLiveHandler({rootDir: root, prelimDir: prelimDir || phaseDirs.prelimDir, readOnly}));
+  const activeDetailedLive =
+    readOnly === true
+      ? null
+      : (detailedLiveHandler ?? createDetailedLiveHandler({rootDir: root, detailedDir: detailedDir || phaseDirs.detailedDir, readOnly}));
   const warnedShas = new Set();
 
   return http.createServer((req, res) => {

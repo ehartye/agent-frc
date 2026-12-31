@@ -284,12 +284,12 @@ def validate_scene(scene_file, verdict_file):
             raise ValueError("Invalid review scene: " + run.stderr.decode(errors="replace").strip()) from None
 
 
-def ensure_site_assets(site):
+def ensure_site_assets(site, refresh=False):
     """Ensure the catalog index and fonts sit in site/preliminary so custom --site folders work standalone."""
     site.mkdir(parents=True, exist_ok=True)
     if not (site / "fonts").exists():
         shutil.copytree(TEMPLATES / "preliminary-review-fonts", site / "fonts")
-    if not (site / "index.html").exists():
+    if refresh or not (site / "index.html").exists():
         shutil.copyfile(TEMPLATES / "preliminary-review-index.html", site / "index.html")
 
 
@@ -368,7 +368,7 @@ def stage(season, inputs, release, design=None, refresh=False, site_folder="docs
                   # Where the stage gate finds the committed inputs to rerun the layout check.
                   check=dict(project=inputs.relative_to(season).as_posix()),
                   missionCases=missions)
-    ensure_site_assets(site)
+    ensure_site_assets(site, refresh=refresh)
     with update_index(site), tempfile.TemporaryDirectory(dir=site.parent, prefix=".stage-") as tmp:
         index = load_index(site)
         notes = place_version(index, release, design) if not refresh else []
