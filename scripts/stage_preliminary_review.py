@@ -284,12 +284,12 @@ def validate_scene(scene_file, verdict_file):
             raise ValueError("Invalid review scene: " + run.stderr.decode(errors="replace").strip()) from None
 
 
-def ensure_site_assets(site):
+def ensure_site_assets(site, refresh=False):
     """Ensure the catalog index and fonts sit in site/preliminary so custom --site folders work standalone."""
     site.mkdir(parents=True, exist_ok=True)
     if not (site / "fonts").exists():
         shutil.copytree(TEMPLATES / "preliminary-review-fonts", site / "fonts")
-    if not (site / "index.html").exists():
+    if refresh or not (site / "index.html").exists():
         shutil.copyfile(TEMPLATES / "preliminary-review-index.html", site / "index.html")
 
 
@@ -359,12 +359,16 @@ def stage(season, inputs, release, design=None, refresh=False, site_folder="docs
         files["concept-handoff.json"] = inside(season, ch_ref)
     elif (inputs / "concept-handoff.json").is_file():
         files["concept-handoff.json"] = inputs / "concept-handoff.json"
+    if (inputs / "checkpoints" / "index.json").is_file():
+        files["checkpoints.json"] = inputs / "checkpoints" / "index.json"
+    if (inputs / "preliminary-handoff.json").is_file():
+        files["preliminary-handoff.json"] = inputs / "preliminary-handoff.json"
 
     record = dict(schema="agent-frc/preliminary-release@1", release=release, issue=result["issue"], phase="preliminary-design",
                   # Where the stage gate finds the committed inputs to rerun the layout check.
                   check=dict(project=inputs.relative_to(season).as_posix()),
                   missionCases=missions)
-    ensure_site_assets(site)
+    ensure_site_assets(site, refresh=refresh)
     with update_index(site), tempfile.TemporaryDirectory(dir=site.parent, prefix=".stage-") as tmp:
         index = load_index(site)
         notes = place_version(index, release, design) if not refresh else []
@@ -560,7 +564,7 @@ def copy_inputs(season, base, old, new):
         raise ValueError(target.relative_to(season).as_posix() + " already exists. Choose a new release ID, or remove that folder first")
     before, after = source.relative_to(season).as_posix() + "/", target.relative_to(season).as_posix() + "/"
     digest = lambda file: hashlib.sha256(file.read_bytes()).hexdigest()
-    left = {"receipt.json", SCENE, "review.html", "records", "__pycache__"}
+    left = {"receipt.json", SCENE, "review.html", "records", "checkpoints", "preliminary-handoff.json", "__pycache__"}
     done, rewritten = set(), []
 
     def repin(name):

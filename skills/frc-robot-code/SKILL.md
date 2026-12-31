@@ -17,6 +17,7 @@ Use [Test Strategy](../frc-test-strategy/SKILL.md) when the request is to decide
 ## 1. Set up
 
 - Establish the WPILib, GradleRIO and JDK versions, and the vendor libraries, from the project's own files.
+- Ingest the CAD-to-code handoff contract (`agent-frc/detailed-handoff@1`) into `robot-code/detailed-handoff.json` before coding constants or transforms: run `npm run robot-code:seed -- --from-detailed ID` from an effective detailed design, or `npm run robot-code:seed -- --standalone --drivetrain swerve|differential|mecanum --design-name "NAME"` to iterate standalone before CAD freezes. Check cross-phase advisory sync with `npm run handoff:status`, and open a structured kickback with `npm run phase:return -- --from-phase robot-code --to-phase detailed-design ...` if code or simulation exposes a geometry or datum mismatch. See [Transfer CAD measurements into a simulation](../../docs/cad-code-io.md).
 - Run `npm run setup:check -- --task robot-code --python PYTHON_EXECUTABLE --project PROJECT` from the plugin root. It checks the library imports, then relays the library's `doctor` for the project: the JDK against the version the project's build asks for, and warnings. Act on every warning before trusting a build. Install or update the library only with the owner's agreement, using the command the report gives.
 - Set `JAVA_HOME` to the JDK the project needs for every later command.
 

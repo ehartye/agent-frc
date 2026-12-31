@@ -13,24 +13,35 @@ The official layout commands use the prepared game runtime for native geometry a
 - [Generate the solids](#generate-the-solids)
 - [Run the check](#run-the-check)
 - [Look at it locally](#look-at-it-locally)
+- [Record checkpoints (`PD1–PD3`)](#record-checkpoints-pd1pd3)
 - [Run the design auditor](#run-the-design-auditor)
 - [Publish a draft](#publish-a-draft)
 - [Add trials and replays](#add-trials-and-replays)
 - [Judge readiness](#judge-readiness)
-- [Write the handoff note](#write-the-handoff-note)
+- [Emit the handoff contract and note](#write-the-handoff-note)
 - [Mark the design effective](#mark-the-design-effective)
-- [Start the next version](#start-the-next-version)
+- [Start the next version or handle a return](#start-the-next-version)
 - [Windows and CI](#windows-and-ci)
 
 ## Start a design
+
+Choose one of two entry paths:
+
+```sh
+# 1. Promoted from Conceptual Design (writes concept-handoff@1 snapshot + design.json + judgement.json)
+npm run concept:promote -- kickoff/concept-selection.json --release 1.0
+
+# 2. Standalone iteration without a prior concept study (writes mode: "standalone" concept-handoff@1)
+npm run prelim:seed -- --release 1.0 --design-name "Tilting carriage" --frame-mm 711x711
+```
+
+To bootstrap a brand-new project with the example design, fonts and starter CI:
 
 ```sh
 python PLUGIN/examples/design-source/create.py . --project-review --release 1.0 --design-name "Tilting carriage"
 ```
 
-Run the starter once per project, with the geometry Python environment. It writes the published index page, the fonts and the project's own CI, and an invented example design under `cad/preliminary-design/releases/1.0/`. It then generates the example's solids, checks it and stages it. Replace the example's design source, judgement file and records with the project's own.
-
-For a project with `iterations/active.json`, work in its active design root. [Design iterations](../../../docs/design-iterations.md)
+Run the starter once per project, with the geometry Python environment. Replace the example's design source, judgement file and records with the project's own. For a project with `iterations/active.json`, work in its active design root. [Design iterations](../../../docs/design-iterations.md)
 
 ## Write the inputs
 
@@ -38,11 +49,14 @@ A design's folder, `cad/preliminary-design/releases/1.0/`, holds everything the 
 
 | File | Holds | Read by |
 | --- | --- | --- |
+| `concept-handoff.json` | Frozen inbound snapshot (`agent-frc/concept-handoff@1`, `promoted` or `standalone`) | The plugin |
 | `design.json` | The design source: parameters, solids, groups, fixtures, mounts, contacts, motors, drives, poses, motions and trials | The design library |
 | `judgement.json` | The judgement file (`layout-judgement@2`): rules, purposes, cycle, displaced control, attachment labels, premises, narrative objectives, interactions, missionCases, open risks and `page` reference | The plugin |
 | `requirements.json` | Team criteria (`design-criteria@1`): kickoff game reference, group mass accounting and loaded bus voltage floor | The plugin |
 | `page.json` | Optional display copy (`review-page@1`): title, focus, notes, phase titles and solid descriptions | The plugin |
 | `narrative.md` | The strategic narrative the design answers | The plugin |
+| `checkpoints/` | Human-authority records (`pd1-layout.json`, `pd2-trials-risks.json`, `pd3-effective.json`, compiled `index.json` `prelim-checkpoints@1`). Display-only `reviewedRun` provenance; never skips physics checks | The plugin |
+| `preliminary-handoff.json` | Frozen outbound snapshot (`agent-frc/preliminary-handoff@1`) for Detailed Design | The plugin |
 | `generated/` | `design.step`, `fixtures.step` and `manifest.json`, written by the library. Never edited | Both |
 
 Keep the split: geometry and motion go in the design source, and every reason, allowance and label goes in the judgement file. The check refuses a judgement file that carries groups, mounts, poses or motions. [What goes where](../../../docs/preliminary-design.md#the-design-source-and-the-judgement-file)
@@ -74,10 +88,21 @@ Read `[records]`, `[motion]`, `[attachment]`, `[weight]`, `[scope]` and `[time]`
 ## Look at it locally
 
 ```sh
-python PLUGIN/scripts/serve_preliminary_review.py
+npm run showcase:serve -- --dir docs
 ```
 
-Open `http://127.0.0.1:8000/`. The page cannot load its scene from `file://`. For a review on the local network, add `--bind LAN_ADDRESS --port 8000`.
+Open the printed Local or LAN URL (`http://127.0.0.1:8080/preliminary-design/releases/1.0/`). The page cannot load its scene from `file://`. `showcase:serve` hydrates the local field cache (`/__field-cache/*`) and exposes the live Preliminary Pit Control Deck API (`/__prelim/state`, `/__prelim/pd1..pd3`, `/__prelim/waive`, `/__prelim/risk`, `/__prelim/return`). Pass `--read-only` to disable live writes (matching static GitHub Pages). For a minimal static-only server of the preliminary folder alone, `python PLUGIN/scripts/serve_preliminary_review.py` also works.
+
+## Record checkpoints (`PD1–PD3`)
+
+```sh
+npm run prelim:checkpoint -- status --release 1.0
+npm run prelim:checkpoint -- pd1 --release 1.0 --actor-kind students --who "Student Name" --rationale "Layout, mass and bus voltage verified."
+npm run prelim:checkpoint -- pd2 --release 1.0 --actor-kind students --who "Student Name" --rationale "Deciding trials pass and open risks carry bench tests."
+npm run prelim:checkpoint -- pd3 --release 1.0 --actor-kind mentor --who "Mentor Name" --rationale "3-of-3 readiness met; approved for Detailed Design." --emit-handoff
+```
+
+`PD1` refuses `open` narrative objectives and unwaived `reopen` verdicts when approved. `PD2` refuses risks lacking `closedBy` or `benchTest {measure, pass, fail}`. `PD3` hard-refuses `agent-exploratory` (must be `students` or `mentor`) and requires `PD1` and `PD2` approved by `students`/`mentor`. Checkpoints record human authority and display-only `reviewedRun` provenance only — they never skip or cache `preliminary-check` or the stage gate (**No change detection**).
 
 ## Run the design auditor
 
@@ -133,7 +158,13 @@ The report lists the three criteria as met or not met, each with the reason. It 
 
 ## Write the handoff note
 
-Write `HANDOFF.md` in the design's folder before proposing effective. It tells detailed design where each item is and what to do first. Keep it to a page or two of tables.
+Emit the machine-readable `agent-frc/preliminary-handoff@1` snapshot and its companion `HANDOFF.md` in the design's folder before proposing effective:
+
+```sh
+npm run phase:contract -- prelim-handoff --release 1.0 --markdown cad/preliminary-design/releases/1.0/HANDOFF.md
+```
+
+(Passing `--emit-handoff` to `npm run prelim:checkpoint -- pd3` also writes `preliminary-handoff.json`.) Keep `HANDOFF.md` to a page or two of tables so Detailed Design knows where each item is and what to do first.
 
 | Section | Contents |
 | --- | --- |
@@ -162,13 +193,17 @@ Mark a design effective only after the user agrees and its inputs are committed.
 
 ```sh
 python PLUGIN/scripts/stage_preliminary_review.py --copy-inputs 1.0 1.1
+npm run handoff:status
+npm run phase:return -- --from-phase preliminary-design --to-phase conceptual-design --from-artifact cad/preliminary-design/releases/1.0/judgement.json --reason "Envelope exceeds concept bound." --requested-action "Re-run concept study with taller stowed frame."
+npm run phase:contract -- return-resolve --file returns/<return-id>.phase-return.json --summary "Adopted in 1.1 effective baseline." --artifact cad/preliminary-design/releases/1.1/preliminary-handoff.json
 ```
 
 | Situation | What to do |
 | --- | --- |
 | An edit, fix or refinement of an in-progress design | Publish the same version again. It becomes the next draft |
-| A change to an effective design, including a reservation that detailed design returned | The next minor version, such as `1.1` |
+| A change to an effective design, including a `phase-return@1` reservation that detailed design returned | The next minor version, such as `1.1`, then resolve the return record once effective |
 | A different architecture, or a start-over | The next major version, such as `2.0`, with its own name |
+| Checking cross-phase sync | `npm run handoff:status` prints advisory `standalone | synced | upstream-advanced | return-open` per phase |
 
 ## Windows and CI
 

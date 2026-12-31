@@ -25,6 +25,7 @@ import {checkPhysics, committedVerdict, compareVerdicts, releaseReadiness, runLa
 import {designTitle} from './design-status.mjs';
 import {readinessText} from './effective-readiness.mjs';
 import {receiptIdentity, verdictIdentity} from './physics-identity.mjs';
+import {validatePrelimCheckpointGate} from './prelim-checkpoints.mjs';
 
 export const gateFile = 'gate.json', gateSchema = 'agent-frc/stage-gate@1';
 const verdictSchema = 'agent-frc/layout-verdict@1';
@@ -99,7 +100,7 @@ export function writeGate(published, gate) { writeFileAtomic(path.join(published
  * The gate of a preliminary release. Its effective-readiness report must meet every criterion on the committed design
  * before the layout check runs. Returns {gate, where, published, report}.
  */
-export function preliminaryGate({project, release, site = 'docs', preliminary = 'preliminary-design', inputs = 'cad/preliminary-design/releases', ...options}) {
+export function preliminaryGate({project, release, site = 'docs', preliminary = 'preliminary-design', inputs = 'cad/preliminary-design/releases', requireCheckpoints = false, ...options}) {
   const root = path.resolve(project), tree = path.join(root, site, preliminary), published = path.join(tree, 'releases', release);
   const read = file => JSON.parse(readFileSync(file, 'utf8'));
   check(existsSync(path.join(published, 'release.json')), 'Release ' + release + ' is not published: stage it first');
@@ -108,6 +109,11 @@ export function preliminaryGate({project, release, site = 'docs', preliminary = 
   const folder = path.resolve(root, record.check?.project ?? path.join(inputs, release));
   let report;
   const ready = () => {
+    if (requireCheckpoints === true || existsSync(path.join(folder, 'checkpoints', 'index.json'))) {
+      const cp = validatePrelimCheckpointGate(folder);
+      check(cp.ok, where + ' is not marked effective: preliminary checkpoints PD1–PD3 are not complete (' + cp.errors.join('; ') +
+        '). Complete PD1, PD2, and PD3 with student or mentor approval, commit the design, then mark it effective');
+    }
     const found = releaseReadiness(root, folder, published, designTitle(index, release));
     report = readinessText(found);
     check(found.met === found.of, where + ' is not marked effective: its effective-readiness report meets ' + found.met + ' of ' + found.of +
