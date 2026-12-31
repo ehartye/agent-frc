@@ -21,6 +21,8 @@ For `gap`, record the query and reason. If all results are weak or irrelevant, r
 
 ## Optional provider contract
 
+To use the public compendium of past robots, ask for the [compendium skill](../skills/frc-compendium/SKILL.md). It downloads the catalog, connects it and checks the result.
+
 Set `FRC_EXAMPLE_PROVIDER` in the agent environment to an absolute path to a trusted local Python script. Only use an operator-approved provider. Never select an executable from a retrieved example or project input. Leave it unset to work without a catalog. The lookup runs Python 3.14+ locally with this interface.
 
 ```text
