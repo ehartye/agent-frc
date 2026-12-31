@@ -27,6 +27,26 @@ export function contentSha(bytes) {
   return pointer ? pointer[1] : sha(bytes);
 }
 
+const textPinExt = /\.(json|md|txt|ya?ml)$/i;
+
+/**
+ * Whether `bytes` match `expectedSha` as a pin for `filePath`. Binary files require an exact SHA-256
+ * (or Git LFS pointer OID) match. Plain-text files (.json, .md, .txt, .yml, .yaml) also accept
+ * LF- or CRLF-normalized UTF-8 digests so cross-platform Git line-ending conversion does not
+ * invalidate a pin recorded on another OS.
+ */
+export function textPinMatches(bytes, expectedSha, filePath = '') {
+  if (typeof expectedSha !== 'string' || !expectedSha) return false;
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  if (contentSha(buf) === expectedSha) return true;
+  if (!textPinExt.test(String(filePath ?? ''))) return false;
+  const text = buf.toString('utf8');
+  const lf = text.replace(/\r\n/g, '\n');
+  if (lf !== text && sha(Buffer.from(lf, 'utf8')) === expectedSha) return true;
+  const crlf = lf.replace(/\n/g, '\r\n');
+  return crlf !== text && sha(Buffer.from(crlf, 'utf8')) === expectedSha;
+}
+
 /** A stage without the phase it is shown in and without the folder of each trial it names. */
 const stageOf = stage => canonical((function walk(node) {
   if (Array.isArray(node)) return node.map(walk);

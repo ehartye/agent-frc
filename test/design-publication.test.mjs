@@ -13,7 +13,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {gzipSync, gunzipSync} from 'node:zlib';
-import {checkProject, compareVerdicts, pluginVersion, releaseReadiness} from '../scripts/design-publication.mjs';
+import {checkProject, committedReceipt, compareVerdicts, pluginVersion, releaseReadiness} from '../scripts/design-publication.mjs';
 import {gatePhysics, preliminaryGate, stageGate, writeGate} from '../scripts/stage-gate.mjs';
 import {commitInputs, issueRelease, listing, planOf, sha, verdictReleaseFixture, write} from './fixtures/preliminary-release.mjs';
 import {openRisk} from './fixtures/ready.mjs';
@@ -846,4 +846,38 @@ test('releaseReadiness fails cleanly without spawning layout_check when layout-v
   const legacy = releaseReadiness(root, inputs, published, 'Carrier 1.0');
   assert.equal(legacy.met, 1);
   assert.match(legacy.criteria[0].reasons[0], /uses legacy receipt\.json/);
+});
+
+test('committedReceipt accepts LF/CRLF line-ending conversion on JSON inputs but rejects edits and binary mismatches', t => {
+  // Catches design-publication check failing on LF-normalized checkouts whose verdict recorded Windows CRLF hashes.
+  const root = mkdtempSync(path.join(os.tmpdir(), 'pub-eol-'));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  const relDir = path.join(root, 'cad/preliminary-design/releases/1.0');
+  const planLf = '{\n  "schema": "agent-frc/layout-judgement@2"\n}\n';
+  const designLf = '{\n  "name": "synthetic"\n}\n';
+  const planCrlf = planLf.replace(/\n/g, '\r\n');
+  const designCrlf = designLf.replace(/\n/g, '\r\n');
+  const stepLf = 'ISO-10303-21;\nEND-ISO-10303-21;\n';
+  const stepCrlf = stepLf.replace(/\n/g, '\r\n');
+  write(relDir, 'judgement.json', planLf);
+  write(relDir, 'design.json', designLf);
+  write(relDir, 'design.step', stepLf);
+  const verdict = {
+    schema: 'agent-frc/layout-verdict@1',
+    inputs: {
+      checkedFromRoot: true,
+      planSha256: sha(planCrlf),
+      source: {file: 'cad/preliminary-design/releases/1.0/design.json', sha256: sha(designCrlf)},
+      parts: [{file: 'cad/preliminary-design/releases/1.0/design.step', sha256: sha(stepLf)}],
+    },
+  };
+  assert.deepEqual(committedReceipt(root, relDir, 'judgement.json', verdict, 'Test 1.0'), {fromRoot: true, absent: []});
+  // Control 1: a single whitespace edit inside design.json still fails.
+  write(relDir, 'design.json', '{\n  "name": "synthetic "\n}\n');
+  assert.throws(() => committedReceipt(root, relDir, 'judgement.json', verdict, 'Test 1.0'), /not the file its verdict checked/);
+  write(relDir, 'design.json', designLf);
+  // Control 2: a .step binary file with CRLF pin vs LF bytes still fails.
+  const badBinaryVerdict = structuredClone(verdict);
+  badBinaryVerdict.inputs.parts[0].sha256 = sha(stepCrlf);
+  assert.throws(() => committedReceipt(root, relDir, 'judgement.json', badBinaryVerdict, 'Test 1.0'), /not the file its verdict checked/);
 });
