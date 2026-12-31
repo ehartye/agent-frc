@@ -158,9 +158,17 @@ export function screenCapacityLimits(document, pieceMetrics, {
     areaM2 = Math.max(0.0, areaM2 - cx * cy);
   }
   const gcM = body.groundClearance ? (len(body.groundClearance, 'body.groundClearance') ?? DEFAULT_GROUND_CLEARANCE_M) : DEFAULT_GROUND_CLEARANCE_M;
-  const hClearM = Math.max(0.0, sh - gcM);
+  const stowedHClearM = Math.max(0.0, sh - gcM);
+  const stowedVolM3 = areaM2 * stowedHClearM;
+  const expH = document.storage?.expandedHeight ? (len(document.storage.expandedHeight, 'storage.expandedHeight') ?? sh) : sh;
+  const expR = document.storage?.expandedReach ? (len(document.storage.expandedReach, 'storage.expandedReach') ?? 0) : 0;
+  const primaryFace = document.inputs?.[0]?.face ?? 'front';
+  const intakeFaceSpan = (primaryFace === 'front' || primaryFace === 'back') ? fw : fl;
+  const effAreaM2 = areaM2 + (expR > 0 ? Math.max(0, expR) * intakeFaceSpan : 0);
+  const hClearM = Math.max(0.0, Math.max(sh, expH) - gcM);
   const hClearMm = hClearM * 1000.0;
-  const volM3 = areaM2 * hClearM;
+  const volM3 = effAreaM2 * hClearM;
+  const expanded = expH > sh + 1e-9 || expR > 1e-9;
   const checks = [];
   for (const [pieceKey, capQ] of Object.entries(capMap)) {
     const metrics = lookupMetrics(pieceMetrics, pieceKey);
@@ -170,6 +178,8 @@ export function screenCapacityLimits(document, pieceMetrics, {
     if (!metrics || !Number.isFinite(vol) || vol <= 0 || !Number.isFinite(kepler) || !Number.isFinite(narrowMm)) continue;
     const claimed = Math.round(Number(capQ?.value ?? capQ));
     if (!Number.isFinite(claimed)) continue;
+    const stowedTheoreticalMax = Math.floor(stowedVolM3 * kepler / vol);
+    const stowedRealisticMax = Math.floor(stowedVolM3 * maxUsableFraction * bulkPackingFraction / vol);
     const theoreticalMax = Math.floor(volM3 * kepler / vol);
     const realisticMax = Math.floor(volM3 * maxUsableFraction * bulkPackingFraction / vol);
     const reasons = [];
@@ -179,8 +189,11 @@ export function screenCapacityLimits(document, pieceMetrics, {
     checks.push({
       piece: pieceKey,
       claimed,
+      stowedTheoreticalMax,
+      stowedRealisticMax,
       theoreticalMax,
       realisticMax,
+      expanded,
       envelopeVolumeM3: Number(volM3.toFixed(6)),
       pieceVolumeM3: Number(vol.toFixed(8)),
       narrowMm: Number(narrowMm.toFixed(3)),

@@ -26,7 +26,7 @@ test('the three invented examples validate and compile to exact SI rehearsal rec
         bumper:toSI(3,'body.bumper','in'),stowedHeight:toSI(24,'body.stowedHeight','in'),
         maxHeight:toSI(30,'body.maxHeight','in'),maxReach:toSI(6,'body.maxReach','in')},
       mass:null,
-      inputs:[{id:'front-intake',face:'front',width:toSI(20,'inputs[].width','in'),extension:toSI(6,'inputs[].extension','in'),
+      inputs:[{id:'front-intake',face:'front',mount:'over-bumper',width:toSI(20,'inputs[].width','in'),extension:toSI(6,'inputs[].extension','in'),
         pieces:['tile'],headingTolerance:15,acquireHeight:{min:0,max:toSI(4,'inputs[].acquireHeight','in')},secondsPerPiece:0.5,requiresStop:false}],
       storage:{capacity:{tile:3},transferTime:0.75},
       outputs:[{id:'shooter',face:'front',kind:'ranged',pieces:['tile'],secondsPerPiece:0.4,requiresStop:false,successFraction:0.8,
@@ -143,4 +143,34 @@ test('staged multi-level and auto-period endgame fields validate, normalize, and
   rejects(edit(staged,d=>{d.endgame.reachHeight={value:36,unit:'in',label:'assumed',basis:'Over-height hook.'};}),/endgame\.reachHeight: must not exceed body\.maxHeight/);
   rejects(edit(staged,d=>{d.endgame.periods=['INVALID'];}) ,/endgame\.periods/);
   rejects(edit(staged,d=>{d.endgame.maxStages=0;}),/endgame\.maxStages/);
+});
+
+test('storage.expandedHeight, storage.expandedReach, and inputs[].mount validate, default, and enforce bounds',()=>{
+  const expanded=edit(turret,d=>{
+    d.body.maxHeight={value:40,unit:'in',label:'assumed',basis:'Frame ceiling.'};
+    d.body.maxReach={value:12,unit:'in',label:'assumed',basis:'Max reach rule.'};
+    d.storage.expandedHeight={value:36,unit:'in',label:'assumed',basis:'Deployable hopper collar.'};
+    d.storage.expandedReach={value:8,unit:'in',label:'assumed',basis:'Netted front expansion.'};
+    d.inputs[0].extension={value:2,unit:'in',label:'assumed',basis:'Recessed inside bumper.'};
+    d.inputs[0].mount='under-bumper';
+  });
+  assert.equal(validateConceptBot(expanded),expanded);
+  const c=compileConceptBot(expanded);
+  assert.equal(c.concept.storage.expandedHeight,toSI(36,'storage.expandedHeight','in'));
+  assert.equal(c.concept.storage.expandedReach,toSI(8,'storage.expandedReach','in'));
+  assert.equal(c.concept.inputs[0].mount,'under-bumper');
+
+  // Default mount is under-bumper when extension === 0, over-bumper when extension > 0.
+  const zeroExt=edit(turret,d=>{d.inputs[0].extension={value:0,unit:'in',label:'assumed',basis:'Flush inside frame.'};});
+  assert.equal(compileConceptBot(zeroExt).concept.inputs[0].mount,'under-bumper');
+  assert.equal(compileConceptBot(turret).concept.inputs[0].mount,'over-bumper');
+
+  // Failing controls: bounds and under-bumper extension > body.bumper.
+  rejects(edit(expanded,d=>{d.storage.expandedHeight={value:20,unit:'in',label:'assumed',basis:'Below stowed.'};}),/storage\.expandedHeight: must be at least body\.stowedHeight/);
+  rejects(edit(expanded,d=>{d.storage.expandedHeight={value:44,unit:'in',label:'assumed',basis:'Above maxHeight.'};}),/storage\.expandedHeight: must not exceed body\.maxHeight/);
+  rejects(edit(expanded,d=>{d.storage.expandedReach={value:14,unit:'in',label:'assumed',basis:'Above maxReach.'};}),/storage\.expandedReach: must not exceed body\.maxReach/);
+  rejects(edit(expanded,d=>{d.storage.expandedReach={value:-1,unit:'in',label:'assumed',basis:'Negative reach.'};}),/storage\.expandedReach/);
+  rejects(edit(expanded,d=>{d.inputs[0].extension={value:4,unit:'in',label:'assumed',basis:'Too far for bumper.'};}),/inputs\[0\]\.mount.*"under-bumper"/);
+  rejects(edit(expanded,d=>{d.inputs[0].extension={value:2,max:4,min:1,unit:'in',label:'assumed',basis:'Upper bound exceeds bumper.'};}),/inputs\[0\]\.mount.*"under-bumper"/);
+  rejects(edit(expanded,d=>{d.inputs[0].mount='side-bumper';}),/inputs\[0\]\.mount/);
 });

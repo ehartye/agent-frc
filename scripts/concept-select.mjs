@@ -130,6 +130,18 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
       authored:{value:rawQ.value,unit:rawQ.unit}});
   }
   const escapePtr=k=>String(k).replace(/~/g,'~0').replace(/\//g,'~1');
+  const expandedStorageParts=[];
+  if(document.storage?.expandedHeight && compiled.concept.storage.expandedHeight!==undefined){
+    const eh=document.storage.expandedHeight, ehMm=Number((compiled.concept.storage.expandedHeight*1000).toFixed(3));
+    expandedStorageParts.push('expandedHeight '+eh.value+' '+eh.unit+' ('+ehMm+' mm)');
+  }
+  if(document.storage?.expandedReach && compiled.concept.storage.expandedReach!==undefined){
+    const er=document.storage.expandedReach, erMm=Number((compiled.concept.storage.expandedReach*1000).toFixed(3));
+    expandedStorageParts.push('expandedReach '+er.value+' '+er.unit+' ('+erMm+' mm)');
+  }
+  const expandedStorageNote=expandedStorageParts.length
+    ? ' Deployed/netted storage envelope: '+expandedStorageParts.join(', ')+'.'
+    : '';
   for(const [piece,rawQ] of Object.entries(document.storage?.capacity??{})){
     if(!rawQ || typeof rawQ!=='object' || !Number.isFinite(rawQ.value))continue;
     const pointer='/storage/capacity/'+escapePtr(piece)+'/value';
@@ -137,12 +149,13 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
     if(existing){
       existing.category='storage';
       existing.observes='storage.capacity.'+piece;
+      if(expandedStorageNote)existing.basis+=expandedStorageNote;
       continue;
     }
     const val=Math.round(rawQ.value);
     premises.push({id:premiseId(scenarioId+'.'+document.id,'storage.capacity.'+piece),...shared,
       category:'storage',
-      basis:'Conceptual storage capacity '+rawQ.value+' '+(rawQ.unit??'pieces')+' of '+piece+', labelled '+rawQ.label+': '+String(rawQ.basis??'').replace(/\.$/,'')+'.',
+      basis:'Conceptual storage capacity '+rawQ.value+' '+(rawQ.unit??'pieces')+' of '+piece+', labelled '+rawQ.label+': '+String(rawQ.basis??'').replace(/\.$/,'')+'.'+expandedStorageNote,
       unit:'pieces',interfaces:[interfaceOf(pointer,document)],criterion:{range:[val,200]},observes:'storage.capacity.'+piece,
       pointer,betterDirection:'higher',base:val,authored:{value:rawQ.value,unit:rawQ.unit??'pieces'}});
   }
