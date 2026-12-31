@@ -1,5 +1,6 @@
 """Measure the requested layout from scratch and issue a verdict for presentation."""
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from shutil import rmtree
 from tempfile import TemporaryDirectory, mkdtemp
@@ -114,6 +115,26 @@ def issued(root, file):
     return issue.verdict_at(folder, judgement)
 
 
+_TEXT_PIN_EXTS = {".json", ".md", ".txt", ".yml", ".yaml"}
+
+
+def _text_sha_matches(path, expected_sha):
+    """Match a pin against raw bytes, or LF/CRLF-normalized UTF-8 for plain-text files only."""
+    if not isinstance(expected_sha, str) or not expected_sha:
+        return False
+    raw = path.read_bytes()
+    if sha256(raw).hexdigest() == expected_sha:
+        return True
+    if path.suffix.lower() not in _TEXT_PIN_EXTS:
+        return False
+    text = raw.decode("utf-8")
+    lf = text.replace("\r\n", "\n")
+    if lf != text and sha256(lf.encode("utf-8")).hexdigest() == expected_sha:
+        return True
+    crlf = lf.replace("\n", "\r\n")
+    return crlf != text and sha256(crlf.encode("utf-8")).hexdigest() == expected_sha
+
+
 def _input_pins(inputs, source_records):
     """Committed input digests recorded on the verdict for stage-gate and publication verification."""
     root = inputs.root.resolve()
@@ -124,7 +145,7 @@ def _input_pins(inputs, source_records):
     generated = None
     if manifest_path.is_file():
         manifest = read(manifest_path)
-        if (manifest.get("design") or {}).get("sourceSha256") != source_sha:
+        if not _text_sha_matches(inputs.source, (manifest.get("design") or {}).get("sourceSha256")):
             raise ValueError(f"The generated solids are of an earlier design source ({rel(manifest_path)}); rebuild generated solids before judging")
         generated = dict(manifest=pin(manifest_path))
         gen_files = manifest.get("files") if isinstance(manifest.get("files"), dict) else {}

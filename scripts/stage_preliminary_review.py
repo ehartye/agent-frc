@@ -42,6 +42,26 @@ ISSUE_INDEX = "layout-issue.json"
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 
 
+TEXT_PIN_EXTS = {".json", ".md", ".txt", ".yml", ".yaml"}
+
+
+def _text_sha_matches(path, expected_sha):
+    """Match a pin against raw bytes, or LF/CRLF-normalized UTF-8 for plain-text files only."""
+    if not isinstance(expected_sha, str) or not expected_sha:
+        return False
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() == expected_sha:
+        return True
+    if path.suffix.lower() not in TEXT_PIN_EXTS:
+        return False
+    text = raw.decode("utf-8")
+    lf = text.replace("\r\n", "\n")
+    if lf != text and hashlib.sha256(lf.encode("utf-8")).hexdigest() == expected_sha:
+        return True
+    crlf = lf.replace("\n", "\r\n")
+    return crlf != text and hashlib.sha256(crlf.encode("utf-8")).hexdigest() == expected_sha
+
+
 def read(path):
     return json.loads(path.read_bytes())
 
@@ -323,7 +343,7 @@ def stage(season, inputs, release, design=None, refresh=False, site_folder="docs
     result = read(verdict_file)
     if result.get("schema") != VERDICT_SCHEMA or result.get("issue") != plan.get("issue"):
         raise ValueError("The issued verdict does not match this judgement file")
-    if (result.get("inputs") or {}).get("planSha256") != hashlib.sha256(plan_file.read_bytes()).hexdigest():
+    if not _text_sha_matches(plan_file, (result.get("inputs") or {}).get("planSha256")):
         raise ValueError("The verdict belongs to a different layout. Rerun preliminary-check and generate its review page")
     if result.get("status") != "layout-checked" or result.get("reopen"):
         raise ValueError("A preliminary release needs a layout-checked verdict; found " + str(result.get("status")))

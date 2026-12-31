@@ -25,7 +25,7 @@ import {benchFile, effectiveGate, summary as benchSummary, summaryText as benchT
 import {readDetailedCheckpoints, validateDetailedCheckpointGate} from './detailed-checkpoints.mjs';
 import {enhanceDetailedReviewHtml} from './detailed-workbench-page.mjs';
 import {resolveKernelCliPython} from './game-runtime.mjs';
-import {receiptIdentity, verdictIdentity} from './physics-identity.mjs';
+import {receiptIdentity, textPinMatches, verdictIdentity} from './physics-identity.mjs';
 import {readJson as readJsonFile, sha256 as sha} from './lib/io-utils.mjs';
 
 export const designSchema = 'agent-frc/detailed-design@1';
@@ -213,7 +213,7 @@ export function stageInProgress({project, design, designName, inputs, preliminar
     check(verdictPath && existsSync(verdictPath) && statSync(verdictPath).isFile(), 'A detailed design needs a layout-checked verdict; run preliminary-check --require-checked');
     const verdictBytes = readFileSync(verdictPath), verdict = JSON.parse(verdictBytes);
     check(verdict?.schema === 'agent-frc/layout-verdict@1' && verdict.issue === plan.issue, 'The issued verdict does not match this judgement file');
-    check(verdict.inputs?.planSha256 === sha(planBytes), 'The verdict belongs to a different judgement file. Rerun preliminary-check and generate its review page');
+    check(textPinMatches(planBytes, verdict.inputs?.planSha256, judgementFile), 'The verdict belongs to a different judgement file. Rerun preliminary-check and generate its review page');
     check(verdict.status === 'layout-checked' && !(verdict.reopen?.length), 'A detailed design needs a layout-checked verdict; found ' + String(verdict.status));
     check((verdict.inputs?.parts ?? []).some(part => part?.sha256 === replay.stepSha256),
       'The design source places no solid from the registered Fusion export. Take each robot solid from that STEP as a part, then generate and check again');
@@ -232,7 +232,7 @@ export function stageInProgress({project, design, designName, inputs, preliminar
     ]);
   } else {
     const receiptBytes = need('receipt.json'), receipt = JSON.parse(receiptBytes), missions = JSON.parse(need('missions.json'));
-    check(receipt.planSha256 === sha(planBytes), 'The receipt belongs to a different judgement file. Rerun the layout check and save its receipt');
+    check(textPinMatches(planBytes, receipt.planSha256, judgementFile), 'The receipt belongs to a different judgement file. Rerun the layout check and save its receipt');
     check((receipt.parts ?? []).some(part => part?.sha256 === replay.stepSha256),
       'The design source places no solid from the registered Fusion export. Take each robot solid from that STEP as a part, then generate and check again');
     const viewName = plan.view, sceneName = path.posix.join(path.posix.dirname(viewName), 'review-scene.json.gz');

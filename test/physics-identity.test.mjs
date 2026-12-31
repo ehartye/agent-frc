@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
-import {contentSha, identityDifferences, physicsIdentity, receiptIdentity, verdictIdentity} from '../scripts/physics-identity.mjs';
+import {contentSha, identityDifferences, physicsIdentity, receiptIdentity, textPinMatches, verdictIdentity} from '../scripts/physics-identity.mjs';
 
 // Synthetic teaching fixture: an invented carrier that turns a sample past a rail. No relation to any game.
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -197,4 +197,32 @@ test('verdictIdentity and physicsIdentity ignore labels, folder moves and epheme
   assert.deepEqual(identityDifferences(a.identity, renamed.identity), []);
   const changed = makeVerdict({editVerdict: v => ({...v, motions: {raise: {status: 'fail'}}})});
   assert.deepEqual(identityDifferences(changed.identity, a.identity), ['the motions result']);
+});
+
+test('textPinMatches accepts LF/CRLF equivalence for plain-text pins only, never binary files or content edits', () => {
+  // Catches Windows CRLF vs Linux/git LF pin mismatches while preserving strict byte-exact binary and content checks.
+  const lfText = '{\n  "name": "synthetic"\n}\n';
+  const crlfText = lfText.replace(/\n/g, '\r\n');
+  const lfBuf = Buffer.from(lfText, 'utf8');
+  const crlfBuf = Buffer.from(crlfText, 'utf8');
+  const lfSha = sha(lfBuf);
+  const crlfSha = sha(crlfBuf);
+  assert.notEqual(lfSha, crlfSha);
+
+  // Plain-text extensions match across LF <-> CRLF in both directions.
+  for (const name of ['design.json', 'judgement.json', 'notes.md', 'info.txt', 'cfg.yml', 'cfg.yaml']) {
+    assert.equal(textPinMatches(lfBuf, crlfSha, name), true, name + ' LF bytes vs CRLF pin');
+    assert.equal(textPinMatches(crlfBuf, lfSha, name), true, name + ' CRLF bytes vs LF pin');
+    assert.equal(textPinMatches(lfBuf, lfSha, name), true, name + ' exact LF match');
+  }
+  // Control 1: any content or non-EOL whitespace change in a text file fails.
+  const edited = Buffer.from('{\n  "name": "synthetic "\n}\n', 'utf8');
+  assert.equal(textPinMatches(edited, crlfSha, 'design.json'), false);
+  assert.equal(textPinMatches(edited, lfSha, 'design.json'), false);
+  // Control 2: binary files (.step, .glb, .gz) remain strictly byte-exact across CRLF/LF.
+  for (const binName of ['design.step', 'field.glb', 'review-scene.json.gz', 'raw.bin']) {
+    assert.equal(textPinMatches(lfBuf, crlfSha, binName), false, binName + ' must reject CRLF pin for LF bytes');
+    assert.equal(textPinMatches(crlfBuf, lfSha, binName), false, binName + ' must reject LF pin for CRLF bytes');
+    assert.equal(textPinMatches(lfBuf, lfSha, binName), true, binName + ' exact match still passes');
+  }
 });

@@ -42,7 +42,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {architectureName, currentFor, designName, designStatuses, designTitle, detailedTitle, releaseId, stateOf, statusOf, versionOf} from './design-status.mjs';
 import {effectiveReadiness, passingResults, readinessText} from './effective-readiness.mjs';
 import {compareWithReceipt, compareWithVerdict, readScene} from './review-scene.mjs';
-import {contentSha, identityDifferences, physicsIdentity, receiptIdentity, verdictIdentity} from './physics-identity.mjs';
+import {contentSha, identityDifferences, physicsIdentity, receiptIdentity, textPinMatches, verdictIdentity} from './physics-identity.mjs';
 import {scanTree} from '../templates/project-ci/scan.mjs';
 import {unlinkedAdvice} from './published-content.mjs';
 import {benchFile, effectiveProblems, handedOver, summary as benchSummary, summaryText as benchText} from './bench-tests.mjs';
@@ -333,23 +333,23 @@ export function committedReceipt(root, project, planName, evidence, where) {
   const rel = full => path.relative(root, full).split(path.sep).join('/'), planFile = path.join(project, planName);
   if (isVerdict(evidence)) {
     check(existsSync(planFile), where + ': commit its check inputs at ' + rel(project) + ' (' + planName + ' and every file it names)');
-    check(evidence.inputs?.planSha256 === sha(readFileSync(planFile)), where + ': the published verdict is of a different layout plan than ' + rel(planFile) + '; run the layout check and stage its verdict');
+    check(textPinMatches(readFileSync(planFile), evidence.inputs?.planSha256, planName), where + ': the published verdict is of a different layout plan than ' + rel(planFile) + '; run the layout check and stage its verdict');
     const fromRoot = evidence.inputs?.checkedFromRoot !== false, absent = [];
     for (const [label, pin] of verdictPins(evidence)) {
       const full = path.resolve(fromRoot ? root : project, pin.file);
       if (!statSync(full, {throwIfNoEntry: false})?.isFile()) { absent.push(pin.file); continue; }
-      check(contentSha(readFileSync(full)) === pin.sha256, where + ': the committed ' + label + ' (' + rel(full) + ') is not the file its verdict checked. Run the layout check on the committed files and publish its verdict');
+      check(textPinMatches(readFileSync(full), pin.sha256, pin.file), where + ': the committed ' + label + ' (' + rel(full) + ') is not the file its verdict checked. Run the layout check on the committed files and publish its verdict');
     }
     return {fromRoot, absent};
   }
   const receipt = evidence;
   check(existsSync(planFile), where + ': commit its check inputs at ' + rel(project) + ' (' + planName + ' and every file it names)');
-  check(receipt.planSha256 === sha(readFileSync(planFile)), where + ': the published receipt is of a different layout plan than ' + rel(planFile) + '; run the layout check and publish its receipt');
+  check(textPinMatches(readFileSync(planFile), receipt.planSha256, planName), where + ': the published receipt is of a different layout plan than ' + rel(planFile) + '; run the layout check and publish its receipt');
   const fromRoot = checkedFromRoot(root, project, receipt), absent = [];
   for (const [label, pin] of receiptPins(receipt)) {
     const full = path.resolve(fromRoot ? root : project, pin.file);
     if (!statSync(full, {throwIfNoEntry: false})?.isFile()) { absent.push(pin.file); continue; }
-    check(contentSha(readFileSync(full)) === pin.sha256, where + ': the committed ' + label + ' (' + rel(full) + ') is not the file its receipt checked. Run the layout check on the committed files and publish its receipt');
+    check(textPinMatches(readFileSync(full), pin.sha256, pin.file), where + ': the committed ' + label + ' (' + rel(full) + ') is not the file its receipt checked. Run the layout check on the committed files and publish its receipt');
   }
   return {fromRoot, absent};
 }
