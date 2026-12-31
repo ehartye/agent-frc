@@ -7,6 +7,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {constants as zlibConstants, createGzip} from 'node:zlib';
 import {createKickoffLiveHandler} from './kickoff-live-api.mjs';
+import {sendJson} from './ui/workbench-core.mjs';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -28,6 +29,64 @@ const MIME = {
 };
 
 const FIELD_CACHE_ROUTE = /^\/__field-cache\/([0-9a-f]{64})\/viewer-field\.glb$/;
+const SERVICE_ROUTE_RE = /^\/(?:([^/]+)\/)?(__kickoff|__prelim|__detailed|__field-cache)(\/.*)?$/;
+
+function isDir(dirPath) {
+  const st = statSync(dirPath, {throwIfNoEntry: false});
+  return Boolean(st && st.isDirectory());
+}
+
+/**
+ * Auto-discover kickoff/, cad/preliminary-design/, and cad/detailed-design/
+ * by walking up to 3 parent folders from rootDir.
+ */
+export function discoverPhaseDirs(rootDir, {kickoffDir = null, prelimDir = null, detailedDir = null} = {}) {
+  const found = {
+    kickoffDir: kickoffDir ? (isDir(path.resolve(kickoffDir)) ? path.resolve(kickoffDir) : null) : null,
+    prelimDir: prelimDir ? (isDir(path.resolve(prelimDir)) ? path.resolve(prelimDir) : null) : null,
+    detailedDir: detailedDir ? (isDir(path.resolve(detailedDir)) ? path.resolve(detailedDir) : null) : null,
+  };
+  let cur = path.resolve(rootDir);
+  for (let depth = 0; depth <= 3; depth++) {
+    if (!found.kickoffDir) {
+      const cand = path.join(cur, 'kickoff');
+      if (isDir(cand)) found.kickoffDir = cand;
+    }
+    if (!found.prelimDir) {
+      const cand = path.join(cur, 'cad', 'preliminary-design');
+      if (isDir(cand)) found.prelimDir = cand;
+    }
+    if (!found.detailedDir) {
+      const cand = path.join(cur, 'cad', 'detailed-design');
+      if (isDir(cand)) found.detailedDir = cand;
+    }
+    if (found.kickoffDir && found.prelimDir && found.detailedDir) break;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return found;
+}
+
+export function extractServiceRoute(decodedPath) {
+  const m = SERVICE_ROUTE_RE.exec(decodedPath);
+  if (!m) return null;
+  const phasePrefix = m[1] || null;
+  if (phasePrefix === '.' || phasePrefix === '..') return null;
+  const namespace = m[2];
+  const suffix = m[3] || '';
+  return {
+    phasePrefix,
+    namespace,
+    normalizedPath: `/${namespace}${suffix}`,
+  };
+}
+
+function invokeLiveHandler(handler, req, res, normalizedPath) {
+  if (typeof handler === 'function') return handler(req, res, normalizedPath);
+  if (handler && typeof handler.handleRequest === 'function') return handler.handleRequest(req, res, normalizedPath);
+  return null;
+}
 
 function isRfc1918Ipv4(ip) {
   const parts = String(ip).split('.').map(Number);
@@ -119,10 +178,25 @@ function acceptsGzip(req) {
   return /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
 }
 
-export function createShowcaseServer(rootDir, {fieldCacheDir, kickoffDir, readOnly = false, log = console.log} = {}) {
+export function createShowcaseServer(
+  rootDir,
+  {
+    fieldCacheDir,
+    kickoffDir,
+    prelimDir,
+    detailedDir,
+    prelimLiveHandler = null,
+    detailedLiveHandler = null,
+    readOnly = false,
+    log = console.log,
+  } = {},
+) {
   const root = path.resolve(rootDir);
   const cacheRoot = resolveFieldCacheDir(fieldCacheDir);
-  const kickoffLive = createKickoffLiveHandler({rootDir: root, kickoffDir, readOnly});
+  const phaseDirs = discoverPhaseDirs(root, {kickoffDir, prelimDir, detailedDir});
+  const kickoffLive = createKickoffLiveHandler({rootDir: root, kickoffDir: kickoffDir || phaseDirs.kickoffDir, readOnly});
+  const activePrelimLive = readOnly === true ? null : prelimLiveHandler;
+  const activeDetailedLive = readOnly === true ? null : detailedLiveHandler;
   const warnedShas = new Set();
 
   return http.createServer((req, res) => {
@@ -137,28 +211,56 @@ export function createShowcaseServer(rootDir, {fieldCacheDir, kickoffDir, readOn
       return;
     }
 
-    if (decoded === '/__kickoff' || decoded.startsWith('/__kickoff/')) {
+    const svc = extractServiceRoute(decoded);
+    if (svc?.namespace === '__kickoff') {
       if (!kickoffLive) {
-        const body = JSON.stringify({ok: false, error: 'Live kickoff workbench disabled'});
-        res.writeHead(404, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Content-Length': Buffer.byteLength(body),
-          'Cache-Control': 'no-store',
-        });
-        res.end(isHead ? undefined : body);
+        if (isHead) {
+          res.writeHead(404, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
+          res.end();
+        } else {
+          sendJson(res, 404, {ok: false, error: 'Live kickoff workbench disabled'});
+        }
         return;
       }
-      kickoffLive.handleRequest(req, res, decoded);
+      kickoffLive.handleRequest(req, res, svc.normalizedPath);
       return;
     }
 
-    if (decoded === '/__field-cache' || decoded.startsWith('/__field-cache/')) {
+    if (svc?.namespace === '__prelim') {
+      if (!activePrelimLive) {
+        if (isHead) {
+          res.writeHead(404, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
+          res.end();
+        } else {
+          sendJson(res, 404, {ok: false, error: 'Live preliminary workbench disabled'});
+        }
+        return;
+      }
+      invokeLiveHandler(activePrelimLive, req, res, svc.normalizedPath);
+      return;
+    }
+
+    if (svc?.namespace === '__detailed') {
+      if (!activeDetailedLive) {
+        if (isHead) {
+          res.writeHead(404, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'});
+          res.end();
+        } else {
+          sendJson(res, 404, {ok: false, error: 'Live detailed workbench disabled'});
+        }
+        return;
+      }
+      invokeLiveHandler(activeDetailedLive, req, res, svc.normalizedPath);
+      return;
+    }
+
+    if (svc?.namespace === '__field-cache') {
       if (req.method !== 'GET' && !isHead) {
         res.writeHead(405);
         res.end();
         return;
       }
-      const match = FIELD_CACHE_ROUTE.exec(decoded);
+      const match = FIELD_CACHE_ROUTE.exec(svc.normalizedPath);
       if (!match) {
         res.writeHead(403);
         res.end(isHead ? undefined : 'Forbidden');

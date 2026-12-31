@@ -5,63 +5,21 @@
 import {createHash} from 'node:crypto';
 import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
+import {
+  PIT_ABOUT_PHASE_CSS,
+  PIT_CONSOLE_CSS,
+  PIT_MODAL_CSS,
+  PIT_PILLS_CSS,
+  renderPhaseGuideDrawer as renderPitPhaseGuideDrawer,
+  renderViewerModalHtml,
+  renderViewerModalScript,
+} from './ui/pit-deck-kit.mjs';
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const num = (n, digits = 1) => Number.isFinite(Number(n)) ? String(Number(Number(n).toFixed(digits))) : '—';
 const shortHash = h => (typeof h === 'string' && h.length >= 8 ? h.slice(0, 8) : '');
 
-export const STORYBOARD_STYLE = `
-.cp-console-sticky{position:sticky;top:0;z-index:40;margin:0 calc(clamp(14px,3vw,40px) * -1) 1.4rem;padding:0;background:var(--rail-bg,rgba(15,36,71,.96));backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid #091833;border-bottom:1px solid #c2d1dc;box-shadow:0 10px 26px rgba(9,24,51,.14)}
-.cp-stepper{display:grid;grid-template-columns:repeat(4,minmax(160px,1fr));gap:0;overflow-x:auto;scrollbar-width:thin;padding:0;margin:0;border-bottom:1px solid rgba(255,255,255,.12)}
-.cp-step{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 14px 11px;min-width:0;overflow:hidden;background:transparent;border:0;border-right:1px solid rgba(255,255,255,.09);border-bottom:3px solid transparent;text-decoration:none;color:#dbe6f4;transition:background .14s ease,border-color .14s ease,color .14s ease}
-.cp-step:last-child{border-right:0}
-a.cp-step{cursor:pointer}
-a.cp-step:hover{background:rgba(255,255,255,.07);color:#ffffff}
-a.cp-step:focus-visible{outline:2px solid var(--accent,#ff8c42);outline-offset:-2px;z-index:2}
-.cp-step[aria-selected="true"],.cp-step.is-active{background:rgba(255,255,255,.11);border-bottom-color:var(--accent,#ff8c42);color:#ffffff;box-shadow:inset 0 -10px 20px -14px rgba(255,140,66,.45)}
-.cp-step[data-status="upcoming"],.cp-step[aria-disabled="true"]{opacity:.56;cursor:default}
-.cp-step-head{display:flex;justify-content:space-between;align-items:center;gap:6px;min-width:0}
-.cp-step-num{display:inline-flex;align-items:center;gap:6px;font:700 .66rem var(--mono);text-transform:uppercase;letter-spacing:.09em;color:#a9bfd8;white-space:nowrap}
-.cp-step[aria-selected="true"] .cp-step-num,.cp-step.is-active .cp-step-num{color:var(--accent,#ff8c42)}
-.cp-step-dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:#6d849f}
-.cp-step[data-status="approved"] .cp-step-dot{background:#34d399;box-shadow:0 0 0 2px rgba(52,211,153,.24)}
-.cp-step[data-status="exploratory"] .cp-step-dot{background:#fbbf24;box-shadow:0 0 0 2px rgba(251,191,36,.24)}
-.cp-step[data-status="stale"] .cp-step-dot{background:#f87171;box-shadow:0 0 0 2px rgba(248,113,113,.28)}
-.cp-step[data-status="next-up"] .cp-step-dot{background:var(--accent,#ff8c42);box-shadow:0 0 0 2px rgba(255,140,66,.3)}
-.cp-step-title{font:700 1.02rem var(--display);letter-spacing:.01em;color:inherit;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cp-step-meta{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:nowrap;overflow:hidden}
-.cp-step-hash{font:500 .63rem var(--mono);color:#9eb5cf;background:rgba(255,255,255,.08);padding:1px 5px;border-radius:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.cp-step-hashes{display:flex;gap:4px;min-width:0;overflow:hidden;flex:0 1 auto}
-.cp-step-stale-hint{font:600 .66rem var(--mono);color:#fecaca;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cp-step .cp-pill{padding:1px 6px;font-size:.63rem;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.cp-step .cp-pill--approved{background:rgba(52,211,153,.18);color:#a7f3d0;border-color:rgba(52,211,153,.42)}
-.cp-step .cp-pill--exploratory{background:rgba(251,191,36,.18);color:#fde68a;border-color:rgba(251,191,36,.42)}
-.cp-step .cp-pill--stale{background:rgba(248,113,113,.22);color:#fecaca;border-color:rgba(248,113,113,.5)}
-.cp-step .cp-pill--next{background:rgba(255,140,66,.22);color:#ffd5b5;border-color:rgba(255,140,66,.5)}
-.cp-step .cp-pill--upcoming{background:rgba(255,255,255,.08);color:#cbd5e1;border-color:rgba(255,255,255,.16)}
-.cp-subnav-shelf{margin:0;padding:7px 14px;background:var(--subnav-bg,#e8eff6);border-top:0;border-bottom:0;display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:thin;min-height:42px}
-.cp-subnav-label{font:700 .66rem var(--mono);text-transform:uppercase;letter-spacing:.09em;color:#4a6075;white-space:nowrap;padding-right:6px;margin-right:2px;border-right:1px solid #c2d1dc;flex:0 0 auto}
-.cp-subnav-links{display:flex;align-items:center;gap:5px;flex:1 1 auto;min-width:0}
-.cp-subnav-link{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font:600 .78rem var(--body);color:#203956;text-decoration:none;white-space:nowrap;border:1px solid transparent;transition:background .12s ease,border-color .12s ease,color .12s ease}
-.cp-subnav-link:hover{background:#dce7f2;border-color:#b2c6d8;color:var(--navy)}
-.cp-subnav-link:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
-.cp-subnav-link.is-active{background:var(--navy);color:#ffffff;border-color:var(--navy)}
-.cp-subnav-link--ext{margin-left:auto;background:#ffffff;border-color:#b8c8d6;color:var(--navy);font-weight:700}
-.cp-subnav-link--ext:hover{background:#fff3ea;border-color:var(--accent,#ff8c42);color:#7c3409}
-.cp-panel[hidden]{display:none!important}
-.cp-panel{animation:cpPanelReveal .16s ease-out}
-@keyframes cpPanelReveal{from{opacity:.35;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
-[data-cp-subnav],.cp-section,#solo-scoring-study,#candidates,#scoring-opportunity-studies,#match-reel{scroll-margin-top:138px}
-@media (max-width:760px){.cp-console-sticky{margin:0 -14px 1.1rem;border-left:0;border-right:0}.cp-stepper{grid-template-columns:repeat(4,minmax(160px,1fr))}.cp-step{padding:8px 11px 9px}.cp-step-hashes{display:none}.cp-subnav-shelf{padding:6px 12px}}
-@media (prefers-reduced-motion:reduce){.cp-step,.cp-subnav-link{transition:none}.cp-panel{animation:none}}
-.cp-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:3px;font:700 .71rem var(--mono);letter-spacing:.04em;text-transform:uppercase;border:1px solid transparent}
-.cp-pill--approved{background:var(--good-bg);color:var(--good);border-color:#96ccb4}
-.cp-pill--exploratory{background:#fae3ce;color:#8a4018;border-color:#d79b68}
-.cp-pill--stale{background:#fbe1dc;color:#932917;border-color:#d98b7c}
-.cp-pill--next{background:#fff0e0;color:#8a4018;border-color:#e8a870}
-.cp-pill--upcoming{background:#edf2f5;color:var(--muted);border-color:#d0dce2}
-.cp-pill--tweak{background:#eaf2fb;color:var(--blue);border-color:#9fc0e6}
-.cp-pill--flat{background:#edf2f5;color:#3d5163;border-color:#c2d0da}
+export const STORYBOARD_STYLE = `${PIT_CONSOLE_CSS}${PIT_PILLS_CSS}${PIT_MODAL_CSS}${PIT_ABOUT_PHASE_CSS}
 .cp-engine-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:3px;font:700 .68rem var(--mono);letter-spacing:.03em;white-space:nowrap;border:1px solid transparent;cursor:help}
 .cp-engine-pill--kinematic{background:#eaf2fb;color:#14407a;border-color:#9fc0e6}
 .cp-engine-pill--physics3d{background:#e7f6ee;color:#0f5132;border-color:#8bc7a8}
@@ -76,16 +34,6 @@ a.cp-step:focus-visible{outline:2px solid var(--accent,#ff8c42);outline-offset:-
 .cp-route-bar{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 8px;border-radius:3px;background:#eef5fc;color:var(--navy);font:600 .78rem var(--mono);border:1px solid #c9ddf2}
 .cp-design-q{margin:0;padding:7px 10px;background:#f7fafc;border-left:3px solid var(--blue);font-size:.85rem;color:var(--ink)}
 .cp-anim-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px}
-.cp-replay-modal{width:min(95vw,1560px);height:88vh;max-width:95vw;max-height:90vh;margin:auto;padding:0;border:2px solid var(--navy);border-radius:6px;background:#0e1b2d;color:#ffffff;box-shadow:0 24px 64px rgba(10,22,40,.5);overflow:hidden}
-.cp-replay-modal::backdrop{background:rgba(12,24,44,.7);backdrop-filter:blur(2px)}
-.cp-replay-modal-shell{display:flex;flex-direction:column;width:100%;height:100%}
-.cp-replay-modal-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;background:var(--navy);border-bottom:3px solid var(--orange);color:#ffffff;flex:0 0 auto}
-.cp-replay-modal-title{font:700 1.1rem var(--display);letter-spacing:.01em;color:#ffffff;margin:0}
-.cp-replay-modal-actions{display:flex;align-items:center;gap:8px}
-.cp-replay-modal-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:4px;font:700 .82rem var(--body);cursor:pointer;text-decoration:none;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#ffffff}
-.cp-replay-modal-btn.close{background:var(--orange);color:var(--ink);border-color:var(--orange)}
-.cp-replay-modal-stage{flex:1 1 auto;width:100%;min-height:0;background:#0e1b2d;position:relative;display:flex;flex-direction:column}
-.cp-replay-modal-iframe{width:100%;height:100%;border:0;display:block}
 .cp-sketch-canvas{flex:1 1 auto;width:100%;min-height:0;display:block;cursor:grab;background:radial-gradient(circle at 50% 40%,#172a46 0%,#0c1728 100%)}
 .cp-sketch-canvas:active{cursor:grabbing}
 .cp-sketch-footer{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:10px 16px;background:#10223b;border-top:1px solid rgba(255,255,255,.14);color:#e5eef7;font-size:.86rem}
@@ -99,22 +47,6 @@ a.cp-step:focus-visible{outline:2px solid var(--accent,#ff8c42);outline-offset:-
 .cp-section{margin:.5rem 0 2.4rem;padding-top:.5rem;border-top:0}
 .cp-section-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px 16px;margin-bottom:.8rem}
 .cp-section-head h2{margin:0}
-.cp-about-phase{margin:.35rem 0 1rem;border:1px solid #c2d1dc;border-left:3px solid var(--navy);border-radius:4px;background:#ffffff;overflow:hidden}
-.cp-about-phase>summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:9px 13px;background:#eaeff5;cursor:pointer;list-style:none;user-select:none;transition:background .12s ease,border-color .12s ease}
-.cp-about-phase>summary::-webkit-details-marker{display:none}
-.cp-about-phase>summary:hover{background:#e1eaf3}
-.cp-about-phase:has(>summary:hover){border-left-color:var(--accent)}
-.cp-about-tag{display:inline-block;padding:2px 6px;border-radius:3px;font:700 .66rem var(--mono);letter-spacing:.06em;text-transform:uppercase;background:var(--navy);color:#fff}
-.cp-about-title{font-weight:700;font-size:.92rem;color:var(--ink)}
-.cp-about-sub{font-size:.82rem;color:var(--muted);flex:1 1 200px}
-.cp-about-chevron{margin-left:auto;font:700 .88rem var(--mono);color:var(--navy)}
-.cp-about-chevron::before{content:"▸"}
-.cp-about-phase[open]>summary{border-bottom:1px solid #c2d1dc;background:#e1eaf3}
-.cp-about-phase[open]>summary .cp-about-chevron::before{content:"▾"}
-.cp-about-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:1px;background:#d6e1e9}
-.cp-about-cell{background:#ffffff;padding:11px 14px}
-.cp-about-eyebrow{margin:0 0 6px;font:700 .68rem var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--navy)}
-.cp-about-cell ul{margin:0;padding-left:1.05rem;display:grid;gap:5px;font-size:.85rem;line-height:1.42;color:var(--ink)}
 .cp-rationale{background:#f1f6f9;border-left:4px solid var(--navy);padding:10px 14px;margin:.6rem 0 1rem;font-size:.94rem}
 .cp-rationale strong{color:var(--navy)}
 .cp-stale-alert{background:#fbe1dc;border-left:4px solid #b3261e;color:#7a1f12;padding:9px 13px;margin:.6rem 0 1rem;font-size:.9rem}
@@ -295,32 +227,7 @@ const PHASE_GUIDE_COPY = {
 };
 
 export function renderPhaseGuideDrawer(phaseId) {
-  const key = String(phaseId || '').trim().toLowerCase();
-  const copy = PHASE_GUIDE_COPY[key];
-  if (!copy) return '';
-  const listHtml = items => items.map(item => `<li>${item}</li>`).join('');
-  return `<details class="cp-about-phase" data-about-phase="${esc(key)}">
-      <summary class="cp-about-summary">
-        <span class="cp-about-tag">PHASE GUIDE</span>
-        <span class="cp-about-title">About this phase</span>
-        <span class="cp-about-sub">Objectives, engineering considerations &amp; things to explore</span>
-        <span class="cp-about-chevron" aria-hidden="true"></span>
-      </summary>
-      <div class="cp-about-grid">
-        <div class="cp-about-cell">
-          <p class="cp-about-eyebrow">01 · OBJECTIVES</p>
-          <ul>${listHtml(copy.objectives)}</ul>
-        </div>
-        <div class="cp-about-cell">
-          <p class="cp-about-eyebrow">02 · CONSIDERATIONS</p>
-          <ul>${listHtml(copy.considerations)}</ul>
-        </div>
-        <div class="cp-about-cell">
-          <p class="cp-about-eyebrow">03 · THINGS TO EXPLORE</p>
-          <ul>${listHtml(copy.explore)}</ul>
-        </div>
-      </div>
-    </details>`;
+  return renderPitPhaseGuideDrawer(phaseId, PHASE_GUIDE_COPY);
 }
 
 function computeCheckpointBadge(entry, staleReasons = []) {
@@ -1783,19 +1690,18 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
       })();</script>`
     : '';
   const modalHtml = hasReplays
-    ? `<dialog class="cp-replay-modal" id="cp-replay-modal" aria-label="3D motion preview">
-        <div class="cp-replay-modal-shell">
-          <div class="cp-replay-modal-bar">
-            <h3 class="cp-replay-modal-title" id="cp-replay-modal-title">3D Motion Preview</h3>
-            <div class="cp-replay-modal-actions">
-              <a class="cp-replay-modal-btn" id="cp-replay-modal-open" href="${esc(replayHrefPrefix)}" target="_blank" rel="noopener">Open Full Tab ↗</a>
-              <button type="button" class="cp-replay-modal-btn close" id="cp-replay-modal-close">✕ Close (Esc)</button>
-            </div>
-          </div>
-          <div class="cp-replay-modal-stage" id="cp-replay-modal-stage"></div>
-        </div>
-      </dialog>
-      <script>(function(){function bindReplayModal(){var dlg=document.getElementById('cp-replay-modal');if(!dlg||dlg.dataset.bound==='1')return;dlg.dataset.bound='1';var closeBtn=document.getElementById('cp-replay-modal-close');function clearStage(){var st=document.getElementById('cp-replay-modal-stage');if(st)st.innerHTML='';}dlg.addEventListener('close',clearStage);dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close();});if(closeBtn)closeBtn.addEventListener('click',function(){dlg.close();});}bindReplayModal();if(!window.__agentFrcReplayDelegated){window.__agentFrcReplayDelegated=true;document.addEventListener('click',function(e){var link=e.target&&e.target.closest?e.target.closest('a.cp-watch-btn'):null;if(!link||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;var dlg=document.getElementById('cp-replay-modal');if(!dlg||typeof dlg.showModal!=='function')return;bindReplayModal();e.preventDefault();var url=link.getAttribute('href')||'';var titleEl=document.getElementById('cp-replay-modal-title');var openEl=document.getElementById('cp-replay-modal-open');var stage=document.getElementById('cp-replay-modal-stage');if(titleEl)titleEl.textContent=link.dataset.motionTitle||'3D Motion Preview';if(openEl)openEl.setAttribute('href',url);if(stage){var f=document.createElement('iframe');f.className='cp-replay-modal-iframe';f.src=url;f.title=link.dataset.motionTitle||'3D motion preview';stage.innerHTML='';stage.appendChild(f);}dlg.showModal();});}window.__agentFrcBindReplayModal=bindReplayModal;window.__agentFrcBindModals=function(){if(typeof window.__agentFrcBindSketchModal==='function')window.__agentFrcBindSketchModal();bindReplayModal();};})();</script>`
+    ? `${renderViewerModalHtml({
+        id: 'cp-replay-modal',
+        ariaLabel: '3D motion preview',
+        defaultTitle: '3D Motion Preview',
+        defaultOpenHref: replayHrefPrefix,
+      })}
+      ${renderViewerModalScript({
+        id: 'cp-replay-modal',
+        linkSelector: 'a.cp-watch-btn',
+        titleDataAttr: 'motionTitle',
+        defaultTitle: '3D Motion Preview',
+      })}`
     : '';
   return [
     renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp1')}),

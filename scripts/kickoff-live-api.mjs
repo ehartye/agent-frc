@@ -3,8 +3,7 @@
 // payload, path-confinement, and actor-authority checks. Disabled when readOnly is true
 // or no kickoff/ folder is present (static GitHub Pages stays 100% read-only).
 import {spawnSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
-import {existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {compileConceptBot, fromSI, validateConceptBot} from './concept-bot.mjs';
@@ -23,9 +22,25 @@ import {
 } from './kickoff-storyboard.mjs';
 import {posix, sha256 as sha256Bytes} from './lib/io-utils.mjs';
 import {writeRoleSelection} from './role-select.mjs';
+import {
+  HttpError,
+  MAX_JSON_BODY_BYTES,
+  PLACEHOLDER_WHO,
+  assertConfined,
+  assertSafeId,
+  checkSameOrigin,
+  isInsideDir,
+  readJsonBody,
+  realOrResolved,
+  replaceBetweenComments,
+  resolveRefInside,
+  sanitizeMessage,
+  sendJson,
+  toProjectRel,
+} from './ui/workbench-core.mjs';
 
+export {MAX_JSON_BODY_BYTES};
 export const KICKOFF_LIVE_STATE_SCHEMA = 'agent-frc/kickoff-live-state@1';
-export const MAX_JSON_BODY_BYTES = 262144;
 
 const KICKOFF_MARKER_FILES = [
   'motions-catalog.json',
@@ -36,11 +51,11 @@ const KICKOFF_MARKER_FILES = [
   'candidate-pool.json',
 ];
 
-const STEPPER_MARKER_RE = /<!--agent-frc:cp-stepper-->[\s\S]*?<!--\/agent-frc:cp-stepper-->/;
-const SECTIONS_MARKER_RE = /<!--agent-frc:cp-sections-->[\s\S]*?<!--\/agent-frc:cp-sections-->/;
+const STEPPER_START = '<!--agent-frc:cp-stepper-->';
+const STEPPER_END = '<!--/agent-frc:cp-stepper-->';
+const SECTIONS_START = '<!--agent-frc:cp-sections-->';
+const SECTIONS_END = '<!--/agent-frc:cp-sections-->';
 const CONCEPT_CHECK_SCRIPT = fileURLToPath(new URL('./concept-check.mjs', import.meta.url));
-const PLACEHOLDER_WHO = /^(agent|ai|bot|llm|assistant|auto|placeholder|tbd|n\/a|none|unknown|agent-exploratory)$/i;
-const WINDOWS_ABS_RE = /^[A-Za-z]:[\\/]/;
 const CONCEPT_NUMERIC_KEYS = [
   'topSpeedMps',
   'accelMps2',
@@ -53,102 +68,6 @@ const CONCEPT_NUMERIC_KEYS = [
   'outputSecondsPerPiece',
   'outputSuccessFraction',
 ];
-
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function normForCompare(absPath) {
-  const resolved = path.resolve(absPath);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-function isInsideDir(targetAbs, dirAbs) {
-  const t = normForCompare(targetAbs);
-  const d = normForCompare(dirAbs);
-  return t === d || t.startsWith(d + path.sep);
-}
-
-function realOrResolved(p) {
-  const resolved = path.resolve(p);
-  try {
-    return realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
-
-function assertConfined(targetAbs, baseDir, label = 'path') {
-  const resolvedBase = path.resolve(baseDir);
-  const resolvedTarget = path.resolve(targetAbs);
-  if (!isInsideDir(resolvedTarget, resolvedBase)) {
-    throw new HttpError(403, `Forbidden ${label}: resolves outside allowed project directory.`);
-  }
-  if (existsSync(resolvedTarget) && existsSync(resolvedBase)) {
-    const realBase = realOrResolved(resolvedBase);
-    const realTarget = realOrResolved(resolvedTarget);
-    if (!isInsideDir(realTarget, realBase)) {
-      throw new HttpError(403, `Forbidden ${label}: symlink escapes allowed project directory.`);
-    }
-  }
-  return resolvedTarget;
-}
-
-function assertSafeId(rawId, label = 'id') {
-  const id = String(rawId ?? '').trim();
-  if (!id) throw new HttpError(400, `Missing required ${label}.`);
-  if (id.includes('\0') || id.includes('..') || id.includes('/') || id.includes('\\') || WINDOWS_ABS_RE.test(id)) {
-    throw new HttpError(403, `Forbidden ${label}: path traversal characters are not allowed.`);
-  }
-  return id;
-}
-
-function resolveRefInside(baseDir, projectRoot, rawRef, label) {
-  if (typeof rawRef !== 'string' || !rawRef.trim()) {
-    throw new HttpError(400, `Missing required file reference for ${label}.`);
-  }
-  if (rawRef.includes('\0')) {
-    throw new HttpError(403, `Forbidden ${label}: invalid null byte in path.`);
-  }
-  const abs = path.isAbsolute(rawRef) ? path.resolve(rawRef) : path.resolve(baseDir, rawRef);
-  return assertConfined(abs, projectRoot, label);
-}
-
-function toProjectRel(projectRoot, absPath) {
-  if (!absPath) return null;
-  const resolved = path.resolve(absPath);
-  if (!isInsideDir(resolved, projectRoot)) {
-    return path.basename(resolved);
-  }
-  return posix(path.relative(projectRoot, resolved)) || '.';
-}
-
-function sanitizeMessage(message, projectRoot, kickoffAbs) {
-  let out = String(message ?? 'Request failed');
-  for (const root of [kickoffAbs, projectRoot]) {
-    if (!root) continue;
-    const forms = [root, posix(root)];
-    for (const form of forms) {
-      if (form && out.includes(form)) {
-        const replacement = form === kickoffAbs || form === posix(kickoffAbs)
-          ? (toProjectRel(projectRoot, kickoffAbs) || 'kickoff')
-          : '.';
-        out = out.split(form).join(replacement);
-      }
-    }
-  }
-  // Redact any residual absolute OS path or plugin directory path from error messages.
-  out = out.replace(/[A-Za-z]:\\(?:[^\s"'`,;()]+\\)+([^\s"'`,;()\\]+)/g, '$1');
-  out = out.replace(/(?:^|[\s"'`(])\/(?:Users|home|tmp|var|opt)\/(?:[^\s"'`,;()]+\/)+([^\s"'`,;()/]+)/g, m => {
-    const lead = m[0] === '/' ? '' : m[0];
-    const base = path.posix.basename(m.trim());
-    return `${lead}${base}`;
-  });
-  return out;
-}
 
 function sanitizeDelta(delta, projectRoot, kickoffAbs) {
   if (!delta || typeof delta !== 'object') return delta;
@@ -341,11 +260,30 @@ function loadReplayMetadata(rootDir) {
   return {hasReplays, allRuns};
 }
 
+function resolveConceptIndex(rootDir) {
+  const candidates = [
+    path.join(rootDir, 'index.html'),
+    path.join(rootDir, 'concept', 'index.html'),
+  ];
+  for (const cand of candidates) {
+    if (!existsSync(cand)) continue;
+    const html = readFileSync(cand, 'utf8');
+    if (html.includes(STEPPER_START) || html.includes(SECTIONS_START)) {
+      return {indexPath: assertConfined(cand, rootDir, 'index.html'), siteDir: path.dirname(cand), existingHtml: html};
+    }
+  }
+  const fallback = assertConfined(path.join(rootDir, 'index.html'), rootDir, 'index.html');
+  return {
+    indexPath: fallback,
+    siteDir: rootDir,
+    existingHtml: existsSync(fallback) ? readFileSync(fallback, 'utf8') : '',
+  };
+}
+
 function refreshIndexMarkers(rootDir, rawState) {
-  const indexPath = assertConfined(path.join(rootDir, 'index.html'), rootDir, 'index.html');
-  const existingHtml = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : '';
+  const {indexPath, siteDir, existingHtml} = resolveConceptIndex(rootDir);
   const hasCp4Section = /\bid\s*=\s*["']candidates["']/i.test(existingHtml);
-  const {hasReplays, allRuns} = loadReplayMetadata(rootDir);
+  const {hasReplays, allRuns} = loadReplayMetadata(siteDir);
   const stepperHtml = renderCheckpointStepperHtml(rawState, {hasCp4Section});
   const sectionsHtml = renderCheckpointSectionsHtml(rawState, {
     hasReplays,
@@ -354,104 +292,12 @@ function refreshIndexMarkers(rootDir, rawState) {
   });
 
   if (existingHtml) {
-    let updated = existingHtml;
-    let changed = false;
-    if (STEPPER_MARKER_RE.test(updated)) {
-      updated = updated.replace(
-        STEPPER_MARKER_RE,
-        () => `<!--agent-frc:cp-stepper-->\n${stepperHtml}\n<!--/agent-frc:cp-stepper-->`,
-      );
-      changed = true;
-    }
-    if (SECTIONS_MARKER_RE.test(updated)) {
-      updated = updated.replace(
-        SECTIONS_MARKER_RE,
-        () => `<!--agent-frc:cp-sections-->\n${sectionsHtml}\n<!--/agent-frc:cp-sections-->`,
-      );
-      changed = true;
-    }
-    if (changed) writeFileSync(indexPath, updated, 'utf8');
+    let updated = replaceBetweenComments(existingHtml, STEPPER_START, STEPPER_END, `\n${stepperHtml}\n`);
+    updated = replaceBetweenComments(updated, SECTIONS_START, SECTIONS_END, `\n${sectionsHtml}\n`);
+    if (updated !== existingHtml) writeFileSync(indexPath, updated, 'utf8');
   }
 
   return {stepperHtml, sectionsHtml};
-}
-
-function sendJson(res, status, payload, extraHeaders = {}) {
-  const body = JSON.stringify(payload);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store',
-    ...extraHeaders,
-  });
-  res.end(body);
-}
-
-function checkSameOrigin(req) {
-  const origin = req.headers.origin;
-  if (origin !== undefined) {
-    let parsed;
-    try {
-      parsed = new URL(String(origin));
-    } catch {
-      throw new HttpError(403, 'Forbidden: invalid Origin header.');
-    }
-    const host = String(req.headers.host || '').trim().toLowerCase();
-    if (!host || parsed.host.toLowerCase() !== host) {
-      throw new HttpError(403, 'Forbidden: cross-origin POST rejected.');
-    }
-  }
-  const secFetchSite = req.headers['sec-fetch-site'];
-  if (secFetchSite !== undefined) {
-    const val = String(secFetchSite).trim().toLowerCase();
-    if (val !== 'same-origin' && val !== 'none') {
-      throw new HttpError(403, `Forbidden: Sec-Fetch-Site "${val}" rejected.`);
-    }
-  }
-}
-
-function readJsonBody(req) {
-  const contentType = String(req.headers['content-type'] || '').trim().toLowerCase();
-  if (!contentType.startsWith('application/json')) {
-    throw new HttpError(415, 'Unsupported Media Type: Content-Type must start with application/json.');
-  }
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let totalBytes = 0;
-    let settled = false;
-    const finish = (fn, val) => {
-      if (settled) return;
-      settled = true;
-      fn(val);
-    };
-    req.on('data', chunk => {
-      if (settled) return;
-      totalBytes += chunk.length;
-      if (totalBytes > MAX_JSON_BODY_BYTES) {
-        req.pause();
-        finish(reject, new HttpError(413, `Payload Too Large: body exceeds ${MAX_JSON_BODY_BYTES} bytes.`));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (settled) return;
-      const raw = Buffer.concat(chunks).toString('utf8');
-      let parsed;
-      try {
-        parsed = JSON.parse(raw);
-      } catch (err) {
-        finish(reject, new HttpError(400, `Invalid JSON body: ${err.message}`));
-        return;
-      }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        finish(reject, new HttpError(400, 'Request body must be a JSON object.'));
-        return;
-      }
-      finish(resolve, parsed);
-    });
-    req.on('error', err => finish(reject, new HttpError(400, err.message)));
-  });
 }
 
 function applyQuantitySI(qty, fieldPath, siVal) {

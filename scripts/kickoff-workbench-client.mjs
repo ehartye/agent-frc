@@ -2,52 +2,14 @@
 // Static builds (GitHub Pages, file://, --read-only) stay 100% inert and read-only.
 // Only when GET ./__kickoff/state responds 200 with { editable: true } do live controls mount.
 
+import {WORKBENCH_CORE_STYLE} from './ui/workbench-core.mjs';
+
 export const STEPPER_MARKER_START = '<!--agent-frc:cp-stepper-->';
 export const STEPPER_MARKER_END = '<!--/agent-frc:cp-stepper-->';
 export const SECTIONS_MARKER_START = '<!--agent-frc:cp-sections-->';
 export const SECTIONS_MARKER_END = '<!--/agent-frc:cp-sections-->';
 
-export const WORKBENCH_STYLE = `
-.cp-wb-only[hidden]{display:none!important}
-.cp-wb-bar{margin:0 0 1rem;background:var(--navy);color:#ffffff;border:1px solid #0d2147;border-left:5px solid var(--orange);border-radius:4px;overflow:hidden;box-shadow:0 6px 18px rgba(20,47,99,.12)}
-.cp-wb-bar-main{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:10px 14px}
-.cp-wb-bar-left{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
-.cp-wb-badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:3px;background:rgba(255,178,130,.16);border:1px solid var(--orange);color:var(--orange);font:700 .72rem var(--mono);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
-.cp-wb-badge::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--orange);display:inline-block}
-.cp-wb-actor{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.86rem}
-.cp-wb-actor label{display:inline-flex;align-items:center;gap:6px;color:#dbe7f4;font:600 .74rem var(--mono);text-transform:uppercase;letter-spacing:.04em}
-.cp-wb-actor select,.cp-wb-actor input{padding:4px 8px;border-radius:3px;border:1px solid rgba(255,255,255,.32);background:#0f244c;color:#ffffff;font:500 .86rem var(--body);min-width:110px}
-.cp-wb-actor input{min-width:170px}
-.cp-wb-actor select:focus-visible,.cp-wb-actor input:focus-visible{outline:2px solid var(--orange);outline-offset:1px}
-.cp-wb-toast{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:3px;font:600 .78rem var(--mono);background:rgba(255,255,255,.1);color:#e6eef7;border:1px solid rgba(255,255,255,.22);min-height:26px}
-.cp-wb-toast[data-tone="ok"]{background:#d4efe3;color:#0f5132;border-color:#7cc1a1}
-.cp-wb-toast[data-tone="error"]{background:#fbe1dc;color:#932917;border-color:#e08a7a}
-.cp-wb-toast[data-tone="busy"]{background:#fff0e0;color:#8a4018;border-color:#e8a870}
-.cp-wb-delta{border-top:1px solid rgba(255,255,255,.16);background:#fff5f4;color:var(--ink)}
-.cp-wb-delta summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 14px;cursor:pointer;list-style:none;font:700 .84rem var(--body);color:#7a1f12;background:#fbe1dc}
-.cp-wb-delta summary::-webkit-details-marker{display:none}
-.cp-wb-delta-summary-left{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
-.cp-wb-delta-body{padding:11px 14px 13px;border-top:1px solid #e6b8b0;display:grid;gap:8px;font-size:.88rem}
-.cp-wb-delta-body p{margin:0;color:var(--ink)}
-.cp-wb-delta-list{margin:0;padding-left:1.2rem;display:grid;gap:4px;font:500 .8rem var(--mono);color:#5c2017}
-.cp-wb-delta-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:2px}
-.cp-wb-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:6px 12px;border-radius:4px;font:700 .84rem var(--body);cursor:pointer;border:1px solid var(--navy);background:var(--navy);color:#ffffff;transition:background .12s ease,border-color .12s ease}
-.cp-wb-btn:hover:not(:disabled){background:var(--blue);border-color:var(--blue)}
-.cp-wb-btn:disabled{opacity:.55;cursor:not-allowed}
-.cp-wb-btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-.cp-wb-btn--primary{background:var(--orange);color:var(--ink);border-color:var(--ink)}
-.cp-wb-btn--primary:hover:not(:disabled){background:#ffa166;color:var(--ink);border-color:var(--ink)}
-.cp-wb-btn--secondary{background:var(--card);color:var(--navy);border-color:var(--line)}
-.cp-wb-btn--secondary:hover:not(:disabled){background:#eef5fc;border-color:var(--blue);color:var(--blue)}
-.cp-wb-btn--small{padding:3px 8px;font-size:.76rem;font-family:var(--mono)}
-.cp-wb-panel{margin-top:12px;padding:12px 14px;background:#f3f7fa;border:1px solid #c6d7e0;border-left:4px solid var(--blue);border-radius:4px;display:grid;gap:9px}
-.cp-wb-panel-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
-.cp-wb-field{display:grid;gap:4px}
-.cp-wb-field label{font:700 .7rem var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
-.cp-wb-input,.cp-wb-textarea,.cp-wb-select{width:100%;padding:6px 9px;border:1px solid var(--line);border-radius:3px;background:#ffffff;color:var(--ink);font:400 .88rem var(--body)}
-.cp-wb-textarea{min-height:54px;resize:vertical;line-height:1.4}
-.cp-wb-input--mono{font-family:var(--mono);font-size:.82rem}
-.cp-wb-input:focus-visible,.cp-wb-textarea:focus-visible,.cp-wb-select:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-color:var(--blue)}
+export const WORKBENCH_STYLE = `${WORKBENCH_CORE_STYLE}
 .cp-wb-seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:#f0f5f8;width:100%}
 .cp-wb-seg button{flex:1 1 0;padding:5px 8px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--muted);font:700 .74rem var(--mono);text-transform:uppercase;letter-spacing:.03em;cursor:pointer}
 .cp-wb-seg button:last-child{border-right:0}
@@ -55,20 +17,6 @@ export const WORKBENCH_STYLE = `
 .cp-wb-seg button[data-disp="analyze"][aria-pressed="true"]{background:var(--good);color:#ffffff}
 .cp-wb-seg button[data-disp="defer"][aria-pressed="true"]{background:#c96d27;color:#ffffff}
 .cp-wb-seg button[data-disp="exclude"][aria-pressed="true"]{background:#4a5a6a;color:#ffffff}
-.cp-wb-inline-edit{margin-top:4px;padding-top:8px;border-top:1px dashed #cddbe3;display:grid;gap:7px}
-.cp-wb-chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
-.cp-wb-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:3px;background:#eaf2fb;color:var(--blue);border:1px solid #9fc0e6;font:600 .72rem var(--mono)}
-.cp-wb-chip button{border:0;background:transparent;color:var(--navy);cursor:pointer;font-weight:700;padding:0 2px;line-height:1}
-.cp-wb-add-row{display:flex;gap:6px;align-items:center}
-.cp-wb-add-row input{flex:1 1 auto;min-width:0}
-.cp-wb-drawer{margin-top:4px;border:1px solid #c6d7e0;border-radius:4px;background:#f8fbfd}
-.cp-wb-drawer>summary{padding:6px 10px;cursor:pointer;font:700 .78rem var(--mono);color:var(--blue);letter-spacing:.03em;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:6px}
-.cp-wb-drawer>summary::-webkit-details-marker{display:none}
-.cp-wb-drawer>summary::after{content:"▸";color:var(--muted);font-size:.78rem}
-.cp-wb-drawer[open]>summary::after{content:"▾"}
-.cp-wb-drawer[open]>summary{border-bottom:1px solid #d5e2e7;background:#eef5fc}
-.cp-wb-drawer-body{padding:10px;display:grid;gap:8px}
-.cp-wb-kv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:7px}
 .cp-wb-snap-btn{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:3px;background:#fff0e0;color:#8a4018;border:1px solid #e8a870;font:700 .7rem var(--mono);cursor:pointer}
 .cp-wb-snap-btn:hover{background:#ffe0c2}
 .cp-wb-snap-btn:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
@@ -79,11 +27,7 @@ export const WORKBENCH_STYLE = `
 .cp-wb-zone{display:inline-flex;align-items:center;padding:1px 6px;border-radius:3px;font:700 .68rem var(--mono);text-transform:uppercase;letter-spacing:.04em}
 .cp-wb-zone--below{background:#eaf2fb;color:var(--blue);border:1px solid #9fc0e6}
 .cp-wb-zone--knee{background:var(--good-bg);color:var(--good);border:1px solid #96ccb4}
-.cp-wb-zone--past{background:#fae3ce;color:#8a4018;border:1px solid #d79b68}
-.cp-wb-check{display:inline-flex;align-items:center;gap:7px;font-size:.84rem;font-weight:600;color:var(--navy);cursor:pointer}
-.cp-wb-check input{accent-color:var(--blue);width:15px;height:15px}
-.cp-wb-note{margin:0;font-size:.78rem;color:var(--muted)}
-@media (prefers-reduced-motion:reduce){.cp-wb-btn{transition:none}}
+.cp-wb-zone--past{background:#fae3ce;color:#8a4018;border-color:#d79b68}
 `;
 
 function kickoffWorkbenchClientMain() {
