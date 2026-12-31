@@ -227,7 +227,7 @@ python PLUGIN/scripts/stage_preliminary_review.py --refresh-view 1.0
 node PLUGIN/scripts/design-publication.mjs check .
 ```
 
-`--refresh-view` replaces the published page, scene and verdict of the effective release. The status, the accepted date and the draft count stay. The index records the refresh under `refreshed`, with its date and commit; it is not a draft. There is no need to set the release back to `in-progress` to republish its view. It refuses an issued verdict whose input digests, motions, allowances, cycle, control, weight, electrical, interactions or mission cases differ from the published `layout-verdict.json`, and names what differs. That work is the next minor version. The record of the stage gate stays with the release, and the publication check passes the refresh.
+`--refresh-view` replaces the published page, scene and verdict of the effective release (and refreshes `checkpoints.json` and `preliminary-handoff.json` when present in inputs). The status, the accepted date and the draft count stay. The index records the refresh under `refreshed`, with its date and commit; it is not a draft. There is no need to set the release back to `in-progress` to republish its view. It refuses an issued verdict whose input digests, motions, allowances, cycle, control, weight, electrical, interactions or mission cases differ from the published `layout-verdict.json`, and names what differs. That work is the next minor version. The record of the stage gate stays with the release, and the publication check passes the refresh.
 
 Change a status in the same way, in a pull request:
 
@@ -244,23 +244,27 @@ Export the STEP from the registered Fusion design. Write a design source whose r
 
 ```sh
 node PLUGIN/scripts/detailed-design-release.mjs stage . --design 1.1 --inputs cad/detailed-design/designs/1.1 --preliminary 1.0 --authority cad/fusion-authority.json --lineage cad/lineage.json
+node PLUGIN/scripts/detailed-design-release.mjs refresh-view . --design 1.1
 node PLUGIN/scripts/detailed-design-release.mjs effective . --design 1.1 --readiness cad/detailed-design/readiness-result.json
 node PLUGIN/scripts/detailed-design-release.mjs withdraw . --design 2.0 --reason "The carrier moved to the other side."
 node PLUGIN/scripts/detailed-design-release.mjs refresh .
 ```
 
+Use `--preliminary standalone` when staging a standalone detailed design seeded with `npm run detailed:seed -- --standalone`.
+
 The design ID is a [version, and the design takes the name of its preliminary design](#name-and-number-a-detailed-design).
 
 | Command | What it writes |
 | --- | --- |
-| `stage` | `docs/detailed-design/designs/ID/` with the review files, the design source as `source.json` and the record `design.json`, listed as `in-progress` at draft 1. Staging the same in-progress ID again replaces the files and counts the next draft. It replays the Fusion authority register and lineage with `fusion_authority.py` and refuses a design source that places no solid from the registered Fusion export. It leaves the site as it was when the publication check would fail the design. |
+| `stage` | `docs/detailed-design/designs/ID/` with the Pit Control Deck review page (`index.html`), scene, `source.json`, `design.json` (plus `checkpoints.json`, `subsystem-ledger.json` and `preliminary-handoff.json` when present in inputs), listed as `in-progress` at draft 1. Staging the same in-progress ID again replaces the files and counts the next draft. It replays the Fusion authority register and lineage with `fusion_authority.py` and refuses a design source that places no solid from the registered Fusion export. It leaves the site as it was when the publication check would fail the design. |
 | `relink` | The preliminary release an in-progress design is built on, in `design.json` and the index. The design keeps its ID, files and draft count. |
-| `effective` | `designs/ID/readiness.json`, a copy of the review result, `designs/ID/bench-tests.json`, the status `effective` and the date under `accepted`. It refuses while a [bench test](#bench-tests-handed-over-from-preliminary-design) is unresolved. The previous effective design becomes `superseded`. A design that was never shown in progress gets its record from the review; give `--design-name` when its major number has no name yet. A review that does not report `pass` is refused. |
+| `effective` | `designs/ID/readiness.json`, a copy of the review result, `designs/ID/bench-tests.json`, the status `effective` and the date under `accepted`. When `checkpoints/index.json` exists, it validates `DD1–DD3` (`validateDetailedCheckpointGate`) before running the stage gate. It refuses while a [bench test](#bench-tests-handed-over-from-preliminary-design) is unresolved. The previous effective design becomes `superseded`. A design that was never shown in progress gets its record from the review; give `--design-name` when its major number has no name yet. A review that does not report `pass` is refused. |
 | `supersede` | The status `superseded` for an in-progress design that a newer one replaced before it was accepted. `--by ID` records which. |
-| `copy-inputs` | `cad/detailed-design/designs/TO/`, a copy of the inputs of `FROM` with each pin that names the folder written for the new path. The page, scene and receipt are left for the layout check to write. |
+| `copy-inputs` | `cad/detailed-design/designs/TO/`, a copy of the inputs of `FROM` with each pin that names the folder written for the new path. The page, scene and verdict are left for the layout check to write. |
 | `remove` | Nothing: it deletes a design's published folder, inputs folder and index entry, and leaves no redirect. A design that is or was effective needs `--replaced-by ID`, the effective design of the same STEP. |
 | `withdraw` | The status `withdrawn` with the reason. See [Withdraw a design](#withdraw-a-design). |
 | `refresh` | `current` and `beside` recomputed after a hand edit, and the stock catalog page when the tree has none. |
+| `refresh-view` | Rebuilds and republishes `index.html`, `review-scene.json.gz`, `checkpoints.json`, `subsystem-ledger.json` and `preliminary-handoff.json` for a staged or effective design without re-running physics. Refuses if the issued verdict's `verdictIdentity` or `issue` differs from the published verdict. |
 
 Each command only edits files, except `effective`, which first runs the [stage gate](#the-stage-gate). The pull request decides whether they merge.
 
@@ -322,7 +326,7 @@ node PLUGIN/scripts/bench-tests.mjs check . --design 1.0
   "schema": "agent-frc/bench-tests@1",
   "design": "1.0",
   "preliminary": "1.0",
-  "source": "cad/preliminary-design/releases/1.0/missions.json",
+  "source": "cad/preliminary-design/releases/1.0/judgement.json",
   "tests": [
     {"id": "B1", "risk": "The latch may not hold the sample through a turn", "measure": "Pull-out force of the latch", "pass": 40, "fail": 25, "unit": "N",
      "tag": "before-build", "owner": "Build team", "plan": "Pull the latch on the bench fixture with a spring scale, three repeats",
@@ -348,8 +352,12 @@ More simulation never closes a bench test. If the design removed the risk, close
 
 A design becomes effective when a reviewed pull request changes its status in the index. No signature is involved. The command that changes the status runs the [stage gate](#the-stage-gate) first and prints the evidence; the pull request carries the gate's record, and the reviewer accepts the design by merging it.
 
-- **Preliminary.** The command prints the [effective-readiness report](preliminary-design.md#judge-readiness-to-be-marked-effective) for the release's committed inputs and published `layout-verdict.json`, titled with the design name and version. The gate refuses the release, before its layout check runs, unless the report meets every criterion: no `gate.json` is written and the status stays. The report is kept in the gate's record, and the publication check refuses a release this change makes effective whose report does not meet every criterion.
-- **Detailed.** The design carries the result of the [mechanical-readiness review](mechanical-readiness.md) as `designs/ID/readiness.json`. Save the output of `mechanical_readiness.py review` and pass it to `effective`. It must be a review of the STEP the design record names, and it must report a showcase eligibility of `pass`. Its [bench tests](#bench-tests-handed-over-from-preliminary-design) must be resolved: results for the ones that gate the build, an owner and a plan for the ones run on the robot. A review with any other verdict fails the check, so the design stays in progress until the findings are resolved. The check prints the build readiness, the showcase eligibility and each finding that does not pass.
+- **Preliminary.** The command validates `PD1–PD3` (`validatePrelimCheckpointGate`) when `checkpoints/index.json` exists, then prints the [effective-readiness report](preliminary-design.md#judge-readiness-to-be-marked-effective) for the release's committed inputs and published `layout-verdict.json`, titled with the design name and version. The gate refuses the release, before its layout check runs, unless checkpoints and readiness meet every criterion: no `gate.json` is written and the status stays. The report is kept in the gate's record, and the publication check refuses a release this change makes effective whose report does not meet every criterion.
+- **Detailed.** The command validates `DD1–DD3` (`validateDetailedCheckpointGate`) when `checkpoints/index.json` exists, then checks the [mechanical-readiness review](mechanical-readiness.md) saved as `designs/ID/readiness.json`. Pass the output of `mechanical_readiness.py review` to `effective`. It must be a review of the STEP the design record names, and it must report a showcase eligibility of `pass`. Its [bench tests](#bench-tests-handed-over-from-preliminary-design) must be resolved: results for the ones that gate the build, an owner and a plan for the ones run on the robot. A review with any other verdict fails the check, so the design stays in progress until the findings are resolved. The check prints the build readiness, the showcase eligibility and each finding that does not pass.
+
+### Unified project hub and multi-phase Pit Control Deck
+
+Generate the site root entry page (`docs/index.html`) and phase manifest (`docs/phases.json`) with `npm run project:hub -- --project . --site docs`. Serve the whole multi-phase site locally with `npm run showcase:serve -- --dir docs` to enable the Top Phase Switcher and live workbench APIs (`/__kickoff/*`, `/__prelim/*`, `/__detailed/*`, `/__field-cache/*`), or pass `--read-only` to match static GitHub Pages. Checkpoints (`checkpoints.json`), `subsystem-ledger.json`, and handoff snapshots are staged without altering `physicsIdentity`.
 
 ### A change to an effective design
 

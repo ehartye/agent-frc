@@ -41,9 +41,35 @@ Detailed design owns the detail a blockout leaves out: the parts list, shafts, b
 
 The mechanical-readiness review can accept the fabrication package as **build-ready** when the project has the drawings or machining definitions, bill of materials and assembly sequence needed to build it. All applicable mechanical-readiness checks have passing evidence on this issue, including attachment and retention, interference and allowed contact, clearances under tolerance and load, strength and stiffness, manufacturability, assembly and service access. Record whether each result came from calculation, simulation, native inspection or a physical test. A failed or unresolved required check keeps the build-ready claim open. The review result reports one verdict under two names, `buildReadiness` and `showcaseEligibility`, so a design cannot hold one without the other. [Mechanical-readiness review](mechanical-readiness.md)
 
+## Inter-phase contracts, standalone iteration and Pit Control Deck checkpoints
+
+Phases exchange frozen, self-contained JSON snapshots instead of reading each other's live working folders. Any phase can also start **standalone** so subteams iterate in parallel without waiting on upstream sign-off, then adopt a later upstream baseline when ready.
+
+| Contract schema | Producer | Consumer / seed command | Standalone seed |
+| --- | --- | --- | --- |
+| `agent-frc/concept-handoff@1` | `concept:promote` or `phase:contract -- concept-handoff` (`kickoff/handoffs/`) | Preliminary Design (`releases/<ver>/concept-handoff.json`) | `npm run prelim:seed -- --release 1.0 --design-name "NAME" --frame-mm LxW` |
+| `agent-frc/preliminary-handoff@1` | `phase:contract -- prelim-handoff` or `prelim:checkpoint -- pd3 --emit-handoff` | Detailed Design (`npm run detailed:seed -- --design ID --from-preliminary VER`) | `npm run detailed:seed -- --design ID --standalone --design-name "NAME" --frame-mm LxW` |
+| `agent-frc/detailed-handoff@1` | `phase:contract -- detailed-handoff` or `detailed:checkpoint -- dd3 --emit-handoff` | Robot Code (`npm run robot-code:seed -- --from-detailed ID`) | `npm run robot-code:seed -- --standalone --drivetrain swerve\|differential\|mecanum` |
+| `agent-frc/phase-return@1` | `npm run phase:return` (`returns/<id>.phase-return.json`) | Upstream phase resolves via `npm run phase:contract -- return-resolve` | — |
+
+Run `npm run handoff:status` at any time to inspect advisory cross-phase sync and Git tracking state. Each phase reports one of four advisory states:
+
+- `standalone` — seeded independently with no upstream handoff ID.
+- `synced` — consumer's pinned upstream handoff ID matches the latest upstream handoff.
+- `upstream-advanced` — upstream produced a newer handoff ID or release than the consumer's pinned snapshot.
+- `return-open` — an unresolved `phase-return@1` targets or originates from this phase.
+
+Generate the unified project hub (`docs/index.html` and `docs/phases.json`) with `npm run project:hub`, and serve every phase's Pit Control Deck locally with `npm run showcase:serve -- --dir docs` (`/__kickoff/*`, `/__prelim/*`, `/__detailed/*`, `/__field-cache/*`; `--read-only` matches static GitHub Pages).
+
+### Pit Control Deck checkpoints (`PD1–PD3` and `DD1–DD3`)
+
+- **Preliminary (`npm run prelim:checkpoint`, `/__prelim/*`):** `PD1` (Layout, Mass & Power), `PD2` (Deciding Trials, Adjustments & Risks), and `PD3` (Effective Gate & Handoff — hard-refuses `agent-exploratory`, requires `students` or `mentor`, optionally emits `preliminary-handoff.json`).
+- **Detailed (`npm run detailed:checkpoint`, `subsystem-ledger.json`, `/__detailed/*`):** `DD1` (Fusion Anchor & Work Plan), `DD2` (Subsystems, Reservations & Bench Closure), and `DD3` (5-Step Mechanical Readiness & Effective Gate — hard-refuses `agent-exploratory`, requires authoritative `readiness.json` with `showcaseEligibility === "pass"`, optionally emits `detailed-handoff.json`).
+- **No change detection:** `layout_check.py`, `mechanical_readiness.py`, and `stage-gate.mjs` never read `checkpoints/`, `subsystem-ledger.json`, or `handoff:status` to skip or cache checks. Checkpoints record human authority and display-only `reviewedRun` provenance only.
+
 ## When to return to an earlier phase
 
-If detailed design cannot keep a reserved envelope, path, allowance, mass reserve or loaded-voltage margin, return it to preliminary design. An effective design does not change, so the fix is the next minor version of the same architecture, started from the effective one, with the affected cases rerun. A fix that needs a different architecture is the next major version. If the revised layout changes a field assumption beyond its accepted range, repeat the conceptual trade study with the new height, approach, rate or speed. Pause the downstream decisions that rely on the failed assumption. Resume them when the revised design is effective and detailed design has adopted it.
+If detailed design cannot keep a reserved envelope, path, allowance, mass reserve or loaded-voltage margin, open a structured `phase-return@1` (`npm run phase:return` or `/__detailed/return`) to return it to preliminary design while unrelated subsystems continue. An effective design does not change, so the fix is the next minor version of the same architecture, started from the effective one, with the affected cases rerun. A fix that needs a different architecture is the next major version. If the revised layout changes a field assumption beyond its accepted range, open a return to conceptual design and repeat the trade study with the new height, approach, rate or speed. Pause the downstream decisions that rely on the failed assumption, and resolve the return (`npm run phase:contract -- return-resolve`) once the revised baseline is effective and adopted downstream.
 
 ## Design status
 
@@ -80,19 +106,19 @@ Physical bench results are not required. They are listed as verification items f
 
 ### What preliminary design hands to detailed design
 
-The handoff is the effective preliminary design's folder plus one short note, `HANDOFF.md`, in that folder. The note says where each item is and what to do first.
+The handoff is the effective preliminary design's folder plus its frozen `preliminary-handoff.json` (`agent-frc/preliminary-handoff@1`) and companion `HANDOFF.md` generated by `npm run phase:contract -- prelim-handoff --release VER --markdown ...` (or `prelim:checkpoint -- pd3 --emit-handoff`).
 
 | Item | Where it is |
 | --- | --- |
-| The design source and the solids generated from it, one named solid per functional volume | The design's folder |
-| Robot frame and datums: origin, forward, floor height, each pivot axis, travel and mounting face | The design source and the note |
-| Envelopes: frame perimeter, bumpers, parked height, greatest reach | The note |
-| Interfaces with allowances: each fit tighter than about 10 mm, each intended contact or squeeze, each connection not yet drawn | The design source, the judgement file and the note |
-| Operating point and windows: the setpoints the trials passed at, with the passing and failing value on each side | Trial records and the note |
-| Motion cases: the whole cycle, the displaced control and the path tolerance of each case | The design source and the judgement file |
-| Budgets with reserve: mass by subsystem, loaded voltage by duty | `budgets.json` and `limits.json` |
-| Open risks, each closed by a design change or listed as a bench test with pass and fail numbers | `missions.json` |
-| Trials and replays, and which must be repeated on real parts | Trial records and the judgement file |
-| First work items, riskiest first | The note |
+| The design source and the solids generated from it, one named solid per functional volume | The design's folder (`design.json`, `generated/`) |
+| Robot frame and datums: origin, forward, floor height, each pivot axis, travel and mounting face | `design.json`, `preliminary-handoff.json` and `HANDOFF.md` |
+| Envelopes: frame perimeter, bumpers, parked height, greatest reach | `preliminary-handoff.json` and `HANDOFF.md` |
+| Interfaces with allowances: each fit tighter than about 10 mm, each intended contact or squeeze, each connection not yet drawn | `design.json`, `judgement.json` and `HANDOFF.md` |
+| Operating point and windows: the setpoints the trials passed at, with the passing and failing value on each side | Trial records, `preliminary-handoff.json` and `HANDOFF.md` |
+| Motion cases: the whole cycle, the displaced control and the path tolerance of each case | `design.json` and `judgement.json` (`layout-judgement@2`) |
+| Budgets with reserve: mass by subsystem, loaded voltage by duty | `requirements.json` (`design-criteria@1`) and `layout-verdict.json` |
+| Open risks, each closed by a design change or listed as a bench test with pass and fail numbers | `judgement.json` (`risks[]`) and `preliminary-handoff.json` |
+| Trials and replays, and which must be repeated on real parts | Trial records and `judgement.json` |
+| First work items, riskiest first | `preliminary-handoff.json` and `HANDOFF.md` |
 
-Detailed design keeps the handoff's frame and datums, stays inside its envelopes, allowances and reserves, and takes up every open risk and bench test. [Write the handoff note](../skills/frc-preliminary-design/references/commands.md#write-the-handoff-note)
+Detailed design ingests this snapshot with `npm run detailed:seed -- --design ID --from-preliminary VER` (or starts independently with `--standalone`), keeps the handoff's frame and datums, stays inside its envelopes, allowances and reserves, and tracks every open risk and bench test in `subsystem-ledger.json` and `bench-tests.json`. [Emit the handoff contract and note](../skills/frc-preliminary-design/references/commands.md#write-the-handoff-note)
