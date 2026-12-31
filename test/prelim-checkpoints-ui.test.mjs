@@ -15,6 +15,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 
+import {extractPreliminaryHandoff} from '../scripts/phase-contracts.mjs';
 import {
   PD1_SCHEMA,
   PD2_SCHEMA,
@@ -307,7 +308,10 @@ test('live API /__prelim/* serves state, enforces CSRF and --read-only 404, and 
   const api = createPrelimLiveHandler({projectRoot: proj.dir, release: '1.0'});
   assert.ok(api, 'live handler should initialize for project with preliminary releases');
 
-  const server = http.createServer((req, res) => api.handleRequest(req, res));
+  const server = http.createServer((req, res) => {
+    const idx = req.url.indexOf('/__prelim/');
+    return api.handleRequest(req, res, idx >= 0 ? req.url.slice(idx) : req.url);
+  });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     server.closeAllConnections?.();
@@ -496,4 +500,63 @@ test('prelim live API resolves published layout-verdict.json when cad records/ a
   assert.equal(r2.verdict, null);
   assert.equal(r2.readiness?.met, 1);
   assert.match(r2.readiness?.criteria?.[0]?.reasons?.[0] || '', /No issued layout verdict yet/);
+});
+
+test('PD3 handoff emission preserves envelope, mass, gateVerdict, and verdictFile from published layout-verdict.json when records/ are absent', async t => {
+  // Catches approving PD3 on a clean checkout (no gitignored cad/.../records/) stripping envelopesMm,
+  // budgets.massRangeKg, budgets.massLimits, origin.gateVerdict, and blockout.verdictFile.
+  const proj = makeSyntheticProject(t, {release: '1.0'});
+  const rel1 = path.join(proj.dir, 'cad', 'preliminary-design', 'releases', '1.0');
+  const pub1 = path.join(proj.dir, 'docs', 'preliminary-design', 'releases', '1.0');
+  mkdirSync(pub1, {recursive: true});
+
+  const publishedVerdict = {
+    ...proj.verdict,
+    envelope: {stowedHeightMm: 494, frameLengthMm: 671, frameWidthMm: 671},
+    weight: {rangeKg: [42.5, 46.6], limits: [{rule: 'limit.r103', status: 'pass'}]},
+  };
+  writeJson(path.join(pub1, 'layout-verdict.json'), publishedVerdict);
+  rmSync(path.join(rel1, 'records'), {recursive: true, force: true});
+
+  const api = createPrelimLiveHandler({projectRoot: proj.dir});
+  const server = http.createServer((req, res) => {
+    const idx = req.url.indexOf('/__prelim/');
+    return api.handleRequest(req, res, idx >= 0 ? req.url.slice(idx) : req.url);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  });
+  const {port} = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  const post = (route, payload) => fetch(`${base}${route}`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+
+  assert.equal((await post('/preliminary-design/releases/1.0/__prelim/pd1', {
+    actorKind: 'students', who: 'Mechanical Subteam', rationale: 'Layout reviewed.',
+  })).status, 200);
+  assert.equal((await post('/preliminary-design/releases/1.0/__prelim/pd2', {
+    actorKind: 'students', who: 'Mechanical Subteam', rationale: 'Trials reviewed.',
+  })).status, 200);
+  const pd3Res = await post('/preliminary-design/releases/1.0/__prelim/pd3', {
+    actorKind: 'mentor', who: 'Jordan Lee', rationale: 'Ready for handoff.', emitHandoff: true,
+  });
+  assert.equal(pd3Res.status, 200);
+  const pd3Body = await pd3Res.json();
+  assert.equal(pd3Body.handoff?.origin?.gateVerdict, 'layout-checked');
+  assert.equal(pd3Body.handoff?.envelopesMm?.stowedHeightMm, 494);
+  assert.deepEqual(pd3Body.handoff?.budgets?.massRangeKg, [42.5, 46.6]);
+  assert.equal(pd3Body.handoff?.budgets?.massLimits?.length, 1);
+  assert.equal(pd3Body.handoff?.blockout?.verdictFile, 'docs/preliminary-design/releases/1.0/layout-verdict.json');
+
+  // Control: mismatched issue in published layout-verdict.json must be rejected instead of cross-contaminating.
+  writeJson(path.join(pub1, 'layout-verdict.json'), {...publishedVerdict, issue: 'other-release-2.0'});
+  const rejected = extractPreliminaryHandoff({projectRoot: proj.dir, release: '1.0', inputsDir: rel1});
+  assert.equal(rejected.origin.gateVerdict, null);
+  assert.deepEqual(rejected.envelopesMm, {});
+  assert.equal(rejected.blockout.verdictFile, null);
 });

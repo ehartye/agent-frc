@@ -213,6 +213,7 @@ export function writePd1({
   release = null,
   releaseDir = null,
   prelimBase = 'cad/preliminary-design',
+  siteBase = 'docs/preliminary-design',
   actorKind,
   who,
   rationale,
@@ -226,7 +227,7 @@ export function writePd1({
   const judgementPath = path.join(dir, 'judgement.json');
   if (!existsSync(judgementPath)) throw Error(`Missing judgement.json in ${posix(path.relative(root, dir)) || '.'}.`);
   const judgement = readJson(judgementPath);
-  const verdictEntry = findIssuedVerdict(root, dir, judgement);
+  const verdictEntry = findIssuedVerdict(root, dir, judgement, {siteBase, release});
   const verdict = verdictEntry?.data ?? null;
 
   const objectives = Array.isArray(judgement?.narrative?.objectives) ? judgement.narrative.objectives : [];
@@ -289,6 +290,7 @@ export function writePd2({
   release = null,
   releaseDir = null,
   prelimBase = 'cad/preliminary-design',
+  siteBase = 'docs/preliminary-design',
   actorKind,
   who,
   rationale,
@@ -302,7 +304,7 @@ export function writePd2({
   const judgementPath = path.join(dir, 'judgement.json');
   if (!existsSync(judgementPath)) throw Error(`Missing judgement.json in ${posix(path.relative(root, dir)) || '.'}.`);
   const judgement = readJson(judgementPath);
-  const verdictEntry = findIssuedVerdict(root, dir, judgement);
+  const verdictEntry = findIssuedVerdict(root, dir, judgement, {siteBase, release});
   const verdict = verdictEntry?.data ?? null;
 
   const interactions = Array.isArray(verdict?.interactions)
@@ -390,6 +392,7 @@ export function writePd3({
   release = null,
   releaseDir = null,
   prelimBase = 'cad/preliminary-design',
+  siteBase = 'docs/preliminary-design',
   actorKind,
   who,
   rationale,
@@ -416,7 +419,7 @@ export function writePd3({
   }
 
   const judgement = readJsonOptional(path.join(dir, 'judgement.json'));
-  const verdictEntry = findIssuedVerdict(root, dir, judgement);
+  const verdictEntry = findIssuedVerdict(root, dir, judgement, {siteBase, release});
   const verdict = verdictEntry?.data ?? null;
   const reviewedRun = buildReviewedRun(root, judgement, verdict);
 
@@ -428,6 +431,7 @@ export function writePd3({
       release: release ?? path.basename(dir),
       inputsDir: dir,
       designName,
+      siteBase,
     });
     handoffPath = path.join(dir, 'preliminary-handoff.json');
     writeJsonAtomicLf(handoffPath, handoff);
@@ -521,18 +525,19 @@ export function main(args, {cwd = process.cwd(), log = console.log, error = cons
       return 0;
     }
     if (sub === 'pd1') {
-      const res = writePd1({projectRoot, release, actorKind: opts.actorKind, who: opts.who, rationale: opts.rationale, exploratory: Boolean(opts.exploratory)});
+      const res = writePd1({projectRoot, release, ...(opts.siteBase ? {siteBase: opts.siteBase} : {}), actorKind: opts.actorKind, who: opts.who, rationale: opts.rationale, exploratory: Boolean(opts.exploratory)});
       log(JSON.stringify(res.document, null, 2));
       return 0;
     }
     if (sub === 'pd2') {
-      const res = writePd2({projectRoot, release, actorKind: opts.actorKind, who: opts.who, rationale: opts.rationale, exploratory: Boolean(opts.exploratory)});
+      const res = writePd2({projectRoot, release, ...(opts.siteBase ? {siteBase: opts.siteBase} : {}), actorKind: opts.actorKind, who: opts.who, rationale: opts.rationale, exploratory: Boolean(opts.exploratory)});
       log(JSON.stringify(res.document, null, 2));
       return 0;
     }
     const res = writePd3({
       projectRoot,
       release,
+      ...(opts.siteBase ? {siteBase: opts.siteBase} : {}),
       actorKind: opts.actorKind,
       who: opts.who,
       rationale: opts.rationale,
