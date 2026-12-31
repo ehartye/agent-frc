@@ -273,7 +273,10 @@ test('binding value evidence survives import, refinement and export without wide
   const filters = {metric:sample.metric,target:0.3,margin:0.1,evidence:'observed'};
   const study = {schema:'workbench/v1',scenario:plan.request,filters};
   const serve = mock(r => r.matches[0].value_evidence = {[sample.metric]:[sample]});
+  assert.throws(()=>importStudy({...study,filters:{evidence:'observed'}},plan.candidate,''),/filters/);
   const concept = importStudy(study,plan.candidate,provider,serve);
+  const narrowed = importStudy({...study,scenario:{...study.scenario,evidence:'observed'}},plan.candidate,'');
+  assert.deepEqual(narrowed.request,concept.request);
   assert.equal(concept.status,'review');
   assert.deepEqual(concept.request.evidence_metrics,[sample.metric]);
   assert.equal(importStudy(study,plan.candidate,provider,mock()).status,'gap');

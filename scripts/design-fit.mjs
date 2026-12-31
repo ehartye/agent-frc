@@ -343,7 +343,7 @@ function checkMetadata({pins=[],filters={},refs=[],caseIndex},model) {
       ('extra' in filters && !(only(filters.extra,siblings) && Object.entries(filters.extra).every(([metric,v]) =>
         metric !== filters.metric && only(v,['target','margin']) && band(v)))) ||
       !['type','piece'].every(k => !(k in filters) || slug(filters[k])) ||
-      ('evidence' in filters && !kinds.includes(filters.evidence)) ||
+      ('evidence' in filters && (!filters.metric || !kinds.includes(filters.evidence))) ||
       ('basis' in filters && !['team','observer','inference','record'].includes(filters.basis)) ||
       (['metric','target','margin'].some(k => k in filters) &&
        !(slug(filters.metric) && band(filters)))) {
@@ -360,10 +360,10 @@ function checkMetadata({pins=[],filters={},refs=[],caseIndex},model) {
 
 function bindEvidence(request,filters,importing=false) {
   if (!filters.evidence) return;
-  const metrics = filters.metric ? [filters.metric,...Object.keys(filters.extra ?? {}).sort()] : undefined;
-  if (importing && !request.evidence) {
-    request.evidence = filters.evidence;
-    if (metrics) request.evidence_metrics = metrics;
+  const metrics = [filters.metric,...Object.keys(filters.extra ?? {}).sort()];
+  if (importing) {
+    request.evidence ??= filters.evidence;
+    request.evidence_metrics ??= metrics;
   }
   if (request.evidence !== filters.evidence || !isDeepStrictEqual(request.evidence_metrics,metrics))
     throw Error('Conflicting value evidence. Restart conceptual design with matching filters and scenario.');
