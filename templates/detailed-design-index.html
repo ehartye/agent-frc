@@ -4,28 +4,68 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Detailed designs</title>
+<link rel="stylesheet" href="fonts/fonts.css">
 <style>
-:root{--ink:#16202b;--muted:#566473;--paper:#f6f4ef;--card:#fff;--line:#d5d0c5;--go:#1d6b4f;--work:#8a5a00;--old:#5b6470;--warn:#9c2f1f}
-@media (prefers-color-scheme:dark){:root{--ink:#e9edf2;--muted:#a3afbd;--paper:#11161c;--card:#1a222b;--line:#33404d;--go:#6fd0a8;--work:#f0bd5e;--old:#a3afbd;--warn:#ff9a86}}
+:root{
+  --ink:#13263e;--muted:#4c6278;--paper:#f2f6f9;--card:#ffffff;--line:#c2d1dc;
+  --navy:#0f2447;--blue:#1850b5;--accent:#ff8c42;--orange:#ff9d5c;
+  --go:#0e6245;--work:#8a4018;--old:#4c6278;--warn:#932917;
+  --display:"Barlow Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;
+  --body:"Source Sans 3","Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-main{max-width:60rem;margin:0 auto;padding:1.5rem 1rem 3rem}
-h1{font-size:1.6rem;margin:0 0 .25rem}
-h2{font-size:1.05rem;margin:2rem 0 .5rem;color:var(--muted);font-weight:600}
-.lead{color:var(--muted);margin:0 0 1.5rem}
-.pair{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr))}
-.card{background:var(--card);border:1px solid var(--line);border-radius:.5rem;padding:1rem}
-.card h3{margin:.25rem 0;font-size:1.2rem;overflow-wrap:anywhere}
-.status{display:inline-block;font-size:.8rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
-.effective .status{color:var(--go)}.in-progress .status{color:var(--work)}.superseded .status,.withdrawn .status{color:var(--old)}
-.primary{border-width:2px;border-color:var(--go)}.primary.in-progress{border-color:var(--work)}
+body{margin:0;background-color:var(--paper);background-image:radial-gradient(rgba(15,36,71,.06) 1px,transparent 1px);background-size:24px 24px;color:var(--ink);font:16px/1.5 var(--body)}
+header.site-header{background:var(--navy);color:#ffffff;border-bottom:1px solid rgba(255,255,255,.12)}
+.site-bar{max-width:78rem;margin:0 auto;padding:0 clamp(14px,3vw,40px);min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:10px 20px;flex-wrap:wrap}
+.site-brand{display:inline-flex;white-space:nowrap;align-items:center;gap:.6rem;font:700 18px/1 var(--body);letter-spacing:-.025em;color:#ffffff;text-decoration:none}
+.site-context{font:500 .74rem var(--mono);color:#c6d8ec;letter-spacing:.02em}
+.pit-phase-switcher{background:#091833;border-top:1px solid rgba(255,255,255,.1);color:#dbe6f4}
+.pit-phase-switcher[hidden]{display:none!important}
+.pit-phase-bar{max-width:78rem;margin:0 auto;padding:6px clamp(14px,3vw,40px);display:flex;align-items:center;gap:8px;overflow-x:auto}
+.pit-phase-hub{display:inline-flex;align-items:center;padding:4px 9px;border-radius:3px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);color:#dbe6f4;text-decoration:none;font:700 .7rem var(--mono);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap}
+.pit-phase-list{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0}
+.pit-phase-item{display:inline-flex;align-items:center;gap:7px;padding:4px 10px;border-radius:3px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#dbe6f4;text-decoration:none;white-space:nowrap}
+.pit-phase-item[aria-current="page"],.pit-phase-item.is-active{background:rgba(255,255,255,.15);border-color:var(--accent);color:#ffffff}
+.pit-phase-name{font:700 .8rem var(--body)}
+.pit-phase-ver{font:500 .68rem var(--mono);color:#a9bfd8}
+.cp-pill{display:inline-flex;align-items:center;padding:1px 6px;border-radius:3px;font:700 .62rem var(--mono);letter-spacing:.04em;text-transform:uppercase;border:1px solid transparent;white-space:nowrap}
+.cp-pill--synced,.cp-pill--approved,.cp-pill--effective{background:rgba(52,211,153,.18);color:#a7f3d0;border-color:rgba(52,211,153,.42)}
+.cp-pill--upstream-advanced,.cp-pill--in-progress,.cp-pill--exploratory{background:rgba(251,191,36,.18);color:#fde68a;border-color:rgba(251,191,36,.42)}
+.cp-pill--return-open,.cp-pill--stale{background:rgba(248,113,113,.22);color:#fecaca;border-color:rgba(248,113,113,.5)}
+.cp-pill--standalone,.cp-pill--upcoming{background:rgba(255,255,255,.08);color:#cbd5e1;border-color:rgba(255,255,255,.18)}
+main{max-width:78rem;margin:0 auto;padding:1.5rem clamp(14px,3vw,40px) 3.2rem}
+h1,h2,h3{font-family:var(--display);color:var(--navy);line-height:1.08}
+h1{font-size:clamp(2rem,3.4vw,2.85rem);margin:0 0 .25rem;letter-spacing:-.02em}
+h2{font-size:1.4rem;margin:2rem 0 .6rem;color:var(--navy);font-weight:700}
+.lead{color:var(--muted);margin:0 0 1.4rem;max-width:74ch}
+.pair{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1rem 1.15rem;box-shadow:0 2px 8px rgba(15,36,71,.04)}
+.card h3{margin:.3rem 0;font-size:1.35rem;overflow-wrap:anywhere}
+.status{display:inline-block;padding:2px 7px;border-radius:3px;font:700 .72rem var(--mono);letter-spacing:.05em;text-transform:uppercase}
+.effective .status{background:#dcf3ea;color:var(--go);border:1px solid #96ccb4}
+.in-progress .status{background:#fae3ce;color:var(--work);border:1px solid #d79b68}
+.superseded .status,.withdrawn .status{background:#edf2f5;color:var(--old);border:1px solid #c2d1dc}
+.primary{border-width:2px;border-color:var(--go);border-left:5px solid var(--go)}
+.primary.in-progress{border-color:var(--accent);border-left:5px solid var(--accent)}
 .note{margin:.5rem 0 0;color:var(--muted);font-size:.92rem}
-.warning{margin:.5rem 0 0;color:var(--warn);font-weight:600;font-size:.92rem}
-ul{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
-a{color:inherit}
+.warning{margin:.5rem 0 0;color:var(--warn);font-weight:700;font-size:.92rem}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:.65rem}
+a{color:var(--blue)}
 </style>
 </head>
 <body>
+<header class="site-header">
+  <div class="site-bar">
+    <a class="site-brand" href="../index.html">Agent FRC · Detailed Design</a>
+    <span class="site-context">Pit Control Deck · Mechanical Readiness &amp; Releases</span>
+  </div>
+  <nav class="pit-phase-switcher" id="pit-phase-switcher" aria-label="Project phases" data-active-phase="detailed-design" data-base-path="../" hidden>
+    <div class="pit-phase-bar">
+      <div class="pit-phase-list" id="pit-phase-list"></div>
+    </div>
+  </nav>
+</header>
 <main>
 <h1>Detailed designs</h1>
 <p class="lead">The effective detailed design passed the mechanical-readiness review and was accepted in a reviewed change. An in-progress design passed its automated layout and mission checks and is still changing. Each design has one viewer, its design review.</p>
@@ -104,6 +144,33 @@ json('designs.json').then(async index=>{
   document.getElementById('archive-title').hidden=!rest.length;
   archive.replaceChildren(...rest.map(id=>card(index,id)));
 }).catch(()=>{document.getElementById('current').textContent='The design index could not be loaded.';});
+</script>
+<script>
+(function(){
+  if(typeof window==='undefined'||window.location.protocol==='file:')return;
+  var nav=document.getElementById('pit-phase-switcher'),list=document.getElementById('pit-phase-list');
+  if(!nav||!list)return;
+  function toneFor(raw){var s=String(raw||'').trim().toLowerCase();if(s==='synced'||s==='approved'||s==='effective')return s;if(s==='upstream advanced'||s==='upstream-advanced')return 'upstream-advanced';if(s==='return open'||s==='return-open')return 'return-open';if(s==='in-progress'||s==='exploratory'||s==='stale')return s;return 'standalone';}
+  function pill(text,tone){var sp=document.createElement('span');sp.className='cp-pill cp-pill--'+toneFor(tone);sp.textContent=String(text||'');return sp;}
+  fetch('../phases.json',{cache:'no-store'}).then(function(r){return r&&r.ok?r.json().catch(function(){return null;}):null;}).then(function(doc){
+    if(!doc||!Array.isArray(doc.phases))return;
+    var present=doc.phases.filter(function(p){return p&&p.present!==false&&p.href;});
+    if(present.length<2){nav.hidden=true;return;}
+    var bar=nav.querySelector('.pit-phase-bar');
+    if(bar&&!bar.querySelector('.pit-phase-hub')){var hub=document.createElement('a');hub.className='pit-phase-hub';hub.href='../index.html';hub.textContent='Project Hub';bar.insertBefore(hub,list);}
+    list.innerHTML='';
+    present.forEach(function(p){
+      var isAct=String(p.id).toLowerCase()==='detailed-design';
+      var a=document.createElement('a');a.className='pit-phase-item'+(isAct?' is-active':'');a.href='../'+String(p.href).replace(/^\.\//,'');a.setAttribute('data-phase-id',String(p.id||''));if(isAct)a.setAttribute('aria-current','page');
+      var nm=document.createElement('span');nm.className='pit-phase-name';nm.textContent=String(p.label||p.id||'');a.appendChild(nm);
+      if(p.version){var v=document.createElement('span');v.className='pit-phase-ver';v.textContent=String(p.version);a.appendChild(v);}
+      if(p.status)a.appendChild(pill(p.statusLabel||p.status,p.status));
+      var sync=p.syncState||p.contractSync||'';if(sync){var sp=pill(sync,sync);sp.setAttribute('data-sync-badge','true');a.appendChild(sp);}
+      list.appendChild(a);
+    });
+    nav.hidden=false;
+  }).catch(function(){});
+})();
 </script>
 </body>
 </html>

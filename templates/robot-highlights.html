@@ -4,8 +4,43 @@
 <title>{{title}} · Robot evidence</title>
 <style>
 {{themeFonts}}
-*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#f5f3eb;color:#152b30;font:1rem/1.5 "Source Sans 3",system-ui,sans-serif}header,main{max-width:68rem;margin:auto;padding:1rem clamp(1rem,4vw,3rem)}header{border-bottom:1px solid #839693}nav{display:flex;flex-wrap:wrap;gap:1.3rem}a{color:#005b5a;text-underline-offset:.18em;overflow-wrap:anywhere}h1,h2,h3{line-height:1.12;text-wrap:balance}h1{font:600 clamp(2.5rem,7vw,5rem)/1.03 Georgia,serif;margin:.2em 0}h2{font:600 clamp(1.8rem,5vw,2.6rem)/1.15 Georgia,serif}main>p{max-width:55rem}.role{font-size:1.3rem}.basis,small{color:#405957}.basis{text-transform:uppercase;letter-spacing:.07em;font-size:.8rem;font-weight:700}section{margin:3rem 0}article{padding:1.2rem 0;border-top:2px solid #476b63}article h3{font-size:1.55rem;margin:.4rem 0}article p{max-width:56rem;margin:.45rem 0}table{width:100%;border-collapse:collapse}th,td{vertical-align:top;text-align:left;padding:.7rem .55rem;border-bottom:1px solid #b4c1b9;overflow-wrap:anywhere}figure{margin:1.3rem 0}figure img,video{display:block;max-width:100%;max-height:70vh;background:#132325}figcaption{padding:.6rem 0}a:focus-visible{outline:3px solid #ae541f;outline-offset:2px}@media(max-width:35rem){th,td{padding:.5rem .25rem}table{font-size:.9rem}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-</style></head><body class="robot-showcase"><header><nav aria-label="Page sections">{{labLink}}<a href="#results">Results</a>{{buildLink}}{{mediaLink}}{{campaignLink}}</nav></header>
+:root{--ink:#13263e;--muted:#4c6278;--paper:#f2f6f9;--card:#ffffff;--line:#c2d1dc;--navy:#0f2447;--blue:#1850b5;--accent:#ff8c42;--good:#0e6245;--display:"Barlow Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;--body:"Source Sans 3","Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background-color:var(--paper);background-image:radial-gradient(rgba(15,36,71,.06) 1px,transparent 1px);background-size:24px 24px;color:var(--ink);font:1rem/1.5 var(--body)}
+header.site-header{background:var(--navy);color:#ffffff;border-bottom:3px solid var(--accent)}
+.site-bar{max-width:72rem;margin:auto;padding:.75rem clamp(1rem,4vw,2.5rem);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 1.4rem}
+.site-bar nav{display:flex;flex-wrap:wrap;gap:1.1rem}
+.site-bar a{color:#dbe8f8;text-decoration:none;font:600 .9rem var(--body)}
+.site-bar a:hover{color:var(--accent);text-decoration:underline}
+.pit-phase-switcher{background:#091833;border-top:1px solid rgba(255,255,255,.1);color:#dbe6f4}
+.pit-phase-switcher[hidden]{display:none!important}
+.pit-phase-bar{max-width:72rem;margin:0 auto;padding:6px clamp(1rem,4vw,2.5rem);display:flex;align-items:center;gap:8px;overflow-x:auto}
+.pit-phase-hub{display:inline-flex;align-items:center;padding:4px 9px;border-radius:3px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);color:#dbe6f4;text-decoration:none;font:700 .7rem var(--mono);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap}
+.pit-phase-list{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0}
+.pit-phase-item{display:inline-flex;align-items:center;gap:7px;padding:4px 10px;border-radius:3px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#dbe6f4;text-decoration:none;white-space:nowrap}
+.pit-phase-item[aria-current="page"],.pit-phase-item.is-active{background:rgba(255,255,255,.15);border-color:var(--accent);color:#ffffff}
+.pit-phase-name{font:700 .8rem var(--body)}.pit-phase-ver{font:500 .68rem var(--mono);color:#a9bfd8}
+.cp-pill{display:inline-flex;align-items:center;padding:1px 6px;border-radius:3px;font:700 .62rem var(--mono);letter-spacing:.04em;text-transform:uppercase;border:1px solid transparent;white-space:nowrap}
+.cp-pill--synced,.cp-pill--approved,.cp-pill--effective{background:rgba(52,211,153,.18);color:#a7f3d0;border-color:rgba(52,211,153,.42)}
+.cp-pill--upstream-advanced,.cp-pill--in-progress,.cp-pill--exploratory{background:rgba(251,191,36,.18);color:#fde68a;border-color:rgba(251,191,36,.42)}
+.cp-pill--return-open,.cp-pill--stale{background:rgba(248,113,113,.22);color:#fecaca;border-color:rgba(248,113,113,.5)}
+.cp-pill--standalone,.cp-pill--upcoming{background:rgba(255,255,255,.08);color:#cbd5e1;border-color:rgba(255,255,255,.18)}
+main{max-width:72rem;margin:auto;padding:1.5rem clamp(1rem,4vw,2.5rem) 3.2rem}
+a{color:var(--blue);text-underline-offset:.18em;overflow-wrap:anywhere}
+h1,h2,h3{font-family:var(--display);color:var(--navy);line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(2.4rem,5.5vw,4.1rem);margin:.15em 0}
+h2{font-size:clamp(1.65rem,3.6vw,2.35rem);margin:0 0 .7rem}
+main>p{max-width:60rem}.role{font-size:1.2rem;color:var(--muted)}
+.basis,small{color:var(--muted)}.basis{display:inline-block;padding:2px 7px;border-radius:3px;background:#eaf2fb;color:var(--blue);border:1px solid #9fc0e6;font:700 .74rem var(--mono);text-transform:uppercase;letter-spacing:.06em}
+section{margin:2.4rem 0;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1.25rem 1.4rem;box-shadow:0 2px 8px rgba(15,36,71,.04)}
+article{padding:1.1rem 0;border-top:2px solid var(--line)}article:first-of-type{border-top:0;padding-top:.2rem}
+article h3{font-size:1.45rem;margin:.4rem 0}article p{max-width:60rem;margin:.4rem 0}
+table{width:100%;border-collapse:collapse}th,td{vertical-align:top;text-align:left;padding:.7rem .55rem;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+thead th{font:700 .72rem var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);background:#eef4f9}
+figure{margin:1.2rem 0}figure img,video{display:block;max-width:100%;max-height:70vh;background:var(--navy);border-radius:4px}figcaption{padding:.6rem 0;color:var(--muted)}
+a:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+@media(max-width:35rem){th,td{padding:.5rem .25rem}table{font-size:.9rem}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head><body class="robot-showcase"><header class="site-header"><div class="site-bar"><nav aria-label="Page sections">{{labLink}}<a href="#results">Results</a>{{buildLink}}{{mediaLink}}{{campaignLink}}</nav></div>{{phaseSwitcher}}</header>
 <main><h1>{{title}}</h1><p class="role">{{role}}</p><p>{{revisionLabel}} <strong>{{revision}}</strong></p>
 {{model}}<section id="results"><h2>Results and limits</h2>{{results}}</section>
 {{buildSection}}{{media}}{{campaign}}{{workflow}}</main><script>
@@ -31,4 +66,4 @@ document.addEventListener('click', event => {
     video.load();
   }
 });
-</script></body></html>
+</script>{{phaseSwitcherScript}}</body></html>

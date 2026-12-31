@@ -22,6 +22,8 @@ import {gateLine, stageGate, writeGate} from './stage-gate.mjs';
 import {architectureName, designStatuses, detailedTitle, draftOf, releaseId, stateOf, versionOf} from './design-status.mjs';
 import {checkProject, detailedWhere, primaryView, readinessSummary} from './design-publication.mjs';
 import {benchFile, effectiveGate, summary as benchSummary, summaryText as benchText} from './bench-tests.mjs';
+import {readDetailedCheckpoints, validateDetailedCheckpointGate} from './detailed-checkpoints.mjs';
+import {enhanceDetailedReviewHtml} from './detailed-workbench-page.mjs';
 import {resolveKernelCliPython} from './game-runtime.mjs';
 import {receiptIdentity, verdictIdentity} from './physics-identity.mjs';
 import {readJson as readJsonFile, sha256 as sha} from './lib/io-utils.mjs';
@@ -241,6 +243,10 @@ export function stageInProgress({project, design, designName, inputs, preliminar
     missionCases = missions.missionCases ?? [];
   }
   if (existsSync(handoffPath)) out.set('preliminary-handoff.json', readFileSync(handoffPath));
+  const cpIndexPath = path.join(source, 'checkpoints', 'index.json');
+  const ledgerPath = path.join(source, 'subsystem-ledger.json');
+  if (existsSync(cpIndexPath)) out.set('checkpoints.json', readFileSync(cpIndexPath));
+  if (existsSync(ledgerPath)) out.set('subsystem-ledger.json', readFileSync(ledgerPath));
   const record = {schema: designSchema, design, issue,
     preliminary: isStandalone ? {mode: 'standalone', handoff: 'preliminary-handoff.json'} : {release: effPreliminary},
     fusion: {archiveSha256: replay.archiveSha256, stepSha256: replay.stepSha256, configuration: replay.configuration, ...(replay.revision ? {revision: replay.revision} : {})},
@@ -251,6 +257,22 @@ export function stageInProgress({project, design, designName, inputs, preliminar
   // The bench tests handed over by the preliminary design, published beside the review. A draft is not held to them.
   const bench = effectiveGate(project, design, {preliminary: effPreliminary, file: path.join(source, benchFile), ...folders});
   if (bench.record) out.set(benchFile, readFileSync(path.join(source, benchFile)));
+  // Enhance full review HTML with the Detailed Pit Control Deck workbench (stub HTML without </head> stays verbatim).
+  const rawHtml = out.get('index.html').toString('utf8');
+  const cpState = existsSync(cpIndexPath) ? readDetailedCheckpoints({projectRoot: project, design, designDir: source}) : null;
+  const ledgerDoc = existsSync(ledgerPath) ? readJson(ledgerPath) : null;
+  const verdictDoc = out.has('layout-verdict.json') ? JSON.parse(out.get('layout-verdict.json').toString('utf8')) : null;
+  const enhancedHtml = enhanceDetailedReviewHtml(rawHtml, {
+    designId: design,
+    designRecord: record,
+    checkpoints: cpState,
+    ledger: ledgerDoc,
+    handoff: handoffDoc,
+    benchTests: bench.record ?? null,
+    verdict: verdictDoc,
+    readiness: null,
+  });
+  if (enhancedHtml !== rawHtml) out.set('index.html', Buffer.from(enhancedHtml, 'utf8'));
   if (bench.record) notes.push('bench tests: ' + benchText(benchSummary(bench.record)) + (bench.problems.length ? '. Before effective: ' + bench.problems.length + ' to resolve (bench-tests.mjs check).' : '.'));
   else if (bench.problems.length) notes.push(bench.problems[0]);
   const dir = path.join(at.tree, 'designs', design), replaced = existsSync(dir), before = existsSync(at.indexFile) ? readFileSync(at.indexFile) : null;
@@ -329,6 +351,14 @@ export function markEffective({project, design, designName, readiness, benchTest
   // Bench tests as records: every before-build test has a passing result, every on-robot test an owner and a plan.
   const bench = effectiveGate(project, design, {...(named(benchTests) ? {file: path.resolve(project, benchTests)} : {}), ...folders});
   check(!bench.problems.length, sentence(described(index, design)) + ' cannot be effective until its bench tests are resolved:\n' + bench.problems.map(p => '  - ' + p).join('\n'));
+  // When checkpoints/index.json exists in the design inputs, require passing human-approved DD1-DD3 checkpoints.
+  const inputsDir = existsSync(recordFile) && readJson(recordFile).check?.project
+    ? path.resolve(at.project, readJson(recordFile).check.project)
+    : path.join(at.inputs, design);
+  if (existsSync(path.join(inputsDir, 'checkpoints', 'index.json'))) {
+    const cpGate = validateDetailedCheckpointGate({projectRoot: at.project, design, designDir: inputsDir, readiness: review});
+    check(cpGate.ok, sentence(described(index, design)) + ' cannot be effective until DD1-DD3 checkpoints are approved:\n' + cpGate.errors.map(e => '  - ' + e).join('\n'));
+  }
   // The stage gate: the full layout check, run here on the committed design. An earlier receipt is never taken for it.
   // A design recorded from its review alone has no layout of its own to check.
   const hasLayoutEvidence = existsSync(path.join(dir, 'layout-verdict.json')) || existsSync(path.join(dir, 'receipt.json'));
@@ -575,7 +605,27 @@ export function refreshView({project, design, inputs, ...folders}) {
   }
 
   check(existsSync(htmlPath), 'Detailed design input is missing review HTML at ' + htmlPath);
-  writeFileAtomic(path.join(dir, 'index.html'), readFileSync(htmlPath));
+  const rawHtml = readFileSync(htmlPath, 'utf8');
+  const cpIndexPath = path.join(source, 'checkpoints', 'index.json');
+  const ledgerPath = path.join(source, 'subsystem-ledger.json');
+  const handoffPath = path.join(source, 'preliminary-handoff.json');
+  const readinessPath = path.join(dir, 'readiness.json');
+  const benchPath = path.join(source, benchFile);
+  const verdictPathPub = path.join(dir, 'layout-verdict.json');
+  const enhancedHtml = enhanceDetailedReviewHtml(rawHtml, {
+    designId: design,
+    designRecord: record,
+    checkpoints: existsSync(cpIndexPath) ? readDetailedCheckpoints({projectRoot: project, design, designDir: source}) : null,
+    ledger: existsSync(ledgerPath) ? readJson(ledgerPath) : null,
+    handoff: existsSync(handoffPath) ? readJson(handoffPath) : null,
+    benchTests: existsSync(benchPath) ? readJson(benchPath) : null,
+    verdict: existsSync(verdictPathPub) ? readJson(verdictPathPub) : null,
+    readiness: existsSync(readinessPath) ? readJson(readinessPath) : null,
+  });
+  writeFileAtomic(path.join(dir, 'index.html'), enhancedHtml);
+  if (existsSync(cpIndexPath)) writeFileAtomic(path.join(dir, 'checkpoints.json'), readFileSync(cpIndexPath));
+  if (existsSync(ledgerPath)) writeFileAtomic(path.join(dir, 'subsystem-ledger.json'), readFileSync(ledgerPath));
+  if (existsSync(handoffPath)) writeFileAtomic(path.join(dir, 'preliminary-handoff.json'), readFileSync(handoffPath));
   if (existsSync(scenePath)) writeFileAtomic(path.join(dir, 'review-scene.json.gz'), readFileSync(scenePath));
   writeFileAtomic(path.join(at.tree, 'index.html'), readFileSync(catalog));
   if (!existsSync(path.join(at.tree, 'fonts'))) cpSync(fonts, path.join(at.tree, 'fonts'), {recursive: true});
