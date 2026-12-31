@@ -162,7 +162,7 @@ function parse(doc) {
   if(typeof doc.id!=='string'||!/^[a-z0-9][a-z0-9._-]*$/.test(doc.id))fail('id','use lower-case letters, digits, dot, dash or underscore.');
   for(const k of ['name','basis'])if(!text(doc[k]))fail(k,'supply a non-empty string.');
 
-  const b=fields(doc.body,'body',['frameLength','frameWidth','bumper','stowedHeight','maxHeight','maxReach'],['groundClearance','frameProfile']);
+  const b=fields(doc.body,'body',['frameLength','frameWidth','bumper','stowedHeight','maxHeight','maxReach'],['groundClearance','frameProfile','bellyPackaging']);
   const body=Object.fromEntries(['frameLength','frameWidth','bumper','stowedHeight','maxHeight','maxReach']
     .map(k=>[k,quantity(b[k],'body.'+k)]));
   if(b.groundClearance!==undefined)body.groundClearance=quantity(b.groundClearance,'body.groundClearance');
@@ -171,6 +171,10 @@ function parse(doc) {
     try{framePlan(body.frameLength,body.frameWidth,b.frameProfile,body.bumper,1000);}
     catch(e){fail('body.frameProfile',e.message);}
   }
+  const bellyPackaging=b.bellyPackaging===undefined?'standard':b.bellyPackaging;
+  if(bellyPackaging!=='standard'&&bellyPackaging!=='between-modules')
+    fail('body.bellyPackaging','use standard or between-modules.');
+  body.bellyPackaging=bellyPackaging;
 
   let mass=null;
   if(doc.mass!==undefined){
@@ -195,6 +199,11 @@ function parse(doc) {
         : topSpeed;
   const drive={type:driveType,topSpeed,strafeSpeed,
     accel:quantity(d.accel,'drive.accel'),rotation:quantity(d.rotation,'drive.rotation')};
+  if(body.bellyPackaging==='between-modules'){
+    if(driveType!=='swerve')fail('body.bellyPackaging','"between-modules" requires drive.type "swerve" (got '+driveType+').');
+    if(body.frameLength<0.50-1e-9||body.frameWidth<0.50-1e-9)
+      fail('body.bellyPackaging','"between-modules" requires frameLength >= 0.50 m and frameWidth >= 0.50 m.');
+  }
 
   const span=f=>(f==='front'||f==='back'?body.frameWidth:body.frameLength)+2*body.bumper;
   const ids=new Set();
@@ -224,10 +233,12 @@ function parse(doc) {
       secondsPerPiece:quantity(p.secondsPerPiece,path+'.secondsPerPiece'),requiresStop:flag(p.requiresStop,path+'.requiresStop')};
   });
 
-  const s=fields(doc.storage,'storage',['capacity','transferTime'],['expandedHeight','expandedReach']);
+  const s=fields(doc.storage,'storage',['capacity','transferTime'],['expandedHeight','expandedReach','bumperContainment']);
   if(!object(s.capacity)||!Object.keys(s.capacity).length)fail('storage.capacity','map each piece type to a capacity quantity.');
+  const bumperContainment=s.bumperContainment===undefined?false:flag(s.bumperContainment,'storage.bumperContainment');
   const storage={capacity:Object.fromEntries(Object.entries(s.capacity).map(([k,q])=>[k,quantity(q,'storage.capacity.'+k)])),
-    transferTime:quantity(s.transferTime,'storage.transferTime')};
+    transferTime:quantity(s.transferTime,'storage.transferTime'),
+    bumperContainment};
   if(s.expandedHeight!==undefined){
     const expandedHeight=quantity(s.expandedHeight,'storage.expandedHeight');
     if(expandedHeight<body.stowedHeight-1e-6)fail('storage.expandedHeight','must be at least body.stowedHeight.');
@@ -244,9 +255,26 @@ function parse(doc) {
   const outputs=doc.outputs.map((p,i)=>{
     const path='outputs['+i+']', kind=p?.kind;
     if(kind!=='place'&&kind!=='ranged')fail(path+'.kind','use place or ranged.');
-    fields(p,path,['id','face','kind','pieces','secondsPerPiece','requiresStop','successFraction',kind]);
+    fields(p,path,['id','kind','pieces','secondsPerPiece','requiresStop','successFraction',kind],['face','faces']);
     port(p,path);
-    const out={id:p.id,face:face(p.face,path+'.face'),kind,pieces:pieces(p.pieces,path+'.pieces'),
+    let primaryFace, facesList;
+    if(p.faces!==undefined){
+      if(!Array.isArray(p.faces)||p.faces.length<1||p.faces.length>2)
+        fail(path+'.faces','list 1 or 2 distinct robot faces.');
+      facesList=p.faces.map((f,j)=>face(f,path+'.faces['+j+']'));
+      if(new Set(facesList).size!==facesList.length)fail(path+'.faces','faces must be distinct.');
+      if(p.face!==undefined){
+        const f=face(p.face,path+'.face');
+        if(f!==facesList[0])fail(path+'.face','must match faces[0] ("'+facesList[0]+'") when both face and faces are given.');
+      }
+      primaryFace=facesList[0];
+    } else if(p.face!==undefined){
+      primaryFace=face(p.face,path+'.face');
+      facesList=[primaryFace];
+    } else {
+      fail(path+'.face','supply face or faces.');
+    }
+    const out={id:p.id,face:primaryFace,faces:facesList,kind,pieces:pieces(p.pieces,path+'.pieces'),
       secondsPerPiece:quantity(p.secondsPerPiece,path+'.secondsPerPiece'),requiresStop:flag(p.requiresStop,path+'.requiresStop'),
       successFraction:quantity(p.successFraction,path+'.successFraction')};
     const sub=path+'.'+kind;
@@ -352,7 +380,8 @@ export function compileConceptBot(doc) {
       id:doc.id,digest:createHash('sha256').update(canonical(doc)).digest('hex'),
       drive:c.drive,
       body:{frameLength:body.frameLength,frameWidth:body.frameWidth,bumper:body.bumper,
-        stowedHeight:body.stowedHeight,maxHeight:body.maxHeight,maxReach:body.maxReach},
+        stowedHeight:body.stowedHeight,maxHeight:body.maxHeight,maxReach:body.maxReach,
+        bellyPackaging:body.bellyPackaging},
       mass:c.mass,inputs:c.inputs,storage:c.storage,outputs:c.outputs,concurrency:c.concurrency,
       ...(c.endgame===undefined?{}:{endgame:c.endgame}),
     },

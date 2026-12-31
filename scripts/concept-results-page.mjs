@@ -4,6 +4,7 @@
 import {writeFileSync} from 'node:fs';
 import {BRAND_ICON,BRAND_MARK} from './brand-mark.mjs';
 import {inlineThemeFonts} from './theme-fonts.mjs';
+import {computeCoLeaders} from './concept-select.mjs';
 
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=n=>Number.isFinite(n)?String(Number(n.toFixed(3))):'—';
@@ -37,6 +38,8 @@ th,td{border-bottom:1px solid #e4ecef;padding:8px 12px;text-align:left;vertical-
 tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
 tbody tr:hover{background:#f3f8fb}
 #fragility{background:var(--warn-bg);border-left:5px solid var(--warn-edge);padding:10px 14px;margin:1rem 0}#fragility ul{margin:.3rem 0 0;padding-left:1.2rem}
+#pareto-co-leaders{background:var(--warn-bg);border:1px solid var(--warn-edge);border-left:5px solid var(--warn);border-radius:4px;padding:12px 14px;margin:1rem 0}
+#pareto-co-leaders h2{margin:0 0 .35rem;font-size:1.15rem;color:var(--warn)}
 .sweeps{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px}
 figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
 svg{display:block;width:100%;height:auto}svg text{fill:var(--muted);font:11px var(--body)}
@@ -301,6 +304,13 @@ Each variant below changes one assumed quantity and puts another candidate first
   }).join('\n');
   const invalid=(results.invalidVariants??[]).length?`<h2>Variants not played</h2><ul>${results.invalidVariants.map(v=>`<li><code>${esc(v.id)}</code>: ${esc(v.error)}</li>`).join('')}</ul>`:'';
   const open=results.native && results.status==='open';
+  const coLeaders=computeCoLeaders(results);
+  const coLeaderBanner=results.leaderSeparatedFromRunnerUp===false && coLeaders.length
+    ? `<section id="pareto-co-leaders" role="alert"><h2>UNDECIDED — PARETO CO-LEADERS</h2>
+<p>The top candidate (<strong>${esc(leader?.id??'—')}</strong>) is not statistically separated from the runner-up beyond paired seed noise. Compare these co-leaders using buildability tie-breakers before selecting:</p>
+<div class="scroll"><table><thead><tr><th>Candidate</th><th class="n">Mean margin</th><th class="n">Worst margin</th><th class="n">Mean RP</th><th class="n">Features</th><th>Turret</th><th class="n">Mass max (lb)</th></tr></thead>
+<tbody>${coLeaders.map(c=>`<tr><th scope="row">${esc(c.id)}</th><td class="n">${num(c.meanMargin)}</td><td class="n">${num(c.worstMargin)}</td><td class="n">${num(c.meanRp)}</td><td class="n">${num(c.featureCount)}</td><td>${yes(c.turret)}</td><td class="n">${num(c.massLbMax)}</td></tr>`).join('\n')}</tbody></table></div></section>`
+    : '';
   const heading=open?`<p role="alert"><strong>Native comparison still open.</strong> ${esc(results.reason)}</p>`:
     `<p>First by the ranking: <strong>${esc(leader?.id??'—')}</strong>${decided?' — decided '+decided:''}. The ranking is a recommendation; the student selects the concept and records why.</p>`;
   const unmodeled=(results.native?.openAxes??[]).length?`<h2>Assumptions still open</h2><ul>${results.native.openAxes
@@ -349,6 +359,7 @@ ${backCta}
 <p>Study <code>${esc(results.study?.file??'')}</code> · ${results.plannedMatches??'—'} matches · focal side ${esc(results.side??'')} · ${studyEnginePill}</p>
 ${rateLimitLine}
 ${heading}
+${coLeaderBanner}
 ${banner}
 ${ecoWarningBanner}
 <h2>Ranking</h2>

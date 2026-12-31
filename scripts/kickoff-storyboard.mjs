@@ -305,6 +305,7 @@ export function loadKickoffCheckpoints({
   const metaEntry = readJsonWithHash(discoverFile(metaReportFile, kickoffDir, ['meta-matrix.json', 'meta-report.json', 'meta-discovery.json']));
   const roleEntry = readJsonWithHash(discoverFile(roleSelectionFile, kickoffDir, ['role-selection.json']));
   const poolEntry = readJsonWithHash(discoverFile(candidatePoolFile, kickoffDir, ['candidate-pool.json']));
+  const coverageEntry = readJsonWithHash(discoverFile(null, kickoffDir, ['morphological-coverage.json']));
   const selectionEntry = readJsonWithHash(discoverFile(selectionFile, kickoffDir, ['concept-selection.json']));
 
   // Verify SHA-256 upstream pointers directly on read.
@@ -487,6 +488,7 @@ export function loadKickoffCheckpoints({
     metaReport: metaEntry?.doc ?? null,
     roleSelection: roleEntry?.doc ?? null,
     candidatePool: poolEntry?.doc ?? null,
+    morphologicalCoverage: coverageEntry?.doc ?? null,
     selection: selectionEntry?.doc ?? null,
     narrativesStaleReasons: narrativesStale,
     files: {
@@ -497,6 +499,7 @@ export function loadKickoffCheckpoints({
       metaReport: metaEntry?.file ?? null,
       roleSelection: roleEntry?.file ?? null,
       candidatePool: poolEntry?.file ?? null,
+      morphologicalCoverage: coverageEntry?.file ?? null,
       selection: selectionEntry?.file ?? null,
     },
     hashes: {
@@ -507,6 +510,7 @@ export function loadKickoffCheckpoints({
       metaReport: metaEntry?.sha256 ?? null,
       roleSelection: roleEntry?.sha256 ?? null,
       candidatePool: poolEntry?.sha256 ?? null,
+      morphologicalCoverage: coverageEntry?.sha256 ?? null,
       selection: selectionEntry?.sha256 ?? null,
     },
     checkpoints: {cp1, cp2, cp3a, cp3b, cp4},
@@ -704,7 +708,7 @@ export function resolveDefaultActiveCheckpoint(state, {hasCp4Section = null} = {
   const present = {
     cp1: Boolean(state.motionCatalog || state.motionScope),
     cp2: Boolean(state.motionNarratives || state.archetypes),
-    cp3: Boolean(state.metaReport || state.roleSelection || state.candidatePool),
+    cp3: Boolean(state.metaReport || state.roleSelection || state.candidatePool || state.morphologicalCoverage),
     cp4: hasCp4Section != null ? Boolean(hasCp4Section) : Boolean(state.selection),
   };
   const available = state.steps.filter(s => present[s.id]);
@@ -735,7 +739,7 @@ export function renderCheckpointStepperHtml(state, {hasCp4Section = null, active
   const sectionPresent = {
     cp1: Boolean(state.motionCatalog || state.motionScope),
     cp2: Boolean(state.motionNarratives || state.archetypes),
-    cp3: Boolean(state.metaReport || state.roleSelection || state.candidatePool),
+    cp3: Boolean(state.metaReport || state.roleSelection || state.candidatePool || state.morphologicalCoverage),
     cp4: hasCp4Section != null ? Boolean(hasCp4Section) : Boolean(state.selection),
   };
   const resolvedActive = activeCp && sectionPresent[activeCp]
@@ -1142,8 +1146,8 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = [], is
 }
 
 export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 'replays/index.html', allRuns = [], isHidden = false} = {}) {
-  const {metaReport, roleSelection, candidatePool, checkpoints} = state;
-  if (!metaReport && !roleSelection && !candidatePool) return '';
+  const {metaReport, roleSelection, candidatePool, morphologicalCoverage, checkpoints} = state;
+  if (!metaReport && !roleSelection && !candidatePool && !morphologicalCoverage) return '';
   const {cp3a, cp3b} = checkpoints;
   const runById = new Map((Array.isArray(allRuns) ? allRuns : []).filter(r => r?.id).map(r => [String(r.id), r]));
 
@@ -1326,6 +1330,42 @@ export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 
           </div>`
         : '');
 
+  const coverageHtml = morphologicalCoverage && morphologicalCoverage.schema === 'agent-frc/morphological-coverage@1'
+    ? (() => {
+        const axes = morphologicalCoverage.axes || {};
+        const fmtCounts = obj => Object.entries(obj || {}).map(([k, v]) => `<code>${esc(k)}</code>: ${esc(v)}`).join(' · ');
+        const axisRows = [
+          ['Clearance height', fmtCounts(axes.clearance)],
+          ['Moving-shot / aiming', fmtCounts(axes.aiming)],
+          ['Scoring face symmetry', fmtCounts(axes.scoringFaces)],
+          ['Storage packaging', fmtCounts(axes.packaging)],
+          ['Endgame', fmtCounts(axes.endgame)],
+        ].map(([label, counts]) => `<tr><th scope="row">${esc(label)}</th><td>${counts || '—'}</td></tr>`).join('\n');
+        const gaps = Array.isArray(morphologicalCoverage.missingHighValue) ? morphologicalCoverage.missingHighValue : [];
+        const gapsHtml = gaps.length
+          ? `<ul class="cp-dr-list">${gaps.map(g => `<li><span class="cp-pill ${g.priority === 'high' ? 'cp-pill--exploratory' : 'cp-pill--next'}">${esc(String(g.priority || 'info').toUpperCase())}</span> <strong>${esc(g.label)}</strong> — ${esc(g.rationale)}</li>`).join('\n')}</ul>`
+          : '<p class="muted" style="margin:.4rem 0 0">All high-value morphological cells are populated.</p>';
+        return `<div id="cp3b-coverage" data-cp-subnav="Coverage (${morphologicalCoverage.conceptCount ?? 0})" data-checkpoint="cp3b" style="margin-top:1.2rem">
+          <div class="cp-section-head" style="margin-bottom:.4rem">
+            <div>
+              <p class="eyebrow">CP3b · Morphological Completeness Check</p>
+              <h3>Morphological Coverage (${esc(morphologicalCoverage.conceptCount ?? 0)} concepts)</h3>
+            </div>
+            <div class="cp-tags" style="align-items:center">
+              <span class="cp-pill ${morphologicalCoverage.complete ? 'cp-pill--approved' : 'cp-pill--exploratory'}">${morphologicalCoverage.complete ? 'NO HIGH GAPS' : `${gaps.length} GAP(S)`}</span>
+            </div>
+          </div>
+          <div style="overflow-x:auto">
+            <table class="opp-table" id="morphological-coverage-table">
+              <thead><tr><th>Axis</th><th>Populated counts</th></tr></thead>
+              <tbody>${axisRows}</tbody>
+            </table>
+          </div>
+          ${gapsHtml}
+        </div>`;
+      })()
+    : '';
+
   const metaCount = (metaReport?.pressures || []).length;
   return `<section class="cp-section cp-panel" id="cp3-role-candidates" data-checkpoint="cp3" data-cp-panel="cp3" role="tabpanel" aria-labelledby="cp-tab-cp3"${isHidden ? ' hidden' : ''}>
     <div class="cp-section-head">
@@ -1338,6 +1378,7 @@ export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 
     ${metaCardsHtml ? `<div class="cp-meta-grid" id="cp3-meta" data-cp-subnav="Meta Leaderboards (${metaCount})">${metaCardsHtml}</div>` : ''}
     ${roleHtml}
     ${poolHtml}
+    ${coverageHtml}
   </section>`;
 }
 

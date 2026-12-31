@@ -110,13 +110,14 @@ Margin is paid alliance points minus opponent points. A variant produces a physi
 
 The ranking covers the base candidates only. It orders them by mean margin across the contexts, then by worst margin, then by ID. `leaderDecidedBy` says which of the three put the leader first. Each row also gives the margin in every context and the maximum regret: the largest gap to the best base candidate in the same context.
 
-Each candidate carries nine cost signals, read from its document:
+Each candidate carries ten cost signals, read from its document:
 
 | Signal | Meaning |
 | --- | --- |
 | `driveType` | Authored `drive.type` (defaults to `"swerve"`; displayed in the results page `Drive` column to highlight `differential`/`tank`, `mecanum`, or `other` alongside `swerve`) |
 | `massLbMax` | The upper end of its mass range, including the 75–95% default |
-| `inputPorts`, `outputPorts` | How many ports of each kind |
+| `inputPorts`, `outputPorts` | How many ports of each kind (a two-face output port still counts as `1` output port) |
+| `multiFaceOutput` | Whether any output port declares two distinct faces (`outputs[].faces`) |
 | `ranged` | Whether any output is ranged |
 | `turret`, `adjustableElevation`, `firesWhileMoving` | Whether any ranged output has a turret, an elevation range or fires while moving |
 | `assumedShare` | The share of its labelled numbers that are labelled `assumed` |
@@ -169,7 +170,7 @@ Run it from the project root. The results file and the output folder must be ins
 **`concept-selection.json`** (`agent-frc/concept-selection@1`) holds:
 - pins to the results file and the selected concept;
 - the selected ID, the basis and the study ID as `scenarioId`;
-- whether the selection was first, Pareto and fragile, with the leader, `leaderDecidedBy` and the flips;
+- whether the selection was first, Pareto and fragile, with the leader, `leaderDecidedBy`, `statisticalStatus` (`"separated-leader"` or `"pareto-co-leaders"`), `coLeaders` (populated side-by-side with buildability tie-breakers when `leaderSeparatedFromRunnerUp === false`), and the flips;
 - `ratePremises`: `written`, `none — not competitive at base` or `none — no worse-side break-even within the sweeps`; `notBounded`, the quantities whose only break-even lies on their better side; and for a candidate behind the leader, `overtakes`: where each sweep would match or overtake it;
 - the ranking snapshot, the scope and the list of premise files.
 
@@ -178,6 +179,8 @@ Run it from the project root. The results file and the output folder must be ins
 - **A better direction for every quantity.** Higher is better for top speed, acceleration, rotation, capacity and every success fraction. Lower is better for every time per piece, transfer time, climb time, envelope dimensions and mass. `betterDirection(pointer)` in `scripts/concept-tournament.mjs` defines this, and every premise record carries its `betterDirection` and `base`.
 - **One premise per quantity with a worse-side break-even.** A premise is written in SI for each swept quantity of the selected candidate that is competitive at base and stops being competitive on its worse side, along with `breakEven`, `runnerUp`, and `studyMeanMargin`.
 - **Physical geometry and mass box.** Every selection automatically emits 3D envelope premises (`envelope.stowedHeightMm`, `envelope.maxHeightMm`, `envelope.frameLengthMm`, `envelope.frameWidthMm`, `envelope.maxReachMm`, all in `mm`) and a mass premise (`mass.rangeKg`, in `kg`), each directly observed by the kernel's `envelope` and `mass` measurement jobs.
+
+Before CP4 tournament play, run the CP3b morphological completeness check (`npm run concept:coverage -- --dir kickoff [--before YYYY] [--out kickoff/morphological-coverage.json]`) to inspect candidate coverage across clearance height (`low <= 0.66 m` vs `tall`), moving-shot/aiming mode (`non-turret-moving`, `turret-moving`, `stationary`), scoring face symmetry (`single-face` vs `multi-face` when `place` ports exist), storage packaging (`standard`, `expandable`, `bumper-containment`, `between-modules`), and endgame (`climb` vs `no-climb`). When present, `concept:showcase` renders the summary table on the `#cp-tab-cp3` panel. After CP4 selection and handoff, lock the kickoff artifacts and strict historical cutoff (`compendiumCutoffBefore < season`) with `npm run kickoff:blind-seal -- seal --dir kickoff --season YYYY --before YYYY` and verify integrity later with `npm run kickoff:blind-seal -- verify --dir kickoff`.
 
 ## Hand off to preliminary design
 
