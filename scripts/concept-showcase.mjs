@@ -6,9 +6,17 @@
 import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {BRAND_ICON,BRAND_MARK} from './brand-mark.mjs';
+import {BRAND_ICON, BRAND_MARK} from './brand-mark.mjs';
 import {inlineThemeFonts} from './theme-fonts.mjs';
 import {resultsPage} from './concept-results-page.mjs';
+import {
+  PIT_BASE_CSS,
+  PIT_PHASE_SWITCHER_CSS,
+  renderCheckpointConsoleScript,
+  renderPhaseSwitcherHtml,
+  renderPhaseSwitcherScript,
+} from './ui/pit-deck-kit.mjs';
+import {replaceBetweenComments} from './ui/workbench-core.mjs';
 import {
   loadKickoffCheckpoints,
   renderCheckpointSectionsHtml,
@@ -29,36 +37,7 @@ import {
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const num = n => Number.isFinite(n) ? String(Number(n.toFixed(1))) : '—';
 
-const STYLE = `:root{
-  --ink:#13263e;--muted:#4c6278;--paper:#f2f6f9;--card:#ffffff;--line:#c2d1dc;
-  --navy:#0f2447;--rail-bg:rgba(15,36,71,.96);--subnav-bg:#e8eff6;
-  --blue:#1850b5;--accent:#ff8c42;--orange:#ff9d5c;--good:#0e6245;--good-bg:#dcf3ea;
-  --display:"Barlow Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;
-  --body:"Source Sans 3","Segoe UI",sans-serif;
-  --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
-}
-*{box-sizing:border-box}
-body{margin:0;background-color:var(--paper);background-image:radial-gradient(rgba(15,36,71,.06) 1px,transparent 1px);background-size:24px 24px;color:var(--ink);font:16px/1.5 var(--body)}
-a{color:var(--blue)}
-header.site-header{background:var(--navy);color:#ffffff;border-bottom:1px solid rgba(255,255,255,.12)}
-.site-bar{max-width:78rem;margin:0 auto;padding:0 clamp(14px,3vw,40px);min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:10px 20px}
-.site-brand{display:inline-flex;white-space:nowrap;align-items:center;gap:.65rem;font:700 18px/1 var(--body);letter-spacing:-.025em;color:#ffffff}
-.site-mark{display:block;flex:none;width:32px;height:32px}
-.site-bar-right{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.site-context{font:500 .74rem var(--mono);color:#c6d8ec;letter-spacing:.02em}
-.site-top-link{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:3px;border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08);color:#ffffff;text-decoration:none;font:600 .74rem var(--mono)}
-.site-top-link:hover{background:rgba(255,140,66,.22);border-color:var(--accent);color:#ffffff}
-main{max-width:78rem;margin:0 auto;padding:1.25rem clamp(14px,3vw,40px) 3.6rem}
-h1,h2,h3{font-family:var(--display);color:var(--navy);margin:0;line-height:1.08}
-h1{font-size:clamp(2.05rem,3.6vw,3.05rem);letter-spacing:-.02em}
-h2{font-size:1.65rem;margin:1.6rem 0 .65rem}
-h3{font-size:1.28rem}
-.eyebrow{margin:0 0 3px;font:600 .74rem var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
-.lead{margin:.35rem 0 .95rem;color:var(--muted);max-width:76ch;font-size:.98rem}
-.status-banner{padding:11px 15px;border:1px solid #bfd3e7;border-left:4px solid var(--blue);border-radius:4px;background:#eef5fc;margin:.6rem 0 1.05rem;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px}
-.status-banner.selected{border-color:#96ccb4;border-left-color:var(--good);background:var(--good-bg)}
-.status-pill{display:inline-block;padding:2px 8px;border-radius:3px;font:700 .7rem var(--mono);letter-spacing:.06em;background:var(--navy);color:#ffffff}
-.status-banner.selected .status-pill{background:var(--good)}
+const STYLE = `${PIT_BASE_CSS}${PIT_PHASE_SWITCHER_CSS}
 .candidate-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px}
 .cand-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--navy);border-radius:4px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 2px 8px rgba(15,36,71,.04)}
 .cand-card.is-selected{border:2px solid var(--good);border-top:6px solid var(--good);box-shadow:0 6px 20px rgba(14,98,69,.11)}
@@ -75,15 +54,10 @@ h3{font-size:1.28rem}
 .match-link strong{color:var(--blue);font-weight:700}
 .match-link small{display:block;color:var(--muted);font-size:.82rem;margin-top:2px}
 .cta-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:.65rem}
-.cta{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:4px;font:700 .88rem var(--body);text-decoration:none;background:var(--accent);color:var(--ink);border:1px solid #b55414;cursor:pointer;transition:background .12s ease,border-color .12s ease}
-.cta:hover{background:#ff9f5e;border-color:var(--ink)}
-.cta.secondary{background:var(--card);color:var(--navy);border-color:var(--line)}
-.cta.secondary:hover{background:#eef5fc;border-color:var(--blue);color:var(--blue)}
 .reel{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
 .reel-card{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;box-shadow:0 2px 6px rgba(15,36,71,.03)}
 .reel-card a{color:var(--blue);font-weight:700;text-decoration:none}
 .reel-card a:hover{text-decoration:underline}
-.muted{color:var(--muted);font-size:.9rem}
 .opp-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .opp-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--blue);border-radius:4px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .opp-pills{display:flex;flex-wrap:wrap;gap:5px}
@@ -1003,159 +977,10 @@ export function renderConceptShowcaseHtml({
     <section class="reel" id="match-reel">${reelHtml || '<p class="muted">No saved matches found in replays/manifest.json.</p>'}</section>`;
 
   const cpNavScript = hasKickoff
-    ? `<script>(function(){
-      var STORAGE_KEY='agent-frc:active-cp:'+(window.location.pathname||'');
-      var activeCp=null,spy=null;
-      function tabs(){return Array.prototype.slice.call(document.querySelectorAll('.cp-stepper a.cp-step[data-checkpoint]'));}
-      function panels(){return Array.prototype.slice.call(document.querySelectorAll('[data-cp-panel]'));}
-      function cpForHash(raw){
-        var id=String(raw||'').replace(/^#/,'');
-        if(!id)return null;
-        if(/^cp[1-4]$/.test(id))return id;
-        var el=document.getElementById(id);
-        if(!el)return null;
-        var p=el.closest('[data-cp-panel]');
-        return p?p.getAttribute('data-cp-panel'):null;
-      }
-      function readSaved(){try{return sessionStorage.getItem(STORAGE_KEY);}catch(_e){return null;}}
-      function writeSaved(cp){try{sessionStorage.setItem(STORAGE_KEY,cp);}catch(_e){}}
-      function updateSubnav(panel,cp){
-        var linksEl=document.getElementById('cp-subnav-links');
-        var labelEl=document.getElementById('cp-subnav-label');
-        var shelf=document.getElementById('cp-subnav-shelf');
-        if(!linksEl)return;
-        if(labelEl)labelEl.textContent=(cp?cp.toUpperCase():'CP')+' Jump';
-        if(spy){spy.disconnect();spy=null;}
-        linksEl.innerHTML='';
-        var items=panel?Array.prototype.slice.call(panel.querySelectorAll('[data-cp-subnav][id]')):[];
-        items.forEach(function(node,idx){
-          var a=document.createElement('a');
-          a.className='cp-subnav-link'+(idx===0?' is-active':'');
-          a.href='#'+node.id;
-          a.textContent=node.getAttribute('data-cp-subnav')||node.id;
-          a.addEventListener('click',function(ev){
-            ev.preventDefault();
-            var target=document.getElementById(node.id);
-            if(target)target.scrollIntoView({behavior:'smooth',block:'start'});
-            try{history.replaceState(null,'','#'+node.id);}catch(_e){}
-            setActiveSubLink(node.id);
-          });
-          linksEl.appendChild(a);
-        });
-        if(shelf){
-          var hasExt=Boolean(shelf.querySelector('.cp-subnav-link--ext'));
-          shelf.hidden=(items.length===0&&!hasExt);
-        }
-        if(items.length>1&&typeof IntersectionObserver==='function'){
-          spy=new IntersectionObserver(function(entries){
-            var best=null;
-            for(var i=0;i<entries.length;i++){
-              var en=entries[i];
-              if(en.isIntersecting&&(!best||en.boundingClientRect.top<best.boundingClientRect.top))best=en;
-            }
-            if(best&&best.target&&best.target.id)setActiveSubLink(best.target.id);
-          },{rootMargin:'-140px 0px -65% 0px',threshold:[0,0.05]});
-          items.forEach(function(n){spy.observe(n);});
-        }
-      }
-      function setActiveSubLink(id){
-        var linksEl=document.getElementById('cp-subnav-links');
-        if(!linksEl)return;
-        var all=linksEl.querySelectorAll('a.cp-subnav-link');
-        for(var i=0;i<all.length;i++){
-          all[i].classList.toggle('is-active',all[i].getAttribute('href')==='#'+id);
-        }
-      }
-      function pickDefault(){
-        var ts=tabs();
-        if(!ts.length)return null;
-        var fromHash=cpForHash(window.location.hash);
-        if(fromHash&&ts.some(function(t){return t.getAttribute('data-checkpoint')===fromHash;}))return fromHash;
-        var saved=readSaved();
-        if(saved&&ts.some(function(t){return t.getAttribute('data-checkpoint')===saved;}))return saved;
-        var ssr=ts.find(function(t){return t.getAttribute('aria-selected')==='true';});
-        if(ssr)return ssr.getAttribute('data-checkpoint');
-        return ts[ts.length-1].getAttribute('data-checkpoint');
-      }
-      function activate(cp,opts){
-        opts=opts||{};
-        var ts=tabs();
-        var ps=panels();
-        if(!ts.length)return;
-        var target=cp&&ts.some(function(t){return t.getAttribute('data-checkpoint')===cp;})?cp:pickDefault();
-        activeCp=target;
-        writeSaved(target);
-        ts.forEach(function(t){
-          var isAct=t.getAttribute('data-checkpoint')===target;
-          t.setAttribute('aria-selected',isAct?'true':'false');
-          t.classList.toggle('is-active',isAct);
-          t.setAttribute('tabindex',isAct?'0':'-1');
-        });
-        var activePanel=null;
-        ps.forEach(function(p){
-          var isAct=p.getAttribute('data-cp-panel')===target;
-          p.hidden=!isAct;
-          if(isAct)activePanel=p;
-        });
-        updateSubnav(activePanel,target);
-        if(opts.scrollTo){
-          var node=document.getElementById(opts.scrollTo);
-          if(node)node.scrollIntoView({behavior:'auto',block:'start'});
-          else window.scrollTo({top:0,behavior:'auto'});
-        }else if(opts.scrollTop){
-          var sentinel=document.getElementById('cp-console-sentinel')||document.getElementById('cp-console-sticky');
-          var topY=sentinel?Math.max(0,sentinel.getBoundingClientRect().top+window.scrollY):0;
-          if(window.scrollY>topY+2)window.scrollTo({top:topY,behavior:'instant'});
-        }
-      }
-      function bindTabs(){
-        var ts=tabs();
-        ts.forEach(function(tab,idx){
-          if(tab.dataset.cpBound==='1')return;
-          tab.dataset.cpBound='1';
-          tab.addEventListener('click',function(ev){
-            if(ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button!==0)return;
-            ev.preventDefault();
-            var nextCp=tab.getAttribute('data-checkpoint');
-            activate(nextCp,{scrollTop:true});
-            try{history.replaceState(null,'','#'+nextCp);}catch(_e){}
-          });
-          tab.addEventListener('keydown',function(ev){
-            var curTabs=tabs();
-            var pos=curTabs.indexOf(tab);
-            var move=null;
-            if(ev.key==='ArrowRight')move=(pos+1)%curTabs.length;
-            else if(ev.key==='ArrowLeft')move=(pos-1+curTabs.length)%curTabs.length;
-            else if(ev.key==='Home')move=0;
-            else if(ev.key==='End')move=curTabs.length-1;
-            if(move!=null){
-              ev.preventDefault();
-              var nextTab=curTabs[move];
-              nextTab.focus();
-              var nextCp=nextTab.getAttribute('data-checkpoint');
-              activate(nextCp,{scrollTop:true});
-              try{history.replaceState(null,'','#'+nextCp);}catch(_e){}
-            }
-          });
-        });
-      }
-      function sync(preferredCp){
-        bindTabs();
-        activate(preferredCp||activeCp||pickDefault());
-      }
-      window.__agentFrcGetActiveCheckpoint=function(){return activeCp;};
-      window.__agentFrcSyncCheckpointNav=sync;
-      window.addEventListener('hashchange',function(){
-        var h=String(window.location.hash||'').replace(/^#/,'');
-        var cp=cpForHash(h);
-        if(cp)activate(cp,{scrollTo:(h&&h!==cp)?h:null});
-      });
-      var initHash=String(window.location.hash||'').replace(/^#/,'');
-      var initCp=pickDefault();
-      bindTabs();
-      activate(initCp,{scrollTo:(initHash&&cpForHash(initHash)===initCp&&initHash!==initCp)?initHash:null});
-    })();</script>`
+    ? renderCheckpointConsoleScript({defaultCheckpoint: defaultActiveCp})
     : '';
+  const phaseSwitcherHtml = renderPhaseSwitcherHtml({activePhase: 'concept', phases: [], basePath: '../'});
+  const phaseSwitcherScript = renderPhaseSwitcherScript({activePhase: 'concept', phasesUrl: '../phases.json'});
 
   return `<!doctype html>
 <html lang="en">
@@ -1176,6 +1001,7 @@ export function renderConceptShowcaseHtml({
         ${preliminaryHref ? `<a class="site-top-link" href="${esc(preliminaryHref)}">Preliminary Review ↗</a>` : ''}
       </div>
     </div>
+    ${phaseSwitcherHtml}
   </header>
   <main>
     <p class="eyebrow">${esc(seasonLabel)}</p>
@@ -1187,6 +1013,7 @@ export function renderConceptShowcaseHtml({
     ${checkpointSectionsBlockHtml}
     ${tournamentSectionHtml}
   </main>
+  ${phaseSwitcherScript}
   ${cpNavScript}
 </body>
 </html>
@@ -1219,15 +1046,9 @@ function discoverKickoffDirForShowcase(outDir) {
 }
 
 function replaceMarkerBlock(html, startMarker, endMarker, innerHtml) {
-  const startIdx = html.indexOf(startMarker);
-  if (startIdx < 0) return {found: false, html};
-  const endIdx = html.indexOf(endMarker, startIdx + startMarker.length);
-  if (endIdx < 0) return {found: false, html};
-  const updated =
-    html.slice(0, startIdx + startMarker.length) +
-    innerHtml +
-    html.slice(endIdx);
-  return {found: true, html: updated};
+  const updated = replaceBetweenComments(html, startMarker, endMarker, innerHtml);
+  const found = html.includes(startMarker) && html.includes(endMarker);
+  return {found, html: updated};
 }
 
 export function refreshShowcaseStoryboardHtml(indexPath, {kickoffDir = null} = {}) {
