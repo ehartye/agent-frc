@@ -8,6 +8,10 @@ node scripts/preliminary-motion.mjs path/to/request.json
 
 This is an optional read-only check. Reuse the [trusted local provider](concept-examples.md) in `FRC_EXAMPLE_PROVIDER`. Only configure an absolute path to Python code you trust. Never take an executable path from a design file. The command sends only numeric constraints and selected filters as arguments to `python -B -X utf8 PROVIDER motion lift|launch … --json`. Keep results and paths outside public deliverables.
 
+## Filter motion evidence
+
+Carry the [selected value origin](design-fit.md#filter-by-value-evidence) into the private request, for example `"evidence":"observed"`. The adapter forwards `--evidence observed` and checks the returned origin for every reported sample. Each requested metric must have eligible evidence on the same mechanism. A stroke and time may come from separate trials. Keep the local `basis` for the design assumption. Omit `evidence` to allow every origin. When no example qualifies, retain the gap and test the prototype.
+
 ## Synthetic lift
 
 Suppose the blockout in `design.json` has `{"parameters":{"strokeMm":720}}` and the cycle calculation in `timing.json` has `{"extendMs":600}`. Read both directly.
