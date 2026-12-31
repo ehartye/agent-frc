@@ -88,3 +88,20 @@ test('missing, relative, unavailable, malformed or mismatched providers leave an
     assert.match(result.prototype,/loaded/);
   }
 });
+
+test('stroke-only assumptions survive empty history and mixed evidence never supplies a nearest point', () => {
+  const plan = requirements({...lift,evidence:'observed'});
+  const value = {...obs,evidence:'observed'};
+  const hit = {...example,reported:{'lift-travel':[value]},
+    comparison:{'lift-travel':{...example.comparison['lift-travel'],nearest:value}}};
+  const lookupRows = rows => lookup(plan,provider,(_,args) => {
+    assert.equal(args[args.indexOf('--evidence')+1],'observed');
+    return response({...plan,model:{assumptions:'Stroke only.'},precedents:{...empty,near:rows}});
+  });
+  assert.equal(lookupRows([hit]).status,'review');
+  assert.equal(lookupRows([]).model.assumptions,'Stroke only.');
+  for (const samples of [[],[value,obs],[value,{...value,evidence:'reported'}]])
+    assert.equal(lookupRows([{...hit,reported:{'lift-travel':samples}}]).status,'gap');
+  assert.equal(lookup(plan,provider,()=>response(report)).status,'gap');
+  assert.throws(()=>requirements({...lift,evidence:'A'}),/evidence/);
+});

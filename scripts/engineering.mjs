@@ -105,7 +105,7 @@ export function markdown(record,reports) {
     const {sample,envelope,search,trials,assembly}=reports[i];
     const add=(title,body)=>lines.push("", "**"+title+"**  ",safe(body));
     lines.push("", "## "+(i+1)+" · "+(i===reports.length-1?"Latest":"History")+" · "+stage+" · "+safe(candidate)+" · "+s.mechanism);
-    add("Requirements",list(s.task)+" · tolerances "+list(s.tolerances)+" · before "+s.before+" · grades "+(s.grades??"default")+" · filters "+list(study.filters));
+    add("Requirements",list(s.task)+" · tolerances "+list(s.tolerances)+" · before "+s.before+" · grades "+(s.grades??"default")+(s.evidence?" · value evidence "+s.evidence:"")+(s.evidence_metrics?" · metrics "+s.evidence_metrics.join(", "):"")+" · filters "+list(study.filters));
     if (!pins.length) add("Precedent gap","No references pinned.");
     for (const id of pins) add("Lead only",id+" · check task fit, grade and missing measurements · "+(refs.find(r=>r.id===id)?.sources.join(" ")??"missing source"));
     if (sample) {
