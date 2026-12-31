@@ -359,6 +359,10 @@ def stage(season, inputs, release, design=None, refresh=False, site_folder="docs
         files["concept-handoff.json"] = inside(season, ch_ref)
     elif (inputs / "concept-handoff.json").is_file():
         files["concept-handoff.json"] = inputs / "concept-handoff.json"
+    if (inputs / "checkpoints" / "index.json").is_file():
+        files["checkpoints.json"] = inputs / "checkpoints" / "index.json"
+    if (inputs / "preliminary-handoff.json").is_file():
+        files["preliminary-handoff.json"] = inputs / "preliminary-handoff.json"
 
     record = dict(schema="agent-frc/preliminary-release@1", release=release, issue=result["issue"], phase="preliminary-design",
                   # Where the stage gate finds the committed inputs to rerun the layout check.
@@ -560,7 +564,7 @@ def copy_inputs(season, base, old, new):
         raise ValueError(target.relative_to(season).as_posix() + " already exists. Choose a new release ID, or remove that folder first")
     before, after = source.relative_to(season).as_posix() + "/", target.relative_to(season).as_posix() + "/"
     digest = lambda file: hashlib.sha256(file.read_bytes()).hexdigest()
-    left = {"receipt.json", SCENE, "review.html", "records", "__pycache__"}
+    left = {"receipt.json", SCENE, "review.html", "records", "checkpoints", "preliminary-handoff.json", "__pycache__"}
     done, rewritten = set(), []
 
     def repin(name):
