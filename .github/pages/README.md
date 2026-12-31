@@ -16,4 +16,11 @@ Pass a clean `frc-design-kernel` checkout at the kernel revision pinned in the [
 
 The build copies the bundled theme fonts and their SIL Open Font License files into `fonts/`, so the guide renders Barlow Condensed and Source Sans 3 without relying on fonts installed on the reader's machine.
 
+`install-guide.pdf` covers installing Agent FRC with the example compendium. Edit its text in `install-guide.mjs`, then print it with Chrome and look at every page before committing both files:
+
+```sh
+node .github/pages/install-guide.mjs artifacts/install-guide.html
+chrome --headless --no-pdf-header-footer --print-to-pdf=.github/pages/install-guide.pdf artifacts/install-guide.html
+```
+
 Keep original illustrations and explanatory text here. Link to the project-owned model authoring guide for source and revision requirements. The loader-rate exercise shows a calculation with supplied assumptions. Update a phase when its decision, inputs or outputs change.
