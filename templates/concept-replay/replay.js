@@ -2823,6 +2823,129 @@
     openEl.innerHTML = openItems.length ? openItems.join('') : '<li class="empty">All modeled referee checks resolved on this horizon.</li>';
   }
 
+  function computeTimeScaledSegments(rawItems, totalDurationS) {
+    const items = (Array.isArray(rawItems) ? rawItems : [])
+      .map((item, idx) => {
+        const start = Number(item?.start);
+        const end = Number(item?.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+        return { ...item, start, end, _order: idx };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (a.start !== b.start ? a.start - b.start : a._order - b._order));
+    const maxEnd = Math.max(
+      Number(totalDurationS) || 0,
+      ...items.map(it => it.end),
+      0.001,
+    );
+    const out = [];
+    let cursor = 0;
+    let gapIdx = 0;
+    const pushSeg = seg => {
+      const dur = seg.end - seg.start;
+      if (dur <= 1e-6) return;
+      const widthPct = (dur / maxEnd) * 100;
+      const density = widthPct < 4.5 ? 'sliver' : (widthPct < 11 ? 'compact' : 'full');
+      out.push({ ...seg, durationS: dur, widthPct, density });
+    };
+    for (const item of items) {
+      const s = Math.max(cursor, Math.max(0, Math.min(maxEnd, item.start)));
+      const e = Math.max(s, Math.min(maxEnd, item.end));
+      if (s - cursor > 0.05) {
+        pushSeg({
+          id: `gap-${gapIdx++}`,
+          label: 'Gap',
+          start: cursor,
+          end: s,
+          control: 'GAP',
+          activeSide: 'NONE',
+          isGap: true,
+        });
+      }
+      if (e - s > 1e-6) {
+        const { _order, ...rest } = item;
+        pushSeg({ ...rest, start: s, end: e, isGap: Boolean(item.isGap) });
+        cursor = e;
+      }
+    }
+    if (maxEnd - cursor > 0.05) {
+      pushSeg({
+        id: `gap-${gapIdx++}`,
+        label: 'Gap',
+        start: cursor,
+        end: maxEnd,
+        control: 'GAP',
+        activeSide: 'NONE',
+        isGap: true,
+      });
+    }
+    return out;
+  }
+
+  function humanizePeriodId(periodId) {
+    const raw = String(periodId || '').replace(/^period\./i, '').replace(/[-_]+/g, ' ').trim();
+    if (!raw) return '';
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  }
+
+  function buildCreditWindowSegments(activeCreditWindows, totalDurationS) {
+    const valid = (Array.isArray(activeCreditWindows) ? activeCreditWindows : [])
+      .map(w => {
+        const start = Number(w?.start);
+        const end = Number(w?.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+        return {
+          period: String(w?.period || ''),
+          alliance: String(w?.alliance || '').toUpperCase(),
+          eligible: w?.eligible !== false,
+          start,
+          end,
+        };
+      })
+      .filter(Boolean);
+    if (valid.length < 2) return [];
+
+    const ptsSet = new Set();
+    for (const w of valid) {
+      ptsSet.add(w.start);
+      ptsSet.add(w.end);
+    }
+    const pts = [...ptsSet].sort((a, b) => a - b);
+    const merged = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if (b - a <= 1e-6) continue;
+      const mid = (a + b) * 0.5;
+      const covering = valid.filter(w => w.start <= mid && mid < w.end);
+      if (!covering.length) continue;
+      const blueOpen = covering.some(w => w.alliance === 'BLUE' && w.eligible);
+      const redOpen = covering.some(w => w.alliance === 'RED' && w.eligible);
+      const activeSide = (blueOpen && redOpen) ? 'BOTH' : (blueOpen ? 'BLUE' : (redOpen ? 'RED' : 'NONE'));
+      const period = covering.find(w => w.period)?.period || '';
+      const prev = merged[merged.length - 1];
+      if (prev && Math.abs(prev.end - a) < 1e-6 && prev.period === period && prev.activeSide === activeSide) {
+        prev.end = b;
+      } else {
+        merged.push({ id: `win-${merged.length}`, period, activeSide, start: a, end: b, isGap: false });
+      }
+    }
+    if (merged.length < 2) return [];
+
+    const total = Math.max(Number(totalDurationS) || 0, ...merged.map(m => m.end), 0.001);
+    const enriched = merged.map(m => {
+      const stem = humanizePeriodId(m.period);
+      const sideShort = m.activeSide === 'BOTH' ? 'Both' : (m.activeSide === 'BLUE' ? 'Blue' : (m.activeSide === 'RED' ? 'Red' : 'Standby'));
+      const sideLong = m.activeSide === 'BOTH' ? 'Both active' : (m.activeSide === 'BLUE' ? 'Blue active' : (m.activeSide === 'RED' ? 'Red active' : 'Standby'));
+      const widthPct = ((m.end - m.start) / total) * 100;
+      const label = (stem && widthPct >= 13) ? `${stem} · ${sideShort}` : sideShort;
+      const rangeText = `${m.start.toFixed(0)}–${m.end.toFixed(0)} s`;
+      const fullTitle = `${stem ? `${stem} · ` : ''}${sideLong} (${rangeText})`;
+      return { ...m, label, fullTitle };
+    });
+    return computeTimeScaledSegments(enriched, total);
+  }
+
   function renderPhasesBar() {
     const phasesEl = $('phases');
     if (!phasesEl) return;
@@ -2833,22 +2956,76 @@
           { id: 'opening', label: 'AUTO', start: 0, end: (durationS <= 20 ? 4 : 15), control: 'AUTONOMOUS' },
           { id: 'main', label: 'TELEOP', start: (durationS <= 20 ? 4 : 15), end: Math.max(durationS, 15), control: 'DRIVER_OPERATED' },
         ];
-    for (const p of phases) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'phase-segment';
-      btn.dataset.control = p.control || 'DRIVER_OPERATED';
-      btn.dataset.start = String(p.start);
-      btn.dataset.end = String(p.end);
-      btn.dataset.id = p.id || '';
+    const totalSpan = Math.max(Number(durationS) || 0, ...phases.map(p => Number(p?.end) || 0), 1);
+    for (const seg of computeTimeScaledSegments(phases, totalSpan)) {
+      const el = document.createElement(seg.isGap ? 'span' : 'button');
+      if (!seg.isGap) el.type = 'button';
+      el.className = 'phase-segment';
+      el.style.flex = `${seg.durationS.toFixed(4)} 0 0%`;
+      el.dataset.control = seg.control || 'DRIVER_OPERATED';
+      el.dataset.density = seg.density;
+      el.dataset.start = String(seg.start);
+      el.dataset.end = String(seg.end);
+      el.dataset.id = seg.id || '';
+      if (seg.isGap) el.dataset.isGap = 'true';
+      const labelText = seg.label || PHASE_LABEL[seg.control] || 'Phase';
+      const rangeText = `${seg.start.toFixed(0)}–${seg.end.toFixed(0)} s`;
+      el.title = `${labelText} (${rangeText})`;
+      el.setAttribute('aria-label', `${labelText}, ${seg.start.toFixed(0)} to ${seg.end.toFixed(0)} seconds`);
+      const lbl = document.createElement('span');
+      lbl.className = 'seg-label';
+      lbl.textContent = labelText;
       const range = document.createElement('small');
-      range.textContent = `${Number(p.start).toFixed(0)}–${Number(p.end).toFixed(0)} s`;
-      btn.append(p.label || PHASE_LABEL[p.control] || 'Phase', range);
-      btn.addEventListener('click', () => {
-        pause();
-        seekTo(Number(p.start) || 0);
-      });
-      phasesEl.append(btn);
+      range.textContent = rangeText;
+      el.append(lbl, range);
+      if (!seg.isGap) {
+        el.addEventListener('click', () => {
+          pause();
+          seekTo(seg.start);
+        });
+      }
+      phasesEl.append(el);
+    }
+
+    const winEl = $('credit-windows');
+    if (!winEl) return;
+    winEl.replaceChildren();
+    const winSegs = buildCreditWindowSegments(trace?.activeCreditWindows, totalSpan);
+    if (!winSegs.length) {
+      winEl.hidden = true;
+      return;
+    }
+    winEl.hidden = false;
+    for (const seg of winSegs) {
+      const el = document.createElement(seg.isGap ? 'span' : 'button');
+      if (!seg.isGap) el.type = 'button';
+      el.className = 'window-segment';
+      el.style.flex = `${seg.durationS.toFixed(4)} 0 0%`;
+      el.dataset.activeSide = seg.activeSide || 'NONE';
+      el.dataset.density = seg.density;
+      el.dataset.start = String(seg.start);
+      el.dataset.end = String(seg.end);
+      if (seg.isGap) {
+        el.dataset.control = 'GAP';
+        el.dataset.isGap = 'true';
+      }
+      const rangeText = `${seg.start.toFixed(0)}–${seg.end.toFixed(0)} s`;
+      const fullTitle = seg.fullTitle || `${seg.label || 'Standby'} (${rangeText})`;
+      el.title = fullTitle;
+      el.setAttribute('aria-label', fullTitle);
+      const lbl = document.createElement('span');
+      lbl.className = 'seg-label';
+      lbl.textContent = seg.isGap ? '' : (seg.label || '');
+      const range = document.createElement('small');
+      range.textContent = seg.isGap ? '' : rangeText;
+      el.append(lbl, range);
+      if (!seg.isGap) {
+        el.addEventListener('click', () => {
+          pause();
+          seekTo(seg.start);
+        });
+      }
+      winEl.append(el);
     }
   }
 
@@ -3294,15 +3471,21 @@
         $('phase').textContent = t < autoCut ? 'Opening · Autonomous' : 'Main · Driver-operated';
       }
     }
-    const phasesEl = $('phases');
-    if (phasesEl) {
-      for (const b of phasesEl.children) {
+    const syncTrackCurrent = trackEl => {
+      if (!trackEl) return;
+      for (const b of trackEl.children) {
+        if (b.dataset.isGap === 'true') {
+          b.removeAttribute('aria-current');
+          continue;
+        }
         const pStart = Number(b.dataset.start);
         const pEnd = Number(b.dataset.end);
         const throughEnd = Math.abs(pEnd - durationS) < 1e-3 && t >= durationS - 1e-3;
         b.setAttribute('aria-current', String(pStart <= t + 1e-6 && (t < pEnd || throughEnd)));
       }
-    }
+    };
+    syncTrackCurrent($('phases'));
+    syncTrackCurrent($('credit-windows'));
 
     const rid = $('inspect-bot')?.value || Object.keys(frame.robotPoses || {})[0] || '';
     if ($('max-bot') && $('max-bot').value !== rid) $('max-bot').value = rid;
@@ -4039,6 +4222,8 @@
     formatRunOptionLabel,
     buildRunSelectHtml,
     pickDefaultRunIndex,
+    computeTimeScaledSegments,
+    buildCreditWindowSegments,
   };
 
   if (HAS_DOM) init();

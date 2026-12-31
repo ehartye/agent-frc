@@ -634,3 +634,61 @@ test('decodeTraceBytes handles raw gzip, pre-decoded JSON, and rejects corrupt g
     globalThis.fetch = origFetch;
   }
 });
+
+test('computeTimeScaledSegments and buildCreditWindowSegments scale playhead blocks proportionally to elapsed time', async () => {
+  // Catches equal-width CSS phase blocks misaligning with the #timeline playhead or failing to render alternating scoring windows.
+  await import('../templates/concept-replay/replay.js');
+  const { computeTimeScaledSegments, buildCreditWindowSegments } = globalThis.__conceptReplayHelpers;
+
+  const phases = [
+    { id: 'period.opening', label: 'Opening', start: 0, end: 20, control: 'AUTONOMOUS' },
+    { id: 'period.pause', label: 'Pause', start: 20, end: 23, control: 'NO_CONTROL' },
+    { id: 'period.main', label: 'Main', start: 23, end: 163, control: 'DRIVER_OPERATED' },
+    { id: 'period.closing', label: 'Closing', start: 163, end: 166, control: 'ASSESS' },
+  ];
+  const scaled = computeTimeScaledSegments(phases, 166);
+  assert.equal(scaled.length, 4);
+  assert.ok(Math.abs(scaled[0].widthPct - (20 / 166) * 100) < 1e-4);
+  assert.ok(Math.abs(scaled[1].widthPct - (3 / 166) * 100) < 1e-4);
+  assert.ok(Math.abs(scaled[2].widthPct - (140 / 166) * 100) < 1e-4);
+  assert.ok(Math.abs(scaled[3].widthPct - (3 / 166) * 100) < 1e-4);
+  const sumPct = scaled.reduce((acc, s) => acc + s.widthPct, 0);
+  assert.ok(Math.abs(sumPct - 100) < 1e-4, `expected 100% total width, got ${sumPct}`);
+  // Failing control: 3s pause/closing slivers must NOT be equal-width 25% blocks and must classify as sliver
+  assert.equal(scaled[1].density, 'sliver');
+  assert.equal(scaled[2].density, 'full');
+  assert.equal(scaled[3].density, 'sliver');
+  assert.ok(scaled[2].widthPct > scaled[1].widthPct * 40, 'main phase must scale proportionally wider than 3s pause');
+
+  // Interior gap filling when segments leave an uncovered interval
+  const withGap = computeTimeScaledSegments([
+    { id: 'a', label: 'A', start: 0, end: 10 },
+    { id: 'b', label: 'B', start: 20, end: 40 },
+  ], 40);
+  assert.equal(withGap.length, 3);
+  assert.equal(withGap[1].isGap, true);
+  assert.equal(withGap[1].widthPct, 25);
+
+  // Failing control: empty activeCreditWindows (unwindowed game) returns [] so sub-track stays hidden
+  assert.deepEqual(buildCreditWindowSegments([], 158), []);
+
+  // Alternating windows produce BOTH / RED / BLUE / GAP segments summing to 100%
+  const windows = [
+    { period: 'period.opening', alliance: 'BLUE', start: 0, end: 20, eligible: true },
+    { period: 'period.opening', alliance: 'RED', start: 0, end: 20, eligible: true },
+    { period: 'period.window-1', alliance: 'BLUE', start: 23, end: 48, eligible: false },
+    { period: 'period.window-1', alliance: 'RED', start: 23, end: 48, eligible: true },
+    { period: 'period.window-2', alliance: 'BLUE', start: 48, end: 73, eligible: true },
+    { period: 'period.window-2', alliance: 'RED', start: 48, end: 73, eligible: false },
+    { period: 'period.closing', alliance: 'BLUE', start: 73, end: 100, eligible: true },
+    { period: 'period.closing', alliance: 'RED', start: 73, end: 100, eligible: true },
+  ];
+  const wSegs = buildCreditWindowSegments(windows, 103);
+  assert.deepEqual(wSegs.map(s => (s.isGap ? 'GAP' : s.activeSide)), ['BOTH', 'GAP', 'RED', 'BLUE', 'BOTH', 'GAP']);
+  const wSum = wSegs.reduce((acc, s) => acc + s.widthPct, 0);
+  assert.ok(Math.abs(wSum - 100) < 1e-4, `expected 100% total window track width, got ${wSum}`);
+
+  // Template markup & CSS wiring checks
+  assert.match(html, /id="credit-windows"[^>]*hidden/);
+  assert.match(css, /\.phases,\s*\n?\.credit-windows\s*\{[^}]*display:\s*flex/s);
+});
