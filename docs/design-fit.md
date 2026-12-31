@@ -31,6 +31,14 @@ Read coverage before score. One known property out of three leaves two open ques
 
 If hardware estimates exist, include a complete `model` inside `request` to explore the same bounds before selection. Retain the report privately beside the selected concept. Recheck native rules and rehearse alternatives independently.
 
+## Filter by value evidence
+
+Choose what would answer the question before reviewing matches. For example, add `"evidence":"observed","evidence_metrics":["playback-feed-time"]` inside `request` to require a timed feed on the same mechanism. Use one of [the five value origins](../skills/frc-compendium/references/archive.md#check-a-number). Omit both fields for all origins. Use `unknown` only for unclassified values. Keep `grades` as a separate mechanism filter.
+
+With `evidence` alone, each match needs at least one qualifying measurement. With `evidence_metrics`, supply distinct base metric IDs without bounds like `-min`. Every listed metric needs a qualifying sample. Read `result.matches[].value_evidence` by metric and inspect each sample’s fact, conditions and citations. Check that trials and poses agree before treating values as simultaneous. Each mapped performance comparison uses only samples of the chosen origin. Missing fields stay missing. Piece dimensions and task context can still contribute to the score. A feed time alone cannot establish pickup speed.
+
+Keep the choice for preliminary sizing and any repeated hardware searches. If the provider cannot support the filter, keep the gap visible and update the provider before retrying. A whole-robot archetype search compares design types across robots and does not evaluate individual measurements.
+
 ## Preliminary design
 
 Use the selected report and put the complete replacement model in `refinement.json`. Keep the original task and evidence filter. For changed premises, revisit the conceptual comparison. For lift and launch requirements, also [derive motion from the layout](preliminary-motion.md).
@@ -83,7 +91,7 @@ node scripts/design-fit.mjs import tuned.json reviewed.json > revised-sizing.jso
 
 A `workbench/v1` file carries a `design-fit/v1` scenario, optional study identity (candidate and stage), filters, pin IDs, optional HTTPS citations in `refs`, an optional zero-based sweep `caseIndex` and calculated `results`. Review files under 5 MiB. The adapter checks structure, units, combination coverage and ranges. It cannot authenticate a file or confirm a browser calculation from its shape. Treat all imported links and values as unverified leads. Open only trusted sources.
 
-The report keeps imported calculations and pins under `workbench`. Only the request goes to the configured provider. Inspect `result` for the fresh response. A missing provider leaves a gap even if the file contains results. Empty `providerSources` means the fresh response did not cite that pin. It may fall outside the returned list. Browser filters do not change the provider query. On export, a fresh envelope takes precedence over imported calculations. Keep the imported report to compare both. Refining a concept keeps references and drops the old model’s calculations.
+The report keeps imported calculations and pins under `workbench`. Only the request goes to the configured provider. Inspect `result` for the fresh response. A missing provider leaves a gap even if the file contains results. Empty `providerSources` means the fresh response did not cite that pin. It may fall outside the returned list. For filtered exchange require `value-evidence` in `node scripts/design-fit.mjs capabilities` (0.228.0 or later). A browser `filters.evidence` binds the request to that origin and any selected primary and extra metrics. Scenario-only evidence also travels with the request. Resolve conflicting selections in conceptual design. Pins, source basis and tolerance bands in Research remain reference context. On export, a fresh envelope takes precedence over imported calculations. Keep the imported report to compare both. Refining a concept keeps references and drops the old model’s calculations.
 
 
 ## Optional local provider

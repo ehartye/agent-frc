@@ -265,3 +265,47 @@ test('guided refinement retains dimensions and clears private decision fields',(
   project.shortlist[0].motors=3;
   assert.throws(()=>exportStudy(concept),/Shortlist/);
 });
+
+const sample = {metric:'playback-feed-time',evidence:'observed',value_si_or_deg:0.3,endpoint_or_bound:false,
+  fact:{part:'fact',text:'Timed feed',basis:'observer',value:0.3,sources:['https://example.org/feed']}};
+
+test('binding value evidence survives import, refinement and export without widening a legacy response', () => {
+  const filters = {metric:sample.metric,target:0.3,margin:0.1,evidence:'observed'};
+  const study = {schema:'workbench/v1',scenario:plan.request,filters};
+  const serve = mock(r => r.matches[0].value_evidence = {[sample.metric]:[sample]});
+  assert.throws(()=>importStudy({...study,filters:{evidence:'observed'}},plan.candidate,''),/filters/);
+  const concept = importStudy(study,plan.candidate,provider,serve);
+  const narrowed = importStudy({...study,scenario:{...study.scenario,evidence:'observed'}},plan.candidate,'');
+  assert.deepEqual(narrowed.request,concept.request);
+  assert.equal(concept.status,'review');
+  assert.deepEqual(concept.request.evidence_metrics,[sample.metric]);
+  assert.equal(importStudy(study,plan.candidate,provider,mock()).status,'gap');
+  const sized = review('preliminary',concept,refinement,provider,serve);
+  const saved = exportStudy(sized);
+  assert.deepEqual(saved.filters,filters);
+  assert.equal(importStudy(saved,concept,provider,serve).status,'review');
+  assert.throws(()=>importStudy({...saved,filters:{...filters,evidence:'estimate'}},concept),/Conflicting/);
+  const scenario = {...saved.scenario,evidence:'estimate'};
+  assert.throws(()=>importStudy({...saved,scenario,filters:{}},concept),/scope changed/);
+  const empty = importStudy(study,plan.candidate,provider,mock(r=>r.matches=[]));
+  assert.ok(empty.historyGap);
+  for (const bad of [{evidence:'all'},{evidence:null},{evidence_metrics:['shot-rate']},
+    {evidence:'reported',evidence_metrics:['shot-rate','shot-rate']},{evidence:'unknown',evidence_metrics:[]}])
+    assert.throws(()=>review('conceptual',{...plan,request:{...plan.request,...bad}},undefined,''),/evidence/);
+});
+
+test('every named metric needs matching evidence and a task comparison must use its own eligible value', () => {
+  const request = {...plan.request,mechanism:'shooter',task:{distance_m:0.3},evidence:'observed',
+    evidence_metrics:['shot-distance','launch-speed']};
+  const distance = {...sample,metric:'shot-distance'};
+  const speed = {...sample,metric:'launch-speed'};
+  const compare = (samples,values) => review('conceptual',{...plan,request},undefined,provider,mock(r=>{
+    Object.assign(r.matches[0],{comparisons:{distance_m:{target:0.3,actual:0.3,score:1}},missing:[],
+      observations:{distance_m:samples},value_evidence:values});
+  }));
+  const both = {'shot-distance':[distance],'launch-speed':[speed]};
+  assert.equal(compare([distance],both).status,'review');
+  assert.equal(compare([distance],{'shot-distance':[distance]}).status,'gap');
+  for (const change of [{evidence:'command'},{value_si_or_deg:3},{fact:{...sample.fact,sources:[]}}])
+    assert.equal(compare([{...distance,...change}],both).status,'gap');
+});

@@ -1,4 +1,5 @@
 /** Read one preliminary motion, with dimensions taken directly from the blockout where available. */
+import {checkEvidence} from './value-evidence.mjs';
 import {spawnSync} from 'node:child_process';
 import {readFileSync, realpathSync} from 'node:fs';
 import {dirname, isAbsolute, relative, resolve} from 'node:path';
@@ -13,7 +14,7 @@ const dimensions = {
   lift: {travelM:'m', travelTolM:'m', timeS:'s', timeTolS:'s'}
 };
 const suffixes = {mm:'Mm', m:'M', ms:'Ms', s:'S', 'm/s':'MS', deg:'Deg'};
-const filters = ['shape','piece','type'];
+const filters = ['evidence','shape','piece','type'];
 const groups = ['near','partial','outside','context'];
 const metrics = {'lift-travel':['travelM','travelTolM'], 'extension-time':['timeS','timeTolS'],
   'shot-distance':['rangeM','rangeTolM'], 'launch-speed':['speedMS','speedTolMS'], 'launch-angle':['angleDeg']};
@@ -50,6 +51,7 @@ function dimension(input, key, unit, base) {
 }
 
 export function requirements(input, base = '.') {
+  checkEvidence(input);
   const {motion,basis,before,limit = 3} = input;
   if (!Object.hasOwn(dimensions,motion) || !text(motion) || !text(basis) ||
       !Number.isInteger(before) || before < 1000 || before > 9999 ||
@@ -102,7 +104,7 @@ function measurement(o, metric) {
 }
 
 function validModel(model, request) {
-  if (request.motion === 'lift' && !request.time_s) return equal(model,{});
+  if (request.motion === 'lift' && !request.time_s) return equal(model,{}) || (text(model.assumptions) && Object.keys(model).length === 1);
   if (!text(model.assumptions)) return false;
   if (request.motion === 'lift') return model.mean_speed_m_s === request.travel_m / request.time_s;
   if (request.release_m === undefined) return model.samples === undefined && model.status === undefined;
@@ -123,11 +125,12 @@ function validateRow(row, group, {request,targets,tolerances}) {
       !grade_facts.every(cited) || !equal(Object.keys(comparison).sort(), Object.keys(targets).sort())) return false;
   for (const [metric,observations] of Object.entries(reported)) {
     if (!Object.hasOwn(metrics,metric) || !Array.isArray(observations) ||
-        !observations.every(o => measurement(o,metric))) return false;
+        !observations.every(o => measurement(o,metric) && (!request.evidence || o.evidence === request.evidence))) return false;
   }
   const statuses = [];
   for (const [metric,[low,high]] of Object.entries(targets)) {
     const obs = reported[metric] ?? [];
+    if (request.evidence && !obs.length) return false;
     const c = comparison[metric];
     let status = 'unknown';
     if (c.interval) {
@@ -154,6 +157,7 @@ function validateRow(row, group, {request,targets,tolerances}) {
 
 export function lookup(plan, provider = process.env.FRC_EXAMPLE_PROVIDER, run = spawnSync) {
   const {request,targets,tolerances} = plan;
+  checkEvidence(request);
   const {motion,...options} = request;
   const prototype = motion === 'lift'
     ? 'Repeat loaded strokes. Measure travel, extension time, peak current and holding under load.'

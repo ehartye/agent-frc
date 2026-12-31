@@ -1,3 +1,4 @@
+import {checkEvidence,kinds} from './value-evidence.mjs';
 import {inspect,appendRecord,markdown} from "./engineering.mjs";
 import {integrate,proposal} from './robot.mjs';
 import {searchArchetypes} from './archetype-search.mjs';
@@ -32,7 +33,12 @@ function checkPlan({candidate,request}) {
       !strings(grades) || !grades.length || !grades.every(g => /^[A-E]$/.test(g))) {
     throw Error('Set before to the active year, limit to 1–20 and grades to a nonempty selection of A–E.');
   }
-  if (Object.keys(request).some(k => !['schema','mechanism','task','grades','limit','before','tolerances','model'].includes(k))) {
+  checkEvidence(request);
+  const metrics = request.evidence_metrics;
+  if ('evidence_metrics' in request && (!request.evidence || !strings(metrics) || !metrics.length ||
+      new Set(metrics).size !== metrics.length || !metrics.every(metricId)))
+    throw Error('Supply evidence and unique metric names without endpoint suffixes.');
+  if (Object.keys(request).some(k => !['schema','mechanism','task','grades','evidence','evidence_metrics','limit','before','tolerances','model'].includes(k))) {
     throw Error('Unexpected request key.');
   }
   if (!populated(task) || !Object.values(task).every(v => text(v) || Number.isFinite(v)) ||
@@ -96,6 +102,38 @@ function consistentComparison(row, task) {
       Number.isFinite(v.score) && v.score >= 0 && v.score <= 1);
 }
 
+const metricId = id => short(id) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && !/-(min|max)$/.test(id);
+const taskMetrics = {
+  shooter:{distance_m:'shot-distance',throughput_per_s:'shot-rate',cycle_s:'playback-shot-gap'},
+  drive:{drive_m_s:'drive-speed'},climber:{climb_s:'climb-time'},elevator:{lift_m:'lift-travel'},
+  arm:{travel_deg:'angle-travel'},turret:{travel_deg:'angle-travel'}
+};
+
+function matchingValues(row,{evidence,evidence_metrics,mechanism}) {
+  if (!evidence) return true;
+  const valid = (metric,samples) => metricId(metric) && Array.isArray(samples) && samples.length &&
+    samples.every(s => s.evidence === evidence && [metric,metric+'-min',metric+'-max'].includes(s.metric) &&
+      Number.isFinite(s.value_si_or_deg) && Number.isFinite(s.fact.value) && s.fact.part === 'fact' &&
+      text(s.fact.text) && text(s.fact.basis) && strings(s.fact.sources) && s.fact.sources.length);
+  const values = row.value_evidence;
+  if (!populated(values) || !Object.entries(values).every(([metric,samples]) => valid(metric,samples)) ||
+      (evidence_metrics && !isDeepStrictEqual(Object.keys(values).sort(),[...evidence_metrics].sort()))) return false;
+  // A qualifying measurement on the mechanism cannot vouch for another task field.
+  for (const [field,metric] of Object.entries(taskMetrics[mechanism] ?? {})) {
+    const samples = row.observations?.[field];
+    const comparison = row.comparisons[field];
+    if (!comparison && samples === undefined) continue;
+    if (!valid(metric,samples)) return false;
+    if (comparison) {
+      const actual = comparison.interval_only
+        ? ['-min','-max'].map(end=>samples.find(s=>s.metric===metric+end)?.value_si_or_deg)
+        : samples.length===1 && samples[0].endpoint_or_bound===false && samples[0].value_si_or_deg;
+      if (!isDeepStrictEqual(actual,comparison.actual)) return false;
+    }
+  }
+  return true;
+}
+
 function validResponse(result, request) {
   const {mechanism,envelope,matches,gaps,tests} = result;
   return result.schema === schema && mechanism === request.mechanism &&
@@ -107,7 +145,7 @@ function validResponse(result, request) {
       text(row.id) && row.id.startsWith(row.season+'-') && request.grades.includes(row.grade) &&
       Number.isFinite(row.score) && row.score >= 0 && row.score <= 1 &&
       strings(row.sources) && row.sources.length && row.sources.every(citation) &&
-      consistentComparison(row,request.task) && validEvidence(row));
+      consistentComparison(row,request.task) && matchingValues(row,request) && validEvidence(row));
 }
 
 function observations(notebook,candidate,request) {
@@ -215,6 +253,7 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
   }
   if (stage === 'preliminary' && plan.workbench) {
     const {pins,filters,refs} = checkMetadata(plan.workbench,plan.request.model);
+    bindEvidence(request,filters);
     base.workbench = {pins,filters,refs,advisory:'Concept references only. Recheck against the revised model.'};
   }
   const gap = reason => ({...base,status:'gap',reason,result:null});
@@ -300,10 +339,11 @@ function checkMetadata({pins=[],filters={},refs=[],caseIndex},model) {
   const band = v => [v.target,v.margin].every(n=>Number.isFinite(n) && n>=0 && n<=1e9);
   const groups = [['shot-distance','launch-speed','launch-angle'],['lift-travel','extension-time']];
   const siblings = groups.find(group=>group.includes(filters?.metric)) ?? [];
-  if (!only(filters,['metric','target','margin','type','piece','basis','extra']) ||
+  if (!only(filters,['metric','target','margin','type','piece','basis','evidence','extra']) ||
       ('extra' in filters && !(only(filters.extra,siblings) && Object.entries(filters.extra).every(([metric,v]) =>
         metric !== filters.metric && only(v,['target','margin']) && band(v)))) ||
       !['type','piece'].every(k => !(k in filters) || slug(filters[k])) ||
+      ('evidence' in filters && (!filters.metric || !kinds.includes(filters.evidence))) ||
       ('basis' in filters && !['team','observer','inference','record'].includes(filters.basis)) ||
       (['metric','target','margin'].some(k => k in filters) &&
        !(slug(filters.metric) && band(filters)))) {
@@ -316,6 +356,17 @@ function checkMetadata({pins=[],filters={},refs=[],caseIndex},model) {
   if (caseIndex !== undefined && (!Number.isInteger(caseIndex) || caseIndex < 0 || caseIndex >= count))
     throw Error('Choose a case in this sweep.');
   return {pins,filters,refs,...(caseIndex !== undefined && {caseIndex})};
+}
+
+function bindEvidence(request,filters,importing=false) {
+  if (!filters.evidence) return;
+  const metrics = [filters.metric,...Object.keys(filters.extra ?? {}).sort()];
+  if (importing) {
+    request.evidence ??= filters.evidence;
+    request.evidence_metrics ??= metrics;
+  }
+  if (request.evidence !== filters.evidence || !isDeepStrictEqual(request.evidence_metrics,metrics))
+    throw Error('Conflicting value evidence. Restart conceptual design with matching filters and scenario.');
 }
 
 function checkCalculations(results,model) {
@@ -335,6 +386,7 @@ export function exportStudy(report) {
   validateScenario(candidate,request);
   if (report.trade !== undefined) validateTrade(request.model,report.trade);
   const metadata = checkMetadata(workbench,request.model);
+  bindEvidence(request,metadata.filters);
   const results = checkCalculations(report.result?.envelope ?? workbench.results,request.model);
   if (report.project!==undefined) grids(request,report.project);
   if (report.notebook!==undefined) observations(report.notebook,candidate,request);
@@ -351,6 +403,8 @@ export function importStudy(doc,extra,provider,run) {
   validateScenario(candidate,request);
   if (doc.trade !== undefined) validateTrade(request.model,doc.trade);
   const metadata = checkMetadata(doc,request.model);
+  bindEvidence(request,metadata.filters,true);
+  checkPlan({candidate,request});
   const results = checkCalculations(doc.results,request.model);
   let report;
   if (stage === 'preliminary') {
@@ -404,7 +458,7 @@ const recordChecks={
   request:(request,candidate,before)=>validateScenario(candidate,{before,limit:3,grades:['A','B','C'],...request}),
   study(study) {
     this.request(study.scenario,study.study.candidate);
-    checkMetadata(study,study.scenario.model);
+    bindEvidence(study.scenario,checkMetadata(study,study.scenario.model).filters);
   }
 };
 
@@ -447,7 +501,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const [stage,file,extra,...rest] = process.argv.slice(2);
     if (stage==='capabilities' && !file) console.log(JSON.stringify({
       version:read(new URL('../plugin.json',import.meta.url)).version,
-      supports:['guided-project/v1','concept-revision','shortlist','template','recover']
+      supports:['guided-project/v1','concept-revision','shortlist','template','recover','value-evidence']
     }));
     else if (stage === '--help') console.log(usage);
     else {

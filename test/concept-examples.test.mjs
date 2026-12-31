@@ -54,3 +54,17 @@ test('exact shape is passed through and checked against physical piece data', ()
   assert.equal(lookupShape([{physical: {shape: 'ring'}}]).status, 'gap');
   assert.equal(lookupShape([{physical: {shape: 'sphere'}}]).status, 'review');
 });
+
+test('a matching fact must identify the requested metric and origin, even among mixed claims', () => {
+  const scoped = {...query,metric:'drive-speed',evidence:'unknown'};
+  const hit = {...row,claims:[claim,{...claim,part:'fact',value:3}]};
+  const value = {id:'drive-speed',fact:0,evidence:'unknown'};
+  const search = tag => lookup(scoped,provider,(_,args) => {
+    assert.deepEqual(args.slice(-6),['--metric','drive-speed','--evidence','unknown','--limit','5']);
+    return {status:0,stdout:JSON.stringify({...hit,value_evidence:tag && [tag]})};
+  });
+  assert.deepEqual(search(value).examples[0].valueEvidence,[value]);
+  for (const tag of [undefined,{...value,id:'shot-rate'},{...value,fact:1},{...value,evidence:'reported'}])
+    assert.equal(search(tag).status,'gap');
+  assert.throws(()=>lookup({...query,evidence:'all'},''),/evidence/);
+});
