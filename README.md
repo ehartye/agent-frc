@@ -48,15 +48,17 @@ For a new project, use [Project Setup, Test Strategy, and Project CI](docs/robot
 
 ## See it on real games
 
-These proof-of-concept projects show designs and field rehearsals from three seasons.
+These proof-of-concept projects show design work and match replays from three seasons.
 
 | Project | Open |
 | --- | --- |
-| [2024 proof of concept](https://github.com/ehartye/frc-2024-poc) | [Design review](https://ehartye.github.io/frc-2024-poc/preliminary-design/) · [Field lab](https://ehartye.github.io/frc-2024-poc/field-lab.html) |
-| [2025 proof of concept](https://github.com/ehartye/frc-2025-poc) | [Design review](https://ehartye.github.io/frc-2025-poc/preliminary-design/) · [Field lab](https://ehartye.github.io/frc-2025-poc/field-lab.html) |
-| [2026 proof of concept](https://github.com/ehartye/frc-2026-poc) | [Design review](https://ehartye.github.io/frc-2026-poc/preliminary-design/) · [Field lab](https://ehartye.github.io/frc-2026-poc/field-lab.html) |
+| [2024 proof of concept](https://github.com/ehartye/agent-frc-2024-poc) | [Concept workbench](https://ehartye.github.io/agent-frc-2024-poc/concept/) · [3D match replays](https://ehartye.github.io/agent-frc-2024-poc/concept/replays/) |
+| [2025 proof of concept](https://github.com/ehartye/agent-frc-2025-poc) | [Concept workbench](https://ehartye.github.io/agent-frc-2025-poc/concept/) · [3D match replays](https://ehartye.github.io/agent-frc-2025-poc/concept/replays/) |
+| [2026 proof of concept](https://github.com/ehartye/agent-frc-2026-poc) | [Concept workbench](https://ehartye.github.io/agent-frc-2026-poc/concept/) · [3D match replays](https://ehartye.github.io/agent-frc-2026-poc/concept/replays/) · [Design review](https://ehartye.github.io/agent-frc-2026-poc/preliminary-design/) |
 
 ## Install Agent FRC
+
+[Download the install guide (PDF)](https://ehartye.github.io/agent-frc/install-guide.pdf) to set up Agent FRC with the searchable compendium of past robots, step by step.
 
 **Claude Code**
 

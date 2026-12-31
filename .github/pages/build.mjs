@@ -212,7 +212,7 @@ if((await readdir(output)).length) throw Error('Choose an empty output folder fo
 for(const [name,html] of Object.entries(pages)) await writeFile(path.join(output,name+'.html'),html);
 await writeFile(path.join(output,'starter-frame.dxf'),frameDxf(rearPlan));
 await copyFile(path.join(root,'examples/swerve/assembly.png'),path.join(output,'module-preview.png'));
-for(const file of ['guide.css','exercises.js','reference.js']) await copyFile(path.join(source,file),path.join(output,file));
+for(const file of ['guide.css','exercises.js','reference.js','install-guide.pdf']) await copyFile(path.join(source,file),path.join(output,file));
 // The theme fonts and their OFL licenses, so the guide renders the same on every reader's machine.
 await copyWorkflowTheme(output);
 await writeTraining(output);
