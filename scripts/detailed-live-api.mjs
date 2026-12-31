@@ -99,17 +99,30 @@ export function discoverLiveDetailedDir(rootDir, explicitDetailedInputs = null) 
 }
 
 export function createDetailedLiveHandler({
-  projectRoot,
+  projectRoot = null,
+  rootDir = null,
+  detailedDir = null,
   detailedInputs = 'cad/detailed-design/designs',
   site = 'docs',
   detailed = 'detailed-design',
   readOnly = false,
 } = {}) {
   if (readOnly) return null;
-  if (!isStr(projectRoot)) throw Error('createDetailedLiveHandler requires projectRoot.');
+  let resolvedRoot = null;
+  if (isStr(projectRoot)) {
+    resolvedRoot = path.resolve(projectRoot);
+  } else if (isStr(detailedDir)) {
+    resolvedRoot = path.dirname(path.dirname(path.resolve(detailedDir)));
+  } else if (isStr(rootDir)) {
+    const found = discoverLiveDetailedDir(rootDir);
+    resolvedRoot = found ? path.dirname(path.dirname(path.dirname(found))) : null;
+  }
+  if (!resolvedRoot) return null;
 
-  const resolvedRoot = path.resolve(projectRoot);
   const detailedInputsAbs = path.resolve(resolvedRoot, detailedInputs);
+  if (!isStr(projectRoot) && (!existsSync(detailedInputsAbs) || !statSync(detailedInputsAbs).isDirectory())) {
+    return null;
+  }
   const publishedTreeAbs = path.resolve(resolvedRoot, site, detailed);
   const returnsDirAbs = path.resolve(resolvedRoot, 'returns');
 

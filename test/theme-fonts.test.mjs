@@ -50,7 +50,7 @@ test('robot highlights embed the bundled OFL theme fonts', async t => {
   const out = mkdtempSync(path.join(tmpdir(), 'theme-fonts-'));
   t.after(() => rmSync(out, { recursive: true, force: true }));
   await buildHighlights(path.join(root, 'examples/highlights/project.json'), path.join(out, 'robot'));
-  assertEmbedded(readFileSync(path.join(out, 'robot', 'index.html'), 'utf8'), ['Source Sans 3']);
+  assertEmbedded(readFileSync(path.join(out, 'robot', 'index.html'), 'utf8'));
   const guide = path.join(out, 'guide');
   const built = spawnSync(process.execPath, [path.join(root, '.github/pages/build.mjs'), guide, '--guide-only'], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);

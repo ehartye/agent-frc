@@ -4,9 +4,9 @@
 <title>{{title}} · Robot evidence</title>
 <style>
 {{themeFonts}}
-:root{--ink:#13263e;--muted:#4c6278;--paper:#f2f6f9;--card:#ffffff;--line:#c2d1dc;--navy:#0f2447;--blue:#1850b5;--accent:#ff8c42;--good:#0e6245;--display:"Barlow Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;--body:"Source Sans 3","Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace}
+:root{--ink:#13263e;--muted:#4c6278;--paper:#f2f6f9;--card:#ffffff;--line:#c2d1dc;--navy:#0f2447;--blue:#1850b5;--accent:#ff8c42;--good:#0e6245;--display:"Barlow Condensed","Franklin Gothic Medium","Arial Narrow",sans-serif;--body:"Source Sans 3","Segoe UI",sans-serif;--mono:ui-monospace,Consolas,monospace}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background-color:var(--paper);background-image:radial-gradient(rgba(15,36,71,.06) 1px,transparent 1px);background-size:24px 24px;color:var(--ink);font:1rem/1.5 var(--body)}
-header.site-header{background:var(--navy);color:#ffffff;border-bottom:3px solid var(--accent)}
+header{background:var(--navy);color:#ffffff;border-bottom:3px solid var(--accent)}
 .site-bar{max-width:72rem;margin:auto;padding:.75rem clamp(1rem,4vw,2.5rem);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 1.4rem}
 .site-bar nav{display:flex;flex-wrap:wrap;gap:1.1rem}
 .site-bar a{color:#dbe8f8;text-decoration:none;font:600 .9rem var(--body)}
@@ -40,7 +40,7 @@ figure{margin:1.2rem 0}figure img,video{display:block;max-width:100%;max-height:
 a:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 @media(max-width:35rem){th,td{padding:.5rem .25rem}table{font-size:.9rem}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-</style></head><body class="robot-showcase"><header class="site-header"><div class="site-bar"><nav aria-label="Page sections">{{labLink}}<a href="#results">Results</a>{{buildLink}}{{mediaLink}}{{campaignLink}}</nav></div>{{phaseSwitcher}}</header>
+</style></head><body class="robot-showcase"><header><div class="site-bar"><nav aria-label="Page sections">{{labLink}}<a href="#results">Results</a>{{buildLink}}{{mediaLink}}{{campaignLink}}</nav></div>{{phaseSwitcher}}</header>
 <main><h1>{{title}}</h1><p class="role">{{role}}</p><p>{{revisionLabel}} <strong>{{revision}}</strong></p>
 {{model}}<section id="results"><h2>Results and limits</h2>{{results}}</section>
 {{buildSection}}{{media}}{{campaign}}{{workflow}}</main><script>
