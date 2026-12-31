@@ -20,7 +20,7 @@ Use `--historical` with `--hybrid` and `--before` to rebuild candidates and word
 
 ## Check a number
 
-Open [Research](https://ehartye.github.io/frc-bot-compendium/workbench/), select a metric under **Compare by** and choose **Value evidence**. This filter applies to each requested metric before ranking. A missing companion may leave a partial match. **All values** is the default. Pins retain context in **Compare**.
+Open [Research](https://ehartye.github.io/frc-bot-compendium/workbench/), select a metric under **Compare by** and choose **Value evidence**. With the default **All values**, a missing companion metric can leave a partial match. When you choose an origin, every requested metric must have a value of that origin before the mechanism enters the ranking. For example, an observed stroke with only a reported extension time cannot satisfy an observed search for both. Pins retain context in **Compare**.
 
 | Value label | What the number can tell you |
 | --- | --- |
@@ -48,7 +48,7 @@ for row in catalog["rows"]:
                   fact["text"], fact["basis"], fact["sources"])
 ```
 
-This finds different evidence for one metric on the same mechanism across all grades and years. Check the project cutoff separately. The five keys are `observed`, `reported`, `command`, `estimate` and `unknown`. Older builds may lack these labels. Use the [current guide](https://github.com/ehartye/frc-bot-compendium/blob/main/docs/workbench.md#read-the-evidence-for-a-number) and inspect the cited facts. In a private review, capture the example ID, metric, units, selected evidence, citation and test conditions before exporting a [compatible copy](studies.md#exchange-private-files). Compare those notes with the fresh provider matches. With a current provider, use `find --evidence observed --metric drive-speed` or add `--evidence observed` to a motion search. For motion, every requested metric must qualify. Carry the same [value evidence into design-fit](../../../docs/design-fit.md#filter-by-value-evidence).
+This finds different evidence for one metric on the same mechanism across all grades and years. Check the project cutoff separately. The five keys are `observed`, `reported`, `command`, `estimate` and `unknown`. Older builds may lack these labels. Use the [current guide](https://github.com/ehartye/frc-bot-compendium/blob/main/docs/workbench.md#read-the-evidence-for-a-number) and inspect the cited facts. In a private review, capture the example ID, metric, units, selected evidence, citation and test conditions before exporting a [compatible copy](studies.md#exchange-private-files). Compare those notes with the fresh provider matches. If the local search index predates value evidence, [rebuild it in its existing mode](setup.md). With a current provider, use `find --evidence observed --metric drive-speed` or add `--evidence observed` to a motion search. For motion, every requested metric must qualify. Carry the same [value evidence into design-fit](../../../docs/design-fit.md#filter-by-value-evidence).
 
 ## Compare motion
 
