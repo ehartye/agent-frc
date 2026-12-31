@@ -116,6 +116,31 @@ function findLatestVerdict(recordsDir) {
   return found.length ? {file: found[0].file, data: readJson(found[0].file)} : null;
 }
 
+function findPreliminaryVerdict({root, dir, judgement = null, siteBase = 'docs/preliminary-design', release = null}) {
+  const recordsDir = judgement?.records?.folder ? path.resolve(root, judgement.records.folder) : path.join(dir, 'records');
+  const fromRecords = findLatestVerdict(recordsDir);
+  if (fromRecords) return fromRecords;
+  const direct = path.join(dir, 'layout-verdict.json');
+  if (existsSync(direct)) {
+    try {
+      return {file: direct, data: readJson(direct)};
+    } catch { /* ignore unreadable */ }
+  }
+  const relId = isStr(release) ? release.trim() : path.basename(dir);
+  if (isStr(relId)) {
+    const pubVerdict = path.resolve(root, siteBase, 'releases', relId, 'layout-verdict.json');
+    if (existsSync(pubVerdict)) {
+      try {
+        const doc = readJson(pubVerdict);
+        if (doc?.schema === 'agent-frc/layout-verdict@1' && (!judgement?.issue || !doc.issue || doc.issue === judgement.issue)) {
+          return {file: pubVerdict, data: doc};
+        }
+      } catch { /* ignore unreadable */ }
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // 1. Concept Handoff (agent-frc/concept-handoff@1)
 // ---------------------------------------------------------------------------
@@ -794,7 +819,7 @@ export function seedPreliminary({
   };
 }
 
-export function extractPreliminaryHandoff({projectRoot, release, inputsDir, designName}) {
+export function extractPreliminaryHandoff({projectRoot, release, inputsDir, designName, siteBase = 'docs/preliminary-design'}) {
   const root = path.resolve(projectRoot);
   const dir = inputsDir ? path.resolve(root, inputsDir) : path.join(root, 'cad/preliminary-design/releases', release);
   if (!existsSync(path.join(dir, 'judgement.json'))) {
@@ -803,8 +828,7 @@ export function extractPreliminaryHandoff({projectRoot, release, inputsDir, desi
   const judgement = readJson(path.join(dir, 'judgement.json'));
   const designPath = path.resolve(root, judgement.source?.file ?? posix(path.relative(root, path.join(dir, 'design.json'))));
   const design = existsSync(designPath) ? readJson(designPath) : {};
-  const recordsDir = judgement.records?.folder ? path.resolve(root, judgement.records.folder) : path.join(dir, 'records');
-  const latestVerdict = findLatestVerdict(recordsDir);
+  const latestVerdict = findPreliminaryVerdict({root, dir, judgement, siteBase, release});
   const verdict = latestVerdict?.data ?? null;
   let upstreamConceptHandoffId = null;
   if (judgement.conceptHandoff?.file) {
