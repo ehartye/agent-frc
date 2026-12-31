@@ -84,14 +84,43 @@ In PowerShell, run `$env:FRC_EXAMPLE_PROVIDER = 'PATH'` first, then the `node` c
 | No examples returned | Try broader words. If this check returns nothing, build again |
 | Invalid response | Update the compendium and the plugin |
 
+When the check passes, see whether to offer [search by meaning](#search-by-meaning).
+
 Tell the user where the compendium is, which setting changed and that the check passed. Ask them to quit and reopen the coding agent, then try: “How did past teams stop intake jams?”
 
-## Update, move or remove it
+## Update it
 
-- **Update:** in the folder, run `git pull --ff-only`, then `python tools/discovery.py build`. If Git refuses, show the user why and keep their changes.
+A plain build removes search by meaning, so find out which search the user has first.
+
+1. Run the check from step 5 and read `retrieval` and `fallback`. Only the fallback `run build --semantic first` means keyword search. `hybrid` or any other fallback means search by meaning is on.
+2. In the folder, run `git pull --ff-only`. If Git refuses, show the user why and keep their changes.
+3. Build the same kind again: `python tools/discovery.py build` for keyword search, or `python tools/discovery.py build --semantic` for search by meaning. If that says Ollama is unavailable, ask the user to start it and try again. The previous search keeps working meanwhile. Do not switch to the plain build unless they choose to.
+4. Run the check again and confirm that the kind of search has not changed.
+
+## Move or remove it
+
 - **Move:** move the folder, repeat steps 4 and 5.
 - **Remove:** delete the setting. Ask before you delete the folder, and check it for the user's own changes first.
 
-## Optional: search by meaning
+## Search by meaning
 
-Keyword search needs nothing else. If the user asks for more and already runs Ollama with `nomic-embed-text`, build with `python tools/discovery.py build --semantic`. Do not install Ollama or download a model as part of this setup.
+Keyword search is the default and needs nothing else. Search by meaning is optional. It also finds examples that use different words from the question. It needs [Ollama](https://ollama.com/download) running on this computer with the `nomic-embed-text` model, a download of about 275 MB. Queries stay on this computer.
+
+After the check in step 5 passes, run `ollama list`.
+
+- **It lists `nomic-embed-text`:** offer to turn on search by meaning. On a yes, build with the command below.
+- **Ollama or the model is missing:** mention the option in one sentence and carry on. If the user wants it, say what is missing and its size. They install Ollama themselves from its website. Ask before you run `ollama pull nomic-embed-text`.
+
+```sh
+python tools/discovery.py build --semantic
+```
+
+Run the check from step 5 again. It is on when each result shows `"retrieval": "hybrid"`. When it shows `bm25`, read `fallback`.
+
+| `fallback` | Meaning and fix |
+| --- | --- |
+| run build --semantic first | Search by meaning was never turned on. Offer it as above |
+| local Ollama unavailable | It is on, but Ollama is not running. Ask the user to start it. No rebuild is needed |
+| model changed, or missing or stale document | Build with `--semantic` again |
+
+To turn it off, run the plain build.
