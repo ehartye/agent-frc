@@ -67,6 +67,44 @@ export function interfaceOf(pointer,doc) {
 
 const premiseId=(concept,tag)=>(concept+'.'+tag).replace(/[^A-Za-z0-9._-]/g,'_');
 
+// Compute co-leaders when the study leader is not statistically separated from the runner-up.
+export function computeCoLeaders(results) {
+  if (results?.leaderSeparatedFromRunnerUp !== false) return [];
+  const ranking = Array.isArray(results?.ranking) ? results.ranking : [];
+  if (!ranking.length) return [];
+  const top = ranking[0];
+  const topCI = Array.isArray(top.marginCI95) && top.marginCI95.length === 2 && top.marginCI95.every(Number.isFinite) ? top.marginCI95 : null;
+  const topSE = Number.isFinite(top.pairedSE) ? top.pairedSE : 0;
+  const overlapsTop = r => {
+    if (r.id === top.id) return true;
+    const gap = Math.abs((top.meanMargin ?? 0) - (r.meanMargin ?? 0));
+    const rCI = Array.isArray(r.marginCI95) && r.marginCI95.length === 2 && r.marginCI95.every(Number.isFinite) ? r.marginCI95 : null;
+    if (topCI && rCI) return rCI[1] >= topCI[0] - 1e-9 && topCI[1] >= rCI[0] - 1e-9;
+    const rSE = Number.isFinite(r.pairedSE) ? r.pairedSE : 0;
+    const noise = Math.max(topSE, rSE) * 2.0;
+    return noise > 0 ? gap <= noise + 1e-9 : gap <= 1e-9;
+  };
+  let list = ranking.filter(r => r.pareto === true && overlapsTop(r));
+  if (list.length < 2) {
+    const overlapping = ranking.filter(overlapsTop);
+    list = overlapping.length >= 2 ? overlapping : ranking.slice(0, Math.min(2, ranking.length));
+  }
+  return list.map(r => ({
+    id: r.id,
+    concept: r.concept ?? null,
+    rank: r.rank ?? null,
+    meanMargin: r.meanMargin ?? null,
+    worstMargin: r.worstMargin ?? null,
+    meanRp: Number.isFinite(r.meanRp) ? r.meanRp : null,
+    pairedSE: Number.isFinite(r.pairedSE) ? r.pairedSE : null,
+    marginCI95: Array.isArray(r.marginCI95) ? r.marginCI95 : null,
+    pareto: r.pareto ?? null,
+    featureCount: r.featureCount ?? null,
+    turret: r.costSignals?.turret ?? false,
+    massLbMax: r.costSignals?.massLbMax ?? r.massLb?.max ?? null,
+  }));
+}
+
 // The selection record and premise records for one candidate. renames maps a default interface name to a group.
 export function conceptSelection({results,resultsRef,conceptRef,document,study,studyFile,candidate,basis,selectionFile,renames=new Map(),actor=null}) {
   if(results?.schema!=='agent-frc/concept-results@1')throw Error('Supply an agent-frc/concept-results@1 file.');
@@ -82,24 +120,44 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
     ', contexts '+results.contexts.map(c=>c.id).join(', ')+'.';
   const quantities=new Map(sweepableQuantities(document).map(q=>[q.pointer,q]));
   const shared={scenario,scenarioId,phase:'conceptual-design',source:{file:selectionFile}};
+  const coLeaders=computeCoLeaders(results);
+  const statisticalStatus=results.leaderSeparatedFromRunnerUp===false?'pareto-co-leaders':'separated-leader';
+  const isSelectedCoLeader=statisticalStatus==='pareto-co-leaders' && coLeaders.some(c=>c.id===candidate);
   const premises=[], notBounded=[];
   for(const row of results.competitiveRanges.filter(r=>r.role===candidate)){
     const {low,high}=row.breakEven??{};
-    if(!row.range || (low===null && high===null))continue;
     const q=quantities.get(row.pointer);
     if(!q)throw Error(row.pointer+' is not a sweepable quantity of '+document.id+'.');
     const direction=betterDirection(row.pointer), higher=direction==='higher';
+    const unit=unitOf(row.pointer),[limitLow,limitHigh]=q.siValidity;
+    const conv=v=>toSI(v,q.field,q.unit);
+    const at=v=>Number(v.toFixed(3))+(unit==='1'?'':' '+unit);
+    if(!row.range || (low===null && high===null)){
+      if(isSelectedCoLeader && !row.competitiveAtBase){
+        const baseSI=conv(row.base);
+        const overtakeList=[row.overtakes?.low,row.overtakes?.high].filter(v=>v!=null);
+        const overtakeNote=overtakeList.length?' Overtakes '+row.runnerUp+' at '+overtakeList.map(v=>at(conv(v))).join(' or ')+'.':'';
+        premises.push({id:premiseId(scenarioId+'.'+document.id,segments(row.pointer).join('.')),...shared,
+          category:'capability',
+          basis:'Concept study '+scenarioId+' (statistical tie — Pareto co-leader): '+candidate+' is statistically tied with '+row.runnerUp+
+            ' (base mean margin within paired noise). Preserves base '+row.pointer+' at '+at(baseSI)+'; '+(higher?'higher':'lower')+
+            ' is better for this quantity, so the premise bounds only the '+(higher?'lower':'upper')+' side; the '+(higher?'upper':'lower')+
+            ' bound is the validity limit '+at(higher?limitHigh:limitLow)+'.'+overtakeNote+' Other quantities held at base.',
+          unit,interfaces:[interfaceOf(row.pointer,document)],criterion:{range:higher?[baseSI,limitHigh]:[limitLow,baseSI]},
+          pointer:row.pointer,betterDirection:direction,base:baseSI,breakEven:null,coLeaderTie:true,
+          runnerUp:row.runnerUp,studyMeanMargin:row.runnerUpMeanMargin,
+          authored:{value:row.base,bound:row.base,breakEven:null,unit:q.unit}});
+      }
+      continue;
+    }
     // The worse side: below the base for a quantity where higher is better, above it where lower is better.
     const worse=higher?low:high;
     if(worse===null){
       notBounded.push({pointer:row.pointer,betterDirection:direction,breakEven:{low,high},reason:'break-even only on the better side (non-monotonic sweep)'});
       continue;
     }
-    const unit=unitOf(row.pointer),[limitLow,limitHigh]=q.siValidity;
-    const conv=v=>toSI(v,q.field,q.unit);
     const lastAuth=higher?row.range[0]:row.range[1];
     const last=conv(lastAuth), baseSI=conv(row.base), worseSI=conv(worse);
-    const at=v=>Number(v.toFixed(3))+(unit==='1'?'':' '+unit);
     premises.push({id:premiseId(scenarioId+'.'+document.id,segments(row.pointer).join('.')),...shared,
       category:'capability',
       basis:'Concept study '+scenarioId+': '+candidate+' stays competitive with runner-up '+row.runnerUp+' (mean margin at least '+
@@ -196,6 +254,7 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
     ...(actor?{actor}:{}),
     results:resultsRef,concept:conceptRef,scenarioId,
     wasFirst:results.leader===candidate,leader:results.leader,leaderDecidedBy:results.leaderDecidedBy,
+    statisticalStatus,coLeaders,
     pareto:entry.pareto,fragile:results.fragility.fragile,flips:results.fragility.flips,
     ratePremises,notBounded,...(behind.length?{overtakes:behind.map(r=>({pointer:r.pointer,low:r.overtakes?.low??null,high:r.overtakes?.high??null}))}:{}),
     ranking:results.ranking,premises:premises.map(p=>({id:p.id,file:folder+'/premises/'+p.id+'.json'})),

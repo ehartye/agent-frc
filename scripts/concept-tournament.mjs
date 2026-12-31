@@ -134,6 +134,7 @@ export function costSignals(doc) {
   }
   const driveType=doc.drive?.type??'swerve';
   return {driveType,massLbMax,inputPorts:(doc.inputs??[]).length,outputPorts:outputs.length,
+    multiFaceOutput:outputs.some(o=>(o?.faces?.length??1)>1),
     ranged:ranged.length>0,turret:ranged.some(r=>r.turret!=null),
     adjustableElevation:ranged.some(r=>Number.isFinite(r.elevation?.min) && r.elevation.max>r.elevation.min),
     firesWhileMoving:ranged.some(r=>r.firesWhileMoving!==null && r.firesWhileMoving!==false && typeof r.firesWhileMoving==='object'),

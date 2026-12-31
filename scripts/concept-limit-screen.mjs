@@ -137,6 +137,11 @@ function lookupMetrics(pieceMetrics, pieceKey) {
   return null;
 }
 
+const SWERVE_MODULE_SIZE_M = 0.145;
+const SWERVE_MODULE_HEIGHT_M = 0.115;
+const BUMPER_SPLIT_GAP_M = 0.004;
+const HOPPER_WALL_THICKNESS_M = 0.010;
+
 export function screenCapacityLimits(document, pieceMetrics, {
   maxUsableFraction = DEFAULT_MAX_USABLE_FRACTION,
   bulkPackingFraction = DEFAULT_BULK_PACKING_FRACTION,
@@ -148,26 +153,54 @@ export function screenCapacityLimits(document, pieceMetrics, {
   const fl = len(body.frameLength, 'body.frameLength');
   const fw = len(body.frameWidth, 'body.frameWidth');
   const sh = len(body.stowedHeight, 'body.stowedHeight');
+  const bm = body.bumper ? (len(body.bumper, 'body.bumper') ?? 0) : 0;
   if (fl === null || fw === null || sh === null) return [];
-  let areaM2 = fl * fw;
-  if (body.frameProfile?.kind === 'rear-chamfer') {
+  const chamferAreaCut = (halfX, halfY) => {
+    if (body.frameProfile?.kind !== 'rear-chamfer') return 0.0;
     const [fx, fy] = body.frameProfile.shortSideFractions ?? [0.1, 0.1];
-    const hx = 0.5 * fl, hy = 0.5 * fw;
-    const cx = Math.min(hx * 0.4, 2.0 * hx * Number(fx));
-    const cy = Math.min(hy * 0.4, 2.0 * hy * Number(fy));
-    areaM2 = Math.max(0.0, areaM2 - cx * cy);
-  }
+    const cx = Math.min(halfX * 0.4, 2.0 * halfX * Number(fx));
+    const cy = Math.min(halfY * 0.4, 2.0 * halfY * Number(fy));
+    return cx * cy;
+  };
+  let areaM2 = Math.max(0.0, fl * fw - chamferAreaCut(0.5 * fl, 0.5 * fw));
   const gcM = body.groundClearance ? (len(body.groundClearance, 'body.groundClearance') ?? DEFAULT_GROUND_CLEARANCE_M) : DEFAULT_GROUND_CLEARANCE_M;
+  const bellyPackaging = body.bellyPackaging ?? 'standard';
+  const betweenModules = bellyPackaging === 'between-modules';
+  const bumperContainment = Boolean(document.storage?.bumperContainment);
   const stowedHClearM = Math.max(0.0, sh - gcM);
-  const stowedVolM3 = areaM2 * stowedHClearM;
+  const cornerKeepoutH = betweenModules ? Math.max(0.0, Math.min(SWERVE_MODULE_HEIGHT_M, stowedHClearM)) : 0.0;
+  const cornerKeepoutVolM3 = betweenModules ? 4 * SWERVE_MODULE_SIZE_M * SWERVE_MODULE_SIZE_M * cornerKeepoutH : 0.0;
+  let stowedVolM3 = Math.max(0.0, areaM2 * stowedHClearM - cornerKeepoutVolM3);
   const expH = document.storage?.expandedHeight ? (len(document.storage.expandedHeight, 'storage.expandedHeight') ?? sh) : sh;
   const expR = document.storage?.expandedReach ? (len(document.storage.expandedReach, 'storage.expandedReach') ?? 0) : 0;
   const primaryFace = document.inputs?.[0]?.face ?? 'front';
   const intakeFaceSpan = (primaryFace === 'front' || primaryFace === 'back') ? fw : fl;
   const effAreaM2 = areaM2 + (expR > 0 ? Math.max(0, expR) * intakeFaceSpan : 0);
-  const hClearM = Math.max(0.0, Math.max(sh, expH) - gcM);
+  const activeTopM = Math.max(sh, expH);
+  const hClearM = Math.max(0.0, activeTopM - gcM);
   const hClearMm = hClearM * 1000.0;
-  const volM3 = effAreaM2 * hClearM;
+  const activeCornerKeepoutH = betweenModules ? Math.max(0.0, Math.min(SWERVE_MODULE_HEIGHT_M, hClearM)) : 0.0;
+  const activeCornerKeepoutVolM3 = betweenModules ? 4 * SWERVE_MODULE_SIZE_M * SWERVE_MODULE_SIZE_M * activeCornerKeepoutH : 0.0;
+  let volM3 = Math.max(0.0, effAreaM2 * hClearM - activeCornerKeepoutVolM3);
+  let upperTrayVolumeM3 = 0.0;
+  if (bumperContainment) {
+    const overhang = Math.max(0.0, bm - HOPPER_WALL_THICKNESS_M);
+    const bumperTopM = bm > 1e-6
+      ? Math.min(sh - 0.035, gcM + 0.127)
+      : gcM + Math.min(0.0508, Math.max(0.020, (sh - gcM) * 0.25));
+    const splitZM = bumperTopM + BUMPER_SPLIT_GAP_M;
+    if (overhang > 1e-6 && activeTopM > splitZM + 0.02) {
+      const upperFl = fl + 2 * overhang;
+      const upperFw = fw + 2 * overhang;
+      const upperAreaM2 = Math.max(areaM2, upperFl * upperFw - chamferAreaCut(0.5 * upperFl, 0.5 * upperFw));
+      const extraBandAreaM2 = Math.max(0.0, upperAreaM2 - areaM2);
+      const stowedUpperH = Math.max(0.0, sh - splitZM);
+      const activeUpperH = Math.max(0.0, activeTopM - splitZM);
+      stowedVolM3 += extraBandAreaM2 * stowedUpperH;
+      upperTrayVolumeM3 = extraBandAreaM2 * activeUpperH;
+      volM3 += upperTrayVolumeM3;
+    }
+  }
   const expanded = expH > sh + 1e-9 || expR > 1e-9;
   const checks = [];
   for (const [pieceKey, capQ] of Object.entries(capMap)) {
@@ -194,6 +227,10 @@ export function screenCapacityLimits(document, pieceMetrics, {
       theoreticalMax,
       realisticMax,
       expanded,
+      bellyPackaging,
+      bumperContainment,
+      ...(betweenModules ? {cornerKeepoutVolumeM3: Number(activeCornerKeepoutVolM3.toFixed(6))} : {}),
+      ...(bumperContainment ? {upperTrayVolumeM3: Number(upperTrayVolumeM3.toFixed(6))} : {}),
       envelopeVolumeM3: Number(volM3.toFixed(6)),
       pieceVolumeM3: Number(vol.toFixed(8)),
       narrowMm: Number(narrowMm.toFixed(3)),

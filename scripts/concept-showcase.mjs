@@ -9,6 +9,7 @@ import {pathToFileURL} from 'node:url';
 import {BRAND_ICON, BRAND_MARK} from './brand-mark.mjs';
 import {inlineThemeFonts} from './theme-fonts.mjs';
 import {resultsPage} from './concept-results-page.mjs';
+import {computeCoLeaders} from './concept-select.mjs';
 import {
   PIT_BASE_CSS,
   PIT_PHASE_SWITCHER_CSS,
@@ -74,6 +75,8 @@ const STYLE = `${PIT_BASE_CSS}${PIT_PHASE_SWITCHER_CSS}
 .opp-table td.n{text-align:right}
 .opp-table a{color:var(--blue);font-weight:700;text-decoration:none}
 .opp-table a:hover{text-decoration:underline}
+.co-leaders-banner{background:#fae3ce;border:1px solid #d79b68;border-left:5px solid #8a4018;border-radius:4px;padding:12px 16px;margin:0 0 1.2rem}
+.co-leaders-banner h2{margin:0 0 .35rem;font-size:1.15rem;color:#8a4018}
 `;
 
 function formatRunFoulBadges(run) {
@@ -510,6 +513,7 @@ export function renderConceptShowcaseHtml({
   soloStudyHref = null,
   soloExpectation = null,
   opportunityStudies = [],
+  coLeaderStudies = [],
   studies = [],
   selection = null,
   preliminaryHref = null,
@@ -908,6 +912,7 @@ export function renderConceptShowcaseHtml({
     if (prN) initialSubnavItems.push({href: '#cp3-meta', label: `Meta Leaderboards (${prN})`});
     if (kickoffState.roleSelection) initialSubnavItems.push({href: '#cp3a-role', label: 'Match Role (CP3a)'});
     if (plN) initialSubnavItems.push({href: '#cp3b-pool', label: `Candidate Pool (${plN})`});
+    if (kickoffState.morphologicalCoverage) initialSubnavItems.push({href: '#cp3b-coverage', label: `Coverage (${kickoffState.morphologicalCoverage.conceptCount ?? 0})`});
   } else if (hasKickoff && defaultActiveCp === 'cp4') {
     if (soloSectionHtml) initialSubnavItems.push({href: '#solo-scoring-study', label: `Solo Baseline (${soloCandidates.length || splitSoloRuns.length})`});
     if (ordered.length > 0 || hasSelection) initialSubnavItems.push({href: '#candidates-section', label: `Candidates (${ordered.length})`});
@@ -943,7 +948,30 @@ export function renderConceptShowcaseHtml({
       ? 'Working team notebook for scoping game motions, testing sensitivity curves, choosing an alliance role, and co-designing robot concepts.'
       : 'Candidate pool under evaluation, linked directly to the consequential 3D matches and capability studies.');
 
+  const coLeadersHtml = (Array.isArray(coLeaderStudies) ? coLeaderStudies : []).filter(s => Array.isArray(s?.coLeaders) && s.coLeaders.length).map(s => {
+    const rows = s.coLeaders.map(c => `<tr>
+      <td><strong>${esc(c.id)}</strong></td>
+      <td class="n">${num(c.meanMargin)}</td>
+      <td class="n">${num(c.worstMargin)}</td>
+      <td class="n">${num(c.meanRp)}</td>
+      <td class="n">${c.featureCount != null ? esc(c.featureCount) : '—'}</td>
+      <td>${c.turret === true ? 'yes' : c.turret === false ? 'no' : '—'}</td>
+      <td class="n">${c.massLbMax != null ? num(c.massLbMax) : '—'}</td>
+    </tr>`).join('\n');
+    return `<section class="co-leaders-banner" id="pareto-co-leaders" role="alert">
+      <h2>UNDECIDED — PARETO CO-LEADERS</h2>
+      <p style="margin:.2rem 0 .6rem"><strong>${esc(s.title)}</strong>: top candidate (<code>${esc(s.leader ?? '—')}</code>) is not statistically separated from the runner-up beyond paired seed noise. Compare buildability tie-breakers before selecting:</p>
+      <div style="overflow-x:auto">
+        <table class="opp-table">
+          <thead><tr><th>Candidate</th><th class="n">Mean margin</th><th class="n">Worst margin</th><th class="n">Mean RP</th><th class="n">Features</th><th>Turret</th><th class="n">Mass max (lb)</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </section>`;
+  }).join('\n');
+
   const cp4BodyParts = [
+    coLeadersHtml,
     soloSectionHtml,
     (ordered.length > 0 || hasSelection)
       ? `<div id="candidates-section" data-cp-subnav="Candidates (${ordered.length})"><h2>Candidate pool</h2>\n    <section class="candidate-grid" id="candidates" data-checkpoint="cp4">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section></div>`
@@ -968,7 +996,7 @@ export function renderConceptShowcaseHtml({
       ${cp4BodyParts.join('\n      ')}
     </section>`
         : '')
-    : `${soloSectionHtml}
+    : `${coLeadersHtml}${soloSectionHtml}
     <h2>Candidate pool</h2>
     <section class="candidate-grid" id="candidates" data-checkpoint="cp4">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section>
     ${oppSectionHtml}
@@ -1547,6 +1575,14 @@ export function buildConceptShowcase({
     ? rawSeasonLabel
     : (kickoffState.motionCatalog?.season ? `Season ${kickoffState.motionCatalog.season}` : (manifest.seasonLabel || 'Conceptual design'));
 
+  const coLeaderStudies = parsedPrimaryStudies
+    .filter(({doc}) => doc?.leaderSeparatedFromRunnerUp === false)
+    .map(({file, doc}) => ({
+      title: doc.title || doc.comparison?.study || doc.study?.id || path.basename(file, path.extname(file)),
+      leader: doc.leader ?? null,
+      coLeaders: computeCoLeaders(doc),
+    }));
+
   const html = renderConceptShowcaseHtml({
     title,
     seasonLabel,
@@ -1558,6 +1594,7 @@ export function buildConceptShowcase({
     soloStudyHref,
     soloExpectation,
     opportunityStudies,
+    coLeaderStudies,
     studies: copiedStudies,
     selection,
     preliminaryHref: resolvedPrelimHref,

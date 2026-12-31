@@ -1,0 +1,369 @@
+/**
+ * @lane merge
+ * @subject scripts/concept-bot.mjs
+ * @subject scripts/concept-limit-screen.mjs
+ * @subject scripts/concept-tournament.mjs
+ * @subject scripts/concept-select.mjs
+ * @subject scripts/concept-results-page.mjs
+ * @subject scripts/concept-showcase.mjs
+ * @subject scripts/concept-coverage.mjs
+ * @subject scripts/kickoff-blind-seal.mjs
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {compileConceptBot, validateConceptBot} from '../scripts/concept-bot.mjs';
+import {screenCapacityLimits} from '../scripts/concept-limit-screen.mjs';
+import {costSignals} from '../scripts/concept-tournament.mjs';
+import {computeCoLeaders, conceptSelection} from '../scripts/concept-select.mjs';
+import {resultsPage} from '../scripts/concept-results-page.mjs';
+import {renderConceptShowcaseHtml} from '../scripts/concept-showcase.mjs';
+import {loadKickoffCheckpoints, renderCp3Section} from '../scripts/kickoff-storyboard.mjs';
+import {evaluateMorphologicalCoverage, MORPHOLOGICAL_COVERAGE_SCHEMA} from '../scripts/concept-coverage.mjs';
+import {BLIND_SEAL_SCHEMA, main as blindSealMain, sealKickoff, verifyKickoffSeal} from '../scripts/kickoff-blind-seal.mjs';
+
+const loadExample = name =>
+  JSON.parse(readFileSync(new URL(`../examples/concept-bots/${name}.json`, import.meta.url), 'utf8'));
+const clone = (doc, fn) => {
+  const copy = structuredClone(doc);
+  fn(copy);
+  return copy;
+};
+
+const syntheticMetrics = {
+  tile: {
+    solidVolumeM3: 0.002,
+    theoreticalPackingFraction: 0.74,
+    narrowMm: 50,
+  },
+};
+
+test('concept-bot: outputs[].faces, body.bellyPackaging, and storage.bumperContainment validate, compile, and reject bad inputs', () => {
+  const placer = loadExample('front-intake-placer');
+  const dual = clone(placer, d => {
+    delete d.outputs[0].face;
+    d.outputs[0].faces = ['front', 'back'];
+    d.body.bellyPackaging = 'between-modules';
+    d.storage.bumperContainment = true;
+  });
+  assert.equal(validateConceptBot(dual), dual);
+  const compiled = compileConceptBot(dual);
+  assert.equal(compiled.concept.outputs[0].face, 'front');
+  assert.deepEqual(compiled.concept.outputs[0].faces, ['front', 'back']);
+  assert.equal(compiled.concept.body.bellyPackaging, 'between-modules');
+  assert.equal(compiled.concept.storage.bumperContainment, true);
+
+  // Matching explicit face + faces is allowed.
+  const matching = clone(dual, d => {
+    d.outputs[0].face = 'front';
+  });
+  assert.equal(compileConceptBot(matching).concept.outputs[0].face, 'front');
+
+  // Failing controls:
+  // 1. Mismatched face vs faces[0]
+  assert.throws(
+    () => validateConceptBot(clone(dual, d => { d.outputs[0].face = 'left'; })),
+    /outputs\[0\]\.face: must match faces\[0\]/,
+  );
+  // 2. Duplicate faces
+  assert.throws(
+    () => validateConceptBot(clone(dual, d => { d.outputs[0].faces = ['front', 'front']; })),
+    /distinct/,
+  );
+  // 3. Too many faces (>2)
+  assert.throws(
+    () => validateConceptBot(clone(dual, d => { d.outputs[0].faces = ['front', 'back', 'left']; })),
+    /1 or 2 distinct/,
+  );
+  // 4. Neither face nor faces
+  assert.throws(
+    () => validateConceptBot(clone(placer, d => { delete d.outputs[0].face; })),
+    /outputs\[0\]\.face: supply face or faces/,
+  );
+  // 5. between-modules requires swerve
+  assert.throws(
+    () => validateConceptBot(clone(dual, d => { d.drive.type = 'differential'; })),
+    /between-modules.*swerve/,
+  );
+  // 6. between-modules requires frameLength >= 0.50 m and frameWidth >= 0.50 m
+  assert.throws(
+    () => validateConceptBot(clone(dual, d => { d.body.frameLength = {value: 0.45, unit: 'm', label: 'assumed', basis: 'Too short.'}; })),
+    /frameLength >= 0\.50 m/,
+  );
+  assert.throws(
+    () => validateConceptBot(clone(dual, d => { d.body.frameWidth = {value: 0.40, unit: 'm', label: 'assumed', basis: 'Too narrow.'}; })),
+    /frameWidth >= 0\.50 m/,
+  );
+  // 7. Invalid bellyPackaging enum
+  assert.throws(
+    () => validateConceptBot(clone(placer, d => { d.body.bellyPackaging = 'under-floor'; })),
+    /body\.bellyPackaging/,
+  );
+  // 8. Non-boolean bumperContainment
+  assert.throws(
+    () => validateConceptBot(clone(placer, d => { d.storage.bumperContainment = 'yes'; })),
+    /storage\.bumperContainment/,
+  );
+});
+
+test('concept-limit-screen: between-modules deducts 4 corner modules and bumperContainment adds rear-chamfer-aware upper tray', () => {
+  const base = clone(loadExample('turret-shooter'), d => {
+    delete d.body.frameProfile;
+    d.body.frameLength = {value: 0.70, unit: 'm', label: 'assumed', basis: 'Box frame.'};
+    d.body.frameWidth = {value: 0.70, unit: 'm', label: 'assumed', basis: 'Box frame.'};
+    d.body.bumper = {value: 0.08, unit: 'm', label: 'assumed', basis: 'Standard bumper.'};
+    d.body.stowedHeight = {value: 0.60, unit: 'm', label: 'assumed', basis: 'Stowed height.'};
+    d.body.maxHeight = {value: 0.80, unit: 'm', label: 'assumed', basis: 'Max height.'};
+    d.body.groundClearance = {value: 0.05, unit: 'm', label: 'assumed', basis: 'Ground clearance.'};
+    d.storage.capacity = {tile: {value: 5, unit: 'pieces', label: 'assumed', basis: 'Claimed.'}};
+  });
+
+  const std = screenCapacityLimits(base, syntheticMetrics)[0];
+  const between = screenCapacityLimits(clone(base, d => { d.body.bellyPackaging = 'between-modules'; }), syntheticMetrics)[0];
+  const trayBox = screenCapacityLimits(clone(base, d => { d.storage.bumperContainment = true; }), syntheticMetrics)[0];
+  const trayChamfer = screenCapacityLimits(clone(base, d => {
+    d.storage.bumperContainment = true;
+    d.body.frameProfile = {kind: 'rear-chamfer', shortSideFractions: [0.15, 0.15]};
+  }), syntheticMetrics)[0];
+
+  // Failing control check: between-modules MUST reduce volume by 4 * 0.145^2 * 0.115 m^3 (~0.0096715 m^3).
+  const expectedKeepout = 4 * 0.145 * 0.145 * 0.115;
+  assert.ok(between.envelopeVolumeM3 < std.envelopeVolumeM3);
+  assert.ok(Math.abs((std.envelopeVolumeM3 - between.envelopeVolumeM3) - expectedKeepout) < 1e-4);
+  assert.equal(between.bellyPackaging, 'between-modules');
+
+  // bumperContainment adds upper tray volume above bumper_top + 0.004 m; rear-chamfer yields strictly less than box.
+  assert.ok(trayBox.upperTrayVolumeM3 > 0);
+  assert.ok(trayBox.envelopeVolumeM3 > std.envelopeVolumeM3);
+  assert.ok(trayChamfer.envelopeVolumeM3 < trayBox.envelopeVolumeM3);
+  assert.equal(trayBox.bumperContainment, true);
+  assert.equal(std.bumperContainment, false);
+});
+
+test('concept-tournament costSignals: multiFaceOutput is true only for multi-face outputs while outputPorts stays length', () => {
+  const placer = loadExample('front-intake-placer');
+  const singleSig = costSignals(placer);
+  assert.equal(singleSig.multiFaceOutput, false);
+  assert.equal(singleSig.outputPorts, 1);
+
+  const dual = clone(placer, d => {
+    delete d.outputs[0].face;
+    d.outputs[0].faces = ['front', 'back'];
+  });
+  const dualSig = costSignals(dual);
+  assert.equal(dualSig.multiFaceOutput, true);
+  assert.equal(dualSig.outputPorts, 1);
+});
+
+test('concept-select + UI: pareto-co-leaders sets statisticalStatus, preserves co-leader premises, and renders tie banner', () => {
+  const turret = loadExample('turret-shooter');
+  const placer = loadExample('front-intake-placer');
+  const clear = {basis: {reading: null}, reply: {readings: [{reading: null, findings: []}]}, coverage: [{reading: null, findings: []}]};
+  const tiedResults = {
+    schema: 'agent-frc/concept-results@1',
+    status: 'complete',
+    native: {rules: {kernelRevision: 'a'.repeat(40), season: null}, mode: 'kinematic', seeds: [1, 2], openAxes: []},
+    study: {file: 'study.json', sha256: '0'.repeat(64)},
+    side: 'blue',
+    contexts: [{id: 'open', basis: 'Open lane.'}],
+    leader: 'turret',
+    leaderDecidedBy: 'meanMargin',
+    leaderSeparatedFromRunnerUp: false,
+    officialLimits: {turret: clear, placer: clear},
+    ranking: [
+      {
+        rank: 1, id: 'turret', concept: 'turret-shooter', meanMargin: 12.0, worstMargin: 9.0, maximumRegret: 0,
+        meanRp: 2.5, pairedSE: 2.0, marginCI95: [7.5, 16.5], pareto: true, featureCount: 5,
+        costSignals: {turret: true, massLbMax: 110},
+        massLb: {min: 95, max: 110, label: 'assumed', basis: 'Budget.'},
+      },
+      {
+        rank: 2, id: 'placer', concept: 'front-intake-placer', meanMargin: 11.2, worstMargin: 9.5, maximumRegret: 0.8,
+        meanRp: 2.4, pairedSE: 2.0, marginCI95: [6.7, 15.7], pareto: true, featureCount: 2,
+        costSignals: {turret: false, massLbMax: 95},
+        massLb: {min: 80, max: 95, label: 'assumed', basis: 'Budget.'},
+      },
+    ],
+    fragility: {fragile: false, flips: []},
+    competitiveRanges: [
+      {
+        role: 'placer', pointer: '/drive/topSpeed/value', label: 'assumed', base: 150,
+        runnerUp: 'turret', runnerUpMeanMargin: 12.0, competitiveAtBase: false,
+        range: null, breakEven: {low: null, high: null}, overtakes: {low: null, high: 200},
+        margins: [{value: 150, meanMargin: 11.2, worstMargin: 9.5, competitive: false}],
+      },
+    ],
+  };
+
+  // Co-leaders detected cleanly.
+  const coLeaders = computeCoLeaders(tiedResults);
+  assert.deepEqual(coLeaders.map(c => c.id), ['turret', 'placer']);
+
+  // Selecting tied runner-up co-leader writes full capability premise anchored at base.
+  const tieSel = conceptSelection({
+    results: tiedResults,
+    resultsRef: {file: 'runs/results.json', sha256: '1'.repeat(64)},
+    conceptRef: {id: 'front-intake-placer', file: 'concepts/placer.json', sha256: '2'.repeat(64)},
+    document: placer,
+    study: {id: 'tie-study'},
+    studyFile: 'study.json',
+    candidate: 'placer',
+    basis: 'Simpler buildable co-leader.',
+    selectionFile: 'sel/concept-selection.json',
+  });
+  assert.equal(tieSel.selection.statisticalStatus, 'pareto-co-leaders');
+  assert.deepEqual(tieSel.selection.coLeaders.map(c => c.id), ['turret', 'placer']);
+  assert.equal(tieSel.selection.ratePremises, 'written');
+  const tieSpeedPremise = tieSel.premises.find(p => p.pointer === '/drive/topSpeed/value');
+  assert.ok(tieSpeedPremise);
+  assert.equal(tieSpeedPremise.coLeaderTie, true);
+
+  // Failing control: separated leader sets separated-leader and does NOT emit rate premises for behind candidate.
+  const separatedResults = {...tiedResults, leaderSeparatedFromRunnerUp: true};
+  assert.deepEqual(computeCoLeaders(separatedResults), []);
+  const sepSel = conceptSelection({
+    results: separatedResults,
+    resultsRef: {file: 'runs/results.json', sha256: '1'.repeat(64)},
+    conceptRef: {id: 'front-intake-placer', file: 'concepts/placer.json', sha256: '2'.repeat(64)},
+    document: placer,
+    study: {id: 'sep-study'},
+    studyFile: 'study.json',
+    candidate: 'placer',
+    basis: 'Deliberately picking trailing candidate.',
+    selectionFile: 'sel/concept-selection.json',
+  });
+  assert.equal(sepSel.selection.statisticalStatus, 'separated-leader');
+  assert.deepEqual(sepSel.selection.coLeaders, []);
+  assert.equal(sepSel.selection.ratePremises, 'none — not competitive at base');
+  assert.equal(sepSel.premises.find(p => p.pointer === '/drive/topSpeed/value'), undefined);
+
+  // Results page & showcase banners render UNDECIDED — PARETO CO-LEADERS only when leaderSeparatedFromRunnerUp === false.
+  const tiedPageHtml = resultsPage(tiedResults);
+  assert.match(tiedPageHtml, /UNDECIDED — PARETO CO-LEADERS/);
+  assert.match(tiedPageHtml, /Mean RP/);
+  assert.match(tiedPageHtml, /Features/);
+  assert.match(tiedPageHtml, /Turret/);
+  assert.match(tiedPageHtml, /Mass max \(lb\)/);
+  assert.doesNotMatch(resultsPage(separatedResults), /UNDECIDED — PARETO CO-LEADERS/);
+
+  const tiedShowcase = renderConceptShowcaseHtml({
+    coLeaderStudies: [{title: 'Tie Study', leader: 'turret', coLeaders}],
+    candidates: tiedResults.ranking,
+  });
+  assert.match(tiedShowcase, /UNDECIDED — PARETO CO-LEADERS/);
+  const sepShowcase = renderConceptShowcaseHtml({
+    coLeaderStudies: [],
+    candidates: separatedResults.ranking,
+  });
+  assert.doesNotMatch(sepShowcase, /UNDECIDED — PARETO CO-LEADERS/);
+});
+
+test('concept-coverage: evaluates 5 axes, flags missing high-value cells, and renders CP3 coverage table', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'optb-cov-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const conceptsDir = path.join(dir, 'concepts');
+  mkdirSync(conceptsDir, {recursive: true});
+
+  const tallTurret = clone(loadExample('turret-shooter'), d => {
+    d.id = 'tall-turret';
+    d.body.stowedHeight = {value: 0.72, unit: 'm', label: 'assumed', basis: 'Tall chassis.'};
+    d.body.maxHeight = {value: 0.90, unit: 'm', label: 'assumed', basis: 'Max.'};
+    d.endgame = {climbTime: {value: 3.0, unit: 's', label: 'assumed', basis: 'Hoist.'}};
+  });
+  const singlePlacer = clone(loadExample('front-intake-placer'), d => {
+    d.id = 'single-placer';
+    d.body.stowedHeight = {value: 0.70, unit: 'm', label: 'assumed', basis: 'Tall placer.'};
+    d.body.maxHeight = {value: 0.90, unit: 'm', label: 'assumed', basis: 'Max.'};
+  });
+  writeFileSync(path.join(conceptsDir, 'tall-turret.json'), JSON.stringify(tallTurret));
+  writeFileSync(path.join(conceptsDir, 'single-placer.json'), JSON.stringify(singlePlacer));
+
+  const report = evaluateMorphologicalCoverage({dir, before: 2025, provider: null});
+  assert.equal(report.schema, MORPHOLOGICAL_COVERAGE_SCHEMA);
+  assert.equal(report.conceptCount, 2);
+  assert.equal(report.complete, false);
+  assert.equal(report.historicalCheck.before, 2025);
+  const gapIds = report.missingHighValue.map(g => g.id);
+  assert.ok(gapIds.includes('low-clearance'));
+  assert.ok(gapIds.includes('non-turret-moving'));
+  assert.ok(gapIds.includes('multi-face-place'));
+  assert.ok(gapIds.includes('low+non-turret-moving+climb'));
+
+  // Adding a low + non-turret-moving + climb + multi-face + between-modules + bumper-containment concept fills all high gaps!
+  const allRounder = clone(loadExample('fixed-shooter'), d => {
+    d.id = 'low-all-rounder';
+    d.body.stowedHeight = {value: 0.60, unit: 'm', label: 'assumed', basis: 'Low profile.'};
+    d.body.maxHeight = {value: 0.80, unit: 'm', label: 'assumed', basis: 'Max.'};
+    d.body.frameLength = {value: 0.70, unit: 'm', label: 'assumed', basis: 'Swerve.'};
+    d.body.frameWidth = {value: 0.70, unit: 'm', label: 'assumed', basis: 'Swerve.'};
+    d.body.bellyPackaging = 'between-modules';
+    d.storage.bumperContainment = true;
+    d.outputs[0].requiresStop = false;
+    delete d.outputs[0].face;
+    d.outputs[0].faces = ['front', 'back'];
+    d.outputs[0].ranged.firesWhileMoving = {
+      maxRobotSpeed: {value: 2.0, unit: 'm/s', label: 'assumed', basis: 'Moving shot.'},
+      successFraction: {value: 0.7, unit: '1', label: 'assumed', basis: 'Accuracy.'},
+    };
+    d.endgame = {climbTime: {value: 2.5, unit: 's', label: 'assumed', basis: 'Climb.'}};
+  });
+  writeFileSync(path.join(conceptsDir, 'low-all-rounder.json'), JSON.stringify(allRounder));
+  const fullReport = evaluateMorphologicalCoverage({dir});
+  assert.equal(fullReport.complete, true);
+  assert.equal(fullReport.missingHighValue.length, 0);
+
+  // Showcase CP3 panel renders the coverage table when morphological-coverage.json exists.
+  writeFileSync(path.join(dir, 'morphological-coverage.json'), JSON.stringify(report));
+  const state = loadKickoffCheckpoints({kickoffDir: dir});
+  const cp3Html = renderCp3Section(state);
+  assert.match(cp3Html, /id="cp3b-coverage"/);
+  assert.match(cp3Html, /Morphological Coverage \(2 concepts\)/);
+  assert.match(cp3Html, /low-clearance|low clearance/);
+
+  // Failing control: invalid --before year rejected.
+  assert.throws(() => evaluateMorphologicalCoverage({dir, before: 99}), /--before/);
+});
+
+test('kickoff-blind-seal: seals hashes with strict before < season cutoff and fails on tamper or bad cutoff', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'optb-seal-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  mkdirSync(path.join(dir, 'concepts'), {recursive: true});
+  mkdirSync(path.join(dir, 'handoffs'), {recursive: true});
+  writeFileSync(path.join(dir, 'concept-selection.json'), JSON.stringify({selected: 'bot-a'}));
+  writeFileSync(path.join(dir, 'study.json'), JSON.stringify({id: 'study-1'}));
+  writeFileSync(path.join(dir, 'ranking.json'), JSON.stringify({leader: 'bot-a'}));
+  writeFileSync(path.join(dir, 'morphological-coverage.json'), JSON.stringify({schema: MORPHOLOGICAL_COVERAGE_SCHEMA}));
+  writeFileSync(path.join(dir, 'concepts', 'bot-a.json'), JSON.stringify({id: 'bot-a'}));
+  writeFileSync(path.join(dir, 'handoffs', 'bot-a.concept-handoff.json'), JSON.stringify({candidateId: 'bot-a'}));
+
+  // Failing controls: before >= season MUST be refused.
+  assert.throws(() => sealKickoff({dir, season: 2025, before: 2025}), /strictly less than season/);
+  assert.throws(() => sealKickoff({dir, season: 2025, before: 2026}), /strictly less than season/);
+  assert.equal(blindSealMain(['seal', '--dir', dir, '--season', '2025', '--before', '2025'], {error: () => {}}), 2);
+
+  // Valid seal + verify.
+  const {outPath, seal} = sealKickoff({dir, season: 2025, before: 2024});
+  assert.equal(seal.schema, BLIND_SEAL_SCHEMA);
+  assert.equal(seal.season, 2025);
+  assert.equal(seal.compendiumCutoffBefore, 2024);
+  assert.equal(Object.keys(seal.files).length, 6);
+  assert.equal(verifyKickoffSeal({dir, file: outPath}).ok, true);
+  assert.equal(blindSealMain(['verify', '--dir', dir, '--file', outPath], {log: () => {}, error: () => {}}), 0);
+
+  // Failing control: tampered file hash fails verify with non-zero exit code.
+  writeFileSync(path.join(dir, 'concepts', 'bot-a.json'), JSON.stringify({id: 'bot-a', tampered: true}));
+  const tamperedRes = verifyKickoffSeal({dir, file: outPath});
+  assert.equal(tamperedRes.ok, false);
+  assert.match(tamperedRes.issues.join(' '), /Hash mismatch.*concepts\/bot-a\.json/);
+  assert.equal(blindSealMain(['verify', '--dir', dir, '--file', outPath], {log: () => {}, error: () => {}}), 1);
+
+  // Failing control: tampered cutoff >= season in seal file fails verify.
+  writeFileSync(path.join(dir, 'concepts', 'bot-a.json'), JSON.stringify({id: 'bot-a'}));
+  const badSealPath = path.join(dir, 'bad-seal.json');
+  writeFileSync(badSealPath, JSON.stringify({...seal, compendiumCutoffBefore: 2025}));
+  const badCutoffRes = verifyKickoffSeal({dir, file: badSealPath});
+  assert.equal(badCutoffRes.ok, false);
+  assert.match(badCutoffRes.issues.join(' '), /strictly less than season/);
+});
