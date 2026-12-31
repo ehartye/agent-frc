@@ -7,10 +7,13 @@
 // writes narrative.md, page.json and judgement.json referencing the immutable conceptual premises directly,
 // and binds cycle durations & interface groups in judgement.json's premiseBindings.
 import path from 'node:path';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { toSI } from './concept-bot.mjs';
+import { CONCEPT_HANDOFF_SCHEMA, buildConceptHandoff, validateConceptHandoff } from './phase-contracts.mjs';
+import { resolveKernelCliPython } from './game-runtime.mjs';
 
 import {readJson, posix} from './lib/io-utils.mjs';
 
@@ -49,7 +52,7 @@ function findGameSelection(root, requirementsFile) {
 }
 
 function lowerViaKernel(conceptPath, pythonExe, gameSelectionPath) {
-  const py = pythonExe ?? process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
+  const py = resolveKernelCliPython({ python: pythonExe });
   const code = `
 import json, sys
 from pathlib import Path
@@ -236,15 +239,13 @@ function syncLoadedDriveMass(design) {
   }
 }
 
-function buildBindings(projectRoot, selection, conceptDoc, design) {
+function buildBindingsFromPremises(premiseDocs, conceptDoc, design) {
   const groupNames = new Set(Object.keys(design.groups));
   const inputIds = new Set((conceptDoc.inputs ?? []).map(p => p.id));
   const outputIds = new Set((conceptDoc.outputs ?? []).map(p => p.id));
   const bindings = {};
-  for (const ref of selection.premises ?? []) {
-    const file = path.resolve(projectRoot, ref.file);
-    if (!existsSync(file)) continue;
-    const p = readJson(file);
+  for (const p of premiseDocs ?? []) {
+    if (!p || typeof p !== 'object' || !p.id) continue;
     const entry = {};
     if (!p.observes && p.pointer) {
       if (p.pointer === '/inputs/0/secondsPerPiece/value') entry.observes = 'motions.acquire.durationS';
@@ -278,19 +279,60 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
   const root = path.resolve(projectRoot);
   const selPath = path.resolve(root, selectionFile);
   const selDir = path.dirname(selPath);
-  const selection = readJson(selPath);
-  if (selection?.schema !== 'agent-frc/concept-selection@1') {
-    throw Error('Supply an agent-frc/concept-selection@1 file.');
-  }
-  const conceptPath = resolvePinned(root, selDir, selection.concept);
-  const conceptDoc = readJson(conceptPath);
+  const inputDoc = readJson(selPath);
+  let handoff, conceptDoc, conceptPath = null, tempConceptFile = null;
   const baseDir = path.resolve(root, outDir);
   const reqRel = requirementsFile
     ? posix(path.relative(root, path.resolve(root, requirementsFile)))
     : posix(path.relative(root, path.join(baseDir, 'requirements.json')));
   const gameSelectionPath = findGameSelection(root, path.resolve(root, reqRel));
-  const design = lowerViaKernel(conceptPath, pythonExe, gameSelectionPath);
-  const title = designName ?? conceptDoc.name;
+
+  if (inputDoc?.schema === CONCEPT_HANDOFF_SCHEMA) {
+    const v = validateConceptHandoff(inputDoc);
+    if (!v.ok) throw Error('Invalid concept handoff: ' + v.errors.join('; '));
+    if (!inputDoc.conceptSnapshot || typeof inputDoc.conceptSnapshot !== 'object') {
+      throw Error('Concept handoff must inline conceptSnapshot to promote into preliminary design.');
+    }
+    handoff = inputDoc;
+    conceptDoc = inputDoc.conceptSnapshot;
+    tempConceptFile = path.join(tmpdir(), `concept-promote-${process.pid}-${Date.now()}.json`);
+    writeFileSync(tempConceptFile, JSON.stringify(conceptDoc, null, 2) + '\n', 'utf8');
+    conceptPath = tempConceptFile;
+  } else if (inputDoc?.schema === 'agent-frc/concept-selection@1') {
+    conceptPath = resolvePinned(root, selDir, inputDoc.concept);
+    conceptDoc = readJson(conceptPath);
+    const premiseDocs = [];
+    for (const ref of inputDoc.premises ?? []) {
+      const pf = path.resolve(root, ref.file);
+      if (existsSync(pf)) premiseDocs.push(readJson(pf));
+    }
+    handoff = buildConceptHandoff({
+      mode: 'promoted',
+      selectionFile: posix(path.relative(root, selPath)),
+      studyId: inputDoc.scenarioId ?? null,
+      candidateId: inputDoc.selected ?? conceptDoc.id,
+      architectureName: designName ?? conceptDoc.name ?? inputDoc.selected,
+      basis: inputDoc.basis ?? 'Promoted from concept selection.',
+      actor: inputDoc.actor ?? null,
+      gameRef: {
+        selectionFile: gameSelectionPath ? posix(path.relative(root, gameSelectionPath)) : null,
+        season: inputDoc.native?.rules?.season ?? null,
+        snapshot: null,
+      },
+      conceptSnapshot: conceptDoc,
+      premises: premiseDocs,
+    });
+  } else {
+    throw Error('Supply an agent-frc/concept-handoff@1 or agent-frc/concept-selection@1 file.');
+  }
+
+  let design;
+  try {
+    design = lowerViaKernel(conceptPath, pythonExe, gameSelectionPath);
+  } finally {
+    if (tempConceptFile) rmSync(tempConceptFile, { force: true });
+  }
+  const title = designName ?? handoff.origin.architectureName ?? conceptDoc.name;
   design.name = title + ' ' + release;
   starterMotorsAndDrives(conceptDoc, design);
   syncLoadedDriveMass(design);
@@ -304,13 +346,14 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
     return { file: prefix + name };
   };
 
+  const conceptHandoffRef = write('concept-handoff.json', handoff);
   const source = write('design.json', design);
   const narrativePath = path.join(releaseDir, 'narrative.md');
   if (!existsSync(narrativePath)) {
     writeFileSync(
       narrativePath,
-      `# ${title} (${release})\n\nPromoted from conceptual candidate \`${selection.selected}\` (${conceptDoc.name}).\n\n` +
-        `Selection basis: ${selection.basis}\n`,
+      `# ${title} (${release})\n\nPromoted from conceptual candidate \`${handoff.origin.candidateId ?? conceptDoc.id}\` (${conceptDoc.name}).\n\n` +
+        `Selection basis: ${handoff.origin.basis}\n`,
       'utf8',
     );
   }
@@ -318,11 +361,11 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
   const pageObj = {
     schema: 'agent-frc/review-page@1',
     title: `${title} ${release}`,
-    context: `Promoted from conceptual study ${selection.scenarioId} (${selection.selected})`,
+    context: `Promoted from conceptual study ${handoff.origin.studyId ?? 'handoff'} (${handoff.origin.candidateId ?? conceptDoc.id})`,
     architecture: conceptDoc.basis,
     focus: 'Verify the preliminary blockout stays inside the conceptual envelope, mass and capability North Star.',
     notes: [
-      `Lowered deterministically from ${posix(path.relative(root, conceptPath))} via frc_design_kernel.lower_concept_to_design.`,
+      `Lowered deterministically from ${posix(path.relative(root, selPath))} via frc_design_kernel.lower_concept_to_design.`,
     ],
   };
   const page = write('page.json', pageObj);
@@ -331,7 +374,7 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
     ? { phase, motions: listed[phase] }
     : { phase, notApplicable: `Starter blockout promoted from ${conceptDoc.id} has no separate ${phase} motion.` }));
 
-  const premiseBindings = buildBindings(root, selection, conceptDoc, design);
+  const premiseBindings = buildBindingsFromPremises(handoff.premises, conceptDoc, design);
   const judgement = {
     schema: 'agent-frc/layout-judgement@2',
     issue: `${conceptDoc.id}-${release}`,
@@ -342,10 +385,11 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
       file: prefix + 'narrative.md',
       objectives: [
         { objective: 'Acquire, transfer, deliver and park inside conceptual bounds', disposition: 'represented',
-          basis: `Promoted from concept selection ${posix(path.relative(root, selPath))}.` },
+          basis: `Promoted from concept handoff ${conceptHandoffRef.file}.` },
       ],
     },
-    premises: (selection.premises ?? []).map(p => ({ file: p.file })),
+    conceptHandoff: conceptHandoffRef,
+    premises: [],
     ...(Object.keys(premiseBindings).length ? { premiseBindings } : {}),
     rules: { minGapMm: 1, depth: 9, allowanceBasis: 'Starter 1 mm packaging reserve for promoted blockout', pathToleranceMm: 40 },
     purposes: { park: ['park'], service: { service_output: { extract: true } } },
@@ -361,7 +405,7 @@ export function promoteConcept({ projectRoot, selectionFile, release, designName
     page,
   };
   const judgementRef = write('judgement.json', judgement);
-  return { releaseDir, designFile: source.file, judgementFile: judgementRef.file, pageFile: page.file, requirementsFile: reqRel, scaffoldedRequirements, premiseCount: judgement.premises.length };
+  return { releaseDir, conceptHandoffFile: conceptHandoffRef.file, designFile: source.file, judgementFile: judgementRef.file, pageFile: page.file, requirementsFile: reqRel, scaffoldedRequirements, premiseCount: (handoff.premises ?? []).length };
 }
 
 export function main(args, { cwd = process.cwd(), log = console.log, error = console.error } = {}) {

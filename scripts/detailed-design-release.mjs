@@ -22,6 +22,8 @@ import {gateLine, stageGate, writeGate} from './stage-gate.mjs';
 import {architectureName, designStatuses, detailedTitle, draftOf, releaseId, stateOf, versionOf} from './design-status.mjs';
 import {checkProject, detailedWhere, primaryView, readinessSummary} from './design-publication.mjs';
 import {benchFile, effectiveGate, summary as benchSummary, summaryText as benchText} from './bench-tests.mjs';
+import {resolveKernelCliPython} from './game-runtime.mjs';
+import {receiptIdentity, verdictIdentity} from './physics-identity.mjs';
 import {readJson as readJsonFile, sha256 as sha} from './lib/io-utils.mjs';
 
 export const designSchema = 'agent-frc/detailed-design@1';
@@ -99,12 +101,13 @@ function preliminaryName(at, major) {
  * and a version behind one already listed.
  */
 function placeVersion(at, index, design, name, preliminary) {
-  const {major, minor} = versionOf(design), known = architectureName(index, design), shared = preliminaryName(at, major), notes = [];
+  const isStandalone = preliminary === 'standalone';
+  const {major, minor} = versionOf(design), known = architectureName(index, design), shared = isStandalone ? null : preliminaryName(at, major), notes = [];
   if (name !== undefined) {
     name = String(name).split(/\s+/).filter(Boolean).join(' ');
     check(name.length > 0 && name.length <= 60, 'Give the design a short name in words with --design-name, 60 characters at most');
   }
-  const basis = versionOf(preliminary);
+  const basis = isStandalone ? null : versionOf(preliminary);
   check(!basis || basis.major === major, 'Detailed design ' + design + ' cannot be built on preliminary design ' + preliminary + ': the major number is the architecture, ' +
     'and a detailed design keeps the major number of its preliminary design. Stage it as ' + (basis?.major ?? major) + '.N');
   if (known === null) {
@@ -149,7 +152,7 @@ const onPush = 'On push: the project\'s workflow publishes the page. Nothing is 
 
 /** Replay the Fusion authority register and export lineage: the archive and STEP the registered design exports to. */
 function fusionExport({project, authority, lineage, python}) {
-  return JSON.parse(execFileSync(python ?? process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3'),
+  return JSON.parse(execFileSync(resolveKernelCliPython({python}),
     [fileURLToPath(new URL('./fusion_authority.py', import.meta.url)), project, authority, lineage], {encoding: 'utf8'}));
 }
 
@@ -157,16 +160,26 @@ function fusionExport({project, authority, lineage, python}) {
  * Publish a new in-progress design from checked inputs: a folder inside the project holding judgement.json
  * (layout-judgement@2 with issued layout-verdict@1, review.html and review-scene.json.gz; or legacy receipt.json +
  * missions.json). The design source must place its solids from the export the registered Fusion design replays to, and
- * the named preliminary release must be effective.
+ * the named preliminary release must be effective (or --preliminary standalone with preliminary-handoff.json).
  */
 export function stageInProgress({project, design, designName, inputs, preliminary, authority, lineage, python, replay: replayExport = fusionExport, ...folders}) {
   const at = layout(project, folders), index = loadIndex(at);
   check(designId.test(design ?? ''), useVersion);
-  check(named(inputs) && named(preliminary) && named(authority) && named(lineage), 'Supply --inputs, --preliminary, --authority and --lineage');
+  check(named(inputs) && named(authority) && named(lineage), 'Supply --inputs, --preliminary, --authority and --lineage');
+  const source = path.resolve(project, inputs);
+  const handoffPath = path.join(source, 'preliminary-handoff.json');
+  const handoffDoc = existsSync(handoffPath) ? readJson(handoffPath) : null;
+  const isStandalone = preliminary === 'standalone' || (!named(preliminary) && handoffDoc?.origin?.mode === 'standalone');
+  const effPreliminary = isStandalone ? 'standalone' : preliminary;
+  check(named(effPreliminary), 'Supply --inputs, --preliminary, --authority and --lineage');
+  if (isStandalone) {
+    check(handoffDoc?.schema === 'agent-frc/preliminary-handoff@1' && handoffDoc?.origin?.mode === 'standalone',
+      'A standalone detailed design requires preliminary-handoff.json with origin.mode "standalone" in its inputs folder');
+  }
   const listed = index.designs.includes(design);
   if (listed && index.designStatus[design] !== 'in-progress') throw Error(settled(index, design));
-  const notes = placeVersion(at, index, design, designName, preliminary);
-  const source = path.resolve(project, inputs), need = name => {
+  const notes = placeVersion(at, index, design, designName, effPreliminary);
+  const need = name => {
     const file = path.join(source, name);
     check(named(name) && existsSync(file) && statSync(file).isFile(), 'Detailed design input is missing ' + name);
     return readFileSync(file);
@@ -227,14 +240,16 @@ export function stageInProgress({project, design, designName, inputs, preliminar
     issue = receipt.issue;
     missionCases = missions.missionCases ?? [];
   }
-  const record = {schema: designSchema, design, issue, preliminary: {release: preliminary},
+  if (existsSync(handoffPath)) out.set('preliminary-handoff.json', readFileSync(handoffPath));
+  const record = {schema: designSchema, design, issue,
+    preliminary: isStandalone ? {mode: 'standalone', handoff: 'preliminary-handoff.json'} : {release: effPreliminary},
     fusion: {archiveSha256: replay.archiveSha256, stepSha256: replay.stepSha256, configuration: replay.configuration, ...(replay.revision ? {revision: replay.revision} : {})},
     // Where the stage gate finds the committed inputs to rerun the layout check.
     check: {project: path.relative(project, source).split(path.sep).join('/')},
     missionCases};
   out.set('design.json', Buffer.from(JSON.stringify(record, null, 2) + '\n'));
   // The bench tests handed over by the preliminary design, published beside the review. A draft is not held to them.
-  const bench = effectiveGate(project, design, {preliminary, file: path.join(source, benchFile), ...folders});
+  const bench = effectiveGate(project, design, {preliminary: effPreliminary, file: path.join(source, benchFile), ...folders});
   if (bench.record) out.set(benchFile, readFileSync(path.join(source, benchFile)));
   if (bench.record) notes.push('bench tests: ' + benchText(benchSummary(bench.record)) + (bench.problems.length ? '. Before effective: ' + bench.problems.length + ' to resolve (bench-tests.mjs check).' : '.'));
   else if (bench.problems.length) notes.push(bench.problems[0]);
@@ -251,7 +266,7 @@ export function stageInProgress({project, design, designName, inputs, preliminar
   index.revision = {...index.revision, [design]: {number, date: today(), ...(commit ? {commit} : {})}};
   if (!listed) index.designs.push(design);
   index.designStatus[design] = 'in-progress';
-  index.preliminary = {...index.preliminary, [design]: preliminary};
+  index.preliminary = {...index.preliminary, [design]: effPreliminary};
   const saved = saveIndex(at, index), found = problems(at, design);
   if (found.length) {
     // Leave the site as it was; a failed stage has nothing to clear before a retry.
@@ -502,6 +517,71 @@ export function refresh({project, ...folders}) {
   return saveIndex(at, index);
 }
 
+/**
+ * Refresh the published review HTML (and scene) of an in-progress or effective detailed design and the catalog page
+ * without altering physics, designStatus, accepted date, or draft revision. Refused if the verdict/receipt physics
+ * identity differs from the published evidence.
+ */
+export function refreshView({project, design, inputs, ...folders}) {
+  const at = layout(project, folders), index = loadIndex(at);
+  check(designId.test(design ?? ''), useVersion);
+  check(index.designs.includes(design), 'Unknown design: ' + design);
+  const status = index.designStatus[design];
+  check(status === 'in-progress' || status === 'effective',
+    sentence(described(index, design)) + ' is ' + status + '. Only an in-progress or effective design can refresh its view');
+  const dir = path.join(at.tree, 'designs', design);
+  const recordFile = path.join(dir, 'design.json');
+  check(existsSync(recordFile), 'Missing published design.json for ' + design);
+  const record = readJson(recordFile);
+  const source = path.resolve(project, inputs ?? record.check?.project ?? path.join(at.inputs, design));
+  check(existsSync(source) && statSync(source).isDirectory(), 'Detailed design inputs folder does not exist: ' + source);
+  const planPath = path.join(source, judgementFile);
+  check(existsSync(planPath), 'Detailed design input is missing ' + judgementFile);
+  const plan = readJson(planPath);
+
+  let htmlPath, scenePath;
+  if (existsSync(path.join(dir, 'layout-verdict.json'))) {
+    const publishedVerdict = readJson(path.join(dir, 'layout-verdict.json'));
+    const recordsFolder = plan.records?.folder;
+    check(named(recordsFolder), 'judgement.json must name its records folder');
+    const rootRecords = path.resolve(project, recordsFolder), srcRecords = path.resolve(source, recordsFolder);
+    const recordsDir = existsSync(path.join(rootRecords, 'layout-issue.json')) ? rootRecords : srcRecords;
+    const issuePath = path.join(recordsDir, 'layout-issue.json');
+    check(existsSync(issuePath), 'No issued layout verdict at ' + recordsFolder + '. Run preliminary-check first');
+    const reviewed = readJson(issuePath).reviewed;
+    const newVerdictPath = named(reviewed) ? path.join(recordsDir, reviewed, 'layout-verdict.json') : null;
+    check(newVerdictPath && existsSync(newVerdictPath), 'No layout-checked verdict found for refresh-view');
+    const newVerdict = readJson(newVerdictPath);
+    const wasId = JSON.stringify(verdictIdentity(publishedVerdict));
+    const nowId = JSON.stringify(verdictIdentity(newVerdict));
+    check(wasId === nowId && publishedVerdict.issue === newVerdict.issue,
+      sentence(described(index, design)) + ': refresh-view refused because the verdict physics identity differs from the published design. Open a new version instead.');
+    htmlPath = path.join(source, 'review.html');
+    scenePath = path.join(source, 'review-scene.json.gz');
+  } else if (existsSync(path.join(dir, 'receipt.json'))) {
+    const publishedReceipt = readJson(path.join(dir, 'receipt.json'));
+    const newReceiptPath = path.join(source, 'receipt.json');
+    check(existsSync(newReceiptPath), 'Detailed design input is missing receipt.json');
+    const newReceipt = readJson(newReceiptPath);
+    const wasId = JSON.stringify(receiptIdentity(publishedReceipt));
+    const nowId = JSON.stringify(receiptIdentity(newReceipt));
+    check(wasId === nowId && publishedReceipt.issue === newReceipt.issue,
+      sentence(described(index, design)) + ': refresh-view refused because the receipt physics identity differs from the published design. Open a new version instead.');
+    const viewName = plan.view ?? 'review.html';
+    htmlPath = path.join(source, viewName);
+    scenePath = path.join(source, path.posix.join(path.posix.dirname(viewName), 'review-scene.json.gz'));
+  } else {
+    throw Error('Design ' + design + ' has no published layout-verdict.json or receipt.json to verify physics invariance');
+  }
+
+  check(existsSync(htmlPath), 'Detailed design input is missing review HTML at ' + htmlPath);
+  writeFileAtomic(path.join(dir, 'index.html'), readFileSync(htmlPath));
+  if (existsSync(scenePath)) writeFileAtomic(path.join(dir, 'review-scene.json.gz'), readFileSync(scenePath));
+  writeFileAtomic(path.join(at.tree, 'index.html'), readFileSync(catalog));
+  if (!existsSync(path.join(at.tree, 'fonts'))) cpSync(fonts, path.join(at.tree, 'fonts'), {recursive: true});
+  return {...index, report: 'Refreshed the view of ' + described(index, design) + ' (' + status + '). Its physics, status, accepted date and draft count are unchanged.\n' + onPush + '\n'};
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
     const [mode, project, ...rest] = process.argv.slice(2), options = {};
@@ -515,16 +595,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     if (mode === 'effective') console.error('[gate] Running the full layout check on the committed design. Guideline: about 15 minutes.');
     check(project && statSync(project, {throwIfNoEntry: false})?.isDirectory(), 'Supply the project folder');
     options.project = path.resolve(project);
-    const command = {stage: stageInProgress, effective: markEffective, relink, supersede, withdraw, refresh, 'copy-inputs': copyInputs, remove}[mode];
+    const command = {stage: stageInProgress, effective: markEffective, relink, supersede, withdraw, refresh, 'refresh-view': refreshView, 'copy-inputs': copyInputs, remove}[mode];
     check(command, 'Unknown command');
     const {report, ...index} = command(options);
     if (report) console.error(report);
     console.log(JSON.stringify(index, null, 2));
   } catch (error) {
-    console.error(error.message + '\nUsage: detailed-design-release.mjs stage PROJECT --design MAJOR.MINOR [--design-name "NAME"] --inputs FOLDER --preliminary RELEASE --authority REGISTER --lineage LINEAGE' +
+    console.error(error.message + '\nUsage: detailed-design-release.mjs stage PROJECT --design MAJOR.MINOR [--design-name "NAME"] --inputs FOLDER --preliminary RELEASE|standalone --authority REGISTER --lineage LINEAGE' +
       ' | relink PROJECT --design ID --preliminary RELEASE | effective PROJECT --design ID --readiness REVIEW_RESULT.json [--design-name "NAME"] [--bench-tests FILE] [--budget-minutes 45] [--workers N]' +
       ' | supersede PROJECT --design ID [--by ID] | withdraw PROJECT --design ID --reason TEXT | copy-inputs PROJECT --from ID --to ID' +
-      ' | remove PROJECT --design ID [--replaced-by ID] | refresh PROJECT' +
+      ' | remove PROJECT --design ID [--replaced-by ID] | refresh PROJECT | refresh-view PROJECT --design ID [--inputs FOLDER]' +
       '   [--site docs] [--detailed detailed-design] [--preliminary-tree preliminary-design] [--detailed-inputs cad/detailed-design/designs]');
     process.exitCode = 1;
   }

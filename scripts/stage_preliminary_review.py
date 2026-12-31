@@ -245,6 +245,7 @@ def verdict_identity(verdict):
         } if isinstance(gen, dict) else None,
         "the parts": sorted([base_name(p.get("file")), p.get("sha256")] for p in inp.get("parts") or []),
         "the premises": sorted([base_name(p.get("file")), p.get("sha256")] for p in inp.get("premises") or []),
+        **({"the concept handoff": (inp.get("conceptHandoff") or {}).get("sha256")} if inp.get("conceptHandoff") else {}),
         "the trial campaign": (inp.get("trials") or {}).get("sha256"),
         "the adjustment records": (inp.get("adjustments") or {}).get("sha256"),
         "the measurement jobs": sorted([j.get("id"), j.get("kind")] for j in (verdict.get("records") or {}).get("jobs") or []),
@@ -353,6 +354,11 @@ def stage(season, inputs, release, design=None, refresh=False, site_folder="docs
         JUDGEMENT: plan_file,
         "requirements.json": inside(season, req_ref),
     }
+    ch_ref = (plan.get("conceptHandoff") or {}).get("file") if isinstance(plan.get("conceptHandoff"), dict) else None
+    if isinstance(ch_ref, str) and (season / ch_ref).is_file():
+        files["concept-handoff.json"] = inside(season, ch_ref)
+    elif (inputs / "concept-handoff.json").is_file():
+        files["concept-handoff.json"] = inputs / "concept-handoff.json"
 
     record = dict(schema="agent-frc/preliminary-release@1", release=release, issue=result["issue"], phase="preliminary-design",
                   # Where the stage gate finds the committed inputs to rerun the layout check.

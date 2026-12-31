@@ -117,13 +117,8 @@ def read_waivers(judgement, known_ids, problems):
     return waivers
 
 
-def accepted(root, ref, groups, seen, problems, bindings=None):
-    """One accepted premise file, read and checked, or None with its problems appended. groups None skips the interface check."""
-    path = reference(root, ref, "a premise", problems)
-    if path is None:
-        return None
-    found = read(path)
-    where = "Premise " + str(found.get("id") if isinstance(found, dict) else path.name)
+def _check_premise(found, where, groups, seen, problems, bindings=None):
+    """Validate one premise dict (from a file or inline conceptHandoff) with premiseBindings applied in memory."""
     if not isinstance(found, dict) or set(found) - KEYS:
         problems.append(where + " holds " + ", ".join(sorted(KEYS)) + (": not " + ", ".join(sorted(set(found) - KEYS)) if isinstance(found, dict) else ""))
         return None
@@ -154,14 +149,37 @@ def accepted(root, ref, groups, seen, problems, bindings=None):
     return found
 
 
+def accepted(root, ref, groups, seen, problems, bindings=None):
+    """One accepted premise file, read and checked, or None with its problems appended. groups None skips the interface check."""
+    path = reference(root, ref, "a premise", problems)
+    if path is None:
+        return None
+    found = read(path)
+    where = "Premise " + str(found.get("id") if isinstance(found, dict) else path.name)
+    return _check_premise(found, where, groups, seen, problems, bindings)
+
+
 def read_all(root, judgement, groups, problems):
-    """Every accepted premise the judgement points to, with any premiseBindings applied in memory."""
+    """Every accepted premise the judgement points to (from premises[] and/or conceptHandoff), with premiseBindings applied."""
     rows = judgement.get("premises", [])
     if not isinstance(rows, list):
         problems.append("List the accepted premises as premises: [{file}]")
         return []
     bindings = read_bindings(judgement, problems)
     seen, found = set(), []
+    handoff_ref = judgement.get("conceptHandoff")
+    if handoff_ref is not None:
+        hpath = reference(root, handoff_ref, "conceptHandoff", problems)
+        if hpath is not None:
+            handoff = read(hpath)
+            if not isinstance(handoff, dict) or handoff.get("schema") != "agent-frc/concept-handoff@1" or not isinstance(handoff.get("premises"), list):
+                problems.append("conceptHandoff must be an agent-frc/concept-handoff@1 file with a premises list")
+            else:
+                for idx, raw_p in enumerate(handoff["premises"]):
+                    where = "Premise " + str(raw_p.get("id") if isinstance(raw_p, dict) and raw_p.get("id") else f"conceptHandoff.premises[{idx}]")
+                    premise = _check_premise(raw_p, where, groups, seen, problems, bindings)
+                    if premise is not None:
+                        found.append(premise)
     for ref in rows:
         premise = accepted(root, ref, groups, seen, problems, bindings)
         if premise is not None:

@@ -33,7 +33,7 @@ ROLES = ("structure", "bumper", "drive", "battery", "mechanism", "payload", "ser
 NOT_ROBOT = ("payload", "service")
 # What belongs to the design source. A judgement file that carries one of these is refused, naming it.
 SOURCE_KEYS = ("groups", "mounts", "contacts", "solids", "fixtures", "poses", "stages", "datum", "step", "design", "drives", "battery", "cargo")
-KEYS = ("schema", "issue", "source", "records", "requirements", "narrative", "premises", "premiseBindings", "premiseWaivers",
+KEYS = ("schema", "issue", "source", "records", "requirements", "narrative", "conceptHandoff", "premises", "premiseBindings", "premiseWaivers",
         "rules", "purposes", "motions", "cycle", "control",
         "attachment", "interactions", "missionCases", "risks", "scopeGuidelines", "page")
 
