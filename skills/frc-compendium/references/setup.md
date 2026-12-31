@@ -22,7 +22,7 @@ Agent FRC runs `python`, so `python3` alone is not enough. When only `python3` i
 
 ## 2. Get one approval
 
-The setting lets Agent FRC run a script from the compendium folder. Before you change anything, tell the user in one message:
+Browsing the [catalog](https://ehartye.github.io/frc-bot-compendium/) and [workbench](https://ehartye.github.io/frc-bot-compendium/workbench/) needs no setup. The setting lets Agent FRC run a script from the compendium folder. Before you change anything, tell the user in one message:
 
 - what you will download, from `https://github.com/ehartye/frc-bot-compendium`
 - where it goes: `.agent-frc/frc-bot-compendium` in their home folder, unless they prefer another place outside any robot project
@@ -92,7 +92,7 @@ Tell the user where the compendium is, which setting changed and that the check 
 
 A plain build removes search by meaning, so find out which search the user has first.
 
-1. Run the check from step 5 and read `retrieval` and `fallback`. Only the fallback `run build --semantic first` means keyword search. `hybrid` or any other fallback means search by meaning is on.
+1. Check the current branch and working tree with `git status -sb`. Preserve edits and local commits. Stop an automatic update on a dirty, diverged or unexpected branch. Run the check from step 5 and read `retrieval` and `fallback`. If the check returns a gap or no retrieval details, resolve that first. Leave the index intact when its mode is uncertain. Only the fallback `run build --semantic first` means keyword search. `hybrid` or any other fallback means search by meaning is on.
 2. In the folder, run `git pull --ff-only`. If Git refuses, show the user why and keep their changes.
 3. Build the same kind again: `python tools/discovery.py build` for keyword search, or `python tools/discovery.py build --semantic` for search by meaning. If that says Ollama is unavailable, ask the user to start it and try again. The previous search keeps working meanwhile. Do not switch to the plain build unless they choose to.
 4. Run the check again and confirm that the kind of search has not changed.
@@ -100,7 +100,7 @@ A plain build removes search by meaning, so find out which search the user has f
 ## Move or remove it
 
 - **Move:** move the folder, repeat steps 4 and 5.
-- **Remove:** delete the setting. Ask before you delete the folder, and check it for the user's own changes first.
+- **Remove:** delete the setting. Ask before deleting the folder. Check for local work and back up ignored study files privately, including the [artifact library](archive.md#inspect-the-original-evidence).
 
 ## Search by meaning
 

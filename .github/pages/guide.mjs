@@ -55,6 +55,8 @@ export const stages = [
       ['Generate hardware from task limits and inspect rejected alternatives', 'docs/design-fit.md#guided-hardware-search'],
       ['Compare gearing and motor count before selecting a prototype', 'docs/design-fit.md#mechanism-trade-studies'],
       ['Exchange a private conceptual study with a browser workbench', 'docs/design-fit.md#exchange-a-private-study'],
+      ['Check observed results, commands and estimates', 'skills/frc-compendium/references/archive.md#check-a-number'],
+      ['Compare hardware and exchange private studies', 'skills/frc-compendium/references/studies.md'],
       ['Compare historical design examples', 'docs/concept-examples.md'],
       ['Describe and rehearse a concept bot (swerve default, differential/tank, mecanum, other)', 'docs/concept-bots.md'],
       ['Composable behaviors, driver profiles and custom escape hatch', 'docs/concept-behaviors.md'],
@@ -222,7 +224,7 @@ export const purpose = {
   'frc-project-setup': 'Review or adopt the repository layout for CAD, WPILib code, tests, simulation, returns and evidence; generate the unified project hub (project:hub -> docs/index.html + docs/phases.json), check advisory sync (handoff:status), and serve the multi-phase Pit Control Deck (showcase:serve --dir docs).',
   'frc-test-strategy': 'Decide what failures to test for, what evidence counts and when each check runs.',
   'frc-project-ci': 'Plan or configure the project’s own automated checks and optional site publishing.',
-  'frc-compendium': 'Set up, connect or update the searchable catalog of past robots. Ask how past teams solved a problem and get cited examples.',
+  'frc-compendium': 'Search past robots, check what each number shows and compare hardware in the workbench. Set up a local provider for private design review.',
   'frc-setup': 'Check readiness for the requested task, including the project JDK and robot-code kernel or the CAD and simulation libraries.',
   'frc-troubleshoot': 'Isolate faults and give the next check. Use Robot Code to retrieve logs when the diagnosis needs them.'
 };
