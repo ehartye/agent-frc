@@ -36,7 +36,7 @@ Follow the student-in-the-loop checkpoint protocol (**CP1 → CP2 → CP3a → C
 
 1. Author each candidate under `kickoff/concepts/` with explicit bases. Use the invented [concept examples](../../examples/concept-bots/front-intake-placer.json) as a template.
 2. Run `concept:check`, then rehearse each candidate in the Field Lab with `--swap-bot SLOT=FILE` (plus optional `--swap-behavior` and `--swap-driver`). Keep case conditions matched.
-3. Run `concept:study` (see [Rehearsal and sizing tools](references/rehearsal-and-tools.md) for `study`, `isolate`, `qc`, `inspect-behavior`, `--pack-replays`, `showcase:serve`, and Tier-2 MuJoCo verification). Inspect rankings, scope, foul markers, and sensitivity. Record the team's selection with `concept:select`.
+3. Run `concept:study` (see [Rehearsal and sizing tools](references/rehearsal-and-tools.md) for `study`, `isolate`, `qc`, `inspect-behavior`, `--pack-replays`, `showcase:serve`, and Tier-2 MuJoCo verification). Inspect rankings, scope, foul markers, sensitivity, and 3D replays across the 1:1 elapsed-time `#phases` and dynamic per-match `#credit-windows` playhead tracks. Record the team's selection with `concept:select`.
 4. Promote the selection into Preliminary Design with `npm run concept:promote -- <selection.json> --release 1.0`. This lowers the pinned `frc-design-kernel/concept@1` into a zero-floating starter `design@1` blockout (`releases/1.0/design.json`) with a scaffolded `cargo` block and links all immutable SI North Star premises into `judgement.json`.
 
 In the handoff, the **field prism** is the concept bot's body (frame, bumpers, stowed/max height and reach) and the **interaction faces** are its declared input and output ports.
