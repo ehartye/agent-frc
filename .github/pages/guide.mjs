@@ -2,12 +2,13 @@
 export const stages = [
   {
     id: 'case-study', name: 'Kickoff',
-    skills: ['frc-season', 'frc-project-setup', 'frc-test-strategy', 'frc-project-ci', 'frc-setup'],
+    skills: ['frc-season', 'frc-project-setup', 'frc-test-strategy', 'frc-project-ci', 'frc-setup', 'frc-compendium'],
     docs: [
       ['Select a kernel game at Kickoff', 'docs/project-rules-model.md'],
       ['Open the native rules and source edition', 'skills/frc-season/references/season-documents.md'],
       ['Scan every pushed branch for machine paths and credentials', 'docs/project-ci.md#the-path-and-secret-scan'],
       ['Write the CI a project owns, and audit the project for use of the plugin', 'docs/project-ci.md#audit-the-project-for-use-of-the-plugin'],
+      ['Set up the compendium of past robots', 'skills/frc-compendium/references/setup.md'],
       ['Kickoff field lab', 'docs/kickoff-field-lab.md'],
       ['Student-in-the-loop Kickoff and Conceptual Design checkpoints (CP1–CP4)', 'docs/kickoff-checkpoints.md'],
       ['Kickoff proposal check, seeded cast, and student-pod alliance tournament', 'docs/kickoff-meta-tournament.md'],
@@ -39,7 +40,7 @@ export const stages = [
   },
   {
     id: 'concept', name: 'Conceptual design',
-    skills: ['frc-conceptual-design'],
+    skills: ['frc-conceptual-design', 'frc-compendium'],
     docs: [
       ['Conceptual design and field rehearsal', 'docs/design-phase-detail.md'],
       ['Live Kickoff workbench (showcase:serve) vs. static GitHub Pages', 'docs/kickoff-checkpoints.md#live-interactive-workbench-showcaseserve-vs-static-github-pages'],
@@ -217,6 +218,7 @@ export const purpose = {
   'frc-project-setup': 'Review or adopt the repository layout for CAD, WPILib code, tests, simulation and evidence.',
   'frc-test-strategy': 'Decide what failures to test for, what evidence counts and when each check runs.',
   'frc-project-ci': 'Plan or configure the project’s own automated checks and optional site publishing.',
+  'frc-compendium': 'Set up, connect or update the searchable catalog of past robots. Ask how past teams solved a problem and get cited examples.',
   'frc-setup': 'Check readiness for the requested task, including the project JDK and robot-code kernel or the CAD and simulation libraries.',
   'frc-troubleshoot': 'Isolate faults and give the next check. Use Robot Code to retrieve logs when the diagnosis needs them.'
 };

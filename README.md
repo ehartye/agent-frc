@@ -58,7 +58,7 @@ These proof-of-concept projects show design work and match replays from three se
 
 ## Install Agent FRC
 
-[Download the install guide (PDF)](https://ehartye.github.io/agent-frc/install-guide.pdf) to set up Agent FRC with the searchable compendium of past robots, step by step.
+[Download the install guide (PDF)](https://ehartye.github.io/agent-frc/install-guide.pdf) to set up Agent FRC with the searchable compendium of past robots, step by step. With the plugin installed, you can also ask your agent to [set up the compendium](skills/frc-compendium/SKILL.md).
 
 **Claude Code**
 
