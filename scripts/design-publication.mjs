@@ -46,6 +46,7 @@ import {contentSha, identityDifferences, physicsIdentity, receiptIdentity, verdi
 import {scanTree} from '../templates/project-ci/scan.mjs';
 import {unlinkedAdvice} from './published-content.mjs';
 import {benchFile, effectiveProblems, handedOver, summary as benchSummary, summaryText as benchText} from './bench-tests.mjs';
+import {resolveKernelCliPython} from './game-runtime.mjs';
 
 const receiptSchema = 'agent-frc/preliminary-layout-result@1', verdictSchema = 'agent-frc/layout-verdict@1';
 const verdictFile = 'layout-verdict.json', judgementFile = 'judgement.json';
@@ -110,6 +111,7 @@ export function verdict(evidence) {
       planSha256: inp.planSha256 ?? null,
       source: inp.source ?? null, requirements: inp.requirements ?? null, narrative: inp.narrative ?? null, game: inp.game ?? null,
       generated: inp.generated ?? null, parts: list(inp.parts), premises: list(inp.premises),
+      ...(inp.conceptHandoff ? {conceptHandoff: inp.conceptHandoff} : {}),
       trials: inp.trials ?? null, adjustments: inp.adjustments ?? null,
       jobs: list(evidence.records?.jobs).map(j => [j?.id ?? null, j?.kind ?? null]).sort(),
       cycle: list(evidence.cycle),
@@ -276,7 +278,7 @@ function inside(root, name, what) {
 }
 
 /** Run the layout check on committed inputs in an isolated temporary records folder and return its layout-verdict@1 JSON. */
-export function runLayoutCheck({project, plan, budgetMinutes = 45, workers, python = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')}) {
+export function runLayoutCheck({project, plan, budgetMinutes = 45, workers, python = resolveKernelCliPython()}) {
   const script = fileURLToPath(new URL('./layout_check.py', import.meta.url));
   const recordsDir = mkdtempSync(path.join(os.tmpdir(), 'frc-gate-records-'));
   try {
@@ -309,6 +311,7 @@ function verdictPins(v) {
   }
   for (const part of list(inp.parts)) out.push(['part file', part]);
   for (const premise of list(inp.premises)) out.push(['premise', premise]);
+  if (inp.conceptHandoff) out.push(['concept handoff', inp.conceptHandoff]);
   return out.filter(([, pin]) => named(pin?.file) && named(pin?.sha256));
 }
 
@@ -508,9 +511,9 @@ export function checkProject(root, options = {}) {
           const review = parse(files.get('readiness.json'), 'readiness review: ' + id);
           check(review?.schema === readinessSchema && named(review.stepSha256), where + ': readiness.json is not a mechanical-readiness review result');
           check(review.stepSha256 === record.fusion?.stepSha256, where + ': the readiness review is of a different STEP than the design record names');
-          // Bench tests as records. The preliminary design's risk register says which tests were handed over.
-          const link = record.preliminary?.release ?? index.preliminary?.[id];
-          const handed = named(link) ? handedOver(root, link, {site: o.site, preliminaryTree: o.preliminary, inputs: o.inputs}).tests : null;
+          // Bench tests as records. The preliminary design's risk register or local handoff says which tests were handed over.
+          const link = record.preliminary?.mode === 'standalone' ? 'standalone' : (record.preliminary?.release ?? index.preliminary?.[id]);
+          const handed = handedOver(root, link, {site: o.site, preliminaryTree: o.preliminary, inputs: o.inputs, detailedInputs: o.detailedInputs, design: id}).tests;
           const bench = files.has(benchFile) ? parse(files.get(benchFile), 'bench-test record: ' + id) : null;
           reports.push({title: where + ' (effective)', text: readinessSummary(review) + (bench ? 'Bench tests: ' + benchText(benchSummary(bench)) + '\n' : '')});
           const unresolved = bench ? effectiveProblems(bench, handed) : handed?.length ? ['its preliminary design ' + link + ' hands over ' + handed.length +
@@ -524,28 +527,50 @@ export function checkProject(root, options = {}) {
         const parts = isVerdict(receipt) ? receipt.inputs?.parts : receipt.parts;
         check(list(parts).some(part => part?.sha256 === record.fusion?.stepSha256), where + ': the checked design source places no solid from the Fusion export the record names');
         if (entry.status === 'in-progress') {
-          const link = record.preliminary?.release, linked = prelimStatus(link);
-          check(named(link) && ['effective', 'superseded'].includes(linked), where + ' must name an effective preliminary release; ' + link + ' is ' + linked);
-          check(versionOf(id).major === versionOf(link)?.major,
-            where + ' names preliminary design ' + link + ', a different architecture. The major number is the architecture: a detailed design keeps the major number of its preliminary design');
-          if (linked === 'superseded') warnings.push(where + ' names preliminary release ' + link + ', which is now superseded. Re-link it to the effective preliminary release: detailed-design-release.mjs relink PROJECT --design ' + id + ' --preliminary RELEASE.');
           const flatCycle = doc => list(doc.cycle).flatMap(c => object(c) ? list(c.motions) : [c]);
           const mine = new Set(isVerdict(receipt) ? Object.keys(receipt.motions ?? {}) : receipt.cases.map(c => c.case));
           const myCycle = flatCycle(receipt);
           const myControlMotion = isVerdict(receipt) ? receipt.control?.motion : receipt.control?.case;
           const myControlDisplaced = receipt.control?.displaced;
-          const verdictBasisFile = path.join(prelimTree, 'releases', link, verdictFile);
-          const basisFile = path.join(prelimTree, 'releases', link, 'receipt.json');
-          if (existsSync(verdictBasisFile)) {
-            const basis = parse(readFileSync(verdictBasisFile), 'verdict of preliminary release ' + link);
-            check(Object.keys(basis.motions ?? {}).every(m => mine.has(m)) && JSON.stringify(flatCycle(basis)) === JSON.stringify(myCycle) &&
-              basis.control?.motion === myControlMotion && basis.control?.displaced === myControlDisplaced,
-              where + ': its layout check must run the motion cases, cycle and displaced control of preliminary release ' + link);
-          } else if (existsSync(basisFile)) {
-            const basis = parse(readFileSync(basisFile), 'receipt of preliminary release ' + link);
-            check(list(basis.cases).every(c => mine.has(c.case)) && JSON.stringify(list(basis.cycle)) === JSON.stringify(myCycle) &&
-              basis.control?.case === myControlMotion && basis.control?.displaced === myControlDisplaced,
-              where + ': its layout check must run the motion cases, cycle and displaced control of preliminary release ' + link);
+          if (record.preliminary?.mode === 'standalone') {
+            const handoffName = record.preliminary.handoff ?? 'preliminary-handoff.json';
+            const handoffBytes = files.get(handoffName) ?? (() => {
+              const inInputs = path.join(inputsOf(where, record, path.join(o.detailedInputs, id)), handoffName);
+              return existsSync(inInputs) ? readFileSync(inInputs) : null;
+            })();
+            check(handoffBytes, where + ' is standalone and requires ' + handoffName);
+            const handoff = parse(handoffBytes, 'preliminary handoff of ' + where);
+            check(handoff?.schema === 'agent-frc/preliminary-handoff@1' && handoff?.origin?.mode === 'standalone',
+              where + ': ' + handoffName + ' must be an agent-frc/preliminary-handoff@1 with origin.mode "standalone"');
+            const mc = handoff.motionContract ?? {};
+            const expectedMotions = Object.keys(mc.motions ?? {});
+            if (expectedMotions.length) {
+              check(expectedMotions.every(m => mine.has(m)),
+                where + ': its layout check must run the motion cases declared in ' + handoffName);
+            }
+            if (mc.control?.motion && mc.control?.displaced) {
+              check(mc.control.motion === myControlMotion && mc.control.displaced === myControlDisplaced,
+                where + ': its layout check must run the displaced control declared in ' + handoffName);
+            }
+          } else {
+            const link = record.preliminary?.release, linked = prelimStatus(link);
+            check(named(link) && ['effective', 'superseded'].includes(linked), where + ' must name an effective preliminary release; ' + link + ' is ' + linked);
+            check(versionOf(id).major === versionOf(link)?.major,
+              where + ' names preliminary design ' + link + ', a different architecture. The major number is the architecture: a detailed design keeps the major number of its preliminary design');
+            if (linked === 'superseded') warnings.push(where + ' names preliminary release ' + link + ', which is now superseded. Re-link it to the effective preliminary release: detailed-design-release.mjs relink PROJECT --design ' + id + ' --preliminary RELEASE.');
+            const verdictBasisFile = path.join(prelimTree, 'releases', link, verdictFile);
+            const basisFile = path.join(prelimTree, 'releases', link, 'receipt.json');
+            if (existsSync(verdictBasisFile)) {
+              const basis = parse(readFileSync(verdictBasisFile), 'verdict of preliminary release ' + link);
+              check(Object.keys(basis.motions ?? {}).every(m => mine.has(m)) && JSON.stringify(flatCycle(basis)) === JSON.stringify(myCycle) &&
+                basis.control?.motion === myControlMotion && basis.control?.displaced === myControlDisplaced,
+                where + ': its layout check must run the motion cases, cycle and displaced control of preliminary release ' + link);
+            } else if (existsSync(basisFile)) {
+              const basis = parse(readFileSync(basisFile), 'receipt of preliminary release ' + link);
+              check(list(basis.cases).every(c => mine.has(c.case)) && JSON.stringify(list(basis.cycle)) === JSON.stringify(myCycle) &&
+                basis.control?.case === myControlMotion && basis.control?.displaced === myControlDisplaced,
+                where + ': its layout check must run the motion cases, cycle and displaced control of preliminary release ' + link);
+            }
           }
         }
         pending.push({...held(where, entry, id, record), receipt});

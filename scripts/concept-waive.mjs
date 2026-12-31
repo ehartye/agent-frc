@@ -34,6 +34,15 @@ export function waivePremise({ projectRoot, judgementFile, premiseId, basis, dec
       if (p?.id) knownIds.add(p.id);
     }
   }
+  if (judgement.conceptHandoff?.file) {
+    const chFile = path.resolve(root, judgement.conceptHandoff.file);
+    if (existsSync(chFile)) {
+      const ch = readJson(chFile);
+      for (const p of ch?.premises ?? []) {
+        if (p?.id) knownIds.add(p.id);
+      }
+    }
+  }
   if (!knownIds.has(premiseId)) {
     throw Error(`Unknown premise "${premiseId}". Referenced premises: ${[...knownIds].join(', ') || 'none'}.`);
   }

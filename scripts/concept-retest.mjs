@@ -115,14 +115,35 @@ export async function retestConcept({ projectRoot, selectionFile, judgementFile,
   const recordsDir = path.resolve(root, judgement.records.folder);
   const verdict = findLatestVerdict(recordsDir);
 
-  const resultsPath = path.resolve(selDir, selection.results.file);
+  const resolveRef = (ref, label) => {
+    const rel = typeof ref === 'string' ? ref : ref?.file;
+    if (!rel) throw Error(`Missing ${label} file reference in selection record.`);
+    const fromRoot = path.resolve(root, rel);
+    if (existsSync(fromRoot)) return fromRoot;
+    const fromSel = path.resolve(selDir, rel);
+    if (existsSync(fromSel)) return fromSel;
+    throw Error(`Referenced ${label} file not found: ${rel}`);
+  };
+  const resultsPath = resolveRef(selection.results, 'results');
   const resultsDir = path.dirname(resultsPath);
   const results = readJson(resultsPath);
   const studyPath = path.resolve(resultsDir, results.study.file);
   const studyDir = path.dirname(studyPath);
   const study = readJson(studyPath);
-  const conceptPath = path.resolve(selDir, selection.concept.file);
-  const conceptDoc = readJson(conceptPath);
+  let conceptDoc = null;
+  if (judgement.conceptHandoff?.file) {
+    const chPath = path.resolve(root, judgement.conceptHandoff.file);
+    if (existsSync(chPath)) {
+      const ch = readJson(chPath);
+      if (ch?.conceptSnapshot && typeof ch.conceptSnapshot === 'object') {
+        conceptDoc = ch.conceptSnapshot;
+      }
+    }
+  }
+  if (!conceptDoc) {
+    const conceptPath = resolveRef(selection.concept, 'concept');
+    conceptDoc = readJson(conceptPath);
+  }
 
   const dest = path.resolve(root, outDir ?? path.join(path.relative(root, selDir), 'retest'));
   mkdirSync(dest, { recursive: true });

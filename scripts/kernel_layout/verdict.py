@@ -150,6 +150,9 @@ def _input_pins(inputs, source_records):
     )
     if generated is not None:
         pins["generated"] = generated
+    ch_ref = inputs.judgement.get("conceptHandoff")
+    if isinstance(ch_ref, dict) and isinstance(ch_ref.get("file"), str) and (root / ch_ref["file"]).is_file():
+        pins["conceptHandoff"] = pin(root / ch_ref["file"])
     if trials_path is not None and trials_path.is_file():
         pins["trials"] = pin(trials_path)
     if adj_path is not None and adj_path.is_file():

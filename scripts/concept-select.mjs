@@ -32,6 +32,7 @@ import {betterDirection} from './concept-tournament.mjs';
 import {resolveGameRuntime} from './game-runtime.mjs';
 import {STUDY_SCHEMA, verifyKernelStudyBasis} from './concept-study-kernel.mjs';
 import {validateActor, validateCheckpointChain} from './kickoff-checkpoints.mjs';
+import {buildConceptHandoff} from './phase-contracts.mjs';
 
 export const SELECTION_SCHEMA='agent-frc/concept-selection@1';
 const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" RESULTS.json --candidate ID --basis "WHY" --out DIR [--actor-kind students|mentor] [--who "NAME"] [--game-runtime DIRECTORY] [--interface PART=GROUP]...';
@@ -192,14 +193,41 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
   return {selection,premises,warnings};
 }
 
-// The premise files in a folder that an earlier selection into the same folder wrote and this run did not: JSON
-// accepted premise records with phase conceptual-design whose source is this selection file. Anything else stays.
-export function stalePremises(folder,written,selectionFile) {
+function referencedCadPremises(projectRoot) {
+  const referenced = new Set();
+  if (!projectRoot) return referenced;
+  const cadDir = path.join(projectRoot, 'cad');
+  if (!existsSync(cadDir)) return referenced;
+  (function walk(dir) {
+    for (const item of readdirSync(dir, {withFileTypes: true})) {
+      const full = path.join(dir, item.name);
+      if (item.isDirectory()) walk(full);
+      else if (item.isFile() && item.name === 'judgement.json') {
+        try {
+          const j = decode(readFileSync(full));
+          for (const ref of j?.premises ?? []) {
+            if (label(ref?.file)) referenced.add(path.resolve(projectRoot, ref.file));
+          }
+        } catch { /* ignore unreadable judgement files */ }
+      }
+    }
+  })(cadDir);
+  return referenced;
+}
+
+// The premise files in a folder that an earlier selection of the SAME candidate into the same folder wrote and this
+// run did not: JSON accepted premise records with phase conceptual-design whose source is this selection file.
+// NEVER deletes a premise belonging to a different candidate/concept or referenced by any cad/**/judgement.json.
+export function stalePremises(folder,written,selectionFile,{candidatePrefix=null,projectRoot=null}={}) {
+  const referenced=referencedCadPremises(projectRoot);
   return readdirSync(folder).filter(name=>name.endsWith('.json') && !written.has(name)).map(name=>path.join(folder,name)).filter(file=>{
+    if(referenced.has(path.resolve(file)))return false;
     let record;
     try{record=decode(readFileSync(file));}catch{return false;}
-    return record!==null && typeof record==='object' && record.phase==='conceptual-design' && record.source?.file===selectionFile &&
-      ['id','scenario','basis','unit'].every(k=>label(record[k])) && Array.isArray(record.interfaces) && Array.isArray(record.criterion?.range);
+    if(!(record!==null && typeof record==='object' && record.phase==='conceptual-design' && record.source?.file===selectionFile &&
+      ['id','scenario','basis','unit'].every(k=>label(record[k])) && Array.isArray(record.interfaces) && Array.isArray(record.criterion?.range)))return false;
+    if(candidatePrefix && !record.id.startsWith(candidatePrefix))return false;
+    return true;
   });
 }
 
@@ -299,17 +327,44 @@ export async function main(args,{cwd=process.cwd(),log=console.log,error=console
       dir:path.dirname(study.file),projectRoot:root,gameRuntime,runtimeResolver,readScenario,
     });
     const selectionFile=project(path.join(outDir,'concept-selection.json'));
-    const {selection,premises,warnings}=conceptSelection({results,document:decode(concept.bytes),study:conceptStudy,studyFile:study.file,
+    const conceptDoc=decode(concept.bytes);
+    const {selection,premises,warnings}=conceptSelection({results,document:conceptDoc,study:conceptStudy,studyFile:study.file,
       candidate,basis,selectionFile,renames,actor,
       resultsRef:{file:project(resultsFile),sha256:hash(resultsBytes)},
       conceptRef:{id:pin.id,file:project(concept.file),sha256:pin.sha256}});
     mkdirSync(path.join(outDir,'premises'),{recursive:true});
     writeFileSync(path.join(outDir,'concept-selection.json'),JSON.stringify(selection,null,2)+'\n');
     for(const p of premises)writeFileSync(path.join(outDir,'premises',p.id+'.json'),JSON.stringify(p,null,2)+'\n');
+    // Append-only concept handoff snapshot under kickoff/handoffs/<candidate>.concept-handoff.json.
+    const handoffSlug=candidate.replace(/[^A-Za-z0-9._-]/g,'_');
+    const handoffPath=path.join(root,'kickoff','handoffs',`${handoffSlug}.concept-handoff.json`);
+    const gameSelRel=existsSync(path.join(root,'kickoff','game-selection.json'))
+      ? 'kickoff/game-selection.json'
+      : (existsSync(path.join(root,'kickoff')) ? readdirSync(path.join(root,'kickoff')).find(f=>f.endsWith('-selection.json')) : null);
+    const handoffDoc=buildConceptHandoff({
+      mode:'promoted',
+      selectionFile,
+      studyId:selection.scenarioId,
+      candidateId:candidate,
+      architectureName:conceptDoc.name ?? candidate,
+      basis:selection.basis,
+      actor:actor ?? null,
+      gameRef:{
+        selectionFile:gameSelRel ? (gameSelRel.startsWith('kickoff/') ? gameSelRel : 'kickoff/'+gameSelRel) : null,
+        season:native?.rules?.season ?? null,
+        snapshot:null,
+      },
+      conceptSnapshot:conceptDoc,
+      premises,
+    });
+    mkdirSync(path.dirname(handoffPath),{recursive:true});
+    writeFileSync(handoffPath,JSON.stringify(handoffDoc,null,2)+'\n');
     for(const w of warnings)log(w);
     log('Selection: '+selectionFile);
+    log('Handoff: '+project(handoffPath));
     for(const p of selection.premises)log('Premise: '+p.file);
-    for(const file of stalePremises(path.join(outDir,'premises'),new Set(premises.map(p=>p.id+'.json')),selectionFile)){
+    const candidatePrefix=premiseId(selection.scenarioId+'.'+conceptDoc.id,'');
+    for(const file of stalePremises(path.join(outDir,'premises'),new Set(premises.map(p=>p.id+'.json')),selectionFile,{candidatePrefix,projectRoot:root})){
       rmSync(file);
       log('Removed stale premise '+project(file));
     }

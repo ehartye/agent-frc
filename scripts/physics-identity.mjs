@@ -104,6 +104,7 @@ export function verdictIdentity(verdict) {
       } : null,
       parts: list(inp.parts).map(p => [baseName(p?.file), p?.sha256 ?? null]).sort(),
       premises: list(inp.premises).map(p => [baseName(p?.file), p?.sha256 ?? null]).sort(),
+      ...(inp.conceptHandoff ? {conceptHandoff: inp.conceptHandoff.sha256 ?? null} : {}),
       trials: inp.trials?.sha256 ?? null,
       adjustments: inp.adjustments?.sha256 ?? null,
       jobs: list(v.records?.jobs).map(j => [j?.id ?? null, j?.kind ?? null]).sort()
@@ -179,7 +180,7 @@ export function physicsIdentity({verdict, receipt, read, plan, folder = '', extr
   visit(plan, {strip: data => object(data) ? planPhysics(data) : data, bytes: planBytes});
   if (isVerdict) {
     const inp = evidence.inputs ?? {};
-    for (const ref of [inp.generated?.manifest, inp.trials, inp.adjustments, ...list(inp.parts)]) {
+    for (const ref of [inp.generated?.manifest, inp.conceptHandoff, inp.trials, inp.adjustments, ...list(inp.parts)]) {
       if (named(ref?.file)) visit(ref.file, {typed: ref.sha256});
     }
   }

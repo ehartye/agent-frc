@@ -43,20 +43,47 @@ function places(project, {site = 'docs', detailed = 'detailed-design', prelimina
 /** Where a design's record sits: beside its check inputs. */
 export const recordPath = (project, design, folders) => path.join(places(project, folders).detailedInputs, design, benchFile);
 
+function readHandoffBenchTests(project, file) {
+  if (!existsSync(file)) return null;
+  const doc = readJson(file);
+  if (doc?.schema !== 'agent-frc/preliminary-handoff@1' || !Array.isArray(doc.benchTests)) return null;
+  const tests = doc.benchTests
+    .filter(t => object(t) && named(t.id) && named(t.measure) && value(t.pass) && value(t.fail) && t.pass !== t.fail)
+    .map(t => ({
+      id: t.id,
+      ...(named(t.risk) ? {risk: t.risk} : {}),
+      measure: t.measure,
+      pass: t.pass,
+      fail: t.fail,
+      ...(named(t.unit) ? {unit: t.unit} : {}),
+      ...(benchTags.includes(t.tag) ? {tag: t.tag} : {}),
+    }));
+  return {source: posix(project, file), tests};
+}
+
 /**
- * The bench tests a preliminary release hands over, as effective-readiness lists them: each risk in its missions.json
- * that is not closed by a design change and carries a bench test with a measure, a pass value and a fail value.
- * Returns {release, source, tests}; `tests` is null when the release's inputs are not in the project.
+ * The bench tests a preliminary release hands over: reads local preliminary-handoff.json in Detailed design inputs
+ * (when `folders.design` is given) or in the Preliminary release folder first, falling back to missions.json /
+ * judgement.json. Returns {release, source, tests}; `tests` is null when no inputs are in the project.
  */
-export function handedOver(project, release, folders) {
+export function handedOver(project, release, folders = {}) {
   const at = places(project, folders);
-  const hasRisks = dir => existsSync(path.join(dir, 'missions.json')) || existsSync(path.join(dir, 'judgement.json'));
+  if (named(folders.design)) {
+    const detailedHandoff = path.join(at.detailedInputs, folders.design, 'preliminary-handoff.json');
+    const fromDetailed = readHandoffBenchTests(project, detailedHandoff);
+    if (fromDetailed) return {release: release ?? 'standalone', ...fromDetailed};
+  }
+  if (!named(release) || release === 'standalone') return {release: release ?? null, source: null, tests: null};
+  const hasRisks = dir => existsSync(path.join(dir, 'preliminary-handoff.json')) || existsSync(path.join(dir, 'missions.json')) || existsSync(path.join(dir, 'judgement.json'));
   let folder = path.join(at.prelimInputs, release);
   const recordFile = path.join(at.prelimTree, 'releases', release, 'release.json');
   if (existsSync(recordFile)) {
     const named_ = readJson(recordFile).check?.project;
     if (named(named_) && !path.isAbsolute(named_) && hasRisks(path.join(project, named_))) folder = path.join(project, named_);
   }
+  const prelimHandoff = path.join(folder, 'preliminary-handoff.json');
+  const fromPrelim = readHandoffBenchTests(project, prelimHandoff);
+  if (fromPrelim) return {release, ...fromPrelim};
   const file = existsSync(path.join(folder, 'missions.json')) ? path.join(folder, 'missions.json') : path.join(folder, 'judgement.json');
   if (!existsSync(file)) return {release, source: null, tests: null};
   const risks = readJson(file).risks;
@@ -140,11 +167,11 @@ export const summaryText = s => s.tests + ' bench test' + (s.tests === 1 ? '' : 
  * over no bench test, and which keeps no record, has nothing to meet.
  */
 export function effectiveGate(project, design, {preliminary, file, ...folders} = {}) {
-  const link = preliminary ?? linkedPreliminary(project, design, folders), handed = link ? handedOver(project, link, folders) : {tests: null};
+  const link = preliminary ?? linkedPreliminary(project, design, folders), handed = handedOver(project, link, {...folders, design});
   const from = file ?? recordPath(project, design, folders);
   if (!existsSync(from)) {
     const count = handed.tests?.length ?? 0;
-    return {record: null, handed, problems: count ? ['Design ' + design + ' has no bench-test record, and preliminary design ' + link + ' hands over ' + count + ' bench test' +
+    return {record: null, handed, problems: count ? ['Design ' + design + ' has no bench-test record, and preliminary design ' + (link ?? 'handoff') + ' hands over ' + count + ' bench test' +
       (count === 1 ? '' : 's') + ' (' + handed.tests.map(t => t.id).join(', ') + '). Seed the record: node PLUGIN/scripts/bench-tests.mjs seed PROJECT --design ' + design] : []};
   }
   const record = readJson(from);
@@ -159,9 +186,10 @@ export function effectiveGate(project, design, {preliminary, file, ...folders} =
 export function seed({project, design, preliminary, ...folders}) {
   check(named(design), 'Supply --design, the detailed design ID');
   const link = preliminary ?? linkedPreliminary(project, design, folders) ?? effectivePreliminary(project, folders);
-  check(named(link), 'Name the preliminary release that hands over the bench tests with --preliminary RELEASE');
-  const handed = handedOver(project, link, folders);
-  check(handed.tests, 'No preliminary check inputs (judgement.json or missions.json) for preliminary release ' + link + ' in the project: commit its check inputs, or name another release with --preliminary');
+  const handed = handedOver(project, link, {...folders, design});
+  check(handed.tests, named(link)
+    ? 'No preliminary check inputs (judgement.json or missions.json) for preliminary release ' + link + ' in the project: commit its check inputs, or name another release with --preliminary'
+    : 'Name the preliminary release that hands over the bench tests with --preliminary RELEASE, or place preliminary-handoff.json in the detailed design inputs');
   const file = recordPath(project, design, folders), before = existsSync(file) ? readJson(file) : null;
   check(!before || before.schema === benchSchema && Array.isArray(before.tests), posix(project, file) + ' is not a bench-test record');
   const kept = new Map((before?.tests ?? []).filter(object).map(t => [t.id, t])), ids = new Set(handed.tests.map(t => t.id));
