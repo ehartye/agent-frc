@@ -285,7 +285,10 @@ test('/__detailed/* live API serves state, dd1..dd3, ledger, bench-result, retur
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
+  t.after(async () => {
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   // 1. GET /__detailed/state

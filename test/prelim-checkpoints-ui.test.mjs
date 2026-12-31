@@ -309,7 +309,10 @@ test('live API /__prelim/* serves state, enforces CSRF and --read-only 404, and 
 
   const server = http.createServer((req, res) => api.handleRequest(req, res));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
+  t.after(async () => {
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  });
   const {port} = server.address();
   const base = `http://127.0.0.1:${port}`;
 
