@@ -433,4 +433,67 @@ test('review.html and preliminary-review-index.html ship Pit Control Deck palett
   assert.match(reviewHtml, /id="authorityChecklist"/, 'review.html must include Pre-Gate Authority Checklist');
   assert.match(reviewHtml, /id="handoffPreview"/, 'review.html must include preliminary-handoff@1 preview');
   assert.match(reviewHtml, /\.\/__prelim\/state/, 'review.html must probe ./__prelim/state for live workbench mode');
+  assert.match(reviewHtml, /detectPageRelease/, 'review.html must scope live state queries to the active release');
+  assert.match(reviewHtml, /Stage Gate Receipt \(gate\.json\)/, 'review.html must display stage gate receipt in PD3');
+});
+
+test('prelim live API resolves published layout-verdict.json when cad records/ are absent and scopes multi-release URLs by path', async t => {
+  // Catches clean-clone PD3 showing "1 of 3 INCOMPLETE — No issued layout verdict yet" when gitignored
+  // cad/.../records/ folders are absent, and catches historical release views leaking the latest release.
+  const proj = makeSyntheticProject(t, {release: '1.0'});
+  const rel1 = path.join(proj.dir, 'cad', 'preliminary-design', 'releases', '1.0');
+  const rel2 = path.join(proj.dir, 'cad', 'preliminary-design', 'releases', '2.0');
+  const pub1 = path.join(proj.dir, 'docs', 'preliminary-design', 'releases', '1.0');
+  const pub2 = path.join(proj.dir, 'docs', 'preliminary-design', 'releases', '2.0');
+  mkdirSync(rel2, {recursive: true});
+  mkdirSync(pub1, {recursive: true});
+  mkdirSync(pub2, {recursive: true});
+
+  // Publish 1.0 verdict + gate.json, then delete gitignored cad/.../records/ (clean clone simulation).
+  writeJson(path.join(pub1, 'layout-verdict.json'), proj.verdict);
+  writeJson(path.join(pub1, 'gate.json'), {
+    schema: 'agent-frc/stage-gate@1',
+    phase: 'preliminary-design',
+    design: '1.0',
+    verdict: 'pass',
+    date: '2026-12-31',
+    elapsedSeconds: 12,
+    commit: 'abc1234567890',
+  });
+  rmSync(path.join(rel1, 'records'), {recursive: true, force: true});
+
+  // Add release 2.0 with NO verdict anywhere (control: must stay 1 of 3 with "No issued layout verdict yet").
+  const j1 = JSON.parse(readFileSync(path.join(rel1, 'judgement.json'), 'utf8'));
+  writeJson(path.join(rel2, 'judgement.json'), {
+    ...j1,
+    issue: 'synthetic-arm-2.0',
+    source: {file: 'cad/preliminary-design/releases/2.0/design.json'},
+    records: {folder: 'cad/preliminary-design/releases/2.0/records'},
+  });
+  writeJson(path.join(rel2, 'design.json'), JSON.parse(readFileSync(path.join(rel1, 'design.json'), 'utf8')));
+
+  const api = createPrelimLiveHandler({projectRoot: proj.dir});
+  const server = http.createServer((req, res) => api.handleRequest(req, res, '/__prelim/state'));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  });
+  const {port} = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  // Release 1.0 requested via URL path must NOT leak 2.0 and MUST resolve docs/1.0/layout-verdict.json -> 3 of 3!
+  const r1 = await (await fetch(`${base}/preliminary-design/releases/1.0/__prelim/state`)).json();
+  assert.equal(r1.release, '1.0');
+  assert.equal(r1.verdict?.issue, 'synthetic-arm-1.0');
+  assert.equal(r1.readiness?.met, 3);
+  assert.equal(r1.readiness?.of, 3);
+  assert.equal(r1.stageGate?.verdict, 'pass');
+
+  // Control: release 2.0 has no verdict in records/ or docs/ -> readiness must report 1 of 3 ("No issued layout verdict yet").
+  const r2 = await (await fetch(`${base}/preliminary-design/releases/2.0/__prelim/state`)).json();
+  assert.equal(r2.release, '2.0');
+  assert.equal(r2.verdict, null);
+  assert.equal(r2.readiness?.met, 1);
+  assert.match(r2.readiness?.criteria?.[0]?.reasons?.[0] || '', /No issued layout verdict yet/);
 });
