@@ -19,7 +19,7 @@ Add `--evidence observed --metric playback-feed-time` to require an observed fee
 3. Compare two distinct alternatives for the same task, including an independently proposed design when evidence is thin. For each, name the reported cost and failure mode with citations, your inferred tradeoff, remaining unknowns, and a matched prototype trial with a measurable pass threshold. Mark missing costs unknown. Record this alongside Bets on / Gives up.
 4. Independently check current rules, event updates and geometry against the active native game revision. Cite applicable provisions and record unresolved readings. Run `concept:check` and the required rehearsals. Historical evidence cannot grant legality, performance credit or checkpoint approval.
 
-For `gap`, record the query and reason. If all results are weak or irrelevant, record the same gap. Continue from first principles and test the uncertainty. When retrieval says `bm25`, disclose keyword-only coverage.
+For `gap`, record the query and reason. If all results are weak or irrelevant, record the same gap. Continue from first principles and test the uncertainty. When retrieval says `bm25`, check the fallback first. In a Codex sandbox, [retry once for local Ollama connectivity](../skills/frc-compendium/references/setup.md#retry-a-lookup-in-codex) before accepting keyword results. Disclose keyword-only coverage if it remains.
 
 ## Optional provider contract
 

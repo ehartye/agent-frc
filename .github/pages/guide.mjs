@@ -226,7 +226,7 @@ export const purpose = {
   'frc-project-setup': 'Review or adopt the repository layout for CAD, WPILib code, tests, simulation, returns and evidence; generate the unified project hub (project:hub -> docs/index.html + docs/phases.json), check advisory sync (handoff:status), and serve the multi-phase Pit Control Deck (showcase:serve --dir docs).',
   'frc-test-strategy': 'Decide what failures to test for, what evidence counts and when each check runs.',
   'frc-project-ci': 'Plan or configure the project’s own automated checks and optional site publishing.',
-  'frc-compendium': 'Search past robots, check what each number shows and compare hardware in the workbench. Set up a local provider for private design review.',
+  'frc-compendium': 'Search past robots, check what each number shows and compare hardware in the workbench. Set up a local provider for private design review. If the Codex sandbox cannot reach Ollama, Codex requests one retry outside the sandbox before using keyword results.',
   'frc-setup': 'Check readiness for the requested task, including the project JDK and robot-code kernel or the CAD and simulation libraries.',
   'frc-troubleshoot': 'Isolate faults and give the next check. Use Robot Code to retrieve logs when the diagnosis needs them.'
 };

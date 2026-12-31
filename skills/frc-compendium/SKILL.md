@@ -28,7 +28,7 @@ node scripts/concept-examples.mjs --job acquire --task "pick up without jamming"
 ```
 
 3. For `status: review`, read the claims, conditions and sources. For `gap`, report the reason and [check setup](references/setup.md#5-check-it). Continue from first principles or use the website and describe the evidence separately. A gap leaves the question open.
-4. Inspect `retrieval`. Disclose `bm25` as keyword-only. Try one alternate phrase, then inspect [fallback](references/setup.md#search-by-meaning). `hybrid` combines keyword and semantic retrieval. Ranking measures relevance.
+4. Inspect `retrieval`. For `bm25`, inspect `fallback` first. In a Codex sandbox, if it says `local Ollama unavailable`, automatically [request one retry outside the sandbox](references/setup.md#retry-a-lookup-in-codex) before using keyword results or changing the query. Disclose remaining `bm25` results as keyword-only. Try one alternate phrase if needed. `hybrid` combines keyword and semantic retrieval. Ranking measures relevance.
 5. For a [value evidence filter](../../docs/design-fit.md#filter-by-value-evidence), pass `--evidence` to the example or motion search and keep the same `evidence` through design-fit and preliminary motion. Never broaden an empty search silently.
 6. Give the student a cited example, its season, the specific result or limitation and one test that could change the decision. Separate direct observations, team outcomes, settings, estimates and unclear specifications. State when no example answers the question. Follow the [concept review](../../docs/concept-examples.md) for alternatives.
 

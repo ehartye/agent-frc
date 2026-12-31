@@ -74,7 +74,7 @@ FRC_EXAMPLE_PROVIDER="PATH" node scripts/concept-examples.mjs --job acquire --ta
 
 In PowerShell, run `$env:FRC_EXAMPLE_PROVIDER = 'PATH'` first, then the `node` command. Use the current year for `YYYY`.
 
-`"status": "review"` with examples means it works. For `gap`, use the table.
+`"status": "review"` with examples means the provider works. Check [retrieval and fallback](#retry-a-lookup-in-codex) before reporting search coverage. For `gap`, use the table.
 
 | `reason` | Fix |
 | --- | --- |
@@ -120,7 +120,15 @@ Run the check from step 5 again. It is on when each result shows `"retrieval": "
 | `fallback` | Meaning and fix |
 | --- | --- |
 | run build --semantic first | Search by meaning was never turned on. Offer it as above |
-| local Ollama unavailable | It is on, but Ollama is not running. Ask the user to start it. No rebuild is needed |
+| local Ollama unavailable | The lookup could not reach Ollama. Follow the [Codex retry](#retry-a-lookup-in-codex) below when applicable. Check local connectivity before suggesting a restart. No rebuild is needed |
 | model changed, or missing or stale document | Build with `--semantic` again |
 
 To turn it off, run the plain build.
+
+### Retry a lookup in Codex
+
+Only for a sandboxed Codex lookup with `retrieval: bm25` and the exact fallback `local Ollama unavailable`, take these steps before accepting keyword results. A sandbox can block loopback even when Ollama is running.
+
+1. Verify the installed plugin and configured local compendium provider are trusted. If Codex permits escalation, automatically request one run of the same read-only lookup with `sandbox_permissions: "require_escalated"`. Explain that the lookup needs local Ollama access for semantic search. Keep the same working directory, provider, query and all flags, including season, shape, metric and evidence filters. Respect the host approval decision.
+2. Check the new response. Use the retry results alone if retrieval is `hybrid`. If the retry returns another fallback, report its reason and actual coverage. If permission is unavailable or denied, or the retry fails, keep the original results and clearly label them keyword-only. Report any gap. Never claim Ollama is stopped based on a sandbox failure.
+3. Stop after one retry. Do not escalate for a gap alone, a missing model, a missing or stale index, or other fallback reasons. This retry never installs models, starts services, rebuilds the index or changes permissions permanently. Other hosts follow the fallback table directly.
