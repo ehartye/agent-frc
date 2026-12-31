@@ -372,3 +372,53 @@ test('project-hub builds standalone and multi-phase hubs with phases.json schema
     rmSync(multiRoot, {recursive: true, force: true});
   }
 });
+
+test('project-hub resolves kickoff/handoffs and release-scoped preliminary-handoff contracts by handoffId', () => {
+  // Catches Project Hub showing STANDALONE instead of Synced / Upstream Advanced for real phase-contracts.mjs paths.
+  const root = mkdtempSync(path.join(tmpdir(), 'agent-frc-hub-contracts-'));
+  try {
+    mkdirSync(path.join(root, 'kickoff', 'handoffs'), {recursive: true});
+    mkdirSync(path.join(root, 'cad', 'preliminary-design', 'releases', '2.0'), {recursive: true});
+    mkdirSync(path.join(root, 'docs', 'concept'), {recursive: true});
+    mkdirSync(path.join(root, 'docs', 'preliminary-design', 'releases', '2.0'), {recursive: true});
+
+    writeFileSync(path.join(root, 'kickoff', 'concept-selection.json'), JSON.stringify({status: 'approved', selected: 'winner-bot'}) + '\n');
+    writeFileSync(path.join(root, 'kickoff', 'handoffs', 'winner-bot.concept-handoff.json'), JSON.stringify({
+      schema: 'agent-frc/concept-handoff@1',
+      handoffId: 'ch-winner-111',
+      createdAt: '2026-12-31T08:00:00Z',
+      origin: {mode: 'promoted', candidateId: 'winner-bot'},
+    }) + '\n');
+    writeFileSync(path.join(root, 'cad', 'preliminary-design', 'releases', '2.0', 'preliminary-handoff.json'), JSON.stringify({
+      schema: 'agent-frc/preliminary-handoff@1',
+      handoffId: 'ph-2-0-222',
+      origin: {mode: 'promoted', preliminaryRelease: '2.0', upstreamConceptHandoffId: 'ch-winner-111'},
+    }) + '\n');
+    writeFileSync(path.join(root, 'docs', 'concept', 'index.html'), '<h1>Concept</h1>');
+    writeFileSync(path.join(root, 'docs', 'preliminary-design', 'index.html'), '<h1>Prelim</h1>');
+    writeFileSync(path.join(root, 'docs', 'preliminary-design', 'releases.json'), JSON.stringify({
+      releases: ['2.0'],
+      designStatus: {'2.0': 'effective'},
+    }) + '\n');
+
+    const synced = buildProjectHub({projectRoot: root, siteDir: 'docs'});
+    assert.equal(synced.manifest.contracts.conceptHandoff, true);
+    assert.equal(synced.manifest.contracts.preliminaryHandoff, true);
+    const byId = Object.fromEntries(synced.manifest.phases.map(p => [p.id, p]));
+    assert.equal(byId.concept.syncState, 'Synced');
+    assert.equal(byId.preliminary.syncState, 'Synced');
+
+    // Control: newer concept handoff ID marks preliminary Upstream Advanced.
+    writeFileSync(path.join(root, 'kickoff', 'handoffs', 'winner-bot-v2.concept-handoff.json'), JSON.stringify({
+      schema: 'agent-frc/concept-handoff@1',
+      handoffId: 'ch-winner-999',
+      createdAt: '2026-12-31T09:00:00Z',
+      origin: {mode: 'promoted', candidateId: 'winner-bot'},
+    }) + '\n');
+    const adv = buildProjectHub({projectRoot: root, siteDir: 'docs'});
+    const advById = Object.fromEntries(adv.manifest.phases.map(p => [p.id, p]));
+    assert.equal(advById.preliminary.syncState, 'Upstream Advanced');
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});

@@ -962,11 +962,13 @@ function northStarPanel(){
 }
 
 // Pit Control Deck & Live Workbench state (progressive, 100% read-only when static)
-let liveState=null,progCheckpoints=null,progJudgement=null,progHandoff=null;
+let liveState=null,progCheckpoints=null,progJudgement=null,progHandoff=null,progGate=null;
 const PLACEHOLDER_ACTOR=/^(agent|ai|bot|llm|assistant|auto|placeholder|tbd|n\/a|none|unknown|agent-exploratory)$/i;
 function activeCheckpoints(){return liveState?.checkpoints||progCheckpoints||null}
 function activeJudgement(){return liveState?.judgement||progJudgement||null}
 function activeHandoff(){return liveState?.handoff||progHandoff||null}
+function activeStageGate(){return liveState?.stageGate||progGate||null}
+function detectPageRelease(){const m=/\/releases\/([^/]+)(?:\/|$)/.exec(location.pathname);return m?decodeURIComponent(m[1]):(progHandoff?.origin?.preliminaryRelease||progCheckpoints?.release||null)}
 function setWbToast(msg,tone){const n=$('cp-wb-toast');if(!n)return;n.textContent=String(msg||'');if(tone)n.setAttribute('data-tone',tone);else n.removeAttribute('data-tone')}
 function readWbActor(){
  const kind=$('cp-wb-actor-kind')?.value||'students';
@@ -1207,7 +1209,19 @@ function renderPd3GatePanel(){
    if(c.reasons?.length)card.append(text('small',c.reasons.join('; ')));
    grid.append(card);
   }
-  sc.replaceChildren(head,grid);
+  const kids=[head,grid];
+  const g=activeStageGate();
+  if(g&&g.verdict){
+   const ok=g.verdict==='pass';
+   const strip=document.createElement('div');strip.className='cp-signoff-row';strip.style.marginTop='8px';
+   const parts=['Stage Gate Receipt (gate.json): '+String(g.verdict).toUpperCase()];
+   if(g.date)parts.push(g.date);
+   if(g.elapsedSeconds!=null)parts.push(g.elapsedSeconds+' s');
+   if(g.commit)parts.push('commit '+String(g.commit).slice(0,7));
+   strip.append(text('strong',parts.join(' · ')),Object.assign(text('span',ok?'PASSED':'FAILED'),{className:'cp-pill '+(ok?'cp-pill--effective':'cp-pill--unmet')}));
+   kids.push(strip);
+  }
+  sc.replaceChildren(...kids);
  }
  const cl=$('authorityChecklist');
  if(cl){
@@ -1278,16 +1292,18 @@ async function probePhaseSwitcher(){
 async function loadProgressiveArtifacts(){
  if(location.protocol==='file:')return;
  const loadOpt=async f=>{try{const r=await fetch(f,{cache:'no-store'});return r.ok?await r.json():null}catch{return null}};
- const [cp,jd,ho]=await Promise.all([loadOpt('./checkpoints.json'),loadOpt('./judgement.json'),loadOpt('./preliminary-handoff.json')]);
+ const [cp,jd,ho,gt]=await Promise.all([loadOpt('./checkpoints.json'),loadOpt('./judgement.json'),loadOpt('./preliminary-handoff.json'),loadOpt('./gate.json')]);
  if(cp)progCheckpoints=cp;
  if(jd)progJudgement=jd;
  if(ho)progHandoff=ho;
+ if(gt)progGate=gt;
  renderPitDeckSurfaces();
 }
 async function probeLiveWorkbench(){
  if(location.protocol==='file:')return;
  try{
-  const r=await fetch('./__prelim/state',{cache:'no-store'});
+  const rel=detectPageRelease();
+  const r=await fetch('./__prelim/state'+(rel?'?release='+encodeURIComponent(rel):''),{cache:'no-store'});
   if(!r.ok)return;
   const data=await r.json();
   if(data&&data.editable===true){liveState=data;renderPitDeckSurfaces()}

@@ -85,7 +85,7 @@ function gitHeadCommit(projectRoot) {
   }
 }
 
-export function findIssuedVerdict(projectRoot, releaseDir, judgement = null) {
+export function findIssuedVerdict(projectRoot, releaseDir, judgement = null, {siteBase = 'docs/preliminary-design', release = null} = {}) {
   const root = path.resolve(projectRoot);
   const j = judgement ?? readJsonOptional(path.join(releaseDir, 'judgement.json'));
   const recordsDir = j?.records?.folder ? path.resolve(root, j.records.folder) : path.join(releaseDir, 'records');
@@ -106,6 +106,16 @@ export function findIssuedVerdict(projectRoot, releaseDir, judgement = null) {
   }
   const direct = path.join(releaseDir, 'layout-verdict.json');
   if (existsSync(direct)) return {file: direct, data: readJson(direct)};
+  const relId = isStr(release) ? release.trim() : path.basename(releaseDir);
+  if (isStr(relId)) {
+    const pubVerdict = path.resolve(root, siteBase, 'releases', relId, 'layout-verdict.json');
+    if (existsSync(pubVerdict)) {
+      const doc = readJsonOptional(pubVerdict);
+      if (doc && doc.schema === 'agent-frc/layout-verdict@1' && (!j?.issue || !doc.issue || doc.issue === j.issue)) {
+        return {file: pubVerdict, data: doc};
+      }
+    }
+  }
   return null;
 }
 

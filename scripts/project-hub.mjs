@@ -109,6 +109,91 @@ function extractHashRef(obj) {
   return null;
 }
 
+function findLatestConceptHandoff(projectRoot) {
+  const direct = findFirstJson(projectRoot, [
+    'contracts/concept-handoff.json',
+    'kickoff/concept-handoff.json',
+  ]);
+  if (direct) return direct;
+  const handoffsDir = path.join(projectRoot, 'kickoff', 'handoffs');
+  const st = statSync(handoffsDir, {throwIfNoEntry: false});
+  if (!st || !st.isDirectory()) return null;
+  const selection = safeReadJson(path.join(projectRoot, 'kickoff', 'concept-selection.json'));
+  const selectedId = typeof selection?.doc?.selected === 'string' ? selection.doc.selected.trim() : null;
+  const entries = [];
+  let names = [];
+  try { names = readdirSync(handoffsDir).sort(); } catch { return null; }
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const loaded = safeReadJson(path.join(handoffsDir, name));
+    if (loaded?.doc?.schema === 'agent-frc/concept-handoff@1') entries.push(loaded);
+  }
+  if (!entries.length) return null;
+  if (selectedId) {
+    const matched = entries
+      .filter(e => e.doc?.origin?.candidateId === selectedId)
+      .sort((a, b) => String(b.doc?.createdAt || '').localeCompare(String(a.doc?.createdAt || '')));
+    if (matched.length) return matched[0];
+  }
+  return entries.sort((a, b) => String(b.doc?.createdAt || '').localeCompare(String(a.doc?.createdAt || '')))[0];
+}
+
+function findActivePreliminaryHandoffs(projectRoot, siteAbs) {
+  const directPrelim = findFirstJson(projectRoot, [
+    'contracts/preliminary-handoff.json',
+    'cad/preliminary-design/preliminary-handoff.json',
+  ]);
+  const releases = safeReadJson(path.join(siteAbs, 'preliminary-design', 'releases.json'));
+  const info = summarizeDesignIndex(releases?.doc, 'releases');
+  let activeId = info.activeId;
+  if (!activeId) {
+    const relDir = path.join(projectRoot, 'cad', 'preliminary-design', 'releases');
+    if (existsSync(relDir)) {
+      const dirs = readdirSync(relDir, {withFileTypes: true})
+        .filter(d => d.isDirectory())
+        .map(d => d.name)
+        .sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+      activeId = dirs.at(-1) ?? null;
+    }
+  }
+  const prelimHandoff = directPrelim ?? (activeId
+    ? findFirstJson(projectRoot, [
+        path.join('cad', 'preliminary-design', 'releases', activeId, 'preliminary-handoff.json'),
+        path.join(path.relative(projectRoot, siteAbs), 'preliminary-design', 'releases', activeId, 'preliminary-handoff.json'),
+      ])
+    : null);
+  const prelimConceptHandoff = activeId
+    ? findFirstJson(projectRoot, [
+        path.join('cad', 'preliminary-design', 'releases', activeId, 'concept-handoff.json'),
+        path.join(path.relative(projectRoot, siteAbs), 'preliminary-design', 'releases', activeId, 'concept-handoff.json'),
+      ])
+    : null;
+  return {prelimHandoff, prelimConceptHandoff};
+}
+
+function findActiveDetailedHandoffs(projectRoot, siteAbs) {
+  const designs = safeReadJson(path.join(siteAbs, 'detailed-design', 'designs.json'));
+  const info = summarizeDesignIndex(designs?.doc, 'designs');
+  let activeId = info.activeId;
+  if (!activeId) {
+    const detDir = path.join(projectRoot, 'cad', 'detailed-design', 'designs');
+    if (existsSync(detDir)) {
+      const dirs = readdirSync(detDir, {withFileTypes: true})
+        .filter(d => d.isDirectory())
+        .map(d => d.name)
+        .sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+      activeId = dirs.at(-1) ?? null;
+    }
+  }
+  const detailedPrelimHandoff = activeId
+    ? findFirstJson(projectRoot, [
+        path.join('cad', 'detailed-design', 'designs', activeId, 'preliminary-handoff.json'),
+        path.join(path.relative(projectRoot, siteAbs), 'detailed-design', 'designs', activeId, 'preliminary-handoff.json'),
+      ])
+    : null;
+  return {detailedPrelimHandoff};
+}
+
 function inspectConceptPhase(projectRoot, siteAbs, returns, conceptHandoff) {
   const indexAbs = path.join(siteAbs, 'concept', 'index.html');
   const present = existsSync(indexAbs);
@@ -155,8 +240,11 @@ function inspectConceptPhase(projectRoot, siteAbs, returns, conceptHandoff) {
   if (hasOpenReturnFor(returns, 'concept')) {
     syncState = 'Return Open';
   } else if (conceptHandoff?.doc) {
+    const mode = String(conceptHandoff.doc?.origin?.mode || '').toLowerCase();
     const handoffSrcSha = extractHashRef(conceptHandoff.doc.sourceSelection) || extractHashRef(conceptHandoff.doc.upstream);
-    if (handoffSrcSha && selection?.sha256 && handoffSrcSha !== selection.sha256) {
+    if (mode === 'standalone') {
+      syncState = 'Standalone';
+    } else if (handoffSrcSha && selection?.sha256 && handoffSrcSha !== selection.sha256) {
       syncState = 'Upstream Advanced';
     } else {
       syncState = 'Synced';
@@ -189,7 +277,7 @@ function summarizeDesignIndex(doc, listKey) {
   return {ids, activeIds, effectiveIds, activeId, status};
 }
 
-function inspectPreliminaryPhase(projectRoot, siteAbs, returns, conceptHandoff, prelimHandoff) {
+function inspectPreliminaryPhase(projectRoot, siteAbs, returns, conceptHandoff, prelimHandoff, prelimConceptHandoff = null) {
   const indexAbs = path.join(siteAbs, 'preliminary-design', 'index.html');
   const releasesAbs = path.join(siteAbs, 'preliminary-design', 'releases.json');
   const releases = safeReadJson(releasesAbs);
@@ -205,16 +293,27 @@ function inspectPreliminaryPhase(projectRoot, siteAbs, returns, conceptHandoff, 
     : 'Preliminary layout, packaging, and physics review workbench.';
 
   let syncState = 'Standalone';
+  const isStandalone = String(prelimConceptHandoff?.doc?.origin?.mode || '').toLowerCase() === 'standalone'
+    || String(prelimHandoff?.doc?.origin?.mode || '').toLowerCase() === 'standalone';
   if (hasOpenReturnFor(returns, 'preliminary')) {
     syncState = 'Return Open';
+  } else if (isStandalone) {
+    syncState = 'Standalone';
   } else if (conceptHandoff) {
     const pinnedSha =
       extractHashRef(prelimHandoff?.doc?.upstreamConceptHandoff) ||
       extractHashRef(prelimHandoff?.doc?.upstream) ||
       extractHashRef(releases?.doc?.conceptHandoff);
-    if (pinnedSha && pinnedSha !== conceptHandoff.sha256) {
-      syncState = 'Upstream Advanced';
-    } else if (pinnedSha || prelimHandoff) {
+    const pinnedId =
+      (typeof prelimHandoff?.doc?.origin?.upstreamConceptHandoffId === 'string' && prelimHandoff.doc.origin.upstreamConceptHandoffId.trim()) ||
+      (typeof prelimConceptHandoff?.doc?.handoffId === 'string' && prelimConceptHandoff.doc.handoffId.trim()) ||
+      null;
+    const latestId = typeof conceptHandoff.doc?.handoffId === 'string' ? conceptHandoff.doc.handoffId.trim() : null;
+    if (pinnedSha) {
+      syncState = pinnedSha !== conceptHandoff.sha256 ? 'Upstream Advanced' : 'Synced';
+    } else if (pinnedId && latestId) {
+      syncState = pinnedId !== latestId ? 'Upstream Advanced' : 'Synced';
+    } else if (prelimHandoff) {
       syncState = 'Synced';
     }
   }
@@ -234,7 +333,7 @@ function inspectPreliminaryPhase(projectRoot, siteAbs, returns, conceptHandoff, 
   };
 }
 
-function inspectDetailedPhase(projectRoot, siteAbs, returns, prelimHandoff) {
+function inspectDetailedPhase(projectRoot, siteAbs, returns, prelimHandoff, detailedPrelimHandoff = null) {
   const indexAbs = path.join(siteAbs, 'detailed-design', 'index.html');
   const designsAbs = path.join(siteAbs, 'detailed-design', 'designs.json');
   const designs = safeReadJson(designsAbs);
@@ -252,12 +351,18 @@ function inspectDetailedPhase(projectRoot, siteAbs, returns, prelimHandoff) {
   let syncState = 'Standalone';
   if (hasOpenReturnFor(returns, 'detailed')) {
     syncState = 'Return Open';
+  } else if (String(detailedPrelimHandoff?.doc?.origin?.mode || '').toLowerCase() === 'standalone') {
+    syncState = 'Standalone';
   } else if (prelimHandoff) {
     const pinnedSha =
       extractHashRef(designs?.doc?.preliminaryHandoff) ||
       extractHashRef(designs?.doc?.upstream);
-    if (pinnedSha && pinnedSha !== prelimHandoff.sha256) {
-      syncState = 'Upstream Advanced';
+    const pinnedId = typeof detailedPrelimHandoff?.doc?.handoffId === 'string' ? detailedPrelimHandoff.doc.handoffId.trim() : null;
+    const latestId = typeof prelimHandoff.doc?.handoffId === 'string' ? prelimHandoff.doc.handoffId.trim() : null;
+    if (pinnedSha) {
+      syncState = pinnedSha !== prelimHandoff.sha256 ? 'Upstream Advanced' : 'Synced';
+    } else if (pinnedId && latestId) {
+      syncState = pinnedId !== latestId ? 'Upstream Advanced' : 'Synced';
     } else {
       syncState = 'Synced';
     }
@@ -396,20 +501,15 @@ export function buildProjectHub({
   const siteAbs = path.isAbsolute(siteDir) ? path.resolve(siteDir) : path.resolve(rootAbs, siteDir);
   mkdirSync(siteAbs, {recursive: true});
 
-  const conceptHandoff = findFirstJson(rootAbs, [
-    'contracts/concept-handoff.json',
-    'kickoff/concept-handoff.json',
-  ]);
-  const prelimHandoff = findFirstJson(rootAbs, [
-    'contracts/preliminary-handoff.json',
-    'cad/preliminary-design/preliminary-handoff.json',
-  ]);
+  const conceptHandoff = findLatestConceptHandoff(rootAbs);
+  const {prelimHandoff, prelimConceptHandoff} = findActivePreliminaryHandoffs(rootAbs, siteAbs);
+  const {detailedPrelimHandoff} = findActiveDetailedHandoffs(rootAbs, siteAbs);
   const returns = loadReturns(rootAbs);
 
   const phases = [
     inspectConceptPhase(rootAbs, siteAbs, returns, conceptHandoff),
-    inspectPreliminaryPhase(rootAbs, siteAbs, returns, conceptHandoff, prelimHandoff),
-    inspectDetailedPhase(rootAbs, siteAbs, returns, prelimHandoff),
+    inspectPreliminaryPhase(rootAbs, siteAbs, returns, conceptHandoff, prelimHandoff, prelimConceptHandoff),
+    inspectDetailedPhase(rootAbs, siteAbs, returns, prelimHandoff, detailedPrelimHandoff),
   ].filter(Boolean);
 
   const manifest = {

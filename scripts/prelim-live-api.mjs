@@ -130,8 +130,9 @@ export function createPrelimLiveHandler({
   function buildState(requestedRelease = null) {
     const {release, releases, releaseDir} = resolveRelease(requestedRelease);
     const judgement = readJsonOptional(path.join(releaseDir, 'judgement.json'));
-    const verdictEntry = findIssuedVerdict(projectRoot, releaseDir, judgement);
+    const verdictEntry = findIssuedVerdict(projectRoot, releaseDir, judgement, {siteBase, release});
     const verdict = verdictEntry?.data ?? null;
+    const stageGate = readJsonOptional(path.resolve(projectRoot, siteBase, 'releases', release, 'gate.json'));
     const cpState = readPrelimCheckpoints(releaseDir);
     const gate = validatePrelimCheckpointGate(releaseDir);
     const handoff = readJsonOptional(path.join(releaseDir, 'preliminary-handoff.json'));
@@ -167,6 +168,7 @@ export function createPrelimLiveHandler({
       },
       judgement,
       verdict,
+      stageGate,
       readiness,
       handoff,
       sync,
@@ -310,14 +312,17 @@ export function createPrelimLiveHandler({
 
   async function handleRequest(req, res, decodedPath = null) {
     const urlObj = new URL(req.url || '/', 'http://localhost');
-    const routePath = decodedPath ?? decodeURIComponent(urlObj.pathname);
+    const rawPathname = decodeURIComponent(urlObj.pathname);
+    const pathMatch = /\/releases\/([^/]+)\/__prelim(?:\/|$)/.exec(rawPathname);
+    const pathRelease = pathMatch ? pathMatch[1] : null;
+    const routePath = decodedPath ?? rawPathname;
     try {
       if (routePath === '/__prelim/state') {
         if (req.method !== 'GET') {
           sendJson(res, 405, {ok: false, error: 'Method not allowed; use GET.'}, {Allow: 'GET'});
           return;
         }
-        const relParam = urlObj.searchParams.get('release');
+        const relParam = urlObj.searchParams.get('release') ?? pathRelease;
         sendJson(res, 200, buildState(relParam));
         return;
       }
@@ -341,6 +346,7 @@ export function createPrelimLiveHandler({
       }
       checkSameOrigin(req);
       const body = await readJsonBody(req);
+      if (!isStr(body.release) && pathRelease) body.release = pathRelease;
       const result = handler(body);
       sendJson(res, 200, result);
     } catch (err) {

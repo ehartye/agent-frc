@@ -481,15 +481,18 @@ export function createDetailedLiveHandler({
   }
 
   async function handleRequest(req, res, decodedPath) {
-    const pathname = decodedPath || new URL(req.url || '/', 'http://127.0.0.1').pathname;
-    const reqUrl = new URL(req.url || pathname, 'http://127.0.0.1');
+    const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+    const rawPathname = decodeURIComponent(reqUrl.pathname);
+    const pathMatch = /\/designs\/([^/]+)\/__detailed(?:\/|$)/.exec(rawPathname);
+    const pathDesign = pathMatch ? pathMatch[1] : null;
+    const pathname = decodedPath || rawPathname;
     try {
       if (pathname === '/__detailed/state') {
         if (req.method !== 'GET') {
           sendJson(res, 405, {ok: false, error: 'Method not allowed; use GET.'}, {Allow: 'GET'});
           return;
         }
-        const designParam = reqUrl.searchParams.get('design');
+        const designParam = reqUrl.searchParams.get('design') ?? pathDesign;
         const payload = buildStatePayload(designParam);
         sendJson(res, 200, payload);
         return;
@@ -515,6 +518,7 @@ export function createDetailedLiveHandler({
       }
       checkSameOrigin(req);
       const body = await readJsonBody(req);
+      if (!isStr(body.design) && pathDesign) body.design = pathDesign;
       const result = handler(body);
       sendJson(res, 200, result);
     } catch (err) {
