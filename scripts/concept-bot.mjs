@@ -37,6 +37,7 @@ export const VALIDITY=Object.freeze({
   'inputs[].width':[0.0254,7.62],'inputs[].extension':[0,7.62],'inputs[].headingTolerance':[0,180],
   'inputs[].acquireHeight':[0,7.62],'inputs[].secondsPerPiece':[0.01,60],
   'storage.capacity.*':[1,200],'storage.transferTime':[0,60],
+  'storage.expandedHeight':[0.0254,7.62],'storage.expandedReach':[0,7.62],
   'outputs[].secondsPerPiece':[0.01,60],'outputs[].successFraction':[0,1],
   'outputs[].place.standOff':[0,7.62],'outputs[].place.headingTolerance':[0,180],'outputs[].place.releaseHeight':[0,7.62],'outputs[].place.liftRate':[0.05,12.0],
   'outputs[].ranged.releaseHeight':[0,7.62],'outputs[].ranged.launchSpeed':[0.0254,50.8],
@@ -56,6 +57,7 @@ export const FIELD_KIND=Object.freeze({
   'inputs[].width':'length','inputs[].extension':'length','inputs[].headingTolerance':'angle',
   'inputs[].acquireHeight':'length','inputs[].secondsPerPiece':'time',
   'storage.capacity.*':'count','storage.transferTime':'time',
+  'storage.expandedHeight':'length','storage.expandedReach':'length',
   'outputs[].secondsPerPiece':'time','outputs[].successFraction':'fraction',
   'outputs[].place.standOff':'length','outputs[].place.headingTolerance':'angle','outputs[].place.releaseHeight':'length','outputs[].place.liftRate':'speed',
   'outputs[].ranged.releaseHeight':'length','outputs[].ranged.launchSpeed':'speed',
@@ -204,21 +206,39 @@ function parse(doc) {
   if(!Array.isArray(doc.inputs)||!doc.inputs.length)fail('inputs','supply a non-empty array of input ports.');
   const inputs=doc.inputs.map((p,i)=>{
     const path='inputs['+i+']';
-    fields(p,path,['id','face','width','extension','pieces','headingTolerance','acquireHeight','secondsPerPiece','requiresStop']);
+    fields(p,path,['id','face','width','extension','pieces','headingTolerance','acquireHeight','secondsPerPiece','requiresStop'],['mount']);
     port(p,path);
     const side=face(p.face,path+'.face'), width=quantity(p.width,path+'.width');
     if(width>span(side)+1e-6)fail(path+'.width','must fit the bumpered '+side+' face ('+span(side)+' m).');
+    const extension=quantity(p.extension,path+'.extension');
+    const extHigh=p.extension.max!==undefined?toSI(p.extension.max,path+'.extension',p.extension.unit):extension;
+    const mount=p.mount===undefined?(extension===0?'under-bumper':'over-bumper'):p.mount;
+    if(mount!=='over-bumper'&&mount!=='under-bumper')fail(path+'.mount','use over-bumper or under-bumper.');
+    if(mount==='under-bumper'&&extHigh>body.bumper+1e-6){
+      fail(path+'.mount','"under-bumper" intake extension ('+extHigh+' m) exceeds body.bumper ('+body.bumper+' m).');
+    }
     const acq=range(p.acquireHeight,path+'.acquireHeight');
-    return {id:p.id,face:side,width,extension:quantity(p.extension,path+'.extension'),pieces:pieces(p.pieces,path+'.pieces'),
+    return {id:p.id,face:side,mount,width,extension,pieces:pieces(p.pieces,path+'.pieces'),
       headingTolerance:quantity(p.headingTolerance,path+'.headingTolerance'),
       acquireHeight:{min:acq.min,max:acq.max},
       secondsPerPiece:quantity(p.secondsPerPiece,path+'.secondsPerPiece'),requiresStop:flag(p.requiresStop,path+'.requiresStop')};
   });
 
-  const s=fields(doc.storage,'storage',['capacity','transferTime']);
+  const s=fields(doc.storage,'storage',['capacity','transferTime'],['expandedHeight','expandedReach']);
   if(!object(s.capacity)||!Object.keys(s.capacity).length)fail('storage.capacity','map each piece type to a capacity quantity.');
   const storage={capacity:Object.fromEntries(Object.entries(s.capacity).map(([k,q])=>[k,quantity(q,'storage.capacity.'+k)])),
     transferTime:quantity(s.transferTime,'storage.transferTime')};
+  if(s.expandedHeight!==undefined){
+    const expandedHeight=quantity(s.expandedHeight,'storage.expandedHeight');
+    if(expandedHeight<body.stowedHeight-1e-6)fail('storage.expandedHeight','must be at least body.stowedHeight.');
+    if(expandedHeight>body.maxHeight+1e-6)fail('storage.expandedHeight','must not exceed body.maxHeight.');
+    storage.expandedHeight=expandedHeight;
+  }
+  if(s.expandedReach!==undefined){
+    const expandedReach=quantity(s.expandedReach,'storage.expandedReach');
+    if(expandedReach>body.maxReach+1e-6)fail('storage.expandedReach','must not exceed body.maxReach.');
+    storage.expandedReach=expandedReach;
+  }
 
   if(!Array.isArray(doc.outputs)||!doc.outputs.length)fail('outputs','supply a non-empty array of output ports.');
   const outputs=doc.outputs.map((p,i)=>{

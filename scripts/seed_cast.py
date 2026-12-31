@@ -553,6 +553,10 @@ def seed_cast_from_answers(
             "Source Denier",
             [{"module": "source_denier", "priority": 4.0, "when": {"phases": ["DRIVER_OPERATED"]}, "params": {"engage_radius_m": 3.5}}],
         ),
+        "behaviors/shot-blocker.json": _role_policy(
+            "Shot Blocker",
+            [{"module": "shot_blocker", "priority": 4.0, "when": {"phases": ["DRIVER_OPERATED"]}, "params": {"engage_radius_m": 6.5, "standoff_m": 1.45, "pin_margin_frac": 0.78, "reset_s": 1.25, "ally_yield_radius_m": 1.2}}],
+        ),
     }
 
     n = lim["robots_per_alliance"]

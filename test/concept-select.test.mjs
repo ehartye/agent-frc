@@ -253,3 +253,23 @@ test('selection refuses changed Strategy evidence or native context and preserve
   }
   assert.deepEqual([readFileSync(selection),readFileSync(premise)],original);
 });
+
+test('selection documents deployed/netted storage envelope in storage.capacity premise basis without inventing observes keys',t=>{
+  const root=project(t);
+  const conceptDoc=JSON.parse(readFileSync(path.join(root,'concepts/turret.json'),'utf8'));
+  conceptDoc.body.maxHeight={value:42,unit:'in',label:'assumed',basis:'Expanded ceiling.'};
+  conceptDoc.body.maxReach={value:10,unit:'in',label:'assumed',basis:'Expanded reach.'};
+  conceptDoc.storage.expandedHeight={value:38,unit:'in',label:'assumed',basis:'Deployable collar.'};
+  conceptDoc.storage.expandedReach={value:6,unit:'in',label:'assumed',basis:'Netted front bay.'};
+  const results=JSON.parse(readFileSync(path.join(root,'runs/results.json'),'utf8'));
+  const study=JSON.parse(readFileSync(path.join(root,'study.json'),'utf8'));
+  const out=select.conceptSelection({
+    results,document:conceptDoc,study,studyFile:path.join(root,'study.json'),
+    candidate:'turret',basis:'Expandable hopper trade-off.',selectionFile:'sel/concept-selection.json',
+    resultsRef:{file:'runs/results.json',sha256:'0'.repeat(64)},conceptRef:{id:'turret-shooter',file:'concepts/turret.json',sha256:'0'.repeat(64)},
+  });
+  const capPrem=out.premises.find(p=>p.observes==='storage.capacity.tile');
+  assert.ok(capPrem,'expected storage.capacity.tile premise');
+  assert.match(capPrem.basis,/Deployed\/netted storage envelope:.*expandedHeight 38 in.*expandedReach 6 in/);
+  assert.ok(out.premises.every(p=>!p.observes||/^(mass\.rangeKg|envelope\.|storage\.capacity\.)/.test(p.observes)));
+});

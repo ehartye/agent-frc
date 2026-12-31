@@ -107,6 +107,51 @@ test('screenCapacityLimits rejects physically impossible volumetric claims while
   assert.equal(isConceptFeasible({ capacityChecks: ok, designIntent: [], reply: { readings: [] }, launcherClearance: { ok: false, failures: [{ code: 'launch_obstructed' }] } }), false);
 });
 
+test('screenCapacityLimits separates stowed vs expanded bounds for expandedHeight and expandedReach and refuses over-claims', () => {
+  const pieceMetrics = {
+    tile: {
+      term: 'tile',
+      shape: 'SPHERE',
+      narrowMm: 150,
+      dimensionsMm: [150, 150, 150],
+      solidVolumeM3: (4 / 3) * Math.PI * (0.075 ** 3),
+      theoreticalPackingFraction: 0.7405,
+    },
+  };
+  const unexpanded = screenCapacityLimits(turret, pieceMetrics);
+  assert.equal(unexpanded[0].expanded, false);
+  assert.equal(unexpanded[0].stowedTheoreticalMax, unexpanded[0].theoreticalMax);
+  assert.equal(unexpanded[0].stowedRealisticMax, unexpanded[0].realisticMax);
+
+  const expandedDoc = structuredClone(turret);
+  expandedDoc.body.maxHeight = { value: 48, unit: 'in', label: 'assumed', basis: 'Tall frame limit.' };
+  expandedDoc.body.maxReach = { value: 12, unit: 'in', label: 'assumed', basis: 'Reach limit.' };
+  expandedDoc.storage.expandedHeight = { value: 40, unit: 'in', label: 'assumed', basis: 'Deployed hopper.' };
+  expandedDoc.storage.expandedReach = { value: 8, unit: 'in', label: 'assumed', basis: 'Netted extension.' };
+  const expanded = screenCapacityLimits(expandedDoc, pieceMetrics);
+  assert.equal(expanded[0].expanded, true);
+  assert.ok(expanded[0].theoreticalMax > expanded[0].stowedTheoreticalMax);
+  assert.ok(expanded[0].realisticMax > expanded[0].stowedRealisticMax);
+  // A claim between stowed realistic max and expanded realistic max must pass when expanded.
+  const midClaim = expanded[0].stowedRealisticMax + 5;
+  assert.ok(midClaim <= expanded[0].realisticMax);
+  expandedDoc.storage.capacity.tile.value = midClaim;
+  assert.equal(screenCapacityLimits(expandedDoc, pieceMetrics)[0].status, 'pass');
+  // Side-face intake adds expandedReach * frameLength instead of frameWidth.
+  const sideDoc = structuredClone(expandedDoc);
+  sideDoc.body.frameLength = { value: 34, unit: 'in', label: 'assumed', basis: 'Longer chassis.' };
+  sideDoc.body.frameWidth = { value: 24, unit: 'in', label: 'assumed', basis: 'Narrower chassis.' };
+  sideDoc.inputs[0].face = 'left';
+  sideDoc.inputs[0].width = { value: 20, unit: 'in', label: 'assumed', basis: 'Side roller.' };
+  const frontSame = structuredClone(sideDoc);
+  frontSame.inputs[0].face = 'front';
+  assert.ok(screenCapacityLimits(sideDoc, pieceMetrics)[0].envelopeVolumeM3 > screenCapacityLimits(frontSame, pieceMetrics)[0].envelopeVolumeM3);
+  // Failing control: claim exceeding expanded realistic max still fails.
+  const overExpanded = structuredClone(expandedDoc);
+  overExpanded.storage.capacity.tile.value = expanded[0].realisticMax + 10;
+  assert.equal(screenCapacityLimits(overExpanded, pieceMetrics)[0].status, 'fail');
+});
+
 test('concept-check CLI preserves valid:true JSON and exits 1 on infeasible limit, 0 when feasible, and robot-limit-scope emits pieceMetrics',
   { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Requires frc_design_kernel Python runtime' }, t => {
     const py = process.env.PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3');
