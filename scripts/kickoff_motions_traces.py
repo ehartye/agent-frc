@@ -95,27 +95,19 @@ def _viewer_piece_shape(raw_shape: str) -> str:
 
 
 def _build_sketch_viewer_meshes(field_sketch: dict[str, Any]) -> list[dict[str, Any]]:
-    bounds = field_sketch.get("bounds") or {"xMin": -8.25, "xMax": 8.25, "yMin": -4.05, "yMax": 4.05}
-    x0, x1 = float(bounds.get("xMin", -8.25)), float(bounds.get("xMax", 8.25))
-    y0, y1 = float(bounds.get("yMin", -4.05)), float(bounds.get("yMax", 4.05))
-    meshes: list[dict[str, Any]] = [{
-        "body": "world",
-        "thing": "carpet",
-        "kind": "carpet",
-        "alliance": "NEUTRAL",
-        "plan": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
-        "band": [0.0, 0.01],
-    }]
+    meshes: list[dict[str, Any]] = []
     for st in field_sketch.get("structures") or ():
         plan = st.get("plan")
         if not isinstance(plan, list) or len(plan) < 3:
             continue
-        al = str(st.get("alliance") or "neutral").upper()
+        raw_of = str(st.get("of") or "structure").strip() or "structure"
+        thing_name = raw_of if raw_of.startswith(("thing.", "zone.")) else f"thing.{raw_of}"
+        al = str(st.get("alliance") or "none").upper()
         meshes.append({
             "body": "world",
-            "thing": str(st.get("of") or "structure"),
+            "thing": thing_name,
             "kind": "structure",
-            "alliance": al if al in ("BLUE", "RED") else "NEUTRAL",
+            "alliance": al if al in ("BLUE", "RED") else "NONE",
             "plan": plan,
             "band": [float(st.get("z0", 0.0)), float(st.get("z1", 0.25))],
         })
