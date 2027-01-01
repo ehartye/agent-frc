@@ -33,6 +33,9 @@ import {resolveGameRuntime} from './game-runtime.mjs';
 import {STUDY_SCHEMA, verifyKernelStudyBasis} from './concept-study-kernel.mjs';
 import {validateActor, validateCheckpointChain} from './kickoff-checkpoints.mjs';
 import {buildConceptHandoff} from './phase-contracts.mjs';
+import {computeCoLeaders} from './lib/concept-co-leaders.mjs';
+
+export {computeCoLeaders};
 
 export const SELECTION_SCHEMA='agent-frc/concept-selection@1';
 const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" RESULTS.json --candidate ID --basis "WHY" --out DIR [--actor-kind students|mentor] [--who "NAME"] [--game-runtime DIRECTORY] [--interface PART=GROUP]...';
@@ -66,44 +69,6 @@ export function interfaceOf(pointer,doc) {
 }
 
 const premiseId=(concept,tag)=>(concept+'.'+tag).replace(/[^A-Za-z0-9._-]/g,'_');
-
-// Compute co-leaders when the study leader is not statistically separated from the runner-up.
-export function computeCoLeaders(results) {
-  if (results?.leaderSeparatedFromRunnerUp !== false) return [];
-  const ranking = Array.isArray(results?.ranking) ? results.ranking : [];
-  if (!ranking.length) return [];
-  const top = ranking[0];
-  const topCI = Array.isArray(top.marginCI95) && top.marginCI95.length === 2 && top.marginCI95.every(Number.isFinite) ? top.marginCI95 : null;
-  const topSE = Number.isFinite(top.pairedSE) ? top.pairedSE : 0;
-  const overlapsTop = r => {
-    if (r.id === top.id) return true;
-    const gap = Math.abs((top.meanMargin ?? 0) - (r.meanMargin ?? 0));
-    const rCI = Array.isArray(r.marginCI95) && r.marginCI95.length === 2 && r.marginCI95.every(Number.isFinite) ? r.marginCI95 : null;
-    if (topCI && rCI) return rCI[1] >= topCI[0] - 1e-9 && topCI[1] >= rCI[0] - 1e-9;
-    const rSE = Number.isFinite(r.pairedSE) ? r.pairedSE : 0;
-    const noise = Math.max(topSE, rSE) * 2.0;
-    return noise > 0 ? gap <= noise + 1e-9 : gap <= 1e-9;
-  };
-  let list = ranking.filter(r => r.pareto === true && overlapsTop(r));
-  if (list.length < 2) {
-    const overlapping = ranking.filter(overlapsTop);
-    list = overlapping.length >= 2 ? overlapping : ranking.slice(0, Math.min(2, ranking.length));
-  }
-  return list.map(r => ({
-    id: r.id,
-    concept: r.concept ?? null,
-    rank: r.rank ?? null,
-    meanMargin: r.meanMargin ?? null,
-    worstMargin: r.worstMargin ?? null,
-    meanRp: Number.isFinite(r.meanRp) ? r.meanRp : null,
-    pairedSE: Number.isFinite(r.pairedSE) ? r.pairedSE : null,
-    marginCI95: Array.isArray(r.marginCI95) ? r.marginCI95 : null,
-    pareto: r.pareto ?? null,
-    featureCount: r.featureCount ?? null,
-    turret: r.costSignals?.turret ?? false,
-    massLbMax: r.costSignals?.massLbMax ?? r.massLb?.max ?? null,
-  }));
-}
 
 // The selection record and premise records for one candidate. renames maps a default interface name to a group.
 export function conceptSelection({results,resultsRef,conceptRef,document,study,studyFile,candidate,basis,selectionFile,renames=new Map(),actor=null}) {

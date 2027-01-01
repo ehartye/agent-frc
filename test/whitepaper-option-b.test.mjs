@@ -11,9 +11,11 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {compileConceptBot, validateConceptBot} from '../scripts/concept-bot.mjs';
 import {screenCapacityLimits} from '../scripts/concept-limit-screen.mjs';
 import {costSignals} from '../scripts/concept-tournament.mjs';
@@ -366,4 +368,65 @@ test('kickoff-blind-seal: seals hashes with strict before < season cutoff and fa
   const badCutoffRes = verifyKickoffSeal({dir, file: badSealPath});
   assert.equal(badCutoffRes.ok, false);
   assert.match(badCutoffRes.issues.join(' '), /strictly less than season/);
+});
+
+test('concept-tournament --html path: no ESM import cycle back from concept-results-page to concept-tournament', t => {
+  const scriptsDir = path.resolve(import.meta.dirname, '..', 'scripts');
+  const collectDeps = (entryFile, readFn = f => readFileSync(f, 'utf8')) => {
+    const visited = new Set();
+    const visit = file => {
+      const resolved = path.resolve(file);
+      if (visited.has(resolved)) return;
+      visited.add(resolved);
+      const src = readFn(resolved);
+      const re = /^\s*(?:import|export)\s+(?:[^;]*?\s+from\s+)?['"](\.[^'"]+)['"]/gm;
+      for (const m of src.matchAll(re)) {
+        visit(path.resolve(path.dirname(resolved), m[1]));
+      }
+    };
+    visit(entryFile);
+    return visited;
+  };
+
+  const resultsPageFile = path.join(scriptsDir, 'concept-results-page.mjs');
+  const selectFile = path.join(scriptsDir, 'concept-select.mjs');
+  const tournamentFile = path.join(scriptsDir, 'concept-tournament.mjs');
+
+  // Failing control: prove the static dependency walker catches a cycle back to concept-tournament.mjs.
+  const syntheticFiles = {
+    [resultsPageFile]: `import {x} from './concept-select.mjs';`,
+    [selectFile]: `import {y} from './concept-tournament.mjs';`,
+    [tournamentFile]: `export const y = 1;`,
+  };
+  const controlDeps = collectDeps(resultsPageFile, f => syntheticFiles[f] ?? '');
+  assert.ok(controlDeps.has(tournamentFile), 'control must detect transitive edge to concept-tournament.mjs');
+
+  // Real repo graph: concept-results-page.mjs must not reach concept-select.mjs or concept-tournament.mjs.
+  const realDeps = collectDeps(resultsPageFile);
+  assert.equal(realDeps.has(selectFile), false, 'concept-results-page.mjs must not import concept-select.mjs');
+  assert.equal(realDeps.has(tournamentFile), false, 'concept-results-page.mjs must not transitively import concept-tournament.mjs');
+
+  // Runtime check matching the --html dynamic import path in concept-tournament.mjs:
+  // dynamically import both modules in a fresh Node process and render an HTML page without deadlock.
+  const dir = mkdtempSync(path.join(tmpdir(), 'optb-esm-cycle-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const outHtml = path.join(dir, 'results.html');
+  const tournamentUrl = pathToFileURL(tournamentFile).href;
+  const pageUrl = pathToFileURL(resultsPageFile).href;
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      [
+        `const t = await import(${JSON.stringify(tournamentUrl)});`,
+        `const p = await import(${JSON.stringify(pageUrl)});`,
+        `await p.writeResultsPage({schema: t.RESULTS_SCHEMA, ranking: [], contexts: []}, ${JSON.stringify(outHtml)});`,
+      ].join('\n'),
+    ],
+    {encoding: 'utf8', windowsHide: true, timeout: 15000},
+  );
+  assert.equal(child.status, 0, `expected exit 0, got ${child.status}: ${child.stderr}`);
+  assert.doesNotMatch(child.stderr, /unsettled top-level await/i);
+  assert.match(readFileSync(outHtml, 'utf8'), /<!doctype html>/i);
 });
