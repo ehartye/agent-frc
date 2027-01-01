@@ -16,6 +16,7 @@ files, and the files leave the site."""
 import argparse
 import datetime
 from contextlib import contextmanager
+import gzip
 import hashlib
 import json
 import os
@@ -357,9 +358,19 @@ def stage(season, inputs, release, design=None, refresh=False, site_folder="docs
     if not viewer.is_file() or not scene_file.is_file():
         raise ValueError("Generate the review with preliminary-page: a release publishes review.html and " + SCENE)
     validate_scene(scene_file, verdict_file)
+    staged_field_glb = None
     try:
         from kernel_layout import field_cad
-        field_cad.ensure_viewer_glb_for_judgement(season, plan)
+        sha, _, _ = field_cad.ensure_viewer_glb_for_judgement(season, plan)
+        if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha):
+            cache_root = Path(os.environ["FRC_FIELD_CACHE"]).resolve() if os.environ.get("FRC_FIELD_CACHE", "").strip() else (Path.home() / ".cache" / "frc-design-kernel" / "field-cache")
+            cached_glb = cache_root / sha / "viewer-field.glb"
+            staged_gz = season / site_folder / "field-cache" / sha / "viewer-field.glb.gz"
+            if not staged_gz.is_file() and cached_glb.is_file():
+                staged_gz.parent.mkdir(parents=True, exist_ok=True)
+                staged_gz.write_bytes(gzip.compress(cached_glb.read_bytes(), compresslevel=6, mtime=0))
+            if staged_gz.is_file():
+                staged_field_glb = f"../../../field-cache/{sha}/viewer-field.glb.gz"
     except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         print(f"Note: could not prepare viewer field CAD GLB ({exc})", file=sys.stderr)
     source_ref = (plan.get("source") or {}).get("file")
@@ -388,6 +399,8 @@ def stage(season, inputs, release, design=None, refresh=False, site_folder="docs
                   # Where the stage gate finds the committed inputs to rerun the layout check.
                   check=dict(project=inputs.relative_to(season).as_posix()),
                   missionCases=missions)
+    if staged_field_glb:
+        record["fieldGlb"] = staged_field_glb
     ensure_site_assets(site, refresh=refresh)
     with update_index(site), tempfile.TemporaryDirectory(dir=site.parent, prefix=".stage-") as tmp:
         index = load_index(site)

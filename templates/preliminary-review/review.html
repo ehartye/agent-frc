@@ -1408,9 +1408,28 @@ async function loadFieldGlb(){
  if(!scene?.fieldCadSha256||location.protocol==='file:')return null;
  $('sceneStatus').textContent='Loading official field CAD…';
  try{
-  const resp=await fetch('/__field-cache/'+encodeURIComponent(scene.fieldCadSha256)+'/viewer-field.glb',{cache:'no-store'});
-  if(!resp.ok){$('sceneStatus').textContent='Scene loaded (official field CAD unavailable; using fallback)';return null}
-  const parsed=parseFieldGlb(await resp.arrayBuffer());
+  const sha=encodeURIComponent(scene.fieldCadSha256);
+  const urls=[
+   scene.fieldGlb||null,
+   '../../../field-cache/'+sha+'/viewer-field.glb.gz',
+   '../../field-cache/'+sha+'/viewer-field.glb.gz',
+   './field-cache/'+sha+'/viewer-field.glb.gz',
+   '/__field-cache/'+sha+'/viewer-field.glb',
+  ].filter(Boolean);
+  let resp=null;
+  for(const u of urls){
+   try{
+    const r=await fetch(u,{cache:'no-store'});
+    if(r.ok){resp=r;break}
+   }catch{}
+  }
+  if(!resp){$('sceneStatus').textContent='Scene loaded (official field CAD unavailable; using fallback)';return null}
+  let bytes=new Uint8Array(await resp.arrayBuffer());
+  if(bytes[0]===0x1f&&bytes[1]===0x8b){
+   if(typeof DecompressionStream==='undefined'){$('sceneStatus').textContent='Scene loaded (official field CAD unavailable; using fallback)';return null}
+   bytes=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  }
+  const parsed=parseFieldGlb(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
   if(!parsed||!gl){$('sceneStatus').textContent='Scene loaded (official field CAD unavailable; using fallback)';return null}
   const uploaded=parsed.groups.map(g=>{const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,g.data,gl.STATIC_DRAW);return {buffer,count:g.count,mode:gl.TRIANGLES,color:g.color,isCarpet:Boolean(g.isCarpet)}});
   activeFieldGlb={groups:uploaded,bounds:parsed.bounds,samplePoints:parsed.samplePoints,triangleCount:parsed.triangleCount,nodes:parsed.nodes||[],hasCarpet:Boolean(parsed.hasCarpet)};

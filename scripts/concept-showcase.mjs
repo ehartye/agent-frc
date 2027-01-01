@@ -4,8 +4,10 @@
 // 3D match replays, links study result pages, and highlights the team-selected candidate(s) once
 // kickoff/concept-selection.json (agent-frc/concept-selection@1) is recorded.
 import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {gzipSync} from 'node:zlib';
 import {BRAND_ICON, BRAND_MARK} from './brand-mark.mjs';
 import {inlineThemeFonts} from './theme-fonts.mjs';
 import {resultsPage} from './concept-results-page.mjs';
@@ -1192,6 +1194,7 @@ export function buildConceptShowcase({
   preliminaryHref = null,
   preliminarySummary = null,
   title = null,
+  stageFieldGlb = true,
   outDir,
 } = {}) {
   if (!outDir) throw Error('Supply --out <dir> for the conceptual design showcase.');
@@ -1212,6 +1215,29 @@ export function buildConceptShowcase({
       for (const asset of ['index.html', 'replay.css', 'replay.js']) {
         const srcAsset = path.join(replayTplDir, asset);
         if (existsSync(srcAsset)) cpSync(srcAsset, path.join(dstReplays, asset));
+      }
+      if (stageFieldGlb !== false && /^[0-9a-f]{64}$/.test(manifest?.fieldCadSha256 || '')) {
+        const sha = manifest.fieldCadSha256;
+        const cacheRoot = process.env.FRC_FIELD_CACHE
+          ? path.resolve(process.env.FRC_FIELD_CACHE)
+          : path.join(os.homedir(), '.cache', 'frc-design-kernel', 'field-cache');
+        const cachedGlb = path.join(cacheRoot, sha, 'viewer-field.glb');
+        const siteRoot = path.basename(outAbs).toLowerCase() === 'concept' ? path.dirname(outAbs) : outAbs;
+        const stagedGz = path.join(siteRoot, 'field-cache', sha, 'viewer-field.glb.gz');
+        if (!existsSync(stagedGz) && existsSync(cachedGlb)) {
+          mkdirSync(path.dirname(stagedGz), {recursive: true});
+          const gz = gzipSync(readFileSync(cachedGlb), {level: 6});
+          gz[4] = gz[5] = gz[6] = gz[7] = 0;
+          gz[9] = 255;
+          writeFileSync(stagedGz, gz);
+        }
+        if (existsSync(stagedGz)) {
+          const relFieldGlb = path.posix.relative(dstReplays.replace(/\\/g, '/'), stagedGz.replace(/\\/g, '/'));
+          if (manifest.fieldGlb !== relFieldGlb) {
+            manifest.fieldGlb = relFieldGlb;
+            writeFileSync(mPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+          }
+        }
       }
     }
   }
@@ -1649,6 +1675,7 @@ function parseArgs(argv) {
     else if (a === '--preliminary-href') opts.preliminaryHref = argv[++i];
     else if (a === '--preliminary-summary') opts.preliminarySummary = argv[++i];
     else if (a === '--title') opts.title = argv[++i];
+    else if (a === '--no-stage-field-glb') opts.stageFieldGlb = false;
     else if (a === '--out') opts.outDir = argv[++i];
     else throw Error('Unknown argument: ' + a);
   }
@@ -1657,7 +1684,7 @@ function parseArgs(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const usage =
-    'Usage: node scripts/concept-showcase.mjs [--replays DIR] [--kickoff-dir DIR] --out DIR [--motion-catalog FILE] [--motion-scope FILE] [--motion-narratives FILE] [--archetypes FILE] [--meta-report FILE] [--role-selection FILE] [--candidate-pool FILE] [--study RESULTS.json]... [--solo-study RESULTS.json]... [--opportunity-study RESULTS.json]... [--study-page RESULTS.html]... [--selection kickoff/concept-selection.json] [--title TEXT]';
+    'Usage: node scripts/concept-showcase.mjs [--replays DIR] [--kickoff-dir DIR] --out DIR [--no-stage-field-glb] [--motion-catalog FILE] [--motion-scope FILE] [--motion-narratives FILE] [--archetypes FILE] [--meta-report FILE] [--role-selection FILE] [--candidate-pool FILE] [--study RESULTS.json]... [--solo-study RESULTS.json]... [--opportunity-study RESULTS.json]... [--study-page RESULTS.html]... [--selection kickoff/concept-selection.json] [--title TEXT]';
   try {
     const opts = parseArgs(process.argv.slice(2));
     if (opts.help) {
