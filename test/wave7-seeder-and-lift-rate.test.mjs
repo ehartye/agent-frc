@@ -610,3 +610,162 @@ print(json.dumps({
   // Failing control proves the min_sep >= 1.50 m threshold rejects tightly clustered zones.
   assert.ok(data.controlMinSep < 1.50, `Expected clustered control min_sep < 1.50 m, got ${data.controlMinSep}`);
 });
+
+test('seed_cast ignores zone.*/inf openings, scales unbounded reachHeight, auto-discovers Store banking, and filters off-field targets',
+  { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Run the CAD kernel checks at the qualified station' }, () => {
+  // Catches zone.* inf planes forcing primary_ranged=True, short releaseHeight/endgame.reachHeight for elevated targets,
+  // missing automatic route_modes=("bank", "feed") for Store-backed robot routes, and off-field scoringTargets leaking in.
+  const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const pyCode = `
+import json, sys
+from types import SimpleNamespace
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
+import seed_cast
+from game_model.field import Piece
+from game_model.geometry_types import GeometryKind
+from game_model.pieces import Route
+from game_model.stores import Store
+from game_model.vocab import Alliance, ThingKind
+import frc_design_kernel.trials.spatial_oracle as so
+import frc_design_kernel.trials.concept_endgame as ceg
+import frc_design_kernel.trials.concept_human_routes as chr_mod
+import frc_design_kernel.trials.concept_field as cf
+import frc_design_kernel.trials.concept_geometry as cg
+import frc_design_kernel.trials.concept_human_transport as cht
+from frc_design_kernel.trials.concept_spec import ScoringTargetSpec
+from frc_design_kernel.trials.concept_endgame import EndgameTargetSpec
+from frc_design_kernel.trials.concept_human_routes import BankingTargetSpec
+
+class FakePieceObj:
+    def __init__(self, plan):
+        self.plan = plan
+        self.band = (0.0, 0.05)
+
+def rect(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+# Synthetic field with ONLY an infinite-z zone.* plane opening (must NOT flip primary_ranged=True).
+zone_only_field = SimpleNamespace(
+    boundary=rect(-8.0, -4.0, 8.0, 4.0),
+    items=(
+        SimpleNamespace(kind=GeometryKind.OPENING, of="zone.auto-plane", alliance=Alliance.BLUE, copy=1, outline=((-5.0, -3.0, float("inf")), (-5.0, 3.0, float("inf"))), center=None, pieces=()),
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="zone.robot-starting-zone", alliance=Alliance.BLUE, copy=1, pieces=(FakePieceObj(rect(4.0, -2.5, 6.0, 2.5)),)),
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="zone.robot-starting-zone", alliance=Alliance.RED, copy=1, pieces=(FakePieceObj(rect(-6.0, -2.5, -4.0, 2.5)),)),
+    ),
+)
+
+unbounded_ans = {
+    "clock": {"robots_per_alliance": {"si": 2}},
+    "limits": {"mass": [], "envelope": [{"measure": "HEIGHT", "stage": "MATCH_START", "limits": [{"most": {"si": 1.0}, "when": ["MATCH_START"]}]}], "piece_counts": []},
+    "supply": {"pieces": [{"term": "block", "sizes": []}], "supplies": []},
+    "scoring": {"awards": []},
+    "field": {"zones": [{"term": "yard"}]},
+}
+bounded_ans = {
+    **unbounded_ans,
+    "limits": {
+        "mass": [],
+        "envelope": [
+            {"measure": "HEIGHT", "stage": "MATCH_START", "limits": [{"most": {"si": 1.0}, "when": ["MATCH_START"]}]},
+            {"measure": "HEIGHT", "stage": "WHOLE_MATCH", "limits": [{"most": {"si": 1.4}, "when": ["WHOLE_MATCH"]}]},
+        ],
+        "piece_counts": [],
+    },
+}
+
+store_season = SimpleNamespace(
+    of_type=lambda cls: (
+        (SimpleNamespace(id="store.bank-a"),) if cls is Store
+        else (SimpleNamespace(
+            id="route.bank-in",
+            moved_by=SimpleNamespace(kind=ThingKind.ROBOT),
+            pieces=(object.__new__(Piece),),
+            to_place=SimpleNamespace(kind=ThingKind.FIXED_STRUCTURE, id="zone.offfield-station"),
+        ),) if cls is Route
+        else ()
+    )
+)
+no_store_season = SimpleNamespace(of_type=lambda cls: ())
+
+orig_disc = so.discover_scoring_targets_from_field
+orig_eg = ceg.discover_endgame_targets
+orig_hr = chr_mod.extract_season_human_routes
+orig_guards = cf.extract_launch_zone_guards
+orig_sup = cg.extract_season_supplies
+orig_after = cht.intuit_after_score_by_opening
+try:
+    so.discover_scoring_targets_from_field = lambda s, f, graph=None: (
+        ScoringTargetSpec(alliance="BLUE", opening_key="", mode="place", support_key="thing.plate-high blue 1", center_xyz=(0.0, 0.0, 1.92), shoot_xy=(1.2, 0.0)),
+        ScoringTargetSpec(alliance="BLUE", opening_key="", mode="place", support_key="thing.offfield blue 1", center_xyz=(11.5, 0.0, 1.5), shoot_xy=(10.5, 0.0)),
+        ScoringTargetSpec(alliance="RED", opening_key="", mode="place", support_key="thing.plate-high red 1", center_xyz=(0.0, 0.0, 1.92), shoot_xy=(-1.2, 0.0)),
+    )
+    ceg.discover_endgame_targets = lambda s, f: {
+        "BLUE": (EndgameTargetSpec(alliance="BLUE", key="thing.bar blue 1", approach_xy=(2.0, 0.0), target_xyz=(1.5, 0.0, 2.0), min_reach_height_m=2.05),),
+        "RED": (EndgameTargetSpec(alliance="RED", key="thing.bar red 1", approach_xy=(-2.0, 0.0), target_xyz=(-1.5, 0.0, 2.0), min_reach_height_m=2.05),),
+    }
+    captured_modes = []
+    def fake_hr(s, f, **kw):
+        captured_modes.append(tuple(kw.get("route_modes") or ()))
+        return [], [BankingTargetSpec(alliance="BLUE", route_id="route.bank-in", key="zone.offfield-station blue 1", opening_key="thing.bank-slot blue 1", opening_through=(1.0, 0.0, 0.0), approach_xy=(7.2, 0.0), drop_xyz=(8.3, 0.0, 0.2))]
+    chr_mod.extract_season_human_routes = fake_hr
+    cf.extract_launch_zone_guards = lambda s, f: {}
+    cg.extract_season_supplies = lambda s, f: {"staffed_supplies": ()}
+    cht.intuit_after_score_by_opening = lambda s, f, sup: {}
+
+    unb_files = seed_cast.seed_cast_from_answers(unbounded_ans, field=zone_only_field, season=store_season)
+    bnd_files = seed_cast.seed_cast_from_answers(bounded_ans, field=zone_only_field, season=store_season)
+
+    built_store = seed_cast.build_starter_scenario_and_graph("synth", store_season, zone_only_field, unbounded_ans, ["zone.yard"])
+    built_nostore = seed_cast.build_starter_scenario_and_graph("synth", no_store_season, zone_only_field, unbounded_ans, ["zone.yard"])
+finally:
+    so.discover_scoring_targets_from_field = orig_disc
+    ceg.discover_endgame_targets = orig_eg
+    chr_mod.extract_season_human_routes = orig_hr
+    cf.extract_launch_zone_guards = orig_guards
+    cg.extract_season_supplies = orig_sup
+    cht.intuit_after_score_by_opening = orig_after
+
+unb_med = unb_files["bots/median-cycler.json"]
+unb_kit = unb_files["bots/kit-workhorse.json"]
+bnd_med = bnd_files["bots/median-cycler.json"]
+sc_store = built_store["scenario.json"]
+sc_nostore = built_nostore["scenario.json"]
+blue_tgts = sc_store["scoringTargets"]["BLUE"]
+if not isinstance(blue_tgts, list):
+    blue_tgts = [blue_tgts]
+
+print(json.dumps({
+    "unbKitKind": unb_kit["outputs"][0]["kind"],
+    "unbMedKind": unb_med["outputs"][0]["kind"],
+    "unbMaxH": unb_med["body"]["maxHeight"]["value"],
+    "unbRelMax": unb_med["outputs"][0]["place"]["releaseHeight"]["max"],
+    "unbEgReach": unb_med["endgame"]["reachHeight"]["value"],
+    "bndMaxH": bnd_med["body"]["maxHeight"]["value"],
+    "storeHasBank": "bankingTargets" in sc_store and "BLUE" in sc_store["bankingTargets"],
+    "storeRouteModes": sc_store.get("routeModes"),
+    "nostoreHasBank": "bankingTargets" in sc_nostore,
+    "nostoreRouteModes": sc_nostore.get("routeModes"),
+    "blueSupportKeys": [t.get("supportKey") for t in blue_tgts],
+    "blueShootXY": blue_tgts[0]["shootXY"],
+    "capturedModes": captured_modes,
+}))
+`;
+  const res = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const data = JSON.parse(res.stdout);
+  assert.equal(data.unbKitKind, 'place');
+  assert.equal(data.unbMedKind, 'place');
+  assert.ok(data.unbMaxH >= 2.05, `Expected unbounded maxHeight >= 2.05 m, got ${data.unbMaxH}`);
+  assert.ok(data.unbRelMax >= 1.98, `Expected releaseHeight.max to cover 1.92 m target, got ${data.unbRelMax}`);
+  assert.ok(data.unbEgReach >= 2.05, `Expected endgame.reachHeight >= 2.05 m, got ${data.unbEgReach}`);
+  // Failing control 1: bounded in-play height limit (1.4 m) must cap maxHeight at 0.92 * 1.4 = 1.288 m.
+  assert.ok(data.bndMaxH <= 1.29, `Bounded season must cap maxHeight <= 1.29 m, got ${data.bndMaxH}`);
+  assert.equal(data.storeHasBank, true);
+  assert.deepEqual(data.storeRouteModes, ['bank', 'feed']);
+  // Failing control 2: season without Store must not auto-enable route_modes or bankingTargets.
+  assert.equal(data.nostoreHasBank, false);
+  assert.equal(data.nostoreRouteModes, null);
+  // Failing control 3: off-field target at x=11.5 m (> 0.6 m outside boundary) must be filtered out.
+  assert.deepEqual(data.blueSupportKeys, ['thing.plate-high blue 1']);
+  assert.ok(Math.abs(data.blueShootXY[0]) <= 8.0 && Math.abs(data.blueShootXY[1]) <= 4.0);
+});

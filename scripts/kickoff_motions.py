@@ -325,6 +325,13 @@ def _field_length_m(answers_doc: dict[str, Any]) -> float:
     return 16.5
 
 
+def _finite_opt(val: Any) -> float | None:
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        f = float(val)
+        return f if math.isfinite(f) else None
+    return None
+
+
 def _target_heights_from_field(answers_doc: dict[str, Any], field: Any) -> dict[str, float]:
     heights: dict[str, float] = {}
     for thing in (answers_doc.get("field") or {}).get("things") or ():
@@ -334,7 +341,7 @@ def _target_heights_from_field(answers_doc: dict[str, Any], field: Any) -> dict[
         for sz in thing.get("sizes") or ():
             if str(sz.get("measure") or "").upper() in ("HEIGHT", "ELEVATION", "CLEARANCE"):
                 val = sz.get("value") or {}
-                h = _si(val.get("nominal")) or _si(val.get("most")) or _si(val.get("least"))
+                h = _finite_opt(_si(val.get("nominal"))) or _finite_opt(_si(val.get("most"))) or _finite_opt(_si(val.get("least")))
                 if h is not None and h > 0:
                     heights[term] = round(h, 3)
                     break
@@ -344,11 +351,15 @@ def _target_heights_from_field(answers_doc: dict[str, Any], field: Any) -> dict[
             outline = getattr(it, "outline", None)
             center = getattr(it, "center", None)
             if outline:
-                z = sum(float(pt[2]) for pt in outline) / len(outline)
-                if z > 0.05 and of_slug:
-                    heights.setdefault(of_slug, round(z, 3))
-            elif center is not None and len(center) >= 3 and float(center[2]) > 0.05 and of_slug:
-                heights.setdefault(of_slug, round(float(center[2]), 3))
+                zs = [float(pt[2]) for pt in outline if len(pt) >= 3 and _finite_opt(pt[2]) is not None]
+                if zs:
+                    z = sum(zs) / len(zs)
+                    if math.isfinite(z) and z > 0.05 and of_slug:
+                        heights.setdefault(of_slug, round(z, 3))
+            elif center is not None and len(center) >= 3:
+                cz = _finite_opt(center[2])
+                if cz is not None and cz > 0.05 and of_slug:
+                    heights.setdefault(of_slug, round(cz, 3))
     return heights
 
 
@@ -622,14 +633,14 @@ def extract_motions_catalog(
             continue
         if not _TRAVERSAL_RE.search(f"{z_term} {z_id} {z_lbl}"):
             continue
-        top_h = _si(zone.get("top"))
+        top_h = _finite_opt(_si(zone.get("top")))
         if top_h is not None and top_h < 0.25:
             continue
         low_sz = None
         for sz in zone.get("sizes") or ():
             if str(sz.get("measure") or "").upper() in ("CLEARANCE", "HEIGHT"):
                 val = sz.get("value") or {}
-                h = _si(val.get("nominal")) or _si(val.get("most")) or _si(val.get("least"))
+                h = _finite_opt(_si(val.get("nominal"))) or _finite_opt(_si(val.get("most"))) or _finite_opt(_si(val.get("least")))
                 if h is not None and 0.30 <= h <= 1.25:
                     low_sz = h
                     break
@@ -637,7 +648,7 @@ def extract_motions_catalog(
         if not _traversal_overlaps(z_slug, seen_traversal):
             seen_traversal.add(z_slug)
             disp = z_term or z_lbl or z_slug
-            clr_r = round(clearance, 3) if clearance is not None else None
+            clr_r = round(clearance, 3) if (clearance is not None and math.isfinite(clearance)) else None
             motions.append({
                 "id": _unique_id(f"traverse-{z_slug}"),
                 "kind": "traversal",
@@ -717,6 +728,8 @@ def extract_motions_catalog(
                 float(pc.band[0])
                 for pc in pieces_geom
                 if getattr(pc, "band", None) and len(pc.band) >= 2
+                and _finite_opt(pc.band[0]) is not None
+                and _finite_opt(pc.band[1]) is not None
                 and 0.30 <= float(pc.band[0]) <= 1.25
                 and float(pc.band[1]) > float(pc.band[0]) + 0.03
             ]
@@ -799,6 +812,13 @@ def extract_motions_catalog(
         field_len=field_len,
     )
 
+    for m in motions:
+        if "clearanceHeightM" in m:
+            m["clearanceHeightM"] = _finite_opt(m.get("clearanceHeightM"))
+        rc = m.get("roughCut")
+        if isinstance(rc, dict) and isinstance(rc.get("crossing"), dict) and "ceilingZ" in rc["crossing"]:
+            rc["crossing"]["ceilingZ"] = _finite_opt(rc["crossing"].get("ceilingZ"))
+
     return {
         "schema": SCHEMA,
         "season": resolved_season,
@@ -872,7 +892,7 @@ def main(argv: list[str] | None = None) -> int:
                 field_dir=args.field_dir,
                 hydrate_field=not args.no_hydrate_field,
             )
-        encoded = json.dumps(catalog, indent=2) + "\n"
+        encoded = json.dumps(catalog, indent=2, allow_nan=False) + "\n"
         if args.out is not None:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             args.out.write_text(encoded, encoding="utf-8", newline="\n")
@@ -885,7 +905,7 @@ def main(argv: list[str] | None = None) -> int:
             if packed is not None:
                 summary["roughCutRuns"] = packed["runCount"]
                 summary["fieldCadSha256"] = packed["fieldCadSha256"]
-            print(json.dumps(summary, indent=2))
+            print(json.dumps(summary, indent=2, allow_nan=False))
         else:
             sys.stdout.write(encoded)
         return 0

@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 from itertools import combinations
 import json
-from math import hypot
+from math import hypot, isfinite
 from pathlib import Path
 import re
 import sys
@@ -80,13 +80,22 @@ def _extract_limits(answers_doc: dict[str, Any], field: Any = None) -> dict[str,
         ]
         if low_passages:
             stowed_height_m = round(min(stowed_height_m, min(low_passages) - 0.04), 3)
+        def _opening_avg_z(it: Any) -> float | None:
+            outline = getattr(it, "outline", ()) or ()
+            if outline:
+                zs = [float(p[2]) for p in outline if len(p) >= 3 and isfinite(float(p[2]))]
+                return (sum(zs) / len(zs)) if zs else None
+            ctr = getattr(it, "center", None)
+            if ctr is not None and len(ctr) >= 3 and isfinite(float(ctr[2])):
+                return float(ctr[2])
+            return None
+
         elev_openings = [
             it for it in getattr(field, "items", ())
             if it.kind == GeometryKind.OPENING
-            and (
-                (getattr(it, "outline", ()) and sum(float(p[2]) for p in it.outline) / len(it.outline) >= 0.75)
-                or (getattr(it, "center", None) is not None and float(it.center[2]) >= 0.75)
-            )
+            and str(getattr(it, "of", "")).startswith("thing.")
+            and (avg_z := _opening_avg_z(it)) is not None
+            and avg_z >= 0.75
         ]
         primary_ranged = len(elev_openings) > 0
 
@@ -163,6 +172,7 @@ def _extract_limits(answers_doc: dict[str, Any], field: Any = None) -> dict[str,
         "frame_side_m": frame_side_m,
         "start_height_m": round(start_height_m, 3),
         "stowed_height_m": stowed_height_m,
+        "in_play_height_m": round(in_play_height_m, 3) if in_play_height_m is not None else None,
         "max_height_m": max_height_m,
         "max_height_basis": max_height_basis,
         "piece_key": piece_key,
@@ -249,7 +259,12 @@ def _make_concept(
             "place": {
                 "standOff": _rng(0.05, 0.25, "m", "Seeded placement standoff"),
                 "headingTolerance": _qty(12.0, "deg", "Seeded placement heading tolerance"),
-                "releaseHeight": _rng(0.25, round(min(max_h_m, max(0.85, 0.96 * max_h_m)), 3), "m", "Seeded placement height band up to extended reach"),
+                "releaseHeight": _rng(
+                    0.25,
+                    round(min(max_h_m, max(0.85, 0.96 * max_h_m, float(lim.get("place_target_max_z_m", 0.0)) + 0.10)), 3),
+                    "m",
+                    "Seeded placement height band up to extended reach",
+                ),
                 "liftRate": _qty(1.4, "m/s", "Seeded vertical lift speed"),
             },
         }
@@ -305,9 +320,10 @@ def _make_concept(
         "concurrency": {"intakeWhileScoring": False},
     }
     if endgame:
+        endgame_reach_m = min(max_h_m, float(lim.get("endgame_reach_m", min(0.75, max_h_m))))
         doc["endgame"] = {
             "climbTime": _qty(2.5, "s", "Seeded endgame climb/latch duration"),
-            "reachHeight": _qty(min(0.75, max_h_m), "m", "Seeded endgame reach height"),
+            "reachHeight": _qty(endgame_reach_m, "m", "Seeded endgame reach height"),
         }
     return doc
 
@@ -411,6 +427,86 @@ def _area_priority(area_key: str) -> float:
     return 2.0
 
 
+def _has_store_banking_route(season: Any) -> bool:
+    """Return True when a season defines a Store and a robot-moved Route delivering pieces off-field."""
+    if season is None or not hasattr(season, "of_type"):
+        return False
+    try:
+        from game_model.field import Piece
+        from game_model.pieces import Route
+        from game_model.scoring import unwrap
+        from game_model.stores import Store
+        from game_model.vocab import ThingKind
+    except ImportError:
+        return False
+    if not list(season.of_type(Store)):
+        return False
+    for rt in season.of_type(Route):
+        mover = unwrap(getattr(rt, "moved_by", None))
+        is_robot = getattr(mover, "kind", None) is ThingKind.ROBOT or (
+            getattr(mover, "kind", None) is ThingKind.GROUPING
+            and any(getattr(unwrap(m), "kind", None) is ThingKind.ROBOT for m in getattr(mover, "members", ()))
+        )
+        if not is_robot:
+            continue
+        if not any(isinstance(unwrap(p), Piece) for p in (getattr(rt, "pieces", ()) or ())):
+            continue
+        to_row = unwrap(getattr(rt, "to_place", None))
+        if getattr(to_row, "kind", None) is not ThingKind.FIELD:
+            return True
+    return False
+
+
+def _refine_reach_limits_from_targets(lim: dict[str, Any], season: Any, field: Any) -> dict[str, Any]:
+    """Raise unbounded maxHeight/releaseHeight and endgame.reachHeight to fit discovered targets."""
+    if season is None or field is None:
+        return lim
+    updated = dict(lim)
+    unbounded = updated.get("in_play_height_m") is None
+    max_h = float(updated["max_height_m"])
+    place_max_z = 0.0
+    eg_reach_m = 0.0
+
+    try:
+        from frc_design_kernel.trials.spatial_oracle import discover_scoring_targets_from_field
+
+        for tgt in discover_scoring_targets_from_field(season, field):
+            if getattr(tgt, "mode", "") != "place":
+                continue
+            cxyz = getattr(tgt, "center_xyz", None)
+            if cxyz and len(cxyz) >= 3 and isfinite(float(cxyz[2])):
+                place_max_z = max(place_max_z, float(cxyz[2]))
+    except (ImportError, ValueError, TypeError, AttributeError, KeyError):
+        pass
+
+    try:
+        from frc_design_kernel.trials.concept_endgame import discover_endgame_targets
+
+        eg_map = discover_endgame_targets(season, field)
+        for specs in (eg_map or {}).values():
+            for sp in specs:
+                req = float(getattr(sp, "min_reach_height_m", 0.0) or 0.0)
+                if isfinite(req) and req > 0.0:
+                    eg_reach_m = max(eg_reach_m, req)
+    except (ImportError, ValueError, TypeError, AttributeError, KeyError):
+        pass
+
+    if place_max_z > 0.0:
+        updated["place_target_max_z_m"] = round(place_max_z, 3)
+        if unbounded and place_max_z + 0.15 > max_h:
+            max_h = round(min(3.0, place_max_z + 0.15), 3)
+            updated["max_height_m"] = max_h
+            updated["max_height_basis"] = f"Assumed extended reach height covering elevated place target ({round(place_max_z, 3)} m; no in-play height limit)"
+    if eg_reach_m > 0.0:
+        if unbounded and eg_reach_m + 0.10 > max_h:
+            max_h = round(min(3.0, eg_reach_m + 0.10), 3)
+            updated["max_height_m"] = max_h
+            updated["max_height_basis"] = f"Assumed extended reach height covering discovered endgame target ({round(eg_reach_m, 3)} m; no in-play height limit)"
+        if unbounded or eg_reach_m <= max_h:
+            updated["endgame_reach_m"] = round(min(max_h, max(0.75, eg_reach_m + 0.05)), 3)
+    return updated
+
+
 def seed_cast_from_answers(
     answers_doc: dict[str, Any],
     native_areas: list[str] | None = None,
@@ -422,7 +518,7 @@ def seed_cast_from_answers(
     """Generate starter concept@1 bots, modular behaviors, and concept-alliance@1 trios from ``answers``."""
     if drive_type not in DRIVE_TYPES:
         raise ValueError(f"Unsupported drive_type {drive_type!r}; choose one of {', '.join(DRIVE_TYPES)}.")
-    lim = _extract_limits(answers_doc, field=field)
+    lim = _refine_reach_limits_from_targets(_extract_limits(answers_doc, field=field), season, field)
     if _is_primary_front_opening(field, answers_doc, season=season):
         lim["primary_front_opening"] = True
     areas = list(native_areas) if native_areas else _extract_floor_area_keys(field, answers_doc)
@@ -1136,15 +1232,34 @@ def build_starter_scenario_and_graph(
                     break
         return out_poses
 
+    def _is_in_field_xy(xy: tuple[float, float] | list[float], max_outside_m: float = 0.0) -> bool:
+        x, y = float(xy[0]), float(xy[1])
+        if not (isfinite(x) and isfinite(y)):
+            return False
+        if len(boundary) < 3:
+            return True
+        if point_in_polygon((x, y), boundary):
+            return True
+        if max_outside_m <= 0.0:
+            return False
+        from frc_design_kernel.geometry import distance_to_polygon
+
+        return distance_to_polygon(x, y, boundary) <= max_outside_m
+
     def _target_to_dict(tgt: ScoringTargetSpec) -> dict[str, Any]:
         ox, oy, oz = tgt.center_xyz
         shoot_poses = _low_slot_poses(tgt)
         if not shoot_poses:
-            shoot_poses = [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in tgt.shoot_poses_xy]
-        if not shoot_poses and tgt.shoot_xy:
+            shoot_poses = [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in tgt.shoot_poses_xy if isfinite(float(p[0])) and isfinite(float(p[1]))]
+        if not shoot_poses and tgt.shoot_xy and isfinite(float(tgt.shoot_xy[0])) and isfinite(float(tgt.shoot_xy[1])):
             shoot_poses = [[round(float(tgt.shoot_xy[0]), 3), round(float(tgt.shoot_xy[1]), 3)]]
         if not shoot_poses:
             shoot_poses = [_safe_xy((ox + (1.8 if ox < cx else -1.8), oy))]
+        if len(boundary) >= 3:
+            shoot_poses = [
+                p if _is_in_field_xy(p, 0.0) else _safe_xy((p[0], p[1]), r=0.45)
+                for p in shoot_poses
+            ]
         entry: dict[str, Any] = {
             "centerXYZ": [round(float(ox), 3), round(float(oy), 3), round(float(oz), 3)],
             "shootXY": shoot_poses[0],
@@ -1174,6 +1289,11 @@ def build_starter_scenario_and_graph(
     discovered = discover_scoring_targets_from_field(season, field, graph=compiled_graph)
     targets_by_al: dict[str, list[dict[str, Any]]] = {"BLUE": [], "RED": []}
     for tgt in discovered:
+        ox, oy, oz = tgt.center_xyz
+        if not (isfinite(float(ox)) and isfinite(float(oy)) and isfinite(float(oz))):
+            continue
+        if len(boundary) >= 3 and not _is_in_field_xy((ox, oy), max_outside_m=0.60):
+            continue
         if tgt.alliance in targets_by_al:
             targets_by_al[tgt.alliance].append(_target_to_dict(tgt))
 
@@ -1221,8 +1341,13 @@ def build_starter_scenario_and_graph(
     except Exception:
         discovered_endgame = {}
     banking_targets: dict[str, list[dict[str, Any]]] = {}
-    if route_modes:
-        _, discovered_bank = extract_season_human_routes(season, field, route_modes=list(route_modes))
+    effective_route_modes = (
+        tuple(route_modes)
+        if route_modes
+        else (("bank", "feed") if _has_store_banking_route(season) else ())
+    )
+    if effective_route_modes:
+        _, discovered_bank = extract_season_human_routes(season, field, route_modes=list(effective_route_modes))
         for bt in discovered_bank:
             entry_bt: dict[str, Any] = {
                 "routeId": bt.route_id,
@@ -1460,8 +1585,8 @@ def build_starter_scenario_and_graph(
         "preload": "season",
         "scoringTargets": scoring_targets,
     }
-    if route_modes:
-        scenario["routeModes"] = list(route_modes)
+    if route_modes or banking_targets:
+        scenario["routeModes"] = list(effective_route_modes)
     if banking_targets:
         scenario["bankingTargets"] = banking_targets
     if endgame_targets:

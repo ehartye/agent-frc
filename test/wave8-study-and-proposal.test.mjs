@@ -202,3 +202,110 @@ print("WAVE8_PY_OK")
   assert.equal(run.status, 0, run.stderr || run.stdout);
   assert.match(run.stdout, /WAVE8_PY_OK/);
 });
+
+test('proposal_check classifies passive per-second/FMS states as 0 robot-s and balance establishments as 1 piece trip', () => {
+  // Failure caught: per-second accrual or FMS activation states falsely triggering clock-exceeded/supply-exceeded,
+  // or balance-establishment events slipping past piece/trip conservation.
+  const py = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const script = `
+import json, sys
+from types import SimpleNamespace
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
+import proposal_check as pc
+
+ans = {
+  "clock": {
+    "robots_per_alliance": {"si": 3},
+    "match_end": {"si": 150},
+    "phases": [
+      {"term": "auto", "start": {"si": 0}, "end": {"si": 15}, "trace": {"rows": ["period.auto"]}},
+      {"term": "teleop", "start": {"si": 15}, "end": {"si": 150}, "trace": {"rows": ["period.teleop"]}},
+    ],
+  },
+  "supply": {"supplies": [{"total": True, "most": {"si": 20}}], "routes": []},
+  "scoring": {
+    "awards": [
+      {"term": "Balance ownership per second", "achievement": {"actor": "ALLIANCE", "term": "Balance ownership per second"}, "trace": {"rows": ["ach.plate-ownership-sec", "period.teleop"]}},
+      {"term": "Balance ownership established", "achievement": {"actor": "ALLIANCE", "term": "Balance ownership established"}, "trace": {"rows": ["ach.plate-ownership-est", "period.teleop"]}},
+      {"term": "Panel piece", "pieces": ["piece.block"], "trace": {"rows": ["ach.panel-block", "period.teleop"]}},
+    ],
+  },
+}
+# Realistic ownership-second counts + activation state via season_index MUST pass with 0 robot-s for passive rows.
+season_idx = {
+  "paidPeriods": {
+    "ach.plate-ownership-sec": {"period.teleop"},
+    "ach.plate-ownership-est": {"period.teleop"},
+    "ach.panel-block": {"period.teleop"},
+    "ach.mode-active": {"period.teleop"},
+    "ach.auto-end-state": {"period.auto"},
+  },
+  "creditLeadIds": set(),
+  "passiveIds": {"ach.plate-ownership-sec", "ach.mode-active", "ach.auto-end-state"},
+  "establishmentIds": {"ach.plate-ownership-est"},
+  "conditionDependents": {},
+  "baseToSplits": {},
+}
+ok_prop = {
+  "matchLog": {
+    "alliances": [{
+      "alliance": "BLUE",
+      "happened": [
+        {"achievement": "ach.plate-ownership-sec", "period": "period.teleop", "count": 120},
+        {"achievement": "ach.mode-active", "period": "period.teleop", "count": 3},
+        {"achievement": "ach.auto-end-state", "period": "period.auto", "count": 1},
+        {"achievement": "ach.plate-ownership-est", "period": "period.teleop", "count": 2},
+        {"achievement": "ach.panel-block", "period": "period.teleop", "count": 3},
+      ],
+    }],
+  },
+}
+ok_res = pc.check_proposal_against_answers(ans, ok_prop, season_index=season_idx)
+assert ok_res["verdict"] == "PASS", ok_res
+assert ok_res["alliances"]["BLUE"]["proposedPieces"] == 5, ok_res["alliances"]["BLUE"]
+
+# Override test: explicit fixedS on a passive achievement must be honored.
+ov_prop = {
+  **ok_prop,
+  "cycleOverrides": {"ach.plate-ownership-sec": {"fixedS": 1.0}},
+}
+ov_res = pc.check_proposal_against_answers(ans, ov_prop, season_index=season_idx)
+assert ov_res["alliances"]["BLUE"]["requiredRobotS"] > ok_res["alliances"]["BLUE"]["requiredRobotS"] + 100.0, ov_res
+
+# Failing control: impossible piece count (non-recycled supply=20) MUST fail supply-exceeded & clock-exceeded.
+bad_prop = {
+  "matchLog": {
+    "alliances": [{
+      "alliance": "BLUE",
+      "happened": [
+        {"achievement": "ach.plate-ownership-sec", "period": "period.teleop", "count": 60},
+        {"achievement": "ach.plate-ownership-est", "period": "period.teleop", "count": 15},
+        {"achievement": "ach.panel-block", "period": "period.teleop", "count": 120},
+      ],
+    }],
+  },
+}
+bad_res = pc.check_proposal_against_answers(ans, bad_prop, season_index=season_idx)
+codes = {f["code"] for f in bad_res["findings"]}
+assert bad_res["verdict"] == "FAIL", bad_res
+assert "supply-exceeded" in codes and "clock-exceeded" in codes, bad_res["findings"]
+
+# Fallback answers-only path (season_index=None) also passes realistic ownership-second counts.
+fb_res = pc.check_proposal_against_answers(ans, {
+  "matchLog": {
+    "alliances": [{
+      "alliance": "BLUE",
+      "happened": [
+        {"achievement": "ach.plate-ownership-sec", "period": "period.teleop", "count": 120},
+        {"achievement": "ach.plate-ownership-est", "period": "period.teleop", "count": 2},
+      ],
+    }],
+  },
+})
+assert fb_res["verdict"] == "PASS" and fb_res["alliances"]["BLUE"]["proposedPieces"] == 2, fb_res
+print("PROPOSAL_PASSIVE_OK")
+`;
+  const run = spawnSync(py, ['-c', script], {encoding: 'utf8', windowsHide: true});
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  assert.match(run.stdout, /PROPOSAL_PASSIVE_OK/);
+});

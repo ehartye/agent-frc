@@ -21,6 +21,13 @@ from kickoff_motions_nav import (
     _traversal_overlaps,
 )
 
+def _finite_opt(val: Any) -> float | None:
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        f = float(val)
+        return f if math.isfinite(f) else None
+    return None
+
+
 def _discover_supply_sources(answers_doc: dict[str, Any]) -> list[dict[str, Any]]:
     """Discover concrete repeatable/major piece supply sources from supply.supplies and non-robot routes."""
     supply = answers_doc.get("supply") or {}
@@ -262,7 +269,7 @@ def _build_field_sketch_and_rough_cuts(
                 }
             elif kind == "traversal":
                 tx, ty, ramp_z = round(bounds["xMax"] * 0.44, 2), 2.2, 0.16
-                clr = m.get("clearanceHeightM")
+                clr = _finite_opt(m.get("clearanceHeightM"))
                 bot_h = round(max(0.32, min(0.48, float(clr) - 0.07)), 2) if clr is not None else round(max(0.55, min(0.74, in_play_h - 0.02)), 2)
                 s_xy = _clamp_xy(tx + 2.0, ty)
                 e_xy = _clamp_xy(tx - 2.0, ty)
@@ -283,7 +290,9 @@ def _build_field_sketch_and_rough_cuts(
     # --- Spatial 2D+Z Closed-Loop Circuit Decomposition ---
     all_supply_sources = _discover_supply_sources(answers_doc)
     tall_bot_h = round(max(0.55, min(0.72, in_play_h - 0.02)), 2)
-    min_corridor_ceiling = nav.min_corridor_ceiling(answers_doc)
+    min_corridor_ceiling = _finite_opt(nav.min_corridor_ceiling(answers_doc))
+    if min_corridor_ceiling is None:
+        min_corridor_ceiling = 0.56
     low_bot_h = round(max(0.34, min_corridor_ceiling - 0.08), 2)
 
     used_ids: set[str] = set()
@@ -345,18 +354,21 @@ def _build_field_sketch_and_rough_cuts(
         is_feed = base_m.get("kind") == "feed_route"
         base_title = str(base_m.get("title") or base_m["id"])
 
+        clr_opt = _finite_opt(clearance_h)
         if regime_tag == "low":
             mid_seg = f"Under {regime_disp}"
             cid = _fresh_id(f"{base_m['id']}-{src_slug}-under-{_slug(regime_disp or 'corridor')}")
             title = f"{base_title} ({src_disp} <-> {mid_seg})" if not is_feed else f"Robot banking: {src_disp} <-> {mid_seg} <-> {target_disp}"
             from_loc = src_disp
             to_loc = f"{mid_seg} <-> {target_disp}"
+            clr_txt = f" ({clr_opt:.2f} m ceiling clearance)" if clr_opt is not None else ""
             plain = (
-                f"Closed-loop low-profile circuit: collect {pm['term']} at {src_disp}, drive flat under {regime_disp} "
-                f"({clearance_h:.2f} m ceiling clearance), deliver into {target_disp}, and loop back ({dist_m:.1f} m round trip)."
+                f"Closed-loop low-profile circuit: collect {pm['term']} at {src_disp}, drive flat under {regime_disp}"
+                f"{clr_txt}, deliver into {target_disp}, and loop back ({dist_m:.1f} m round trip)."
             )
+            dq_clr = f"{clr_opt:.2f} m " if clr_opt is not None else ""
             dq = (
-                f"Does staying under the {clearance_h:.2f} m {regime_disp} ceiling for a {dist_m:.1f} m flat loop "
+                f"Does staying under the {dq_clr}{regime_disp} ceiling for a {dist_m:.1f} m flat loop "
                 "outscore a taller robot that must cross a ramp or carry more pieces?"
             )
         elif regime_tag == "ramp":
@@ -394,7 +406,7 @@ def _build_field_sketch_and_rough_cuts(
             "title": title,
             "isCircuit": True,
             "circuitDistanceM": dist_m,
-            "clearanceHeightM": round(clearance_h, 3) if clearance_h is not None else None,
+            "clearanceHeightM": round(clr_opt, 3) if clr_opt is not None else None,
             "estCycleRangeS": [lo_s, hi_s],
             "fromLocation": from_loc,
             "toLocation": to_loc,
@@ -513,7 +525,8 @@ def _build_field_sketch_and_rough_cuts(
                     if low_flat:
                         corridors = nav.corridors_under(low_flat, low_bot_h)
                         if corridors:
-                            corr_clr, corr_slug, corr_disp = corridors[0]
+                            raw_corr_clr, corr_slug, corr_disp = corridors[0]
+                            corr_clr = _finite_opt(raw_corr_clr)
                             exercised_traversals.add(corr_slug)
                         else:
                             corr_clr, corr_slug, corr_disp = min_corridor_ceiling, "under-corridor", "Low Corridor"
@@ -639,7 +652,7 @@ def _build_field_sketch_and_rough_cuts(
                 ramp_z = round(max(0.0, tloc["z1"]), 2) if m.get("clearanceHeightM") is None else 0.0
             else:
                 tx, ty, ramp_z = round(bounds["xMax"] * 0.44, 2), 2.2, 0.16
-            clr = m.get("clearanceHeightM")
+            clr = _finite_opt(m.get("clearanceHeightM"))
             bot_h = round(max(0.32, min(0.48, float(clr) - 0.07)), 2) if clr is not None else tall_bot_h
             s_xy = nav.snap_free(tx + 2.0, ty, min_d=0.0, max_d=2.0, prefer_xy=(tx, ty), bot_h=bot_h, allow_ramps=(clr is None))
             e_xy = nav.snap_free(tx - 2.0, ty, min_d=0.0, max_d=2.0, prefer_xy=(tx, ty), bot_h=bot_h, allow_ramps=(clr is None))

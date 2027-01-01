@@ -131,10 +131,44 @@ def _collect_instate_refs(obj: Any, out: list[tuple[str, bool]]) -> None:
                 _collect_instate_refs(item, out)
 
 
+def _is_per_sec_text(ach_id: str, label: str = "") -> bool:
+    aid_low = ach_id.lower()
+    lbl_low = label.lower()
+    return ("per second" in lbl_low) or ("/sec" in lbl_low) or aid_low.endswith("-sec") or ("-sec-" in aid_low)
+
+
+def _is_establishment_text(ach_id: str, label: str = "") -> bool:
+    aid_low = ach_id.lower()
+    lbl_low = label.lower()
+    return aid_low.endswith("-est") or ("-est-" in aid_low) or ("-ownership-est" in aid_low) or ("established" in lbl_low)
+
+
+def _classify_awards_from_answers(answers_doc: dict[str, Any]) -> tuple[set[str], set[str]]:
+    """Fallback classifier for passive per-second accrual and establishment events from answers JSON."""
+    passive: set[str] = set()
+    establish: set[str] = set()
+    for award in (answers_doc.get("scoring") or {}).get("awards") or ():
+        if award.get("pieces"):
+            continue
+        ach = award.get("achievement") or {}
+        ach_actor = str(ach.get("actor") or "").upper()
+        lbl = str(ach.get("term") or award.get("term") or "")
+        rows = [str(r) for r in ((award.get("trace") or {}).get("rows") or ()) if str(r).startswith("ach.")]
+        for rid in rows:
+            if ach_actor and ach_actor != "ALLIANCE":
+                continue
+            if _is_per_sec_text(rid, lbl):
+                passive.add(rid)
+            elif _is_establishment_text(rid, lbl):
+                establish.add(rid)
+    return passive, establish
+
+
 def _analyze_season_scoring(season: Any, answers_doc: dict[str, Any]) -> dict[str, Any]:
-    """Extract exact paid period maps, condition dependencies, and CreditLead splits from a live Season."""
+    """Extract exact paid period maps, condition dependencies, passive/establishment sets, and CreditLead splits."""
     from game_model import Achievement, Award, CreditLead
     from game_model.scoring import unwrap
+    from game_model.stores import Store
 
     paid_periods: dict[str, set[str]] = {}
     for aw in season.of_type(Award):
@@ -149,13 +183,41 @@ def _analyze_season_scoring(season: Any, answers_doc: dict[str, Any]) -> dict[st
             if str(r).startswith("ach."):
                 paid_periods.setdefault(str(r), set()).add("*")
 
+    store_used_ids: set[str] = set()
+    for st in season.of_type(Store):
+        for use in getattr(st, "used_by", ()) or ():
+            u_ach = unwrap(getattr(use, "achievement", None))
+            uid = getattr(u_ach, "id", "")
+            if uid:
+                store_used_ids.add(uid)
+
     credit_lead_ids: set[str] = set()
+    passive_ids: set[str] = set()
+    establishment_ids: set[str] = set()
     condition_dependents: dict[str, set[str]] = {}
     base_to_splits: dict[str, set[str]] = {}
     for ach in season.of_type(Achievement):
         test = getattr(ach, "test", None)
         if isinstance(getattr(test, "credit_lead", None), CreditLead):
             credit_lead_ids.add(ach.id)
+        actor_name = getattr(getattr(ach, "actor", None), "name", "")
+        judged_name = getattr(getattr(test, "judged_by", None), "name", "")
+        nature_name = getattr(getattr(test, "nature", None), "name", "")
+        decided_at = getattr(test, "decided_at", None)
+        has_decided_at = decided_at is not None and type(decided_at).__name__ != "Blank"
+        inv_ids = [getattr(unwrap(x), "id", "") for x in (getattr(test, "involves", ()) or ())]
+        has_piece = any(iid.startswith("piece.") for iid in inv_ids)
+        lbl = str(getattr(ach, "label", "") or "")
+        is_alliance_fms = actor_name == "ALLIANCE" and judged_name == "FIELD_SYSTEM"
+        if is_alliance_fms:
+            is_per_sec = _is_per_sec_text(ach.id, lbl)
+            is_fms_state = (not has_piece) and (
+                nature_name == "STATE" or has_decided_at or ach.id in store_used_ids
+            )
+            if is_per_sec or is_fms_state:
+                passive_ids.add(ach.id)
+            elif nature_name == "EVENT" and _is_establishment_text(ach.id, lbl):
+                establishment_ids.add(ach.id)
         refs: list[tuple[str, bool]] = []
         _collect_instate_refs(test, refs)
         for cond_id, _ in refs:
@@ -169,6 +231,8 @@ def _analyze_season_scoring(season: Any, answers_doc: dict[str, Any]) -> dict[st
     return {
         "paidPeriods": paid_periods,
         "creditLeadIds": credit_lead_ids,
+        "passiveIds": passive_ids,
+        "establishmentIds": establishment_ids,
         "conditionDependents": condition_dependents,
         "baseToSplits": base_to_splits,
     }
@@ -287,6 +351,11 @@ def check_proposal_against_answers(
     piece_achs = _piece_achievement_ids(answers_doc)
     award_periods = (season_index or {}).get("paidPeriods") or _award_period_map(answers_doc)
     credit_lead_ids: set[str] = (season_index or {}).get("creditLeadIds") or set()
+    if season_index is not None and "passiveIds" in season_index:
+        passive_ids: set[str] = set(season_index.get("passiveIds") or ())
+        establishment_ids: set[str] = set(season_index.get("establishmentIds") or ())
+    else:
+        passive_ids, establishment_ids = _classify_awards_from_answers(answers_doc)
     condition_dependents: dict[str, set[str]] = (season_index or {}).get("conditionDependents") or {}
     base_to_splits: dict[str, set[str]] = (season_index or {}).get("baseToSplits") or {}
 
@@ -342,7 +411,14 @@ def check_proposal_against_answers(
                     "detail": f"Logged {cnt} x {ach_id} in {period_id or 'unspecified period'} earns 0 points{hint}.",
                 })
             ov = overrides.get(ach_id) or {}
-            is_piece = (ach_id in piece_achs) or (not piece_achs and cnt > 1) or bool(ov.get("consumesPiece"))
+            is_passive = ach_id in passive_ids
+            is_est = ach_id in establishment_ids
+            if "consumesPiece" in ov:
+                is_piece = bool(ov["consumesPiece"])
+            elif is_passive:
+                is_piece = False
+            else:
+                is_piece = (ach_id in piece_achs) or is_est or (not piece_achs and cnt > 1)
             if is_piece:
                 proposed_pieces += cnt
             base_rt = auto_round_trip_m if period_id == "period.auto" else round_trip_m
@@ -355,6 +431,8 @@ def check_proposal_against_answers(
             elif is_piece:
                 trips = max(1, int((cnt + ppt - 1) // ppt)) if ppt > 1.0 else cnt
                 need_s = trips * (rt_m / (free_speed * eff) + h_s) + cnt * pp_s
+            elif is_passive:
+                need_s = float(ov.get("fixedS", 0.0)) * cnt
             else:
                 need_s = float(ov.get("fixedS", 2.5)) * cnt
             total_req_s += need_s

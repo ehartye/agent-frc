@@ -1771,3 +1771,56 @@ test('mutating meta-matrix.json after writeRoleSelection marks CP3a stale in loa
   assert.equal(staleBoard.checkpoints.cp3a.status, 'stale');
   assert.match(staleBoard.checkpoints.cp3a.staleReasons.join(' '), /meta-matrix\.json changed/);
 });
+
+test('kickoff_motions.py sanitizes non-finite clearanceHeightM/ceilingZ to None and rejects NaN/Inf JSON', () => {
+  // Failure caught: unbounded plane/zone z=inf leaking into clearanceHeightM or ceilingZ and emitting invalid JSON Infinity/NaN.
+  const pyCode = `
+import json, math, sys
+from types import SimpleNamespace
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from kickoff_motions import extract_motions_catalog
+
+doc = {
+    "clock": {"robots_per_alliance": {"si": 3}, "match_end": {"si": 150}, "phases": [{"term": "auto", "start": {"si": 0}, "end": {"si": 15}, "control": "AUTONOMOUS"}]},
+    "limits": {"mass": [], "envelope": []},
+    "field": {
+        "size": {"depth": [{"value": {"nominal": {"si": 16.0}}}]},
+        "things": [{"term": "ARCH", "kind": "FIXED_STRUCTURE", "trace": {"rows": ["thing.arch"]}}],
+        "zones": [
+            {"term": "START LINE", "top": {"si": float("inf")}, "trace": {"rows": ["zone.start-line"]}},
+            {"term": "UNDER ARCH", "top": {"si": float("nan")}, "trace": {"rows": ["zone.under-arch"]}},
+        ],
+    },
+    "supply": {"pieces": [], "supplies": [], "routes": []},
+    "scoring": {
+        "awards": [
+            {"term": "CROSS LINE", "value": {"q": "Points", "si": 5}, "pieces": [], "targets": [{"term": "START LINE"}], "periods": ["auto"], "achievement": {"kind": "STATE", "actor": "ROBOT", "term": "CROSS LINE"}, "trace": {"rows": ["award.cross"]}},
+        ],
+    },
+}
+field = SimpleNamespace(items=[
+    SimpleNamespace(of="zone.start-line", alliance="BLUE", copy=1, outline=((-5.0, -3.0, float("inf")), (-5.0, 3.0, float("inf"))), pieces=(), center=None, through=(1.0, 0.0, 0.0)),
+    SimpleNamespace(of="thing.under-arch", alliance="BLUE", copy=1, outline=(), pieces=[SimpleNamespace(plan=[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)], band=(float("inf"), float("inf")))], center=None, through=()),
+])
+cat = extract_motions_catalog(doc, season_id="synth-nonfinite", field=field)
+encoded = json.dumps(cat, allow_nan=False)
+decoded = json.loads(encoded)
+for m in decoded["motions"]:
+    assert m.get("clearanceHeightM") is None or math.isfinite(m["clearanceHeightM"]), m
+    rc = m.get("roughCut") or {}
+    if isinstance(rc.get("crossing"), dict):
+        cz = rc["crossing"].get("ceilingZ")
+        assert cz is None or math.isfinite(cz), rc["crossing"]
+
+# Failing control: strict allow_nan=False MUST reject an unsanitized Infinity payload.
+try:
+    json.dumps({"clearanceHeightM": float("inf")}, allow_nan=False)
+    raise AssertionError("expected ValueError for Infinity with allow_nan=False")
+except ValueError:
+    pass
+print("NONFINITE_SANITIZE_OK")
+`;
+  const res = spawnSync(PYTHON, ['-B', '-c', pyCode], {encoding: 'utf8'});
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  assert.match(res.stdout, /NONFINITE_SANITIZE_OK/);
+});
