@@ -391,6 +391,25 @@ remapped = _remap_policy_for_alliance(
 )
 assert "zone.alliance-zone blue 1" in remapped["stock_selector"]["areas"], remapped
 
+# 3b. Both-sides explicit areas are preserved (with distinct priorities intact); single-sided opposite area still mirrors (control)
+both_sides = _remap_policy_for_alliance(
+    {"stock_selector": {"module": "nearest", "areas": {
+        "zone.alpha blue 1": {"priority": 2.5, "max_route_m": 12.0},
+        "zone.alpha red 1": {"priority": 1.5, "max_route_m": 12.0},
+    }}},
+    "BLUE",
+    {"zone.alpha blue 1", "zone.alpha red 1"},
+)
+assert set(both_sides["stock_selector"]["areas"].keys()) == {"zone.alpha blue 1", "zone.alpha red 1"}, both_sides
+assert both_sides["stock_selector"]["areas"]["zone.alpha blue 1"]["priority"] == 2.5
+assert both_sides["stock_selector"]["areas"]["zone.alpha red 1"]["priority"] == 1.5
+single_side = _remap_policy_for_alliance(
+    {"stock_selector": {"module": "nearest", "areas": {"zone.alpha red 1": {"priority": 2.0, "max_route_m": 12.0}}}},
+    "BLUE",
+    {"zone.alpha blue 1", "zone.alpha red 1"},
+)
+assert set(single_side["stock_selector"]["areas"].keys()) == {"zone.alpha blue 1"}, single_side
+
 # 4. Retired planar scenario is refused with a clean migration message
 try:
     validate_scenario_dict({"id": "old", "supplies": [], "targets": []}, Path("old.json"))

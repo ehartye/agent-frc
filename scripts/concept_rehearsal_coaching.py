@@ -410,9 +410,12 @@ def _remap_policy_for_alliance(pol_raw: dict[str, Any], target_alliance: str, na
             new_areas[area_id] = cfg
         elif src_tag in area_id or dst_tag in area_id:
             mapped = area_id.replace(src_tag, dst_tag)
-            if mapped in native_areas:
+            if mapped in native_areas and mapped not in sel["areas"]:
                 new_areas[mapped] = cfg
             elif area_id in native_areas:
+                # Preserve explicitly listed opposite-side zones when the own-side pair is
+                # also listed (so own-alliance recirculated pieces remain retrievable across
+                # midline; opponent pieces remain filtered by opp_tag in the kernel).
                 new_areas[area_id] = cfg
         else:
             # Map bare zone names (e.g. from kickoff:seed-cast) to alliance-qualified or shared native areas.

@@ -18,7 +18,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {compileConceptBot, validateConceptBot} from '../scripts/concept-bot.mjs';
 import {screenCapacityLimits} from '../scripts/concept-limit-screen.mjs';
-import {costSignals} from '../scripts/concept-tournament.mjs';
+import {analyzeTournament, costSignals} from '../scripts/concept-tournament.mjs';
 import {computeCoLeaders, conceptSelection} from '../scripts/concept-select.mjs';
 import {resultsPage} from '../scripts/concept-results-page.mjs';
 import {renderConceptShowcaseHtml} from '../scripts/concept-showcase.mjs';
@@ -260,6 +260,126 @@ test('concept-select + UI: pareto-co-leaders sets statisticalStatus, preserves c
     candidates: separatedResults.ranking,
   });
   assert.doesNotMatch(sepShowcase, /UNDECIDED — PARETO CO-LEADERS/);
+});
+
+test('computeCoLeaders: paired-t inclusion ignores pareto flag and excludes untied lightweight candidate even with overlapping marginal CIs', () => {
+  const results = {
+    leaderSeparatedFromRunnerUp: false,
+    ranking: [
+      {
+        rank: 1, id: 'alpha', concept: 'bot-alpha', meanMargin: 19.45, worstMargin: 10,
+        pairedSE: 2.5, marginCI95: [13.9, 25.0], pareto: true, featureCount: 5,
+        pairedGapFromLeader: 0, pairedGapSE: 0, statisticallyTiedWithLeader: true,
+        costSignals: {turret: true, massLbMax: 118},
+      },
+      {
+        rank: 2, id: 'beta', concept: 'bot-beta', meanMargin: 18.85, worstMargin: 9,
+        pairedSE: 2.5, marginCI95: [13.3, 24.4], pareto: false, featureCount: 6,
+        pairedGapFromLeader: 0.6, pairedGapSE: 1.1, statisticallyTiedWithLeader: true,
+        costSignals: {turret: true, massLbMax: 122},
+      },
+      {
+        rank: 3, id: 'gamma', concept: 'bot-gamma', meanMargin: 17.95, worstMargin: 8,
+        pairedSE: 2.5, marginCI95: [12.4, 23.5], pareto: false, featureCount: 7,
+        pairedGapFromLeader: 1.5, pairedGapSE: 1.2, statisticallyTiedWithLeader: true,
+        costSignals: {turret: false, massLbMax: 125},
+      },
+      {
+        // Failing control: lightweight pareto:true candidate losing by -9.75 pts with overlapping marginal CI [5.0, 14.4].
+        rank: 4, id: 'lightweight-loser', concept: 'bot-light', meanMargin: 9.7, worstMargin: 2,
+        pairedSE: 2.1, marginCI95: [5.0, 14.4], pareto: true, featureCount: 2,
+        pairedGapFromLeader: 9.75, pairedGapSE: 1.3, statisticallyTiedWithLeader: false,
+        costSignals: {turret: false, massLbMax: 85},
+      },
+    ],
+  };
+
+  const coLeaders = computeCoLeaders(results);
+  assert.deepEqual(coLeaders.map(c => c.id), ['alpha', 'beta', 'gamma']);
+  assert.equal(coLeaders[0].pairedGapFromLeader, 0);
+  assert.equal(coLeaders[0].pairedGapSE, 0);
+  assert.equal(coLeaders[1].pareto, false);
+  assert.equal(coLeaders[1].pairedGapFromLeader, 0.6);
+  assert.equal(coLeaders[1].pairedGapSE, 1.1);
+  assert.equal(coLeaders[2].pareto, false);
+  assert.equal(coLeaders[2].pairedGapFromLeader, 1.5);
+  assert.equal(coLeaders[2].pairedGapSE, 1.2);
+  assert.equal(coLeaders.some(c => c.id === 'lightweight-loser'), false);
+
+  // Failing control (legacy fallback when statisticallyTiedWithLeader is undefined):
+  // Overlapping marginal CIs ([13.9, 25.0] vs [5.0, 14.4]) MUST NOT admit lightweight-loser when gap > 1.96 * max(topSE, rSE).
+  const legacyResults = {
+    leaderSeparatedFromRunnerUp: false,
+    ranking: [
+      {
+        rank: 1, id: 'alpha', meanMargin: 19.45, worstMargin: 10,
+        pairedSE: 2.5, marginCI95: [13.9, 25.0], pareto: true, featureCount: 5,
+        costSignals: {turret: true, massLbMax: 118},
+      },
+      {
+        rank: 2, id: 'beta', meanMargin: 16.5, worstMargin: 9,
+        pairedSE: 2.5, marginCI95: [11.0, 22.0], pareto: false, featureCount: 6,
+        costSignals: {turret: false, massLbMax: 122},
+      },
+      {
+        rank: 3, id: 'lightweight-loser', meanMargin: 9.7, worstMargin: 2,
+        pairedSE: 2.1, marginCI95: [5.0, 14.4], pareto: true, featureCount: 2,
+        costSignals: {turret: false, massLbMax: 85},
+      },
+    ],
+  };
+  const legacyCoLeaders = computeCoLeaders(legacyResults);
+  assert.deepEqual(legacyCoLeaders.map(c => c.id), ['alpha', 'beta']);
+  assert.equal(legacyCoLeaders.some(c => c.id === 'lightweight-loser'), false);
+  assert.equal('pairedGapFromLeader' in legacyCoLeaders[0], false);
+  assert.equal('pairedGapSE' in legacyCoLeaders[0], false);
+});
+
+test('analyzeTournament: emits pairedGapFromLeader, pairedGapSE, and statisticallyTiedWithLeader and flips leaderSeparatedFromRunnerUp accurately', () => {
+  const makeTrials = scores => scores.map((s, i) => ({seed: i + 1, score: {blue: s, red: 0}}));
+  const ctx = [{id: 'open'}];
+  const baseRoles = [{id: 'leader'}, {id: 'close-dom'}, {id: 'far-light'}];
+  const signals = {
+    leader: {inputPorts: 1, outputPorts: 1, turret: true, adjustableElevation: false, firesWhileMoving: false, massLbMax: 110},
+    'close-dom': {inputPorts: 2, outputPorts: 2, turret: true, adjustableElevation: false, firesWhileMoving: false, massLbMax: 120},
+    'far-light': {inputPorts: 1, outputPorts: 1, turret: false, adjustableElevation: false, firesWhileMoving: false, massLbMax: 85},
+  };
+
+  // Tied case: leader and dominated close-dom differ by small noisy paired delta (mean +0.5),
+  // while lightweight far-light trails consistently by -10 pts with overlapping marginal CIs.
+  const tiedCells = [
+    {role: 'leader', context: 'open', margin: 20, trials: makeTrials([12, 16, 20, 24, 28, 20])},
+    {role: 'close-dom', context: 'open', margin: 19.5, trials: makeTrials([13, 14, 21, 22, 29, 18])},
+    {role: 'far-light', context: 'open', margin: 10, trials: makeTrials([2, 6, 10, 14, 18, 10])},
+  ];
+  const tiedRes = analyzeTournament({baseRoles, contexts: ctx, cells: tiedCells, signals});
+  assert.equal(tiedRes.leaderSeparatedFromRunnerUp, false);
+  assert.equal(tiedRes.ranking[0].pairedGapFromLeader, 0);
+  assert.equal(tiedRes.ranking[0].pairedGapSE, 0);
+  assert.equal(tiedRes.ranking[0].statisticallyTiedWithLeader, true);
+  assert.equal(tiedRes.ranking[1].id, 'close-dom');
+  assert.equal(tiedRes.ranking[1].pareto, false);
+  assert.equal(tiedRes.ranking[1].pairedGapFromLeader, 0.5);
+  assert.ok(tiedRes.ranking[1].pairedGapSE > 0);
+  assert.equal(tiedRes.ranking[1].statisticallyTiedWithLeader, true);
+  assert.equal(tiedRes.ranking[2].id, 'far-light');
+  assert.equal(tiedRes.ranking[2].pareto, true);
+  assert.equal(tiedRes.ranking[2].pairedGapFromLeader, 10);
+  assert.equal(tiedRes.ranking[2].pairedGapSE, 0);
+  assert.equal(tiedRes.ranking[2].statisticallyTiedWithLeader, false);
+  assert.deepEqual(computeCoLeaders(tiedRes).map(c => c.id), ['leader', 'close-dom']);
+
+  // Failing control (separated case): every challenger trails consistently beyond paired t95 * SE.
+  const sepCells = [
+    {role: 'leader', context: 'open', margin: 20, trials: makeTrials([12, 16, 20, 24, 28, 20])},
+    {role: 'close-dom', context: 'open', margin: 15, trials: makeTrials([7, 11, 15, 19, 23, 15])},
+    {role: 'far-light', context: 'open', margin: 10, trials: makeTrials([2, 6, 10, 14, 18, 10])},
+  ];
+  const sepRes = analyzeTournament({baseRoles, contexts: ctx, cells: sepCells, signals});
+  assert.equal(sepRes.leaderSeparatedFromRunnerUp, true);
+  assert.equal(sepRes.ranking[1].statisticallyTiedWithLeader, false);
+  assert.equal(sepRes.ranking[2].statisticallyTiedWithLeader, false);
+  assert.deepEqual(computeCoLeaders(sepRes), []);
 });
 
 test('concept-coverage: evaluates 5 axes, flags missing high-value cells, and renders CP3 coverage table', t => {

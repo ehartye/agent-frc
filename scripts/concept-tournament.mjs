@@ -260,21 +260,29 @@ export function analyzeTournament({
   const comparable=r=>r.costSignals && Number.isFinite(r.costSignals.massLbMax);
   const dominates=(o,r)=>o.meanMargin>=r.meanMargin && o.costSignals.massLbMax<=r.costSignals.massLbMax && o.featureCount<=r.featureCount &&
     (o.meanMargin>r.meanMargin || o.costSignals.massLbMax<r.costSignals.massLbMax || o.featureCount<r.featureCount);
-  const ranking=ranked.map(r=>({...r,pareto:comparable(r)?!ranked.some(o=>o!==r && comparable(o) && dominates(o,r)):null}));
-  const leader=ranking[0].id, second=ranking[1];
+  const baseRanking=ranked.map(r=>({...r,pareto:comparable(r)?!ranked.some(o=>o!==r && comparable(o) && dominates(o,r)):null}));
+  const leader=baseRanking[0].id, second=baseRanking[1];
   // What puts the leader ahead of second place: the mean margin, the worst margin, or only the ID order.
-  const leaderDecidedBy=!second || ranking[0].meanMargin>second.meanMargin?'meanMargin':
-    ranking[0].worstMargin>second.worstMargin?'worstMargin':'id';
-  let leaderSeparatedFromRunnerUp=null;
-  if(second){
-    const lp=pairedMarginsFor(leader,activeContexts,cellMap,side);
-    const sp=pairedMarginsFor(second.id,activeContexts,cellMap,side);
-    if(lp && sp && lp.length===sp.length && lp.length>=2){
-      const diffs=lp.map((v,k)=>v-sp[k]);
+  const leaderDecidedBy=!second || baseRanking[0].meanMargin>second.meanMargin?'meanMargin':
+    baseRanking[0].worstMargin>second.worstMargin?'worstMargin':'id';
+  const lp=pairedMarginsFor(leader,activeContexts,cellMap,side);
+  const ranking=baseRanking.map(r=>{
+    if(r.id===leader){
+      return {...r,pairedGapFromLeader:0,pairedGapSE:0,statisticallyTiedWithLeader:true};
+    }
+    const rp=pairedMarginsFor(r.id,activeContexts,cellMap,side);
+    if(lp && rp && lp.length===rp.length && lp.length>=2){
+      const diffs=lp.map((v,k)=>v-rp[k]);
       const gap=diffs.reduce((a,b)=>a+b,0)/diffs.length;
       const gapSe=sampleSE(diffs);
-      leaderSeparatedFromRunnerUp=Math.abs(gap) > tCritical95(diffs.length-1)*gapSe;
+      const tied=Math.abs(gap) <= tCritical95(diffs.length-1)*gapSe + 1e-9;
+      return {...r,pairedGapFromLeader:round3(gap),pairedGapSE:round3(gapSe),statisticallyTiedWithLeader:tied};
     }
+    return r;
+  });
+  let leaderSeparatedFromRunnerUp=null;
+  if(ranking.length>=2 && ranking.slice(1).some(r=>typeof r.statisticallyTiedWithLeader==='boolean')){
+    leaderSeparatedFromRunnerUp=!ranking.slice(1).some(r=>r.statisticallyTiedWithLeader===true);
   }
 
   const baseForVariants=baseRoles.map(role=>{
