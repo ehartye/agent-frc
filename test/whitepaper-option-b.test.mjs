@@ -24,7 +24,14 @@ import {resultsPage} from '../scripts/concept-results-page.mjs';
 import {renderConceptShowcaseHtml} from '../scripts/concept-showcase.mjs';
 import {loadKickoffCheckpoints, renderCp3Section} from '../scripts/kickoff-storyboard.mjs';
 import {evaluateMorphologicalCoverage, MORPHOLOGICAL_COVERAGE_SCHEMA} from '../scripts/concept-coverage.mjs';
-import {BLIND_SEAL_SCHEMA, main as blindSealMain, sealKickoff, verifyKickoffSeal} from '../scripts/kickoff-blind-seal.mjs';
+import {
+  auditTranscriptIsolation,
+  BLIND_SEAL_SCHEMA,
+  CUTOFF_MODE,
+  main as blindSealMain,
+  sealKickoff,
+  verifyKickoffSeal,
+} from '../scripts/kickoff-blind-seal.mjs';
 
 const loadExample = name =>
   JSON.parse(readFileSync(new URL(`../examples/concept-bots/${name}.json`, import.meta.url), 'utf8'));
@@ -448,7 +455,7 @@ test('concept-coverage: evaluates 5 axes, flags missing high-value cells, and re
   assert.throws(() => evaluateMorphologicalCoverage({dir, before: 99}), /--before/);
 });
 
-test('kickoff-blind-seal: seals hashes with strict before < season cutoff and fails on tamper or bad cutoff', t => {
+test('kickoff-blind-seal: unified exclusive --before <= season, transcript isolation audits, and failing controls', t => {
   const dir = mkdtempSync(path.join(tmpdir(), 'optb-seal-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   mkdirSync(path.join(dir, 'concepts'), {recursive: true});
@@ -460,19 +467,95 @@ test('kickoff-blind-seal: seals hashes with strict before < season cutoff and fa
   writeFileSync(path.join(dir, 'concepts', 'bot-a.json'), JSON.stringify({id: 'bot-a'}));
   writeFileSync(path.join(dir, 'handoffs', 'bot-a.concept-handoff.json'), JSON.stringify({candidateId: 'bot-a'}));
 
-  // Failing controls: before >= season MUST be refused.
-  assert.throws(() => sealKickoff({dir, season: 2025, before: 2025}), /strictly less than season/);
-  assert.throws(() => sealKickoff({dir, season: 2025, before: 2026}), /strictly less than season/);
-  assert.equal(blindSealMain(['seal', '--dir', dir, '--season', '2025', '--before', '2025'], {error: () => {}}), 2);
+  // Failing controls: before > season MUST be refused (unified exclusive --before < YYYY allows before == season).
+  assert.throws(() => sealKickoff({dir, season: 2025, before: 2026}), /must be <= season/);
+  assert.equal(blindSealMain(['seal', '--dir', dir, '--season', '2025', '--before', '2026'], {error: () => {}}), 2);
 
-  // Valid seal + verify.
-  const {outPath, seal} = sealKickoff({dir, season: 2025, before: 2024});
+  // Without --transcript: isolation records verified=false, and --require-isolation refuses.
+  const {outPath, seal} = sealKickoff({dir, season: 2025, before: 2025});
   assert.equal(seal.schema, BLIND_SEAL_SCHEMA);
   assert.equal(seal.season, 2025);
-  assert.equal(seal.compendiumCutoffBefore, 2024);
+  assert.equal(seal.compendiumCutoffBefore, 2025);
+  assert.equal(seal.cutoffMode, CUTOFF_MODE);
+  assert.deepEqual(seal.isolation, {verified: false, reason: 'no-transcript-supplied'});
   assert.equal(Object.keys(seal.files).length, 6);
   assert.equal(verifyKickoffSeal({dir, file: outPath}).ok, true);
   assert.equal(blindSealMain(['verify', '--dir', dir, '--file', outPath], {log: () => {}, error: () => {}}), 0);
+  assert.equal(
+    blindSealMain(['verify', '--dir', dir, '--file', outPath, '--require-isolation'], {log: () => {}, error: () => {}}),
+    1,
+  );
+  assert.equal(
+    blindSealMain(['seal', '--dir', dir, '--season', '2025', '--before', '2025', '--require-isolation'], {log: () => {}, error: () => {}}),
+    1,
+  );
+
+  // Clean transcript covering Antigravity, Claude Code, and Codex benign events.
+  const cleanLog = path.join(dir, 'clean.jsonl');
+  writeFileSync(
+    cleanLog,
+    [
+      JSON.stringify({tool_calls: [{name: 'default_api:read_file', args: {Path: 'dist/data/2024.json'}}]}),
+      JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Bash', input: {command: 'node scripts/concept-examples.mjs --before 2025 --job drive --task haul --piece ball --constraint narrow'}}]}}),
+      JSON.stringify({type: 'response_item', payload: {type: 'function_call', name: 'exec_command', arguments: JSON.stringify({cmd: 'node scripts/concept-coverage.mjs --dir kickoff --before 2024'})}}),
+      JSON.stringify({type: 'assistant', message: {content: [{type: 'text', text: 'I did not call read_board or WebSearch during this session.'}]}}),
+    ].join('\n') + '\n',
+  );
+  const isolatedOut = path.join(dir, 'isolated-seal.json');
+  assert.equal(
+    blindSealMain(
+      ['seal', '--dir', dir, '--season', '2025', '--before', '2025', '--out', isolatedOut, '--transcript', cleanLog, '--require-isolation'],
+      {log: () => {}, error: () => {}},
+    ),
+    0,
+  );
+  const rawIsolated = readFileSync(isolatedOut, 'utf8');
+  assert.ok(!rawIsolated.includes(dir), 'blind-seal.json must never store raw machine file paths');
+  assert.ok(!rawIsolated.includes('clean.jsonl'), 'blind-seal.json must never store transcript file path');
+  const isoSeal = JSON.parse(rawIsolated);
+  assert.equal(isoSeal.isolation.verified, true);
+  assert.equal(isoSeal.isolation.lineCount, 4);
+  assert.deepEqual(isoSeal.isolation.issues, []);
+  assert.match(isoSeal.isolation.transcriptSha256, /^[0-9a-f]{64}$/);
+  assert.equal(
+    blindSealMain(['verify', '--dir', dir, '--file', isolatedOut, '--transcript', cleanLog, '--require-isolation'], {log: () => {}, error: () => {}}),
+    0,
+  );
+
+  // Failing controls: each isolation violation class across Antigravity / Claude Code / Codex formats.
+  const badCases = [
+    ['shared-board-exposure', JSON.stringify({tool_calls: [{name: 'default_api:read_board', args: {since: 0}}]})],
+    ['shared-board-exposure', JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'post_message', input: {text: 'hi'}}]}})],
+    ['shared-board-exposure', JSON.stringify({type: 'response_item', payload: {type: 'function_call', name: 'swarm_wait', arguments: '{"since":1}'}})],
+    ['external-web-access', JSON.stringify({tool_calls: [{name: 'search_web', args: {query: 'robot'}}]})],
+    ['external-web-access', JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'WebFetch', input: {url: 'https://example.invalid'}}]}})],
+    ['external-web-access', JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'browser_navigate', input: {url: 'https://example.invalid'}}]}})],
+    ['external-web-access', JSON.stringify({type: 'response_item', payload: {type: 'command_execution', command: 'curl https://example.invalid/data'}})],
+    ['external-web-access', JSON.stringify({tool_calls: [{name: 'run_command', args: {CommandLine: 'Invoke-WebRequest https://example.invalid'}}]})],
+    ['post-cutoff-data-access', JSON.stringify({tool_calls: [{name: 'read_file', args: {Path: 'dist/data/2025.json'}}]})],
+    ['post-cutoff-data-access', JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Read', input: {file_path: `agent-frc-${'2026'}-poc/README.md`}}]}})],
+    ['post-cutoff-data-access', JSON.stringify({type: 'response_item', payload: {type: 'function_call', name: 'shell', arguments: '{"command":"node scripts/concept-examples.mjs --job drive"}'}})],
+    ['post-cutoff-data-access', JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Bash', input: {command: 'node scripts/concept-coverage.mjs --dir kickoff --before 2026'}}]}})],
+    ['post-cutoff-data-access', JSON.stringify({tool_calls: [{name: 'run_command', args: {CommandLine: 'node scripts/archetype-search.mjs --request req.json'}}]})],
+  ];
+  for (const [expectedRule, line] of badCases) {
+    const badLog = path.join(dir, 'bad.jsonl');
+    writeFileSync(badLog, line + '\n');
+    const audit = auditTranscriptIsolation(badLog, {season: 2025, before: 2025});
+    assert.equal(audit.verified, false, `expected ${expectedRule} violation for ${line}`);
+    assert.ok(audit.issues.some(i => i.rule === expectedRule), `expected rule ${expectedRule}, got ${JSON.stringify(audit.issues)}`);
+    assert.equal(
+      blindSealMain(['seal', '--dir', dir, '--season', '2025', '--before', '2025', '--transcript', badLog, '--require-isolation'], {log: () => {}, error: () => {}}),
+      1,
+    );
+  }
+
+  // Failing control: swapped transcript SHA-256 fails verify.
+  const otherClean = path.join(dir, 'other-clean.jsonl');
+  writeFileSync(otherClean, JSON.stringify({type: 'assistant', message: {content: [{type: 'text', text: 'different'}]}}));
+  const swapRes = verifyKickoffSeal({dir, file: isolatedOut, transcript: otherClean, requireIsolation: true});
+  assert.equal(swapRes.ok, false);
+  assert.match(swapRes.issues.join(' '), /Transcript SHA-256 mismatch/);
 
   // Failing control: tampered file hash fails verify with non-zero exit code.
   writeFileSync(path.join(dir, 'concepts', 'bot-a.json'), JSON.stringify({id: 'bot-a', tampered: true}));
@@ -481,13 +564,13 @@ test('kickoff-blind-seal: seals hashes with strict before < season cutoff and fa
   assert.match(tamperedRes.issues.join(' '), /Hash mismatch.*concepts\/bot-a\.json/);
   assert.equal(blindSealMain(['verify', '--dir', dir, '--file', outPath], {log: () => {}, error: () => {}}), 1);
 
-  // Failing control: tampered cutoff >= season in seal file fails verify.
+  // Failing control: tampered cutoff > season in seal file fails verify.
   writeFileSync(path.join(dir, 'concepts', 'bot-a.json'), JSON.stringify({id: 'bot-a'}));
   const badSealPath = path.join(dir, 'bad-seal.json');
-  writeFileSync(badSealPath, JSON.stringify({...seal, compendiumCutoffBefore: 2025}));
+  writeFileSync(badSealPath, JSON.stringify({...seal, compendiumCutoffBefore: 2026}));
   const badCutoffRes = verifyKickoffSeal({dir, file: badSealPath});
   assert.equal(badCutoffRes.ok, false);
-  assert.match(badCutoffRes.issues.join(' '), /strictly less than season/);
+  assert.match(badCutoffRes.issues.join(' '), /must be <= season/);
 });
 
 test('concept-tournament --html path: no ESM import cycle back from concept-results-page to concept-tournament', t => {

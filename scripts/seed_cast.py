@@ -782,6 +782,42 @@ def _item_center_xyz(it: Any) -> tuple[float, float, float] | None:
     return None
 
 
+def _discover_match_start_zone_ids(season: Any) -> set[str]:
+    """Discover legal MATCH_START robot starting zone IDs from native Requirement rules."""
+    from game_model import Requirement
+    from game_model.scoring import Copy, InZone
+    from game_model.vocab import Stage, ThingKind, ZoneTest
+
+    fallback = {"zone.robot-starting-zone", "zone.robot-starting-line"}
+    found: set[str] = set()
+    if season is None or not hasattr(season, "of_type"):
+        return fallback
+    try:
+        reqs = list(season.of_type(Requirement))
+    except Exception:
+        return fallback
+    for req in reqs:
+        when = getattr(req, "when", ()) or ()
+        if Stage.MATCH_START not in when:
+            continue
+        if getattr(getattr(req, "actor", None), "kind", None) is not ThingKind.ROBOT:
+            continue
+        for dem in getattr(req, "demands", ()) or ():
+            if not isinstance(dem, InZone):
+                continue
+            if getattr(dem, "test", None) not in (ZoneTest.ENTIRELY_IN, ZoneTest.PARTLY_IN):
+                continue
+            part = getattr(dem, "part", None)
+            if part is not None and getattr(part, "kind", None) is not ThingKind.ROBOT:
+                continue
+            for z in getattr(dem, "zones", ()) or ():
+                target = z.of if isinstance(z, Copy) else z
+                zid = getattr(target, "id", "")
+                if isinstance(zid, str) and zid.startswith("zone."):
+                    found.add(zid)
+    return found or fallback
+
+
 def build_starter_scenario_and_graph(
     season_arg: str,
     season: Any,
@@ -845,12 +881,26 @@ def build_starter_scenario_and_graph(
     ramps = extract_traversable_ramps(field)
     items = list(getattr(field, "items", ()))
 
+    # Discover legal MATCH_START robot starting zones from native rules (with generic fallback).
+    discovered_start_zones = _discover_match_start_zone_ids(season)
+    fallback_start_zones = {"zone.robot-starting-zone", "zone.robot-starting-line"}
+    match_start_zones = (
+        discovered_start_zones
+        if any(it.kind == GeometryKind.SHAPE and it.of in discovered_start_zones for it in items)
+        else fallback_start_zones
+    )
+
     # Determine actual BLUE alliance side (+1.0 if BLUE starts/zones are at +x, else -1.0).
     blue_xs = [
         float(pt[0])
         for it in items
         if it.kind == GeometryKind.SHAPE and it.alliance is Alliance.BLUE
-        and (it.of.startswith("zone.robot-starting-") or it.of.startswith("zone.alliance-zone") or it.of.startswith("zone.wing"))
+        and (
+            it.of in match_start_zones
+            or it.of.startswith("zone.robot-starting-")
+            or it.of.startswith("zone.alliance-")
+            or it.of.startswith("zone.wing")
+        )
         for pc in getattr(it, "pieces", ()) for pt in pc.plan
     ]
     blue_sign = 1.0 if (blue_xs and (sum(blue_xs) / len(blue_xs)) > cx) else -1.0
@@ -910,9 +960,12 @@ def build_starter_scenario_and_graph(
     launch_guards = extract_launch_zone_guards(season, field)
     detectors_by_asm: dict[tuple[str, str, int], str] = {}
     for it in items:
-        if not isinstance(it.alliance, Alliance):
-            continue
-        side = it.alliance.name.lower()
+        if isinstance(it.alliance, Alliance):
+            side = it.alliance.name.lower()
+            al_name = it.alliance.name
+        else:
+            side = "none"
+            al_name = "NONE"
         key = f"{it.of} {side} {it.copy}"
         try:
             info = passage_stage_roles(season, key, geometry=field)
@@ -920,14 +973,18 @@ def build_starter_scenario_and_graph(
             continue
         for st in info.get("stages") or ():
             if st["role"] == "DETECTOR":
-                detectors_by_asm.setdefault((st["assembly"], it.alliance.name, it.copy), key)
+                detectors_by_asm.setdefault((st["assembly"], al_name, it.copy), key)
 
     def _sensor_for_key(key: str, al: str, copy_idx: int) -> str | None:
         try:
             info = passage_stage_roles(season, key, geometry=field)
             for st in info.get("stages") or ():
                 if st["role"] == "ENTRY":
-                    sk = detectors_by_asm.get((st["assembly"], al, copy_idx))
+                    sk = (
+                        detectors_by_asm.get((st["assembly"], al, copy_idx))
+                        or detectors_by_asm.get((st["assembly"], "NONE", copy_idx))
+                        or detectors_by_asm.get((st["assembly"], "NONE", 1))
+                    )
                     if sk:
                         return sk
         except (ValueError, TypeError, KeyError, AttributeError):
@@ -1194,7 +1251,7 @@ def build_starter_scenario_and_graph(
             [(float(p[0]), float(p[1])) for p in pc.plan]
             for it in items
             if it.kind == GeometryKind.SHAPE and isinstance(it.alliance, Alliance) and it.alliance.name == al
-            and it.of in ("zone.robot-starting-zone", "zone.robot-starting-line")
+            and it.of in match_start_zones
             for pc in getattr(it, "pieces", ()) if len(pc.plan) >= 3
         ]
         if start_polys:
@@ -1227,6 +1284,37 @@ def build_starter_scenario_and_graph(
                     if not (sx_safe[0] - 0.38 <= max_sx and sx_safe[0] + 0.38 >= min_sx):
                         continue
                 cand_pts.append(sx_safe)
+            if is_wide_zone:
+                # Sample a 2D interior grid per polygon so diagonal/multi-polygon start zones keep robots well separated.
+                cand_pts = []
+                for poly in start_polys:
+                    pxs = [p[0] for p in poly]
+                    pys = [p[1] for p in poly]
+                    px0, px1 = min(pxs) + 0.45, max(pxs) - 0.45
+                    py0, py1 = min(pys) + 0.45, max(pys) - 0.45
+                    if px1 < px0 or py1 < py0:
+                        continue
+                    nx_steps = max(1, min(9, int((px1 - px0) / 0.35) + 1))
+                    ny_steps = max(1, min(9, int((py1 - py0) / 0.35) + 1))
+                    for ix in range(nx_steps):
+                        xk = px0 + (0.5 if nx_steps == 1 else ix / (nx_steps - 1)) * (px1 - px0)
+                        for iy in range(ny_steps):
+                            yk = py0 + (0.5 if ny_steps == 1 else iy / (ny_steps - 1)) * (py1 - py0)
+                            sx_safe = _safe_xy((xk, yk), r=0.48)
+                            if hypot(sx_safe[0] - xk, sx_safe[1] - yk) > 0.08:
+                                continue
+                            if ramps and ramp_surface_at((sx_safe[0], sx_safe[1]), ramps, 0.05)[0] > 0.0:
+                                continue
+                            corners = (
+                                (sx_safe[0] - 0.44, sx_safe[1] - 0.44),
+                                (sx_safe[0] + 0.44, sx_safe[1] - 0.44),
+                                (sx_safe[0] + 0.44, sx_safe[1] + 0.44),
+                                (sx_safe[0] - 0.44, sx_safe[1] + 0.44),
+                            )
+                            if not all(any(point_in_polygon(c, p) for p in start_polys) for c in corners):
+                                continue
+                            cand_pts.append(sx_safe)
+                cand_pts.sort(key=lambda pt: (pt[1], pt[0]))
             if len(cand_pts) < robots_per:
                 cand_pts = [
                     _safe_xy((base_x, y_lo + ((slot / (robots_per + 1)) if robots_per > 1 else 0.5) * max(0.1, y_hi - y_lo)), r=0.48)
