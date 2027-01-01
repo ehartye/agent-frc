@@ -59,7 +59,9 @@ function compare(rows, stage) {
       confidentMisses: choices.filter(c => confidence(c) >= 0.8 && !hit(c)).length};
   }
   const unaided = metrics('unaided'), assisted = metrics('assisted');
-  return {count, unaided, assisted, rateDelta: assisted.rate - unaided.rate,
+  const selection = choice => stage === 'conceptual' ? JSON.stringify(choice.concept) : choice.preliminary.type;
+  const changed = rows.filter(r => selection(r.unaided) !== selection(r.assisted)).length;
+  return {count, unaided, assisted, changed, rateDelta: assisted.rate - unaided.rate,
     gained: rows.filter(r => !hit(r.unaided) && hit(r.assisted)).length,
     lost: rows.filter(r => hit(r.unaided) && !hit(r.assisted)).length};
 }

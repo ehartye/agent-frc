@@ -28,8 +28,21 @@ test('all unaided decisions precede older examples and both arms precede adjudic
   assert.equal(value.rows[0].assisted.rank, 2);
   assert.equal(value.conceptual.unaided.confidentMisses, 1);
   assert.equal(value.conceptual.gained, 1);
+  assert.equal(value.preliminary.changed, 1);
   assert.equal(value.preliminary.rateDelta, 1);
   assert.equal(value.preliminary.assisted.brier, 0.25);
+});
+
+test('a reordered shortlist need not change coverage or the final choice', () => {
+  const run = trial(fixture());
+  run.next();
+  const one = reply('unaided', 'slide'), two = reply('assisted', 'slide');
+  one.decisions[0].concept.push('hinge');
+  two.decisions[0].concept.unshift('hinge');
+  run.next(one);
+  const {conceptual, preliminary} = run.next(two).value;
+  assert.equal(conceptual.changed, 1);
+  assert.equal(conceptual.gained + conceptual.lost + preliminary.changed, 0);
 });
 
 test('cutoff applies even when stricter than holdout, evidence and task cannot smuggle results', () => {
