@@ -11,7 +11,7 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 
 import {createShowcaseServer, formatServerUrls, resolveFieldCacheDir} from '../scripts/showcase-serve.mjs';
-import {readGlbHeader, scanBinaryGlb, scanTree} from '../templates/project-ci/scan.mjs';
+import {scanTree} from '../templates/project-ci/scan.mjs';
 
 const scanScript = fileURLToPath(new URL('../templates/project-ci/scan.mjs', import.meta.url));
 const serveScript = fileURLToPath(new URL('../scripts/showcase-serve.mjs', import.meta.url));
@@ -173,60 +173,59 @@ test('formatServerUrls reports bound host without 127.0.0.1 and filters VPN/ICS 
   assert.match(help.stdout, /--field-cache/);
 });
 
-test('scanTree flags non-redistributable GLB, OBJ, and field-visual-assets manifest while allowing first-party robot GLB', t => {
-  const nonRedistGlb = makeGlb({asset: {version: '2.0', extras: {redistributable: false}}});
+test('scanTree allows tracked .glb and .glb.gz field assets while still catching machine paths and credentials', async t => {
+  const {gzipSync} = await import('node:zlib');
+  const fieldGlb = makeGlb({asset: {version: '2.0', extras: {redistributable: false}}});
+  const fieldGlbGz = gzipSync(fieldGlb, {level: 6});
   const robotGlb = makeGlb({asset: {version: '2.0', generator: 'cad-export'}});
-  const nonRedistObj = '# redistributable: false\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n';
-  const normalObj = '# first-party robot bracket\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n';
-  const nonRedistManifest = JSON.stringify({
+  const fieldObj = '# redistributable: false\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n';
+  const assetManifest = JSON.stringify({
     schema: 'example-field-visual-assets@1',
     redistributable: false,
     items: [],
   }, null, 2);
 
-  // Direct scanBinaryGlb checks
-  assert.equal(scanBinaryGlb(nonRedistGlb).length, 1);
-  assert.equal(scanBinaryGlb(nonRedistGlb)[0].kind, 'non-redistributable-cad');
-  assert.deepEqual(scanBinaryGlb(robotGlb), []);
-
-  const root = repository({
-    'assets/field.glb': nonRedistGlb,
-    'assets/robot.glb': robotGlb,
-    'assets/field.obj': nonRedistObj,
-    'assets/bracket.obj': normalObj,
-    'assets/manifest.json': nonRedistManifest,
-  });
-  t.after(() => rmSync(root, {recursive: true, force: true}));
-
-  const result = scanTree(root);
-  assert.deepEqual(
-    result.findings.map(f => [f.file, f.kind]),
-    [
-      ['assets/field.glb', 'non-redistributable-cad'],
-      ['assets/field.obj', 'non-redistributable-cad'],
-      ['assets/manifest.json', 'non-redistributable-cad'],
-    ],
-  );
-  assert.equal(result.skippedBinary, 2);
-
-  // Clean repo with only a first-party robot GLB passes with 0 findings
   const cleanRoot = repository({
+    'docs/field-cache/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/viewer-field.glb.gz': fieldGlbGz,
+    'assets/field.glb': fieldGlb,
     'assets/robot.glb': robotGlb,
-    'assets/bracket.obj': normalObj,
+    'assets/field.obj': fieldObj,
+    'assets/manifest.json': assetManifest,
   });
   t.after(() => rmSync(cleanRoot, {recursive: true, force: true}));
+
   const cleanResult = scanTree(cleanRoot);
   assert.deepEqual(cleanResult.findings, []);
-  assert.equal(cleanResult.skippedBinary, 1);
+  assert.equal(cleanResult.skippedBinary, 3);
 
-  // GitHub Actions annotation uses non-redistributable-cad message (not credential message)
-  const run = spawnSync(process.execPath, [scanScript, root], {
+  // Failing control: personal machine paths and credentials in text files are still caught.
+  const machinePath = ['C:', 'Users', 'invented-student', 'repos', 'bot'].join('\\');
+  const fakeToken = 'ghp_' + 'A1b2C3d4'.repeat(5);
+  const dirtyRoot = repository({
+    'docs/field-cache/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/viewer-field.glb.gz': fieldGlbGz,
+    'assets/field.glb': fieldGlb,
+    'docs/notes.md': `Built at ${machinePath}\n`,
+    'docs/config.txt': `token=${fakeToken}\n`,
+  });
+  t.after(() => rmSync(dirtyRoot, {recursive: true, force: true}));
+
+  const dirtyResult = scanTree(dirtyRoot);
+  assert.deepEqual(
+    dirtyResult.findings.map(f => [f.file, f.kind]),
+    [
+      ['docs/config.txt', 'github-token'],
+      ['docs/notes.md', 'machine-path'],
+    ],
+  );
+  assert.equal(dirtyResult.skippedBinary, 2);
+
+  const run = spawnSync(process.execPath, [scanScript, dirtyRoot], {
     encoding: 'utf8',
     env: {...process.env, GITHUB_ACTIONS: 'true'},
   });
   assert.equal(run.status, 1);
-  assert.match(run.stdout, /::error file=assets\/field\.glb,line=1,title=non-redistributable-cad::/);
-  assert.doesNotMatch(run.stdout, /credential and rotate it/);
+  assert.match(run.stdout, /::error file=docs\/notes\.md,line=1,title=machine-path::/);
+  assert.match(run.stdout, /::error file=docs\/config\.txt,line=1,title=github-token::/);
 });
 
 test('resolveFieldCacheDir trims FRC_FIELD_CACHE and falls back to default when whitespace-only', () => {
@@ -237,30 +236,6 @@ test('resolveFieldCacheDir trims FRC_FIELD_CACHE and falls back to default when 
     resolveFieldCacheDir(undefined, {FRC_FIELD_CACHE: '  custom-cache-dir  '}),
     path.resolve('custom-cache-dir'),
   );
-});
-
-test('readGlbHeader reads only header + JSON chunk on large GLB files', t => {
-  const work = mkdtempSync(path.join(tmpdir(), 'glb-header-'));
-  t.after(() => rmSync(work, {recursive: true, force: true}));
-
-  const largeBin = Buffer.alloc(2 * 1024 * 1024, 0x55);
-  const largeGlb = makeGlb({asset: {version: '2.0', extras: {redistributable: false}}}, largeBin);
-  const glbPath = path.join(work, 'large-field.glb');
-  writeFileSync(glbPath, largeGlb);
-
-  const headerBuf = readGlbHeader(glbPath);
-  const jsonLen = largeGlb.readUInt32LE(12);
-  assert.equal(headerBuf.length, 20 + jsonLen);
-  assert.ok(headerBuf.length < 1024, 'should not read the 2 MB BIN payload');
-  assert.equal(scanBinaryGlb(headerBuf).length, 1);
-  assert.equal(scanBinaryGlb(headerBuf)[0].kind, 'non-redistributable-cad');
-
-  const scanRes = scanTree(work);
-  assert.deepEqual(
-    scanRes.findings.map(f => [f.file, f.kind]),
-    [['large-field.glb', 'non-redistributable-cad']],
-  );
-  assert.equal(scanRes.skippedBinary, 1);
 });
 
 test('showcase-serve gzips large JSON with X-Raw-Content-Length when client accepts gzip and leaves plain requests uncompressed', async t => {

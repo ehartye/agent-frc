@@ -220,6 +220,35 @@
     return JSON.parse(new TextDecoder().decode(raw));
   }
 
+  async function decodeGlbBytes(bytes) {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (u8.length >= 2 && u8[0] === 0x1f && u8[1] === 0x8b) {
+      if (typeof DecompressionStream === 'undefined') throw Error('Browser lacks DecompressionStream for .glb.gz');
+      const stream = new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'));
+      return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    return u8;
+  }
+
+  async function fetchFieldGlbWithFallback(run, manifest, validCadSha, { signal, onProgress } = {}) {
+    const candidates = [
+      run?.fieldGlb ? assetUrl(run.fieldGlb) : (manifest?.fieldGlb ? assetUrl(manifest.fieldGlb) : null),
+      validCadSha ? '../../field-cache/' + validCadSha + '/viewer-field.glb.gz' : null,
+      validCadSha ? './field-cache/' + validCadSha + '/viewer-field.glb.gz' : null,
+      validCadSha ? '/__field-cache/' + validCadSha + '/viewer-field.glb' : null,
+    ].filter(Boolean);
+    const urls = [...new Set(candidates)];
+    for (const url of urls) {
+      try {
+        const res = await fetchBytesWithProgress(url, { signal, onProgress });
+        if (res && res.ok && res.bytes && res.bytes.length >= 20) return res;
+      } catch (err) {
+        if (err?.name === 'AbortError') throw err;
+      }
+    }
+    return null;
+  }
+
   async function fetchTraceWithFallback(tracePath, { signal, onProgress } = {}) {
     const primary = await fetchBytesWithProgress(assetUrl(tracePath), { signal, onProgress });
     if (primary.ok || !String(tracePath || '').endsWith('.trace.json.gz')) {
@@ -3764,10 +3793,7 @@
           if (err?.name === 'AbortError') throw err;
           return null;
         }) : Promise.resolve(null),
-        needGlbFetch ? fetchBytesWithProgress('/__field-cache/' + validCadSha + '/viewer-field.glb', { signal, onProgress: reportStream(2) }).catch(err => {
-          if (err?.name === 'AbortError') throw err;
-          return null;
-        }) : Promise.resolve(null),
+        needGlbFetch ? fetchFieldGlbWithFallback(run, manifest, validCadSha, { signal, onProgress: reportStream(2) }) : Promise.resolve(null),
       ]);
       if (seq !== activeLoadSeq || signal?.aborted) return;
       if (!traceRes.ok) throw Error(`HTTP ${traceRes.status} loading ${run.trace}`);
@@ -3801,7 +3827,8 @@
           activeFieldGlb = fieldGlbCache.get(validCadSha);
         } else if (glbRes && glbRes.ok && glbRes.bytes) {
           try {
-            const ab = glbRes.bytes.buffer.slice(glbRes.bytes.byteOffset, glbRes.bytes.byteOffset + glbRes.bytes.byteLength);
+            const rawGlb = await decodeGlbBytes(glbRes.bytes);
+            const ab = rawGlb.buffer.slice(rawGlb.byteOffset, rawGlb.byteOffset + rawGlb.byteLength);
             const parsed = parseFieldGlb(ab, trace.viewerMeshes);
             activeFieldGlb = uploadFieldGlb(parsed);
             fieldGlbCache.set(validCadSha, activeFieldGlb);
@@ -4235,6 +4262,8 @@
     rayHitsAabb,
     expectedDecodedBytes,
     decodeTraceBytes,
+    decodeGlbBytes,
+    fetchFieldGlbWithFallback,
     fetchTraceWithFallback,
     formatTransferProgress,
     humanizeStudyId,

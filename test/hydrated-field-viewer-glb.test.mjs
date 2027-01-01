@@ -4,11 +4,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { buildConceptShowcase } from '../scripts/concept-showcase.mjs';
+import { unlinkedAdvice } from '../scripts/published-content.mjs';
 import { resolveKernelCliPython } from '../scripts/game-runtime.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -464,4 +466,90 @@ test('buildConceptShowcase refreshes replays/index.html and replays/replay.js on
   assert.equal(readFileSync(path.join(replaysDir, 'replay.js'), 'utf8'), readFileSync(path.join(tplDir, 'replay.js'), 'utf8'));
   assert.equal(readFileSync(path.join(replaysDir, 'replay.css'), 'utf8'), readFileSync(path.join(tplDir, 'replay.css'), 'utf8'));
   assert.equal(readFileSync(path.join(replaysDir, 'index.html'), 'utf8'), readFileSync(path.join(tplDir, 'index.html'), 'utf8'));
+});
+
+test('decodeGlbBytes decompresses gzipped .glb.gz bytes and passes raw .glb bytes unchanged into parseFieldGlb', async () => {
+  const { gzipSync } = await import('node:zlib');
+  await import('../templates/concept-replay/replay.js');
+  const { decodeGlbBytes, parseFieldGlb } = globalThis.__conceptReplayHelpers || {};
+  assert.equal(typeof decodeGlbBytes, 'function', 'decodeGlbBytes must be exposed on globalThis.__conceptReplayHelpers');
+
+  const rawAb = buildSyntheticGlb([
+    {
+      name: 'thing.goal-structure_blue_1',
+      positions: [0, 0, 0, 1, 0, 0, 0, 1, 1.5],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+  ]);
+  const rawU8 = new Uint8Array(rawAb);
+  const gzU8 = new Uint8Array(gzipSync(rawU8, { level: 6 }));
+  assert.equal(gzU8[0], 0x1f);
+  assert.equal(gzU8[1], 0x8b);
+
+  const decodedFromGz = await decodeGlbBytes(gzU8);
+  assert.deepEqual(Array.from(decodedFromGz), Array.from(rawU8));
+  const parsedGz = parseFieldGlb(decodedFromGz.buffer.slice(decodedFromGz.byteOffset, decodedFromGz.byteOffset + decodedFromGz.byteLength), []);
+  assert.ok(parsedGz.coveredKeys.has('thing.goal-structure blue 1'));
+
+  const decodedRaw = await decodeGlbBytes(rawU8);
+  assert.equal(decodedRaw, rawU8, 'raw .glb bytes must pass through unchanged');
+  const parsedRaw = parseFieldGlb(decodedRaw.buffer.slice(decodedRaw.byteOffset, decodedRaw.byteOffset + decodedRaw.byteLength), []);
+  assert.ok(parsedRaw.coveredKeys.has('thing.goal-structure blue 1'));
+});
+
+test('buildConceptShowcase stages field-cache/<sha>/viewer-field.glb.gz from FRC_FIELD_CACHE, stamps manifest.fieldGlb, and unlinkedAdvice reports 0 unlinked files', t => {
+  const work = mkdtempSync(path.join(tmpdir(), 'showcase-stage-glb-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+
+  const sha = 'd'.repeat(64);
+  const rawGlb = Buffer.from(buildSyntheticGlb([
+    {
+      name: 'thing.goal-structure_blue_1',
+      positions: [0, 0, 0, 1, 0, 0, 0, 1, 1.5],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+  ]));
+  const cacheRoot = path.join(work, 'cache');
+  mkdirSync(path.join(cacheRoot, sha), { recursive: true });
+  writeFileSync(path.join(cacheRoot, sha, 'viewer-field.glb'), rawGlb);
+
+  const srcReplays = path.join(work, 'src-replays');
+  mkdirSync(srcReplays, { recursive: true });
+  writeFileSync(path.join(srcReplays, 'manifest.json'), JSON.stringify({
+    seasonLabel: 'Synthetic',
+    fieldCadSha256: sha,
+    runs: [],
+  }, null, 2));
+
+  const siteDir = path.join(work, 'docs');
+  const conceptDir = path.join(siteDir, 'concept');
+  mkdirSync(siteDir, { recursive: true });
+  writeFileSync(path.join(siteDir, 'index.html'), '<!doctype html><a href="concept/index.html">Concept</a>');
+
+  const prevEnv = process.env.FRC_FIELD_CACHE;
+  process.env.FRC_FIELD_CACHE = cacheRoot;
+  try {
+    buildConceptShowcase({ replaysDir: srcReplays, outDir: conceptDir, title: 'Synthetic Showcase' });
+  } finally {
+    if (prevEnv === undefined) delete process.env.FRC_FIELD_CACHE;
+    else process.env.FRC_FIELD_CACHE = prevEnv;
+  }
+
+  const stagedGz = path.join(siteDir, 'field-cache', sha, 'viewer-field.glb.gz');
+  assert.equal(existsSync(stagedGz), true, 'viewer-field.glb.gz must be staged under <siteRoot>/field-cache/<sha>/');
+  const gzBytes = readFileSync(stagedGz);
+  assert.equal(gzBytes[0], 0x1f);
+  assert.equal(gzBytes[1], 0x8b);
+  assert.equal(gzBytes.readUInt32LE(4), 0, 'gzip mtime must be zeroed for deterministic builds');
+  assert.equal(gzBytes[9], 255, 'gzip OS byte must be 255 (unknown)');
+  assert.deepEqual(gunzipSync(gzBytes), rawGlb);
+
+  const manifest = JSON.parse(readFileSync(path.join(conceptDir, 'replays', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.fieldGlb, `../../field-cache/${sha}/viewer-field.glb.gz`);
+
+  // Verify published-content.mjs follows manifest.fieldGlb -> docs/field-cache/<sha>/viewer-field.glb.gz
+  const advice = unlinkedAdvice(work, 'docs');
+  assert.deepEqual(advice, []);
 });
