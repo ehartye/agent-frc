@@ -70,3 +70,59 @@ test('incomplete pairs, invented families and unsupported preliminary selections
   run.next(reply('unaided', 'slide'));
   assert.throws(() => run.next(reply('assisted', 'slide')), /evidence/);
 });
+
+function warned() {
+  const report = fixture();
+  report.mechanismTypes = ['guided-elevator','cascade-elevator','continuous-elevator'];
+  const c = report.cases[0];
+  Object.assign(c,{job:'elevator',task:{lift_m:1,shape:'box',mass_kg:1},tolerances:{lift_m:0.1},
+    eligible:2,comparable:0,guidanceOnly:1,familyCoverage:{
+      'guided-elevator':2,'continuous-elevator':0,'cascade-elevator':1}});
+  const first = c.rankings.piece[0];
+  Object.assign(first,{types:['guided-elevator'],missing:['mass_kg'],outside:['lift_m'],
+    comparisons:{shape:{target:'box',actual:'box',score:1,basis:'context',sources},
+      lift_m:{target:1,actual:0.7,score:0.25,tolerance:0.1,within:false,basis:['measurement'],sources,notes:'secret'}}});
+  const other = {...first,id:'8997-earlier',season:8997,types:['guided-elevator','cascade-elevator']};
+  c.rigging = {'cascade-elevator':other};
+  c.familyExamples = {'cascade-elevator':structuredClone(other)};
+  c.references = [{id:other.id,season:other.season,metric:'lift-travel',value:12,unit:'in',
+    text:'Up to nominal travel',sources,notes:'secret'}];
+  return report;
+}
+
+test('separate conflict, missing value, tagged rigging and unmeasured reports before scoring', () => {
+  const run = trial(warned());
+  assert.doesNotMatch(JSON.stringify(run.next().value),/compatibility|8997|8998|secret/);
+  const brief = run.next(reply('unaided','guided-elevator')).value;
+  assert.doesNotMatch(JSON.stringify(brief),/secret|hidden|outcome|prediction/);
+  const {examples,compatibility:c} = brief.cases[0];
+  assert.equal(examples.length,1);
+  assert.deepEqual(c.leads[0].unknown,['mass_kg']);
+  assert.deepEqual(c.leads[0].conflicts,['lift_m']);
+  assert.equal(c.leads[0].rigging,'unknown');
+  assert.deepEqual(c.absent,['continuous-elevator']);
+  assert.equal(c.guidanceOnly,1);
+  assert.equal(c.reportedOnly[0].unit,'in');
+  assert.deepEqual(c.alternativesByFamily[0].jobFamilies,['cascade-elevator']);
+  assert.equal(c.riggingExamples[0].season,8997);
+  assert.match(c.counterTest,/skew/);
+  assert.match(c.caution,/Research only/);
+});
+
+test('reject future, mismatched and uncited secondary evidence before projecting a prompt', () => {
+  for (const corrupt of [
+    c => c.references[0].season = c.before, c => c.references[0].sources = ['file:///private'],
+    c => c.rigging['cascade-elevator'].id = '9000-future',
+    c => c.familyExamples['cascade-elevator'].types = ['guided-elevator'],
+    c => c.familyExamples['cascade-elevator'].comparisons.shape.sources = [],
+    c => c.familyCoverage.secret = 1, c => c.guidanceOnly = 4,
+    c => c.rankings.piece[0].comparisons.lift_m.within = true,
+    c => c.rankings.piece[0].comparisons.shape.score = 0,
+    c => c.rankings.piece[0].outside = [], c => c.rankings.piece[0].missing = [],
+    c => c.rankings.piece[0].sources = ['https://user@example.org']
+  ]) {
+    const report = warned();
+    corrupt(report.cases[0]);
+    assert.throws(() => trial(report).next());
+  }
+});

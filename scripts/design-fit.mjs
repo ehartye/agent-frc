@@ -1,3 +1,4 @@
+import {compatibility} from './compatibility.mjs';
 import {checkEvidence,kinds} from './value-evidence.mjs';
 import {inspect,appendRecord,markdown} from "./engineering.mjs";
 import {integrate,proposal} from './robot.mjs';
@@ -261,13 +262,22 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
   const child = run('python',['-B','-X','utf8',provider,'fit','--json'],
     {input:JSON.stringify(request),encoding:'utf8',timeout:45000,windowsHide:true,maxBuffer:4*1024*1024});
   if (child.error || child.status !== 0) return gap('Provider unavailable or request rejected. Check Python, fit support and input units.');
-  let result,coverage;
+  let result,coverage,checks;
   try {
     result = JSON.parse(child.stdout);
     if (!validResponse(result,request)) throw Error();
-    coverage = result.matches.map(row => ({
+    // Secondary references lack the fact-level proof required by a filtered request.
+    const {rigging,family_examples:familyExamples} = result;
+    checks = compatibility(request,result.matches,{
+      familyCoverage:result.family_coverage, guidanceOnly:result.guidance_only,
+      comparable:result.comparable, ...(!request.evidence && {rigging,familyExamples})
+    });
+    // Expose secondary examples only through the checked projection.
+    delete result.rigging;
+    delete result.family_examples;
+    coverage = result.matches.map((row,i) => ({
       id:row.id, compared:Object.keys(row.comparisons).length, requested:Object.keys(request.task).length,
-      evidence:row.missing.length || ['D','E'].includes(row.grade) ? 'lead' : 'inspect sources'
+      evidence:checks.leads[i].conflicts.length || row.missing.length || ['D','E'].includes(row.grade) ? 'lead' : 'inspect sources'
     }));
   } catch {
     return gap('Invalid provider response. Check request identity, envelope, scope and citations.');
@@ -287,7 +297,7 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
     base.search.advisory = 'These leads share task properties only. Verify hardware and measure loaded performance independently.';
   }
   const comparison = trade && compareTrade(request,trade,result.envelope.samples);
-  return {...base,status:'review',coverage,result,...(comparison && {comparison}),
+  return {...base,status:'review',coverage,compatibility:checks,result,...(comparison && {comparison}),
     ...(!result.matches.length && {historyGap:'No cited task comparisons. Test independently.'})};
 }
 
@@ -501,7 +511,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const [stage,file,extra,...rest] = process.argv.slice(2);
     if (stage==='capabilities' && !file) console.log(JSON.stringify({
       version:read(new URL('../plugin.json',import.meta.url)).version,
-      supports:['guided-project/v1','concept-revision','shortlist','template','recover','value-evidence']
+      supports:['guided-project/v1','concept-revision','shortlist','template','recover','value-evidence','compatibility']
     }));
     else if (stage === '--help') console.log(usage);
     else {

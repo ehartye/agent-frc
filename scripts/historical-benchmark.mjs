@@ -1,4 +1,5 @@
 // A facilitator owns the report. Reviewers see only the two projected briefs.
+import {compatibility, cited} from './compatibility.mjs';
 import {readFileSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
@@ -25,7 +26,7 @@ function brief({id, season, before, job, piece, constraint, task, tolerances = {
 
 function sourced({id, sources, types}, season, vocabulary) {
   requireThat(year(season) && text(id) && id.startsWith(season + '-') &&
-    Array.isArray(sources) && sources.length && sources.every(url => text(url) && /^https?:\/\//.test(url) && URL.canParse(url)) &&
+    Array.isArray(sources) && sources.length && sources.every(cited) &&
     Array.isArray(types) && types.every(type => vocabulary.includes(type)), 'Invalid evidence');
   return {id, season, sources, types};
 }
@@ -56,6 +57,7 @@ function compare(rows, stage) {
     const hits = choices.filter(hit).length;
     return {hits, rate: hits / count,
       brier: choices.reduce((sum, c) => sum + (confidence(c) - Number(hit(c))) ** 2, 0) / count,
+      confident: choices.filter(c => confidence(c) >= 0.8).length,
       confidentMisses: choices.filter(c => confidence(c) >= 0.8 && !hit(c)).length};
   }
   const unaided = metrics('unaided'), assisted = metrics('assisted');
@@ -74,11 +76,13 @@ export function* trial(report) {
   const assisted = prompts.map((prompt, i) => {
     const examples = cases[i].rankings?.piece;
     requireThat(Array.isArray(examples) && examples.length <= 5, 'Invalid piece ranking');
-    return {...prompt, examples: examples.map(example => {
+    const checked = examples.map(example => {
       requireThat(example.season < prompt.before, 'Example violates exclusive cutoff');
       requireThat(text(example.name), 'Invalid example name');
       return {...sourced(example, example.season, mechanismTypes), name: example.name};
-    })};
+    });
+    return {...prompt, examples:checked, compatibility:compatibility(
+      {...prompt,mechanism:prompt.job},examples,cases[i],mechanismTypes)};
   });
   const unaidedChoices = decisions(yield {arm: 'unaided', mechanismTypes, cases: prompts}, 'unaided', cases, mechanismTypes);
   const assistedChoices = decisions(yield {arm: 'assisted', mechanismTypes, cases: assisted}, 'assisted', cases, mechanismTypes);

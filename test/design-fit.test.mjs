@@ -305,7 +305,43 @@ test('every named metric needs matching evidence and a task comparison must use 
   }));
   const both = {'shot-distance':[distance],'launch-speed':[speed]};
   assert.equal(compare([distance],both).status,'review');
+  const scoped = review('conceptual',{...plan,request},undefined,provider,mock(r=>{
+    r.matches = [];
+    r.family_examples = {'flywheel-launcher':{id:'unchecked'}};
+  }));
+  assert.equal(scoped.status,'review');
+  assert.doesNotMatch(JSON.stringify(scoped),/unchecked/);
   assert.equal(compare([distance],{'shot-distance':[distance]}).status,'gap');
   for (const change of [{evidence:'command'},{value_si_or_deg:3},{fact:{...sample.fact,sources:[]}}])
     assert.equal(compare([{...distance,...change}],both).status,'gap');
+});
+
+test('both design stages recompute warnings and never inherit stale or out-of-scope alternatives', () => {
+  const concept = review('conceptual',plan,undefined,provider,mock());
+  assert.equal(concept.compatibility.familyCoverage,null);
+  assert.deepEqual(concept.compatibility.leads[0].unknown,['diameter_mm','approach_m_s']);
+  concept.compatibility.counterTest = 'untrusted';
+  const response = (change = () => {}) => mock(r => {
+    const row = r.matches[0];
+    const evidence = {basis:'source',sources:row.sources};
+    Object.assign(row,{types:['roller-contact'],outside:['diameter_mm'],missing:['approach_m_s']});
+    Object.assign(row.comparisons.shape,evidence);
+    row.comparisons.diameter_mm = {...evidence,target:105,actual:140,tolerance:10.5,within:false,score:0.23};
+    r.comparable = 0;
+    r.family_coverage = {'jaw-gripper':1,'roller-contact':1};
+    r.family_examples = {'jaw-gripper':{...row,id:'2998-jaw',season:2998,types:['jaw-gripper']}};
+    change(r);
+  });
+  const sized = review('preliminary',concept,refinement,provider,response());
+  assert.match(sized.compatibility.counterTest,/pickup/);
+  assert.deepEqual(sized.compatibility.leads[0].conflicts,['diameter_mm']);
+  assert.equal(sized.compatibility.alternativesByFamily[0].id,'2998-jaw');
+  assert.equal(sized.coverage[0].evidence,'lead');
+  assert.equal(sized.result.family_examples,undefined);
+  for (const change of [
+    r => r.family_examples['jaw-gripper'].season = 3000,
+    r => r.family_examples['jaw-gripper'].sources = ['javascript:bad'],
+    r => r.matches[0].comparisons.diameter_mm.tolerance = 100,
+    r => r.rigging = {'continuous-elevator':r.matches[0]}
+  ]) assert.equal(review('preliminary',concept,refinement,provider,response(change)).status,'gap');
 });
