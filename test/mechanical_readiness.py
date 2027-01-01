@@ -528,7 +528,7 @@ class Readiness(unittest.TestCase):
         self.assertEqual([r["worldCommonMm3"] for r in group["observations"]], [1., 0.])
         self.assertAlmostEqual(group["referenceCommonMm3"], 1.)
         self.assertTrue(group["referenceTopologyValid"])
-        with patch("component_shape.boolean_measure", side_effect=ValueError("reference kernel unresolved")):
+        with patch("solid_primitives.boolean_measure", side_effect=ValueError("reference kernel unresolved")):
             group, = repeated_interface_disagreements(shapes, rows)
         self.assertIn("unresolved", group["referenceError"])
         self.assertEqual(rows[1][3], 0.)
@@ -714,7 +714,7 @@ class Readiness(unittest.TestCase):
         axes=[{"pair":["guide","shoe"],"axesWorld":[normal]}]
         clear=placed(1.6)
         with patch("showcase_contacts.load_solids",return_value=(clear,[])):
-            with patch("component_shape.boolean_measure",side_effect=AssertionError("unexpected common")):
+            with patch("solid_primitives.boolean_measure",side_effect=AssertionError("unexpected common")):
                 scan=measure(self.root,.01,[],volumes=True,separation_axes=axes)
                 actual=measure(self.root,.01,[("guide","shoe")],volumes=True,separation_axes=axes)
         pair,=scan["pairs"]
@@ -741,14 +741,14 @@ class Readiness(unittest.TestCase):
             direct=measure(self.root,0,[],volumes=True)
             self.assertAlmostEqual(direct["pairs"][0][3],1.)
             for value,valid in [(0.,False),(1.,False),(9.,True)]:
-                with self.subTest(value=value,valid=valid), patch("component_shape.boolean_measure",return_value=(value,valid)) as query:
+                with self.subTest(value=value,valid=valid), patch("solid_primitives.boolean_measure",return_value=(value,valid)) as query:
                     result=measure(self.root,0,[],volumes=True)
                     query.assert_called_once()
                     self.assertIsNone(result["pairs"][0][3])
                     observation,=result["unresolvedIntersections"]
                     self.assertEqual(observation["rawCommonMm3"],value)
                     self.assertEqual(observation["topologyValid"],valid)
-            with patch("component_shape.boolean_measure",side_effect=ValueError("kernel unresolved")):
+            with patch("solid_primitives.boolean_measure",side_effect=ValueError("kernel unresolved")):
                 result=measure(self.root,0,[],volumes=True)
                 self.assertIsNone(result["unresolvedIntersections"][0]["rawCommonMm3"])
 

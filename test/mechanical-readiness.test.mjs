@@ -10,6 +10,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test,{describe} from 'node:test';
 import {promisify} from 'node:util';
+import {resolveKernelCliPython} from '../scripts/game-runtime.mjs';
 
 const run=promisify(execFile);
 
@@ -17,7 +18,7 @@ const run=promisify(execFile);
 //   npm test -- mechanical-readiness --name FreePath
 // The classes and their test counts come from the Python file itself, so a new class or test is picked up without a change here.
 const portable=process.env.FRC_TEST_PROFILE==='portable';
-const py=process.env.PYTHON ?? (process.platform==='win32'?'python':'python3');
+const py=process.env.PYTHON ?? resolveKernelCliPython();
 const hub=fileURLToPath(new URL('./mechanical_readiness.py',import.meta.url));
 const classes=portable?{}:JSON.parse(execFileSync(py,[hub,'--list'],{encoding:'utf8'}).trim().split(/\r?\n/).at(-1));
 const atOnce=Number(process.env.FRC_TEST_JOBS)||Math.max(1,Math.floor(availableParallelism()/2));

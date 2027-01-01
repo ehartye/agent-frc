@@ -105,7 +105,7 @@ class MissionBoundaries(unittest.TestCase):
                   volumeToleranceMm3=1e-5,boundaryReserveMm=.001,interiorPointsMm=[[5,5,5]],
                   partitions=[dict(subject="stock",frame="installed",originMm=[4,5,0],
                                    direction=[0,0,1],innerRadiusMm=1,outerRadiusMm=2,lengthMm=4)])
-        with patch("component_shape.boolean_measure",return_value=(0.,True)):
+        with patch("solid_primitives.boolean_measure",return_value=(0.,True)):
             unbounded=measure(shapes,case)
             self.assertEqual(unbounded["status"],"open")
             self.assertEqual(unbounded["directCommonMm3"],0.)
@@ -143,7 +143,7 @@ class MissionBoundaries(unittest.TestCase):
         self.assertAlmostEqual(actual["directCommonMm3"],400.)
         self.assertAlmostEqual(actual["commonUpperBoundMm3"],1000.-4*3.141592653589793*2.999**3/3)
         self.assertEqual(len(actual["excludedMaterial"]["stock"]["disjointBalls"]),1)
-        with patch("component_shape.boolean_measure",return_value=(999.,True)):
+        with patch("solid_primitives.boolean_measure",return_value=(999.,True)):
             suspect=measure(shapes,dict(case,pair=["mate","stock"]))
             self.assertEqual(suspect["status"],"open")
             self.assertFalse(suspect["numericallyConsistent"])

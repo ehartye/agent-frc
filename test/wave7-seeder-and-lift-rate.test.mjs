@@ -270,3 +270,145 @@ finally:
   assert.equal(data.count, 4);
   assert.deepEqual(data.ranks, [1, 2, 3, 4]);
 });
+
+test('seed_cast discovers MATCH_START Requirement zones and indexes shared NONE detectors',
+  { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Run the CAD kernel checks at the qualified station' }, () => {
+  // Catches dropped shared-detector sensorKey wiring or hardcoded starting zones ignoring MATCH_START rules.
+  const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const pyCode = `
+import json, sys
+from types import SimpleNamespace
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
+import seed_cast
+from game_model import Requirement
+from game_model.scoring import Copy, InZone
+from game_model.vocab import Alliance, Side, Stage, ThingKind, ZoneTest
+from game_model.geometry_types import GeometryKind
+
+robot_actor = SimpleNamespace(id="thing.robot", kind=ThingKind.ROBOT)
+bumper_part = SimpleNamespace(id="thing.bumpers", kind=ThingKind.ROBOT_PART)
+pad_a = SimpleNamespace(id="zone.pad-alpha")
+pad_b = SimpleNamespace(id="zone.pad-beta")
+bump_z = SimpleNamespace(id="zone.bumper-zone")
+neg_z = SimpleNamespace(id="zone.keep-out")
+
+def make_copy(of, side):
+    obj = object.__new__(Copy)
+    object.__setattr__(obj, "of", of)
+    object.__setattr__(obj, "side", side)
+    return obj
+
+def make_in_zone(part, test, zones):
+    obj = object.__new__(InZone)
+    object.__setattr__(obj, "robot", SimpleNamespace())
+    object.__setattr__(obj, "part", part)
+    object.__setattr__(obj, "test", test)
+    object.__setattr__(obj, "zones", zones)
+    return obj
+
+req_ok = SimpleNamespace(
+    when=(Stage.MATCH_START,),
+    actor=robot_actor,
+    demands=(
+        make_in_zone(robot_actor, ZoneTest.ENTIRELY_IN, (make_copy(pad_a, Side.OWN), pad_b)),
+        make_in_zone(bumper_part, ZoneTest.ENTIRELY_IN, (bump_z,)),
+        make_in_zone(robot_actor, ZoneTest.NOT_IN, (neg_z,)),
+    ),
+)
+class FakeSeason:
+    def of_type(self, cls):
+        if cls is Requirement:
+            return (req_ok,)
+        return ()
+
+zones = sorted(seed_cast._discover_match_start_zone_ids(FakeSeason()))
+fallback_zones = sorted(seed_cast._discover_match_start_zone_ids(SimpleNamespace(of_type=lambda cls: ())))
+
+# Verify shared detector indexing & BLUE alliance start side (+x) inside discovered zone.pad-alpha.
+class FakePiece:
+    def __init__(self, plan, band=(0.0, 0.05)):
+        self.plan = plan
+        self.band = band
+
+def rect(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+class FakeField:
+    boundary = rect(-8.0, -4.0, 8.0, 4.0)
+    items = (
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="zone.pad-alpha", alliance=Alliance.BLUE, copy=1, pieces=(FakePiece(rect(3.0, -2.5, 5.5, 2.5)),)),
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="zone.pad-alpha", alliance=Alliance.RED, copy=1, pieces=(FakePiece(rect(-5.5, -2.5, -3.0, 2.5)),)),
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="zone.alliance-area", alliance=Alliance.BLUE, copy=1, pieces=(FakePiece(rect(6.0, -3.5, 7.8, 3.5)),)),
+        SimpleNamespace(kind=GeometryKind.OPENING, of="thing.shared-entry", alliance=None, copy=1, center=(0.0, 0.0, 2.5), outline=(), through=(0.0, 0.0, -1.0), pieces=()),
+        SimpleNamespace(kind=GeometryKind.OPENING, of="thing.shared-sensor", alliance=None, copy=1, center=(0.0, 0.0, 1.8), outline=(), through=(0.0, 0.0, -1.0), pieces=()),
+    )
+
+import frc_design_kernel.trials.spatial_oracle as so
+import frc_design_kernel.trials.concept_geometry as cg
+from frc_design_kernel.trials.concept_spec import ScoringTargetSpec
+
+orig_roles = seed_cast.__dict__.get("passage_stage_roles")
+orig_disc = so.discover_scoring_targets_from_field
+orig_poly = cg.extract_polygon_obstacles
+import game_model.referee as gm_ref
+orig_ref = gm_ref.passage_stage_roles
+
+def fake_roles(season, key, geometry=None):
+    if key.startswith("thing.shared-entry "):
+        return {"stages": [{"role": "ENTRY", "assembly": "shared-goal"}]}
+    if key.startswith("thing.shared-sensor "):
+        return {"stages": [{"role": "DETECTOR", "assembly": "shared-goal"}]}
+    return {"stages": []}
+
+def fake_discover(season, field, graph=None):
+    return (
+        ScoringTargetSpec(alliance="BLUE", opening_key="thing.shared-entry none 1", center_xyz=(0.0, 0.0, 2.5), shoot_xy=(2.2, 0.0)),
+        ScoringTargetSpec(alliance="RED", opening_key="thing.shared-entry none 1", center_xyz=(0.0, 0.0, 2.5), shoot_xy=(-2.2, 0.0)),
+    )
+
+import frc_design_kernel.trials.concept_field as cf
+import frc_design_kernel.trials.concept_endgame as ceg
+orig_guards = cf.extract_launch_zone_guards
+orig_eg = ceg.discover_endgame_targets
+orig_sup = cg.extract_season_supplies
+orig_after = getattr(cg, "intuit_after_score_by_opening", None)
+import frc_design_kernel.trials.concept_human_transport as cht
+orig_cht_after = cht.intuit_after_score_by_opening
+cf.extract_launch_zone_guards = lambda s, f: {}
+ceg.discover_endgame_targets = lambda s, f: {}
+cg.extract_season_supplies = lambda s, f: {"staffed_supplies": ()}
+cht.intuit_after_score_by_opening = lambda s, f, sup: {}
+gm_ref.passage_stage_roles = fake_roles
+so.discover_scoring_targets_from_field = fake_discover
+try:
+    built = seed_cast.build_starter_scenario_and_graph("synthetic", FakeSeason(), FakeField(), {"clock": {"robots_per_alliance": {"si": 2}}}, ["zone.pad-alpha blue 1"])
+finally:
+    cf.extract_launch_zone_guards = orig_guards
+    ceg.discover_endgame_targets = orig_eg
+    cg.extract_season_supplies = orig_sup
+    cht.intuit_after_score_by_opening = orig_cht_after
+    gm_ref.passage_stage_roles = orig_ref
+    so.discover_scoring_targets_from_field = orig_disc
+
+sc = built["scenario.json"]
+blue_xs = [r["startXY"][0] for r in sc["robots"] if r["alliance"] == "BLUE"]
+red_xs = [r["startXY"][0] for r in sc["robots"] if r["alliance"] == "RED"]
+print(json.dumps({
+    "zones": zones,
+    "fallbackZones": fallback_zones,
+    "blueSensor": sc["scoringTargets"]["BLUE"].get("sensorKey"),
+    "redSensor": sc["scoringTargets"]["RED"].get("sensorKey"),
+    "blueXs": blue_xs,
+    "redXs": red_xs,
+}))
+`;
+  const res = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const data = JSON.parse(res.stdout);
+  assert.deepEqual(data.zones, ['zone.pad-alpha', 'zone.pad-beta']);
+  assert.deepEqual(data.fallbackZones, ['zone.robot-starting-line', 'zone.robot-starting-zone']);
+  assert.equal(data.blueSensor, 'thing.shared-sensor none 1');
+  assert.equal(data.redSensor, 'thing.shared-sensor none 1');
+  assert.ok(data.blueXs.every(x => x >= 3.0 && x <= 5.5), `BLUE starts must lie inside discovered zone.pad-alpha: ${data.blueXs}`);
+  assert.ok(data.redXs.every(x => x <= -3.0 && x >= -5.5), `RED starts must lie inside discovered zone.pad-alpha: ${data.redXs}`);
+});
