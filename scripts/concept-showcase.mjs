@@ -5,7 +5,7 @@
 // kickoff/concept-selection.json (agent-frc/concept-selection@1) is recorded.
 import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {BRAND_ICON, BRAND_MARK} from './brand-mark.mjs';
 import {inlineThemeFonts} from './theme-fonts.mjs';
 import {resultsPage} from './concept-results-page.mjs';
@@ -1208,6 +1208,11 @@ export function buildConceptShowcase({
     const mPath = path.join(dstReplays, 'manifest.json');
     if (existsSync(mPath)) {
       manifest = JSON.parse(readFileSync(mPath, 'utf8'));
+      const replayTplDir = fileURLToPath(new URL('../templates/concept-replay', import.meta.url));
+      for (const asset of ['index.html', 'replay.css', 'replay.js']) {
+        const srcAsset = path.join(replayTplDir, asset);
+        if (existsSync(srcAsset)) cpSync(srcAsset, path.join(dstReplays, asset));
+      }
     }
   }
 

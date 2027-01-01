@@ -542,8 +542,23 @@
 
   function canonicalAllianceToken(raw) {
     const tok = String(raw ?? '').trim().toLowerCase();
-    if (!tok || tok === 'not_applicable' || tok === 'na' || tok === 'null' || tok === 'undefined') return 'none';
+    if (!tok || tok === 'neutral' || tok === 'not_applicable' || tok === 'na' || tok === 'null' || tok === 'undefined') return 'none';
     return tok;
+  }
+
+  function bareWorldThing(raw) {
+    return String(raw ?? '').trim().toLowerCase().replace(/^(?:thing|zone)\./, '');
+  }
+
+  function shouldSkipWorldMesh(m, coveredKeys, coveredThingSides) {
+    if (m?.body !== 'world') return true;
+    const bareThing = bareWorldThing(m?.thing || m?.name);
+    if (String(m?.kind || '').toLowerCase() === 'carpet' || bareThing === 'carpet') return true;
+    const alTok = canonicalAllianceToken(m?.alliance);
+    const hasSpaceName = String(m?.name || '').includes(' ');
+    if (coveredKeys && (coveredKeys.has(normalizeWorldItemKey(m)) || (bareThing && !hasSpaceName && coveredKeys.has(`${bareThing} ${alTok} 1`)))) return true;
+    if (coveredThingSides && !hasSpaceName && (coveredThingSides.has(normalizeWorldThingSide(m)) || (bareThing && coveredThingSides.has(`${bareThing} ${alTok}`)))) return true;
+    return false;
   }
 
   function normalizeWorldItemKey(m) {
@@ -636,9 +651,13 @@
         ofName = m[1];
         al = canonicalAllianceToken(m[2]);
         const copy = m[3];
-        itemKey = `${ofName.toLowerCase()} ${al} ${copy}`;
+        const ofLower = ofName.toLowerCase();
+        const bareOf = bareWorldThing(ofLower);
+        itemKey = `${ofLower} ${al} ${copy}`;
         coveredKeys.add(itemKey);
-        coveredThingSides.add(`${ofName.toLowerCase()} ${al}`);
+        coveredKeys.add(`${bareOf} ${al} ${copy}`);
+        coveredThingSides.add(`${ofLower} ${al}`);
+        coveredThingSides.add(`${bareOf} ${al}`);
       }
       const ofLower = ofName.toLowerCase();
       const isCarpet = ofLower.includes('carpet') || ofLower.endsWith('.floor');
@@ -1630,9 +1649,7 @@
     const coveredKeys = activeFieldGlb?.coveredKeys || null;
     const coveredThingSides = activeFieldGlb?.coveredThingSides || null;
     for (const m of trace.viewerMeshes || []) {
-      if (m.body !== 'world') continue;
-      if (coveredKeys && coveredKeys.has(normalizeWorldItemKey(m))) continue;
-      if (coveredThingSides && !String(m?.name || '').includes(' ') && coveredThingSides.has(normalizeWorldThingSide(m))) continue;
+      if (shouldSkipWorldMesh(m, coveredKeys, coveredThingSides)) continue;
       const key = classifyWorldGroup(m);
       let span = null;
       if (Boolean(m.traversable) && Array.isArray(m.plan) && Array.isArray(m.band)) {
@@ -4195,6 +4212,9 @@
     buildRampPrismMesh,
     classifyWorldGroup,
     parseFieldGlb,
+    canonicalAllianceToken,
+    bareWorldThing,
+    shouldSkipWorldMesh,
     lookupScoreTimeline,
     lookupRankingPointsTimeline,
     formatClimbBadges,

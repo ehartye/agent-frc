@@ -3,9 +3,13 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildConceptShowcase } from '../scripts/concept-showcase.mjs';
+import { resolveKernelCliPython } from '../scripts/game-runtime.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const REPLAY_JS_PATH = path.join(ROOT, 'templates', 'concept-replay', 'replay.js');
@@ -374,4 +378,90 @@ test('replay.js scales maxJumpM by frameDt in buildInterpolatedFrame and filters
   const fallbackMatch = src.match(/function\s+drawFallback2D\s*\([^)]*\)\s*\{[\s\S]*?\n  \}/);
   assert.ok(fallbackMatch, 'drawFallback2D must exist in replay.js');
   assert.match(fallbackMatch[0], /<\s*-0\.5/, 'drawFallback2D must skip off-field reserve pieces with z < -0.5');
+});
+
+test('CP1 sketch world dedup skips carpet and bare/NEUTRAL GLB-covered meshes while keeping uncovered fixtures', async () => {
+  await import('../templates/concept-replay/replay.js');
+  const { parseFieldGlb, shouldSkipWorldMesh, canonicalAllianceToken } = globalThis.__conceptReplayHelpers || {};
+  assert.equal(typeof shouldSkipWorldMesh, 'function');
+  assert.equal(canonicalAllianceToken('NEUTRAL'), 'none');
+
+  const glb = buildSyntheticGlb([
+    {
+      name: 'thing.carpet_none_1',
+      positions: [-8, -4, 0, 8, -4, 0, 8, 4, 0],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+    {
+      name: 'thing.tower_blue_1',
+      positions: [1, 0, 0, 2, 0, 0, 1.5, 1, 1.5],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+    {
+      name: 'thing.bridge_none_1',
+      positions: [-1, -1, 0, 1, -1, 0, 0, 1, 0.4],
+      indices: [0, 1, 2],
+      indexType: 5123,
+    },
+  ]);
+
+  const legacyMeshes = [
+    { body: 'world', thing: 'carpet', kind: 'carpet', alliance: 'NEUTRAL' },
+    { body: 'world', thing: 'tower', kind: 'structure', alliance: 'BLUE' },
+    { body: 'world', thing: 'bridge', kind: 'structure', alliance: 'NEUTRAL' },
+  ];
+  const parsed = parseFieldGlb(glb, legacyMeshes);
+  for (const m of legacyMeshes) {
+    assert.equal(shouldSkipWorldMesh(m, parsed.coveredKeys, parsed.coveredThingSides), true, `expected ${m.thing}/${m.alliance} to be skipped`);
+  }
+  // Even without a field GLB, synthetic carpet slabs must be skipped.
+  assert.equal(shouldSkipWorldMesh(legacyMeshes[0], null, null), true, 'synthetic carpet slab must always be skipped');
+
+  // Failing control: an uncovered world fixture must NOT be skipped.
+  const uncovered = { body: 'world', thing: 'custom-rig', kind: 'structure', alliance: 'BLUE' };
+  assert.equal(shouldSkipWorldMesh(uncovered, parsed.coveredKeys, parsed.coveredThingSides), false, 'uncovered fixture must stay visible');
+});
+
+test('_build_sketch_viewer_meshes omits carpet, prefixes thing., and emits NONE for neutral structures', () => {
+  const py = process.env.PYTHON ?? resolveKernelCliPython();
+  const out = execFileSync(
+    py,
+    [
+      '-c',
+      `import json, sys; sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))}); `
+      + `from kickoff_motions_traces import _build_sketch_viewer_meshes; `
+      + `sketch = {"bounds": {"xMin": -8, "xMax": 8, "yMin": -4, "yMax": 4}, "structures": [`
+      + `{"of": "tower", "alliance": "blue", "plan": [[0,0],[1,0],[1,1]], "z0": 0.0, "z1": 1.2},`
+      + `{"of": "bridge", "alliance": "neutral", "plan": [[-1,0],[1,0],[0,1]], "z0": 0.0, "z1": 0.4},`
+      + `{"of": "zone.pad", "alliance": None, "plan": [[2,0],[3,0],[3,1]], "z0": 0.0, "z1": 0.2}`
+      + `]}; print(json.dumps(_build_sketch_viewer_meshes(sketch)))`,
+    ],
+    { encoding: 'utf8' },
+  );
+  const meshes = JSON.parse(out);
+  assert.equal(meshes.length, 3);
+  assert.equal(meshes.some(m => m.kind === 'carpet' || m.thing === 'carpet'), false);
+  assert.deepEqual(
+    meshes.map(m => [m.thing, m.alliance]),
+    [['thing.tower', 'BLUE'], ['thing.bridge', 'NONE'], ['zone.pad', 'NONE']],
+  );
+});
+
+test('buildConceptShowcase refreshes replays/index.html and replays/replay.js on in-place rebuilds', t => {
+  const outDir = mkdtempSync(path.join(tmpdir(), 'cp1-showcase-inplace-'));
+  t.after(() => rmSync(outDir, { recursive: true, force: true }));
+  const replaysDir = path.join(outDir, 'replays');
+  mkdirSync(replaysDir, { recursive: true });
+  writeFileSync(path.join(replaysDir, 'manifest.json'), JSON.stringify({ seasonLabel: 'Synthetic', runs: [] }));
+  writeFileSync(path.join(replaysDir, 'replay.js'), '// stale replay asset\n');
+  writeFileSync(path.join(replaysDir, 'index.html'), '<!-- stale index asset -->\n');
+
+  buildConceptShowcase({ replaysDir, outDir, title: 'Synthetic Showcase' });
+
+  const tplDir = path.join(ROOT, 'templates', 'concept-replay');
+  assert.equal(readFileSync(path.join(replaysDir, 'replay.js'), 'utf8'), readFileSync(path.join(tplDir, 'replay.js'), 'utf8'));
+  assert.equal(readFileSync(path.join(replaysDir, 'replay.css'), 'utf8'), readFileSync(path.join(tplDir, 'replay.css'), 'utf8'));
+  assert.equal(readFileSync(path.join(replaysDir, 'index.html'), 'utf8'), readFileSync(path.join(tplDir, 'index.html'), 'utf8'));
 });
