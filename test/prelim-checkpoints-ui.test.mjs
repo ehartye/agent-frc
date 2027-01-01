@@ -439,6 +439,21 @@ test('review.html and preliminary-review-index.html ship Pit Control Deck palett
   assert.match(reviewHtml, /\.\/__prelim\/state/, 'review.html must probe ./__prelim/state for live workbench mode');
   assert.match(reviewHtml, /detectPageRelease/, 'review.html must scope live state queries to the active release');
   assert.match(reviewHtml, /Stage Gate Receipt \(gate\.json\)/, 'review.html must display stage gate receipt in PD3');
+
+  // CSS polish regressions: #links horizontal gap/separator and .cp-wb-actor input specificity/contrast after generic input rule
+  assert.match(reviewHtml, /#links\{[^}]*display:flex[^}]*gap:6px 14px[^}]*\}/, 'review.html must space header #links with flex gap');
+  assert.match(reviewHtml, /#links a\+a::before\{[^}]*content:"·"[^}]*margin-right:14px[^}]*\}/, 'review.html must separate adjacent header #links with a middle dot');
+  const genericInputRule = 'button,select,input:not([type=checkbox]):not([type=range]){';
+  const actorHardenedRule = '.cp-wb-actor select,.cp-wb-actor input#cp-wb-actor-who,.cp-wb-actor input:not([type=checkbox]):not([type=range]){';
+  const genericIdx = reviewHtml.indexOf(genericInputRule);
+  const actorIdx = reviewHtml.indexOf(actorHardenedRule);
+  assert.ok(genericIdx >= 0, 'review.html must contain the generic button/select/input rule');
+  assert.ok(actorIdx > genericIdx, 'hardened .cp-wb-actor input rule must appear AFTER the generic input rule so it is never overridden to white-on-white');
+  assert.equal(reviewHtml.slice(0, genericIdx).includes('.cp-wb-actor select,.cp-wb-actor input{'), false, 'shadowed .cp-wb-actor rule must not remain before the generic input rule');
+  const actorRuleSlice = reviewHtml.slice(actorIdx, actorIdx + 420);
+  assert.match(actorRuleSlice, /background:#15315c;color:#fff/, '.cp-wb-actor inputs must keep dark background and white text');
+  assert.match(actorRuleSlice, /\.cp-wb-actor input::placeholder\{color:#b8cce2;opacity:1\}/, '.cp-wb-actor input placeholder must stay legible on dark background');
+  assert.match(actorRuleSlice, /\.cp-wb-actor select:disabled,\.cp-wb-actor input:disabled\{background:#102748;color:#dbe7f4;opacity:\.9\}/, '.cp-wb-actor disabled inputs must retain readable contrast');
 });
 
 test('prelim live API resolves published layout-verdict.json when cad records/ are absent and scopes multi-release URLs by path', async t => {

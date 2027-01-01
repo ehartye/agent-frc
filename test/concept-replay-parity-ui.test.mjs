@@ -54,6 +54,11 @@ test('WP2 HTML/CSS contracts preserve Field Lab slicing, required IDs, progressi
   assert.ok(css.includes('.inspection'), 'replay.css must style .inspection');
   assert.ok(css.includes('.event[aria-pressed="true"]'), 'replay.css must style active .event row');
 
+  // Sketch-mode bottom transport bar contrast regressions
+  assert.match(css, /html\.sketch-mode \.transport\s*\{[^}]*color:\s*#eef5fc;[^}]*background:\s*#0d1e3a;[^}]*border-top:\s*1px solid rgba\(255,\s*255,\s*255,\s*0\.14\);/, 'replay.css must give sketch-mode .transport dark background and light text');
+  assert.match(css, /html\.sketch-mode #clock\s*\{[^}]*color:\s*#ffffff;/, 'replay.css must set sketch-mode #clock text to #ffffff');
+  assert.match(css, /html\.sketch-mode #timeline\s*\{[^}]*accent-color:\s*var\(--replay-orange\);/, 'replay.css must accent sketch-mode #timeline with --replay-orange');
+
   // JS literal token preservation contracts
   for (const tok of [
     "BASE_URL = new URL('.'",

@@ -550,3 +550,63 @@ print(json.dumps({
   assert.ok(data.blueMinDist >= 1.25, `BLUE startXY pairwise distance must be >= 1.25 m, got ${data.blueMinDist}`);
   assert.ok(data.redMinDist >= 1.25, `RED startXY pairwise distance must be >= 1.25 m, got ${data.redMinDist}`);
 });
+
+test('seed_cast _pick_spread_start_points maximizes separation across disjoint diagonal polygons', () => {
+  // Catches greedy index-target picker clustering robots inside one polygon or below 1.50 m spacing across disjoint diagonal zones.
+  const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const pyCode = `
+import json, sys
+from math import hypot
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
+from seed_cast import _pick_spread_start_points
+
+def min_pair(pts):
+    return min(hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]) for i in range(len(pts)) for j in range(i + 1, len(pts)))
+
+# Exact branch (<= 28 candidates): two disjoint diagonal start-zone polygons
+poly_a = [[round(3.0 + 0.4 * ix, 3), round(-3.4 + 0.6 * iy, 3)] for ix in range(3) for iy in range(4)]
+poly_b = [[round(4.6 + 0.4 * ix, 3), round(1.6 + 0.6 * iy, 3)] for ix in range(3) for iy in range(4)]
+exact_cands = poly_a + poly_b
+assert len(exact_cands) <= 28
+exact_picked = _pick_spread_start_points(exact_cands, 3)
+
+# Greedy branch (> 28 candidates): dense grid across the same two disjoint diagonal polygons
+dense_a = [[round(3.0 + 0.25 * ix, 3), round(-3.4 + 0.35 * iy, 3)] for ix in range(5) for iy in range(5)]
+dense_b = [[round(4.6 + 0.25 * ix, 3), round(1.6 + 0.35 * iy, 3)] for ix in range(5) for iy in range(5)]
+greedy_cands = dense_a + dense_b
+assert len(greedy_cands) > 28
+greedy_picked = _pick_spread_start_points(greedy_cands, 3)
+
+# Failing control: tightly clustered candidates cannot reach 1.50 m spacing
+cluster_cands = [[round(3.0 + 0.08 * i, 3), round(0.1 * j, 3)] for i in range(4) for j in range(4)]
+cluster_picked = _pick_spread_start_points(cluster_cands, 3)
+
+print(json.dumps({
+    "exactCount": len(exact_cands),
+    "exactPicked": exact_picked,
+    "exactMinSep": round(min_pair(exact_picked), 3),
+    "exactInA": sum(1 for p in exact_picked if p[1] < 0),
+    "exactInB": sum(1 for p in exact_picked if p[1] > 0),
+    "exactYSorted": [p[1] for p in exact_picked] == sorted(p[1] for p in exact_picked),
+    "greedyCount": len(greedy_cands),
+    "greedyPicked": greedy_picked,
+    "greedyMinSep": round(min_pair(greedy_picked), 3),
+    "greedyInA": sum(1 for p in greedy_picked if p[1] < 0),
+    "greedyInB": sum(1 for p in greedy_picked if p[1] > 0),
+    "greedyYSorted": [p[1] for p in greedy_picked] == sorted(p[1] for p in greedy_picked),
+    "controlMinSep": round(min_pair(cluster_picked), 3),
+}))
+`;
+  const res = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const data = JSON.parse(res.stdout);
+  assert.ok(data.exactCount <= 28 && data.greedyCount > 28);
+  assert.ok(data.exactMinSep >= 1.50, `Exact maximin min_sep must be >= 1.50 m, got ${data.exactMinSep} (${JSON.stringify(data.exactPicked)})`);
+  assert.ok(data.exactInA >= 1 && data.exactInB >= 1, `Exact picker must place robots in both polygons: ${JSON.stringify(data.exactPicked)}`);
+  assert.equal(data.exactYSorted, true, 'Exact picked points must be sorted bottom-to-top by y');
+  assert.ok(data.greedyMinSep >= 1.50, `Greedy maximin min_sep must be >= 1.50 m, got ${data.greedyMinSep} (${JSON.stringify(data.greedyPicked)})`);
+  assert.ok(data.greedyInA >= 1 && data.greedyInB >= 1, `Greedy picker must place robots in both polygons: ${JSON.stringify(data.greedyPicked)}`);
+  assert.equal(data.greedyYSorted, true, 'Greedy picked points must be sorted bottom-to-top by y');
+  // Failing control proves the min_sep >= 1.50 m threshold rejects tightly clustered zones.
+  assert.ok(data.controlMinSep < 1.50, `Expected clustered control min_sep < 1.50 m, got ${data.controlMinSep}`);
+});

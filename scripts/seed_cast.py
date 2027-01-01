@@ -10,7 +10,9 @@ Reads ``game_model.answers(season)`` (``clock``, ``limits``, ``supply``, ``field
 from __future__ import annotations
 
 import argparse
+from itertools import combinations
 import json
+from math import hypot
 from pathlib import Path
 import re
 import sys
@@ -782,6 +784,89 @@ def _item_center_xyz(it: Any) -> tuple[float, float, float] | None:
     return None
 
 
+def _pick_spread_start_points(cand_pts: list[list[float]], robots_per: int) -> list[list[float]]:
+    """Select ``robots_per`` distinct start points maximizing ``(round(min_pairwise_dist, 3), round(y_span, 3))``."""
+    if len(cand_pts) <= robots_per:
+        return sorted(cand_pts, key=lambda pt: (pt[1], pt[0]))
+    if robots_per <= 1:
+        return [cand_pts[len(cand_pts) // 2]]
+    pts = sorted(cand_pts, key=lambda pt: (pt[1], pt[0]))
+    n = len(pts)
+
+    def _score(idxs: tuple[int, ...] | list[int]) -> tuple[float, float]:
+        min_d = min(
+            hypot(pts[idxs[a]][0] - pts[idxs[b]][0], pts[idxs[a]][1] - pts[idxs[b]][1])
+            for a in range(len(idxs))
+            for b in range(a + 1, len(idxs))
+        )
+        ys = [pts[i][1] for i in idxs]
+        return (round(min_d, 3), round(max(ys) - min(ys), 3))
+
+    best_idxs: list[int] | None = None
+    best_score = (-1.0, -1.0)
+    if n <= 28:
+        for comb in combinations(range(n), robots_per):
+            sc = _score(comb)
+            if sc > best_score:
+                best_score = sc
+                best_idxs = list(comb)
+    else:
+        i_min_x = min(range(n), key=lambda i: (pts[i][0], pts[i][1]))
+        i_max_x = max(range(n), key=lambda i: (pts[i][0], pts[i][1]))
+        i_min_y = 0
+        i_max_y = n - 1
+        extremes = sorted({i_min_x, i_max_x, i_min_y, i_max_y})
+        best_pair = (0, n - 1)
+        best_pair_d = -1.0
+        for i in range(n):
+            pi_x, pi_y = pts[i][0], pts[i][1]
+            for j in range(i + 1, n):
+                d = hypot(pi_x - pts[j][0], pi_y - pts[j][1])
+                if d > best_pair_d:
+                    best_pair_d = d
+                    best_pair = (i, j)
+        candidate_seeds: list[list[int]] = [
+            [best_pair[0], best_pair[1]],
+            [i_min_y, i_max_y],
+            [i_min_x, i_max_x],
+        ]
+        for ex in extremes:
+            candidate_seeds.append([ex])
+        for k in range(len(extremes)):
+            for m in range(k + 1, len(extremes)):
+                candidate_seeds.append([extremes[k], extremes[m]])
+        seen_seeds: set[tuple[int, ...]] = set()
+        for seed in candidate_seeds:
+            key = tuple(sorted(set(seed)))
+            if key in seen_seeds or len(key) > robots_per:
+                continue
+            seen_seeds.add(key)
+            chosen = list(key)
+            chosen_set = set(chosen)
+            while len(chosen) < robots_per:
+                nxt = max(
+                    (i for i in range(n) if i not in chosen_set),
+                    key=lambda i: (
+                        round(min(hypot(pts[i][0] - pts[c][0], pts[i][1] - pts[c][1]) for c in chosen), 6),
+                        round(
+                            max(pts[i][1], *(pts[c][1] for c in chosen))
+                            - min(pts[i][1], *(pts[c][1] for c in chosen)),
+                            6,
+                        ),
+                        -i,
+                    ),
+                )
+                chosen.append(nxt)
+                chosen_set.add(nxt)
+            sc = _score(chosen)
+            if sc > best_score:
+                best_score = sc
+                best_idxs = chosen
+    chosen_pts = [pts[i] for i in (best_idxs if best_idxs is not None else list(range(robots_per)))]
+    chosen_pts.sort(key=lambda pt: (pt[1], pt[0]))
+    return chosen_pts
+
+
 def _discover_match_start_zone_ids(season: Any) -> set[str]:
     """Discover legal MATCH_START robot starting zone IDs from native Requirement rules."""
     from game_model import Requirement
@@ -1335,22 +1420,8 @@ def build_starter_scenario_and_graph(
                 _safe_xy((base_x, y_lo + ((slot / (robots_per + 1)) if robots_per > 1 else 0.5) * max(0.1, y_hi - y_lo)), r=0.48)
                 for slot in range(1, robots_per + 1)
             ]
-        # Pick robots_per spread positions preferring >= 1.26 m separation before falling back to >= 1.0 m.
-        picked: list[list[float]] = []
-        if len(cand_pts) <= robots_per:
-            picked = list(cand_pts)
-        else:
-            for slot in range(robots_per):
-                target_idx = int(round(slot * (len(cand_pts) - 1) / max(1, robots_per - 1))) if robots_per > 1 else len(cand_pts) // 2
-                best_pt = min(
-                    cand_pts,
-                    key=lambda pt: (
-                        0 if all(hypot(pt[0] - p0[0], pt[1] - p0[1]) >= 1.26 for p0 in picked)
-                        else (1 if all(hypot(pt[0] - p0[0], pt[1] - p0[1]) >= 1.0 for p0 in picked) else 2),
-                        abs(cand_pts.index(pt) - target_idx),
-                    ),
-                )
-                picked.append(best_pt)
+        # Select robots_per distinct positions maximizing pairwise separation and vertical span, ordered bottom-to-top.
+        picked = _pick_spread_start_points(cand_pts, robots_per)
         yaw = round(pi, 4) if al_sign > 0 else 0.0
         for slot in range(1, robots_per + 1):
             robots.append({
