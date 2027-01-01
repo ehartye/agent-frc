@@ -65,6 +65,7 @@
       "frame-profile.test.mjs",
       "fusion-volume.test.mjs",
       "game-runtime.test.mjs",
+      "historical-benchmark.test.mjs",
       "hydrated-field-rehearsal.test.mjs",
       "hydrated-field-serve-and-scan.test.mjs",
       "hydrated-field-viewer-glb.test.mjs",

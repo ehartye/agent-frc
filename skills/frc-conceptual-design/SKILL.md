@@ -5,6 +5,8 @@ description: "Conceptual design of one FRC robot for a chosen match role before 
 
 # Conceptual design of one robot for a chosen match role
 
+For a [historical benchmark](../../docs/historical-benchmark.md#conceptual-design), branch here before opening a project or searching. Rank up to five plausible families from the supplied brief, explain the trade and estimate confidence. Finish the unaided round including preliminary choices before using earlier examples. Stop after adjudication. In a live design, [compare earlier mechanisms](../../docs/design-fit.md) before CP3b using the agreed exclusive cutoff.
+
 Conceptual design decides what the robot does in a match and roughly what shape it takes to do it, before any CAD. Write the concept of operations (ConOps). Describe each candidate robot as a **concept bot** (`frc-design-kernel/concept@1`): one JSON file with its body, drive, input and output ports, and per-quantity units (`in`, `mm`, `m`, `ft`, `lb`, `kg`, `ft/s`, `in/s`, `m/s`, `deg`, `deg/s`, `s`, `pieces`, `1`) normalized immediately to exact SI. Rehearse the candidates on the field, rank them in a concept study, select one, and promote it to preliminary design with `npm run concept:promote`. [Concept-bot format and behaviour](../../docs/concept-bots.md) · [Concept study](../../docs/concept-study.md) · [Exit criteria for the three phases](../../docs/design-phase-detail.md)
 
 This skill designs one robot. Alliance-wide role selection belongs to `frc-season-meta`. Start from the game's prepared native rules and the team's accepted Strategy evidence. For an existing design, recover the selected cycle and candidate through [design continuation](../../docs/strategy-first-continuation.md).
