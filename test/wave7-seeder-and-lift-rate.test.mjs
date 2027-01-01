@@ -412,3 +412,141 @@ print(json.dumps({
   assert.ok(data.blueXs.every(x => x >= 3.0 && x <= 5.5), `BLUE starts must lie inside discovered zone.pad-alpha: ${data.blueXs}`);
   assert.ok(data.redXs.every(x => x <= -3.0 && x >= -5.5), `RED starts must lie inside discovered zone.pad-alpha: ${data.redXs}`);
 });
+
+test('seed_cast discovers rule-only DETECTOR Things absent from field.items and enforces >= 1.25 m start separation',
+  { skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Run the CAD kernel checks at the qualified station' }, () => {
+  // Catches dropped sensorKey wiring when DETECTOR rows exist only in season.of_type(Thing) and sub-1.25 m startXY spacing.
+  const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const pyCode = `
+import json, sys
+from math import hypot
+from types import SimpleNamespace
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
+import seed_cast
+from game_model.field import Thing
+from game_model.geometry_types import GeometryKind
+from game_model.vocab import Alliance, Belonging
+import game_model.referee as gm_ref
+import frc_design_kernel.trials.spatial_oracle as so
+import frc_design_kernel.trials.concept_geometry as cg
+import frc_design_kernel.trials.concept_field as cf
+import frc_design_kernel.trials.concept_endgame as ceg
+import frc_design_kernel.trials.concept_human_transport as cht
+from frc_design_kernel.trials.concept_spec import ScoringTargetSpec
+
+class FakePiece:
+    def __init__(self, plan, band=(0.0, 0.05)):
+        self.plan = plan
+        self.band = band
+
+def rect(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+class FakeField:
+    boundary = rect(-8.0, -4.0, 8.0, 4.0)
+    # Neither DETECTOR Thing appears in field.items.
+    items = (
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="zone.robot-starting-zone", alliance=Alliance.BLUE, copy=1, pieces=(FakePiece(rect(3.0, -2.5, 5.5, 2.5)),)),
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="zone.robot-starting-zone", alliance=Alliance.RED, copy=1, pieces=(FakePiece(rect(-5.5, -2.5, -3.0, 2.5)),)),
+        SimpleNamespace(kind=GeometryKind.OPENING, of="thing.shared-entry", alliance=None, copy=1, center=(0.0, 0.0, 2.5), outline=(), through=(0.0, 0.0, -1.0), pieces=()),
+        SimpleNamespace(kind=GeometryKind.OPENING, of="thing.alliance-entry", alliance=Alliance.BLUE, copy=1, center=(6.0, 0.0, 2.0), outline=(), through=(1.0, 0.0, 0.0), pieces=()),
+        SimpleNamespace(kind=GeometryKind.OPENING, of="thing.alliance-entry", alliance=Alliance.RED, copy=1, center=(-6.0, 0.0, 2.0), outline=(), through=(-1.0, 0.0, 0.0), pieces=()),
+    )
+
+class FakeSeason:
+    def __init__(self, things):
+        self._things = things
+    def of_type(self, cls):
+        if cls is Thing:
+            return self._things
+        return ()
+
+def fake_roles(season, key, geometry=None):
+    if key.startswith("thing.shared-entry "):
+        return {"stages": [{"role": "ENTRY", "assembly": "shared-goal"}]}
+    if key.startswith("thing.shared-rule-sensor none "):
+        return {"stages": [{"role": "DETECTOR", "assembly": "shared-goal"}]}
+    if key.startswith("thing.alliance-entry "):
+        return {"stages": [{"role": "ENTRY", "assembly": "alliance-goal"}]}
+    if key.startswith("thing.alliance-rule-sensor "):
+        return {"stages": [{"role": "DETECTOR", "assembly": "alliance-goal"}]}
+    return {"stages": []}
+
+def fake_discover(season, field, graph=None):
+    return (
+        ScoringTargetSpec(alliance="BLUE", opening_key="thing.shared-entry none 1", center_xyz=(0.0, 0.0, 2.5), shoot_xy=(2.2, 0.0)),
+        ScoringTargetSpec(alliance="BLUE", opening_key="thing.alliance-entry blue 1", center_xyz=(6.0, 0.0, 2.0), shoot_xy=(4.2, 0.0)),
+        ScoringTargetSpec(alliance="RED", opening_key="thing.shared-entry none 1", center_xyz=(0.0, 0.0, 2.5), shoot_xy=(-2.2, 0.0)),
+        ScoringTargetSpec(alliance="RED", opening_key="thing.alliance-entry red 1", center_xyz=(-6.0, 0.0, 2.0), shoot_xy=(-4.2, 0.0)),
+    )
+
+def target_map(sc, al):
+    raw = sc["scoringTargets"][al]
+    items = raw if isinstance(raw, list) else [raw]
+    return {t["openingKey"]: (t["sensorKey"] if "sensorKey" in t else "__OMITTED__") for t in items}
+
+def min_pair_dist(sc, al):
+    pts = [r["startXY"] for r in sc["robots"] if r["alliance"] == al]
+    return min(hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]) for i in range(len(pts)) for j in range(i + 1, len(pts)))
+
+orig_guards = cf.extract_launch_zone_guards
+orig_eg = ceg.discover_endgame_targets
+orig_sup = cg.extract_season_supplies
+orig_cht_after = cht.intuit_after_score_by_opening
+orig_ref = gm_ref.passage_stage_roles
+orig_disc = so.discover_scoring_targets_from_field
+cf.extract_launch_zone_guards = lambda s, f: {}
+ceg.discover_endgame_targets = lambda s, f: {}
+cg.extract_season_supplies = lambda s, f: {"staffed_supplies": ()}
+cht.intuit_after_score_by_opening = lambda s, f, sup: {}
+gm_ref.passage_stage_roles = fake_roles
+so.discover_scoring_targets_from_field = fake_discover
+try:
+    answers = {"clock": {"robots_per_alliance": {"si": 3}}}
+    with_detectors = FakeSeason((
+        SimpleNamespace(id="thing.shared-rule-sensor", belongs=Belonging.SHARED),
+        SimpleNamespace(id="thing.alliance-rule-sensor", belongs=Belonging.EACH_ALLIANCE),
+    ))
+    without_detectors = FakeSeason(())
+    pos = seed_cast.build_starter_scenario_and_graph("synthetic", with_detectors, FakeField(), answers, ["zone.robot-starting-zone"])["scenario.json"]
+    neg = seed_cast.build_starter_scenario_and_graph("synthetic", without_detectors, FakeField(), answers, ["zone.robot-starting-zone"])["scenario.json"]
+finally:
+    cf.extract_launch_zone_guards = orig_guards
+    ceg.discover_endgame_targets = orig_eg
+    cg.extract_season_supplies = orig_sup
+    cht.intuit_after_score_by_opening = orig_cht_after
+    gm_ref.passage_stage_roles = orig_ref
+    so.discover_scoring_targets_from_field = orig_disc
+
+print(json.dumps({
+    "posBlue": target_map(pos, "BLUE"),
+    "posRed": target_map(pos, "RED"),
+    "negBlue": target_map(neg, "BLUE"),
+    "negRed": target_map(neg, "RED"),
+    "blueMinDist": min_pair_dist(pos, "BLUE"),
+    "redMinDist": min_pair_dist(pos, "RED"),
+}))
+`;
+  const res = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const data = JSON.parse(res.stdout);
+  assert.deepEqual(data.posBlue, {
+    'thing.shared-entry none 1': 'thing.shared-rule-sensor none 1',
+    'thing.alliance-entry blue 1': 'thing.alliance-rule-sensor blue 1',
+  });
+  assert.deepEqual(data.posRed, {
+    'thing.shared-entry none 1': 'thing.shared-rule-sensor none 1',
+    'thing.alliance-entry red 1': 'thing.alliance-rule-sensor red 1',
+  });
+  // Failing control: without any DETECTOR rows, sensorKey must be omitted.
+  assert.deepEqual(data.negBlue, {
+    'thing.shared-entry none 1': '__OMITTED__',
+    'thing.alliance-entry blue 1': '__OMITTED__',
+  });
+  assert.deepEqual(data.negRed, {
+    'thing.shared-entry none 1': '__OMITTED__',
+    'thing.alliance-entry red 1': '__OMITTED__',
+  });
+  assert.ok(data.blueMinDist >= 1.25, `BLUE startXY pairwise distance must be >= 1.25 m, got ${data.blueMinDist}`);
+  assert.ok(data.redMinDist >= 1.25, `RED startXY pairwise distance must be >= 1.25 m, got ${data.redMinDist}`);
+});
