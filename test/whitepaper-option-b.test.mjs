@@ -557,6 +557,14 @@ test('kickoff-blind-seal: unified exclusive --before <= season, transcript isola
   assert.equal(swapRes.ok, false);
   assert.match(swapRes.issues.join(' '), /Transcript SHA-256 mismatch/);
 
+  // Deduplication: tool_calls[].function entries are emitted once, not twice.
+  const dupLog = path.join(dir, 'dup-fn-call.jsonl');
+  writeFileSync(dupLog, JSON.stringify({tool_calls: [{function: {name: 'read_board', arguments: '{"since":0}'}}]}) + '\n');
+  const dupAudit = auditTranscriptIsolation(dupLog, {season: 2025, before: 2025});
+  assert.equal(dupAudit.verified, false);
+  assert.equal(dupAudit.issues.length, 1, `expected single issue for tool_calls[].function, got ${JSON.stringify(dupAudit.issues)}`);
+  assert.equal(dupAudit.issues[0].rule, 'shared-board-exposure');
+
   // Failing control: tampered file hash fails verify with non-zero exit code.
   writeFileSync(path.join(dir, 'concepts', 'bot-a.json'), JSON.stringify({id: 'bot-a', tampered: true}));
   const tamperedRes = verifyKickoffSeal({dir, file: outPath});

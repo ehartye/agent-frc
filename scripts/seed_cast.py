@@ -834,7 +834,7 @@ def build_starter_scenario_and_graph(
     from game_model.geometry_types import GeometryKind
     from game_model.referee import passage_stage_roles
     from game_model.scoring import Touches, unwrap
-    from game_model.vocab import Actor, Alliance
+    from game_model.vocab import Actor, Alliance, Belonging
     import frc_design_kernel.trials.concept_geometry as cg
     from frc_design_kernel.trials.concept_field import (
         extract_launch_zone_guards,
@@ -974,6 +974,24 @@ def build_starter_scenario_and_graph(
         for st in info.get("stages") or ():
             if st["role"] == "DETECTOR":
                 detectors_by_asm.setdefault((st["assembly"], al_name, it.copy), key)
+    for th in season.of_type(Thing):
+        th_id = getattr(th, "id", "")
+        if not isinstance(th_id, str) or not th_id.startswith("thing."):
+            continue
+        sides = (
+            (("blue", "BLUE"), ("red", "RED"))
+            if getattr(th, "belongs", None) is Belonging.EACH_ALLIANCE
+            else (("none", "NONE"),)
+        )
+        for side, al_name in sides:
+            key = f"{th_id} {side} 1"
+            try:
+                info = passage_stage_roles(season, key, geometry=field)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+            for st in info.get("stages") or ():
+                if st["role"] == "DETECTOR":
+                    detectors_by_asm.setdefault((st["assembly"], al_name, 1), key)
 
     def _sensor_for_key(key: str, al: str, copy_idx: int) -> str | None:
         try:
@@ -1262,31 +1280,21 @@ def build_starter_scenario_and_graph(
             is_wide_zone = (max_sx - min_sx) >= 0.50
             sample_x = base_x if is_wide_zone else (base_x + al_sign * 0.22)
             y_lo, y_hi = min(sys_) + 0.48, max(sys_) - 0.48
-            # Sample y candidates strictly legal for starting zone/line and clear of ramps/obstacles.
+            # Sample candidates strictly legal for starting zone/line and clear of ramps/obstacles.
             cand_pts: list[list[float]] = []
-            for k in range(49):
-                yk = y_lo + (k / 48.0) * max(0.1, y_hi - y_lo)
-                sx_safe = _safe_xy((sample_x, yk), r=0.48)
-                if hypot(sx_safe[0] - sample_x, sx_safe[1] - yk) > 0.08:
-                    continue
-                if ramps and ramp_surface_at((sx_safe[0], sx_safe[1]), ramps, 0.05)[0] > 0.0:
-                    continue
-                if is_wide_zone:
-                    corners = (
-                        (sx_safe[0] - 0.44, sx_safe[1] - 0.44),
-                        (sx_safe[0] + 0.44, sx_safe[1] - 0.44),
-                        (sx_safe[0] + 0.44, sx_safe[1] + 0.44),
-                        (sx_safe[0] - 0.44, sx_safe[1] + 0.44),
-                    )
-                    if not all(any(point_in_polygon(c, poly) for poly in start_polys) for c in corners):
+            if not is_wide_zone:
+                for k in range(49):
+                    yk = y_lo + (k / 48.0) * max(0.1, y_hi - y_lo)
+                    sx_safe = _safe_xy((sample_x, yk), r=0.48)
+                    if hypot(sx_safe[0] - sample_x, sx_safe[1] - yk) > 0.08:
                         continue
-                else:
+                    if ramps and ramp_surface_at((sx_safe[0], sx_safe[1]), ramps, 0.05)[0] > 0.0:
+                        continue
                     if not (sx_safe[0] - 0.38 <= max_sx and sx_safe[0] + 0.38 >= min_sx):
                         continue
-                cand_pts.append(sx_safe)
-            if is_wide_zone:
+                    cand_pts.append(sx_safe)
+            else:
                 # Sample a 2D interior grid per polygon so diagonal/multi-polygon start zones keep robots well separated.
-                cand_pts = []
                 for poly in start_polys:
                     pxs = [p[0] for p in poly]
                     pys = [p[1] for p in poly]
@@ -1327,7 +1335,7 @@ def build_starter_scenario_and_graph(
                 _safe_xy((base_x, y_lo + ((slot / (robots_per + 1)) if robots_per > 1 else 0.5) * max(0.1, y_hi - y_lo)), r=0.48)
                 for slot in range(1, robots_per + 1)
             ]
-        # Pick robots_per spread positions with >= 1.0 m separation when available.
+        # Pick robots_per spread positions preferring >= 1.26 m separation before falling back to >= 1.0 m.
         picked: list[list[float]] = []
         if len(cand_pts) <= robots_per:
             picked = list(cand_pts)
@@ -1337,7 +1345,8 @@ def build_starter_scenario_and_graph(
                 best_pt = min(
                     cand_pts,
                     key=lambda pt: (
-                        0 if all(hypot(pt[0] - p0[0], pt[1] - p0[1]) >= 1.0 for p0 in picked) else 1,
+                        0 if all(hypot(pt[0] - p0[0], pt[1] - p0[1]) >= 1.26 for p0 in picked)
+                        else (1 if all(hypot(pt[0] - p0[0], pt[1] - p0[1]) >= 1.0 for p0 in picked) else 2),
                         abs(cand_pts.index(pt) - target_idx),
                     ),
                 )

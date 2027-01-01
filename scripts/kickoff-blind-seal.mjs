@@ -129,8 +129,12 @@ function extractToolInvocations(record) {
           if (call && typeof call === 'object') {
             if (call.function && typeof call.function === 'object' && typeof call.function.name === 'string') {
               pushInv(call.function.name, call.function.arguments ?? call.function.args ?? call.function.input);
+              seen.add(call);
+              seen.add(call.function);
             } else if (typeof call.name === 'string' || typeof call.tool === 'string') {
               pushInv(call.name ?? call.tool, call.args ?? call.arguments ?? call.input ?? call.parameters);
+              seen.add(call);
+              if (call.function && typeof call.function === 'object') seen.add(call.function);
             }
           }
           walk(call);
