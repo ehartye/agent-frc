@@ -62,6 +62,8 @@ These proof-of-concept projects show design work and match replays from three se
 
 [Download the install guide (PDF)](https://ehartye.github.io/agent-frc/install-guide.pdf) to set up Agent FRC with the searchable compendium of past robots, step by step. With the plugin installed, you can also ask your agent to [set up or search the compendium](skills/frc-compendium/SKILL.md). In the [workbench](https://ehartye.github.io/frc-bot-compendium/workbench/), compare [observed results with commands and estimates](skills/frc-compendium/references/archive.md#check-a-number), then [review a private design study](skills/frc-compendium/references/studies.md#exchange-private-files).
 
+Before choosing or sizing a mechanism, [check compatibility warnings](docs/design-fit.md#read-compatibility-warnings). Both design stages separate conflicts from missing measurements and suggest a matched test against an alternative. The [historical exercise](docs/historical-benchmark.md) reveals this evidence only after the unaided choices are locked.
+
 [Run a historical design benchmark](docs/historical-benchmark.md) to compare unaided concepts and preliminary choices with a second review using earlier mechanisms. The exercise runs separately from robot projects and releases.
 
 **Claude Code**

@@ -15,6 +15,8 @@ node scripts/historical-benchmark.mjs /path/to/compendium/benchmarks/historical/
 3. Give only that second line to a fresh reviewer or clean session with comparable expertise. Repeat the steps and submit with `arm` set to `assisted`. When one reviewer does both rounds, record possible recall and practice effects. The runner controls disclosure order. It cannot verify prior knowledge, audit prose for spoilers or authenticate a modified report.
 4. The last line reveals the answers. Save it with both prompts in the scratch area for a private review. For repeated studies use fresh reviewers and balance assignment across rounds.
 
+The assisted brief adds [compatibility warnings](design-fit.md#read-compatibility-warnings) for the same task. `examples` retains the original ranking. Read secondary family and rigging examples separately. Check the qualifiers and units on `reportedOnly` specifications. They never fill a missing measurement. When evaluating the effect of this extra evidence, have a facilitator lock an examples-only reply before disclosing `compatibility`. Use the same examples and shortlist size. Record the added references and the fixed review order as potential confounders. Score both replies in separate pairs only after all decisions are locked.
+
 ## Conceptual design
 
 Use the job, piece, task and constraint to sketch the flow through the robot. Respect the supplied tolerances. Rank one to five distinct IDs from `mechanismTypes`. Explain the decisive trade, including one alternative you rejected. Estimate the probability from 0 to 1 that **any** listed family appears in the held-out labels. Keep the shortlist as short as the evidence supports. Report its length when comparing rounds because extra guesses can improve coverage.
@@ -31,7 +33,7 @@ For an invented one-case brief, a complete input line could be
 
 ## Interpret the result
 
-In `historical-design-review/v1`, a conceptual hit means a family ID intersects the cited outcome. Rank starts at one. A preliminary hit requires the chosen ID to match. Read `changed` as a difference in the ordered shortlist or selected family, even when both rounds miss. Compare gained and lost cases, assisted minus unaided hit rates and the denominator at both stages. Lower Brier score means smaller mean squared probability error. Inspect every miss at confidence 0.8 or above. Check the cited evidence for alternative valid designs and incomplete labeling before calling a suggestion unsuitable. A family mismatch alone cannot establish that.
+In `historical-design-review/v1`, a conceptual hit means a family ID intersects the cited outcome. Rank starts at one. A preliminary hit requires the chosen ID to match. Read `changed` as a difference in the ordered shortlist or selected family, even when both rounds miss. Compare gained and lost cases, assisted minus unaided hit rates and the denominator at both stages. Lower Brier score means smaller mean squared probability error. Report `confident` as a fraction of the case count. Inspect every miss at confidence 0.8 or above. Check the cited evidence for alternative valid designs and incomplete labeling before calling a suggestion unsuitable. A family mismatch alone cannot establish that.
 
 For each confident miss, have the student identify which example raised confidence and which contact or constraint it failed to demonstrate. Read the risk and test in `rows[].assisted.preliminary`. Apply the same proposed pass condition to the selected and historical alternatives before revising the recommendation.
 
