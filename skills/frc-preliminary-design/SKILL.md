@@ -5,6 +5,8 @@ description: "Preliminary design of the whole robot: block out a layout of about
 
 # Preliminary design of the whole robot
 
+For a [historical benchmark](../../docs/historical-benchmark.md#preliminary-design), work only from the supplied round and shortlist. Select one family, state confidence, identify the limiting interface and define a measurable trial. Stop after adjudication, without seeding or publishing a robot. In a live design, [compare margins](../../docs/design-fit.md#preliminary-design) under the original task, cutoff and tolerances before deciding which interaction to test.
+
 Preliminary design decides the robot's architecture with a blockout: one solid per functional volume, checked through the whole mission cycle, plus the few physics trials that could change the choice. It is lightweight, fast iteration. Publish early as a draft and revise that draft in place.
 
 The phase ends when the user marks the design **effective**. By then the whole cycle is checked, every mission-critical interaction passes a physics trial, and each open risk is closed or listed as a bench test with pass and fail numbers. Detailed design builds on that design.

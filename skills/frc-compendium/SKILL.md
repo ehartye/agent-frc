@@ -11,6 +11,7 @@ Start with the decision the student faces. **What must move, how far, how fast a
 | Can you connect, check, update, move or remove my copy, or enable search by meaning? | [Set up the provider and diagnose gaps](references/setup.md) |
 | How have teams performed this job? | [Look it up](#look-it-up) before choosing concepts |
 | Could these mechanisms share a robot? | [Compare whole-robot families and same-robot examples](references/studies.md#choose-a-review) at Kickoff |
+| Did earlier examples improve our shortlist or final choice? | Run the [paired historical benchmark](../../docs/historical-benchmark.md) in isolation |
 | Which mechanism or decision fits these conditions? | [Filter the archive](references/archive.md#find-an-example) by design, problem, failure, piece or dimension |
 | Did the robot actually reach that speed? | [Check the evidence for each number](references/archive.md#check-a-number), including log, video, configuration, CAD and model limits |
 | Can a lift or launcher meet our layout? | [Search motion and compare tolerances](references/archive.md#compare-motion), then [review the selected layout](references/studies.md#choose-a-review) |
