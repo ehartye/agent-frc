@@ -4,7 +4,7 @@
 import {writeFileSync} from 'node:fs';
 import {BRAND_ICON,BRAND_MARK} from './brand-mark.mjs';
 import {inlineThemeFonts} from './theme-fonts.mjs';
-import {computeCoLeaders} from './concept-select.mjs';
+import {computeCoLeaders} from './lib/concept-co-leaders.mjs';
 
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=n=>Number.isFinite(n)?String(Number(n.toFixed(3))):'—';
