@@ -853,4 +853,13 @@ html.sketch-mode .arena {
 }
 html.sketch-mode .transport {
   flex: 0 0 auto;
+  color: #eef5fc;
+  background: #0d1e3a;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+html.sketch-mode #clock {
+  color: #ffffff;
+}
+html.sketch-mode #timeline {
+  accent-color: var(--replay-orange);
 }
