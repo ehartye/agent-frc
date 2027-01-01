@@ -62,6 +62,10 @@ test('installedSeasonsOnDisk and pruneGameRuntime preserve active and newest fal
     const gen2 = path.join(dir, 'runtime-002');
     const gen3 = path.join(dir, 'runtime-003');
     for (const g of [gen1, gen2, gen3]) mkdirSync(g, {recursive: true});
+    for (const g of [gen1, gen2]) {
+      writeFileSync(path.join(g, 'runtime.json'), JSON.stringify({wheel: 'frc_design_kernel-0.1.0-py3-none-any.whl'}));
+      writeFileSync(path.join(g, 'frc_design_kernel-0.1.0-py3-none-any.whl'), 'fixture');
+    }
 
     const oldTime = new Date(Date.now() - 60 * 60 * 1000);
     const midTime = new Date(Date.now() - 30 * 60 * 1000);

@@ -5,6 +5,7 @@ import {readFileSync, realpathSync} from 'node:fs';
 import {dirname, isAbsolute, relative, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
+import {resolveKernelCliPython} from './game-runtime.mjs';
 
 const text = v => typeof v === 'string' && v.trim().length > 0;
 const read = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -166,7 +167,8 @@ export function lookup(plan, provider = process.env.FRC_EXAMPLE_PROVIDER, run = 
   const gap = reason => ({...result,status:'gap',reason,precedents:{}});
   if (!provider || !isAbsolute(provider)) return gap('Set FRC_EXAMPLE_PROVIDER to an absolute path to a trusted Python script.');
   const args = Object.entries(options).flatMap(([key,value]) => ['--'+key.replaceAll('_','-'), ...[value].flat().map(String)]);
-  const child = run('python',['-B','-X','utf8',provider,'motion',motion,...args,'--json'],
+  const pythonExe = run === spawnSync ? resolveKernelCliPython() : 'python';
+  const child = run(pythonExe,['-B','-X','utf8',provider,'motion',motion,...args,'--json'],
     {encoding:'utf8',timeout:45000,windowsHide:true,maxBuffer:4*1024*1024});
   if (child.error || child.status !== 0) return gap('Motion provider unavailable. Check Python and provider support.');
   try {

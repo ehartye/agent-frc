@@ -4,11 +4,13 @@ The [robot-code skill](../skills/frc-robot-code/SKILL.md) works through the robo
 
 ## Install
 
+The unified managed runtime (`node scripts/check-environment.mjs --task game-model --prepare-game-runtime`, or `--refresh-runtime` to pull the latest `main`) installs `frc-dev-kernel[robot,nt]` automatically alongside the design kernel and converter packages (falling back to core `frc-dev-kernel` if an optional extra fails). For a standalone project virtual environment, you can still install it directly:
+
 ```sh
 pip install --upgrade "frc-dev-kernel[robot,nt] @ git+https://github.com/ehartye/frc-dev-kernel"
 ```
 
-Python 3.14. The library has no pinned version: its main branch is the release. The extras are optional: `nt` (pyntcore) for NetworkTables and choosing a routine in simulation, `robot` (paramiko) for reading logs off a robot. `npm run setup:check -- --task robot-code --python PYTHON --project PROJECT` reports what is installed and runs the library's `doctor` on the project. Install or update only with the owner's agreement.
+Python 3.14. The library has no pinned version: its main branch is the release. The extras are optional: `nt` (pyntcore) for NetworkTables and choosing a routine in simulation, `robot` (paramiko) for reading logs off a robot. `npm run setup:check -- --task robot-code --project PROJECT` checks the unified managed runtime by default (or pass `--python PYTHON`) and runs the library's `doctor` on the project. Install or update only with the owner's agreement.
 
 ## Commands and receipts
 

@@ -2,7 +2,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
-import {GameRuntimeError, gameRuntimeRoot, pinnedKernelRevision, recovery, resolveGameRuntime, validGameNode, validGamePython} from './game-runtime.mjs';
+import {GameRuntimeError, MANUAL_CONVERTER_PINS, gameRuntimeRoot, pinnedKernelRevision, recovery, resolveGameRuntime, resolveKernelCliPython, validGameNode, validGamePython} from './game-runtime.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -51,7 +51,7 @@ export function inspectPluginVersion({root = PLUGIN_ROOT, run = spawnSync} = {})
 }
 // The robot-code library runs everything for robot code (build, test, simulate, reach a robot); the plugin only calls it.
 export const robotCodeLibrary={distribution:'frc-dev-kernel',module:'frc_dev',install:'pip install --upgrade "frc-dev-kernel[robot,nt] @ git+https://github.com/ehartye/frc-dev-kernel"'};
-const profiles={core:[],'robot-code':[{distribution:robotCodeLibrary.distribution,module:robotCodeLibrary.module,required:true},{distribution:'pyntcore',module:'ntcore',required:false},{distribution:'paramiko',module:'paramiko',required:false}],physics:[{distribution:'mujoco',module:'mujoco',required:true},{distribution:'numpy',module:'numpy',required:true},{distribution:'matplotlib',module:'matplotlib',required:false}], 'native-cad':[{distribution:'cadquery-ocp',module:'OCP',required:true},{distribution:'numpy',module:'numpy',required:false},{distribution:'vtk',module:'vtk',required:false}]};
+const profiles={core:[],'robot-code':[{distribution:robotCodeLibrary.distribution,module:robotCodeLibrary.module,required:true},{distribution:'pyntcore',module:'ntcore',required:false},{distribution:'paramiko',module:'paramiko',required:false}],physics:[{distribution:'mujoco',module:'mujoco',required:true},{distribution:'numpy',module:'numpy',required:true},{distribution:'matplotlib',module:'matplotlib',required:false}], 'native-cad':[{distribution:'cadquery-ocp',module:'OCP',required:true},{distribution:'numpy',module:'numpy',required:false},{distribution:'vtk',module:'vtk',required:false}],'manual-converter':[{distribution:'pdfplumber',module:'pdfplumber',required:true},{distribution:'pdfminer.six',module:'pdfminer',required:true},{distribution:'pypdfium2',module:'pypdfium2',required:true},{distribution:'pillow',module:'PIL',required:true}]};
 export function selectLibraries(task){
  if(task==='cad-physics') {
   const combined=new Map();
@@ -61,7 +61,7 @@ export function selectLibraries(task){
   }
   return [...combined.values()];
  }
- if(!Object.hasOwn(profiles,task))throw Error('Unknown task; choose core, robot-code, physics, native-cad, cad-physics or game-model');
+ if(!Object.hasOwn(profiles,task))throw Error('Unknown task; choose core, robot-code, physics, native-cad, cad-physics, manual-converter or game-model');
  return structuredClone(profiles[task]);
 }
 export function assessLibraries(libraries,expected={}){
@@ -80,9 +80,10 @@ export function inspectEnvironment({task='core',python,expected={},project,expec
   if(Object.keys(expected).length)throw Error('Game tools check the prepared kernel revision and native formats; use --prepare-game-runtime to prepare the pinned kernel revision.');
   return inspectGameEnvironment({python,root:gameRuntime,run,allowStaleKernel});
  }
- if(gameRuntime!==undefined)throw Error('--game-runtime requires --task game-model');
+ if(gameRuntime!==undefined&&task==='core')throw Error('--game-runtime requires a Python task');
+ const effectiveExpected=task==='manual-converter'?{...MANUAL_CONVERTER_PINS,...expected}:expected;
  const selectable=selectLibraries(task);
- for(const [name,version] of Object.entries(expected)){
+ for(const [name,version] of Object.entries(effectiveExpected)){
   const library=selectable.find(item=>item.distribution===name);
   if(!library||typeof version!=='string'||!version.trim()){
    const available=selectable.map(item=>item.distribution).join(', ')||'none';
@@ -95,7 +96,9 @@ export function inspectEnvironment({task='core',python,expected={},project,expec
  const [major,minor]=process.versions.node.split('.').map(Number);const nodeOkay=major>20||(major===20&&minor>=11);
  const report={schema:'agent-frc/environment-health@1',task,plugin:run===spawnSync?inspectPluginVersion():{version:JSON.parse(readFileSync(path.join(PLUGIN_ROOT,'package.json'),'utf8')).version??null,tag:null,commitsBehindMain:null,status:'unknown'},node:{version:process.versions.node,supported:nodeOkay},python:null,libraries:[],ready:nodeOkay,limitations:['Installed/importable is not physics calibration or runtime compatibility proof.','No native renderer, GPU, Fusion session, robot hardware or plugin installation is tested.','No software is installed or updated. Reports may contain private executable/module paths; review before sharing.']};
  if(!selected.length){report.pythonStatus='not-needed-for-core';return report;}
- python??='python';
+ if(python===undefined){
+  python=(run===spawnSync||gameRuntime!==undefined)?resolveKernelCliPython({gameRuntime,env:gameRuntime!==undefined?{}:process.env,runtimeResolver:opts=>resolveGameRuntime({...opts,run})}):'python';
+ }
  if(typeof python!=='string'||!python.trim()||python.startsWith('-'))throw Error('Choose an explicit Python executable or command name, not shell arguments');
  const probe=new URL('./python-health.py',import.meta.url);
  const useTestContext=task==='cad-physics'||cwd!==undefined||appendPaths.length>0;
@@ -107,8 +110,9 @@ export function inspectEnvironment({task='core',python,expected={},project,expec
  let data;try{data=JSON.parse(child.stdout);}catch{report.pythonStatus='invalid-probe-output';report.ready=false;return report;}
  if(!data?.interpreter||!Array.isArray(data.libraries)||data.libraries.length!==selected.length||data.libraries.some((r,i)=>r.distribution!==selected[i].distribution||r.module!==selected[i].module||r.required!==selected[i].required||!['ok','failed'].includes(r.importStatus))){report.pythonStatus='invalid-probe-shape';report.ready=false;return report;}
  const supported=validGamePython(data.interpreter.version);
- report.python={...data.interpreter,supported};report.pythonStatus='probed';report.libraries=assessLibraries(data.libraries,expected);report.ready=nodeOkay&&supported&&report.libraries.every(r=>!r.required||r.status==='available');
- report.nextSteps=[...(supported?[]:[{python:data.interpreter.version,required:true,action:'Use Python '+suitePython+' or newer, the minimum this suite requires'}]),...report.libraries.filter(r=>r.status!=='available').map(r=>({distribution:r.distribution,required:r.required,action:r.distribution===robotCodeLibrary.distribution&&r.status!=='version-mismatch'?'Install or update the robot-code library in this interpreter, once the owner agrees: '+robotCodeLibrary.install+'. It has no pinned version: main is the release':['pyntcore','paramiko'].includes(r.distribution)&&r.status!=='version-mismatch'?'Optional: '+(r.distribution==='pyntcore'?'NetworkTables and choosing a routine in simulation':'reading logs off a robot')+' needs an extra of the robot-code library: '+robotCodeLibrary.install:r.status==='version-mismatch'?'Compare with project lockfile; do not silently upgrade':r.status==='metadata-missing'?'Import succeeded but distribution version is unresolved; inspect this interpreter':r.errorType==='ModuleNotFoundError'?'Confirm selected interpreter and project dependency manifest before proposing installation':'Inspect import exception and native dependency compatibility in the selected interpreter'}))];
+ const refreshCmd='node scripts/check-environment.mjs --task game-model --prepare-game-runtime --refresh-runtime';
+ report.python={...data.interpreter,supported};report.pythonStatus='probed';report.libraries=assessLibraries(data.libraries,effectiveExpected);report.ready=nodeOkay&&supported&&report.libraries.every(r=>!r.required||r.status==='available');
+ report.nextSteps=[...(supported?[]:[{python:data.interpreter.version,required:true,action:'Use Python '+suitePython+' or newer, the minimum this suite requires'}]),...report.libraries.filter(r=>r.status!=='available').map(r=>({distribution:r.distribution,required:r.required,action:r.distribution===robotCodeLibrary.distribution&&r.status!=='version-mismatch'?'Refresh the unified managed runtime ('+refreshCmd+') or install the robot-code library in this interpreter, once the owner agrees: '+robotCodeLibrary.install+'. It has no pinned version: main is the release':['pyntcore','paramiko'].includes(r.distribution)&&r.status!=='version-mismatch'?'Optional: '+(r.distribution==='pyntcore'?'NetworkTables and choosing a routine in simulation':'reading logs off a robot')+' needs an extra of the robot-code library: '+robotCodeLibrary.install:task==='manual-converter'?'Refresh the unified managed runtime ('+refreshCmd+') so the pinned manual converter packages match preflight.py.':r.status==='version-mismatch'?'Compare with project lockfile; do not silently upgrade':r.status==='metadata-missing'?'Import succeeded but distribution version is unresolved; inspect this interpreter':r.errorType==='ModuleNotFoundError'?'Confirm selected interpreter and project dependency manifest before proposing installation':'Inspect import exception and native dependency compatibility in the selected interpreter'}))];
  if(task==='robot-code')report.robotCode=projectDoctor({python,project,expectedJava,run,library:report.libraries[0]});
  if(report.robotCode?.status==='failed')report.ready=false;
  return report;
@@ -122,6 +126,17 @@ function countGenerations(directory) {
  }
 }
 
+function readCurrentToolchains(directory) {
+ try {
+  const {generation} = JSON.parse(readFileSync(path.join(directory, 'current.json'), 'utf8'));
+  if (!/^runtime-[\w-]+$/.test(generation)) return null;
+  const receipt = JSON.parse(readFileSync(path.join(directory, generation, 'runtime.json'), 'utf8'));
+  return receipt?.toolchains ?? null;
+ } catch {
+  return null;
+ }
+}
+
 function inspectGameEnvironment({python, root, run, allowStaleKernel = false}) {
  const directory=gameRuntimeRoot(root);
  const report={schema:'agent-frc/environment-health@1',task:'game-model',plugin:run===spawnSync?inspectPluginVersion():{version:JSON.parse(readFileSync(path.join(PLUGIN_ROOT,'package.json'),'utf8')).version??null,tag:null,commitsBehindMain:null,status:'unknown'},node:{version:process.versions.node,supported:validGameNode()},
@@ -131,7 +146,8 @@ function inspectGameEnvironment({python, root, run, allowStaleKernel = false}) {
   report.python={...runtime.interpreter,supported:true};
   report.pythonStatus='probed';
   const stale = runtime.provenance.revision !== pinnedKernelRevision;
-  report.gameModel={status:stale?'stale-kernel':'available',directory,pinnedRevision:pinnedKernelRevision,generations:countGenerations(directory),provenance:runtime.provenance,seasons:runtime.seasons};
+  const toolchains = readCurrentToolchains(directory);
+  report.gameModel={status:stale?'stale-kernel':'available',directory,pinnedRevision:pinnedKernelRevision,generations:countGenerations(directory),provenance:runtime.provenance,seasons:runtime.seasons,...(toolchains?{toolchains}:{})};
   report.ready=!stale || Boolean(allowStaleKernel);
   if (stale) {
    report.nextSteps.push({required:!allowStaleKernel,action:`Prepared runtime is at kernel revision ${runtime.provenance.revision}, while this plugin release pins ${pinnedKernelRevision}. ${recovery}`});
@@ -156,8 +172,8 @@ function projectDoctor({python,project,expectedJava,run,library}){
  catch{return {status:'failed',diagnostic:'invalid-doctor-output'};}
 }
 export const ENVIRONMENT_USAGE =
- 'Usage: node scripts/check-environment.mjs [--task core|robot-code|physics|native-cad|cad-physics|game-model] ' +
- '[--python PATH] [--prepare-game-runtime] [--prune-game-runtime] [--game-runtime DIR] [--kernel-ref REF] ' +
+ 'Usage: node scripts/check-environment.mjs [--task core|robot-code|physics|native-cad|cad-physics|manual-converter|game-model] ' +
+ '[--python PATH] [--prepare-game-runtime] [--refresh-runtime] [--prune-game-runtime] [--game-runtime DIR] [--kernel-ref REF] ' +
  '[--install-season ID]... [--season-pack PATH]... ' +
  '[--expect DIST=VERSION]... [--project DIR] [--expect-java VERSION] [--cwd DIR] [--append-path DIR]...';
 export function parseArgs(args){
@@ -167,6 +183,7 @@ export function parseArgs(args){
   const key=args[i];
   if(key==='--help'||key==='-h'){opts.help=true;return {...opts,expected:{}};}
   if(key==='--prepare-game-runtime'){opts.prepareGameRuntime=true;continue;}
+  if(key==='--refresh-runtime'){opts.refreshRuntime=true;continue;}
   if(key==='--prune-game-runtime'){opts.pruneGameRuntime=true;continue;}
   const value=args[++i];
   if(!value)throw Error('Missing option value');
@@ -189,6 +206,7 @@ export function parseArgs(args){
   else throw Error('Unknown option '+key);
  }
  if(opts.prepareGameRuntime&&opts.task!=='game-model')throw Error('--prepare-game-runtime requires --task game-model');
+ if(opts.refreshRuntime&&!opts.prepareGameRuntime)throw Error('--refresh-runtime requires --prepare-game-runtime');
  if(opts.pruneGameRuntime&&opts.task!=='game-model')throw Error('--prune-game-runtime requires --task game-model');
  if((opts.installSeasons?.length||opts.seasonPacks?.length)&&opts.task!=='game-model')throw Error('--install-season and --season-pack require --task game-model');
  if(opts.kernelRef!==undefined&&!opts.prepareGameRuntime&&!opts.installSeasons?.length)throw Error('--kernel-ref requires --prepare-game-runtime');

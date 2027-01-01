@@ -3,9 +3,27 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, s
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {writeFileAtomic} from './atomic-write.mjs';
-import {GameRuntimeError, gameRuntimeRoot, inspectGameGeneration, kernelRepository, pinnedKernelRevision,
-  resolveGameRuntime, runtimeFormat, runtimePython, sha256File, supportedKernelFormats, validGameNode,
+import {GameRuntimeError, MANUAL_CONVERTER_PINS, gameRuntimeRoot, inspectGameGeneration, kernelRepository, pinnedKernelRevision,
+  resolveGameRuntime, robotCodeRepository, runtimeFormat, runtimePython, sha256File, supportedKernelFormats, validGameNode,
   validGamePython} from './game-runtime.mjs';
+
+export function readManualConverterPins(source) {
+  if (!source) return {...MANUAL_CONVERTER_PINS};
+  const preflight = path.join(source, 'skills', 'season-rules-breakdown', 'scripts', 'manualpdf', 'preflight.py');
+  if (!existsSync(preflight)) return {...MANUAL_CONVERTER_PINS};
+  try {
+    const text = readFileSync(preflight, 'utf8');
+    const block = /REQUIRED\s*=\s*\{([\s\S]*?)\}/.exec(text);
+    if (!block) return {...MANUAL_CONVERTER_PINS};
+    const parsed = {};
+    for (const match of block[1].matchAll(/['"]([^'"]+)['"]\s*:\s*['"]([^'"]+)['"]/g)) {
+      parsed[match[1]] = match[2];
+    }
+    return Object.keys(parsed).length ? parsed : {...MANUAL_CONVERTER_PINS};
+  } catch {
+    return {...MANUAL_CONVERTER_PINS};
+  }
+}
 
 function exec(command, args, {cwd, shell = false} = {}) {
   const child = spawnSync(command, args, {cwd, shell, encoding: 'utf8', windowsHide: true,
@@ -143,12 +161,24 @@ export function listRuntimeGenerations(runtimeRoot) {
   return {current, generations};
 }
 
+function isCompleteGeneration(genPath) {
+  try {
+    const receiptPath = path.join(genPath, 'runtime.json');
+    if (!existsSync(receiptPath)) return false;
+    const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+    return typeof receipt?.wheel === 'string' && receipt.wheel.length > 0 && existsSync(path.join(genPath, receipt.wheel));
+  } catch {
+    return false;
+  }
+}
+
 export function pruneGameRuntime({root, keep = 1, minAgeMs = 15 * 60 * 1000} = {}) {
   const runtimeRoot = gameRuntimeRoot(root);
   const {current, generations} = listRuntimeGenerations(runtimeRoot);
   const now = Date.now();
   const superseded = generations.filter(g => g.name !== current);
-  const keepSet = new Set(superseded.slice(0, Math.max(0, keep)).map(g => g.name));
+  const completeSuperseded = superseded.filter(g => isCompleteGeneration(g.path));
+  const keepSet = new Set(completeSuperseded.slice(0, Math.max(0, keep)).map(g => g.name));
   const pruned = [];
   const skipped = [];
   const retained = [];
@@ -255,7 +285,7 @@ export function installSeasonPacks({
 
 // Installation is explicit. A changed revision gets a clean environment even when the wheel version is unchanged.
 // Executables and files stay at their final paths. Only the pointer is replaced, after verification succeeds.
-export function prepareGameRuntime({root, python = 'python', kernelRef, seasons = [], packPaths = [], carrySeasons = true, execRunner = exec,
+export function prepareGameRuntime({root, python = 'python', kernelRef, seasons = [], packPaths = [], carrySeasons = true, force = false, execRunner = exec,
   runtimeResolver = resolveGameRuntime, generationInspector = inspectGameGeneration} = {}) {
   if (!validGameNode()) throw Error(`Use Node 22+ to prepare the game runtime; found ${process.versions.node}.`);
   if (typeof python !== 'string' || !python.trim() || python.startsWith('-')) throw Error('Choose an executable for Python 3.14 or later.');
@@ -267,7 +297,28 @@ export function prepareGameRuntime({root, python = 'python', kernelRef, seasons 
   return withRuntimeLock(runtimeRoot, () => {
     try {
       const current = runtimeResolver({root: runtimeRoot, expectedRevision: revision});
-      if (current.interpreter.baseExecutable === bootstrap.executable) return;
+      if (!force && current.interpreter.baseExecutable === bootstrap.executable) {
+        const currentFile = path.join(runtimeRoot, 'current.json');
+        let hasUnifiedReceipt = true;
+        if (existsSync(currentFile)) {
+          try {
+            const {generation} = JSON.parse(readFileSync(currentFile, 'utf8'));
+            const receiptPath = /^runtime-[\w-]+$/.test(generation) ? path.join(runtimeRoot, generation, 'runtime.json') : null;
+            if (receiptPath && existsSync(receiptPath)) {
+              const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+              hasUnifiedReceipt = Boolean(
+                receipt?.toolchains &&
+                typeof receipt.toolchains === 'object' &&
+                receipt.toolchains.robotCode &&
+                receipt.toolchains.manualConverter === true,
+              );
+            }
+          } catch {
+            hasUnifiedReceipt = false;
+          }
+        }
+        if (hasUnifiedReceipt) return;
+      }
     } catch (error) {
       if (!(error instanceof GameRuntimeError)) throw error;
     }
@@ -297,8 +348,33 @@ export function prepareGameRuntime({root, python = 'python', kernelRef, seasons 
         mujoco = false;
         pip(['install', path.join(generation, wheel)]);
       }
+      let cadRender = true;
+      try {
+        pip(['install', 'vtk', 'matplotlib']);
+      } catch {
+        cadRender = false;
+      }
+      let robotCode = 'full';
+      try {
+        pip(['install', '--upgrade', `frc-dev-kernel[robot,nt] @ git+${robotCodeRepository}`]);
+      } catch {
+        try {
+          pip(['install', '--upgrade', `frc-dev-kernel @ git+${robotCodeRepository}`]);
+          robotCode = 'core';
+        } catch {
+          robotCode = false;
+        }
+      }
+      const converterPins = readManualConverterPins(source);
+      let manualConverter = true;
+      try {
+        pip(['install', ...Object.entries(converterPins).map(([pkg, ver]) => `${pkg}==${ver}`)]);
+      } catch {
+        manualConverter = false;
+      }
+      const toolchains = {mujoco, cadRender, robotCode, manualConverter};
       const artifacts = {[wheel]: sha256File(path.join(generation, wheel))};
-      const receipt = {format: runtimeFormat, revision, wheel, mujoco, artifacts};
+      const receipt = {format: runtimeFormat, revision, wheel, mujoco, toolchains, artifacts};
       writeFileSync(path.join(generation, 'runtime.json'), JSON.stringify(receipt, null, 2) + '\n');
       generationInspector(generation);
       rmSync(source, {recursive: true});

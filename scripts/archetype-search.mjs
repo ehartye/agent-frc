@@ -5,6 +5,7 @@ import {dirname, isAbsolute, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual, parseArgs} from 'node:util';
 import {readJson as readJsonFile} from './lib/io-utils.mjs';
+import {resolveKernelCliPython} from './game-runtime.mjs';
 
 const SCHEMA = 'archetype-search/v1';
 const REQUEST_KEYS = ['schema', 'before', 'grades', 'limit', 'piece', 'tolerances', 'conditions', 'knees', 'proposals'];
@@ -442,7 +443,8 @@ export function searchArchetypes(rawRequest, provider = process.env.FRC_EXAMPLE_
   if (!provider || !isAbsolute(provider)) {
     return gap('Set FRC_EXAMPLE_PROVIDER to a trusted absolute script path or continue from first principles.');
   }
-  const child = run('python', ['-B', '-X', 'utf8', provider, 'archetypes', '--json'], {
+  const pythonExe = run === spawnSync ? resolveKernelCliPython() : 'python';
+  const child = run(pythonExe, ['-B', '-X', 'utf8', provider, 'archetypes', '--json'], {
     input: JSON.stringify(request),
     encoding: 'utf8',
     timeout: 45000,
