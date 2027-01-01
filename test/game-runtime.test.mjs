@@ -7,8 +7,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {extractGameRuntimeArg, pinnedKernelRevision, resolveKernelCliPython, supportedKernelFormats, withPythonImportHint} from '../scripts/game-runtime.mjs';
-import {prepareGameRuntime} from '../scripts/prepare-game-runtime.mjs';
+import {extractGameRuntimeArg, MANUAL_CONVERTER_PINS, pinnedKernelRevision, resolveKernelCliPython, supportedKernelFormats, withPythonImportHint} from '../scripts/game-runtime.mjs';
+import {prepareGameRuntime, pruneGameRuntime, readManualConverterPins} from '../scripts/prepare-game-runtime.mjs';
 import {inspectEnvironment, parseArgs} from '../scripts/setup-health.mjs';
 
 const command = fileURLToPath(new URL('../scripts/check-environment.mjs', import.meta.url));
@@ -249,4 +249,97 @@ test('resolveKernelCliPython prefers explicit python, then env.PYTHON, then prep
   assert.match(ocpHinted.stderr, /set PYTHON/);
   const ok = withPythonImportHint({status: 0, stderr: ''}, '/sys/python');
   assert.equal(ok.stderr, '');
+});
+
+test('prepareGameRuntime installs unified toolchains, upgrades legacy receipts, supports --refresh-runtime, and falls back gracefully',
+  {skip: !supportsGame && 'The kernel wrapper requires Node 22+'}, t => {
+  // Catches missing toolchain installs, stale non-unified receipts not upgrading, or --refresh-runtime accepted without --prepare-game-runtime.
+  assert.throws(() => parseArgs(['--task', 'game-model', '--refresh-runtime']), /--refresh-runtime requires --prepare-game-runtime/);
+  assert.deepEqual(
+    parseArgs(['--task', 'game-model', '--prepare-game-runtime', '--refresh-runtime']),
+    {task: 'game-model', prepareGameRuntime: true, refreshRuntime: true, expected: {}}
+  );
+
+  const root = directory(t);
+  let wheelBuilds = 0;
+  const fakeExec = ({failRobotFull = false} = {}) => (command, args) => {
+    if (command === 'fake-python' && args.some(a => a.includes('sys._base_executable'))) {
+      return JSON.stringify({version: '3.14.10', executable: 'fake-base-python'});
+    }
+    if (command === 'git' && args[0] === 'init') {
+      const srcDir = args[2];
+      mkdirSync(path.join(srcDir, 'skills/season-rules-breakdown/scripts/manualpdf'), {recursive: true});
+      writeFileSync(
+        path.join(srcDir, 'skills/season-rules-breakdown/scripts/manualpdf/preflight.py'),
+        'REQUIRED = {\n    "pdfplumber": "0.11.11",\n    "pdfminer.six": "20260107",\n    "pypdfium2": "5.15.2",\n    "pillow": "13.0.0",\n}\n'
+      );
+      return '';
+    }
+    if (command === 'git') return '';
+    if (command === 'fake-python' && args.includes('-S')) return JSON.stringify(supportedKernelFormats);
+    if (command === 'fake-python' && args.includes('venv')) return '';
+    if (args.includes('wheel')) {
+      wheelBuilds++;
+      writeFileSync(path.join(args[args.indexOf('--wheel-dir') + 1], wheel), `wheel-${wheelBuilds}`);
+      return '';
+    }
+    if (args.includes('install')) {
+      if (failRobotFull && args.some(a => a.includes('frc-dev-kernel[robot,nt]'))) {
+        throw Error('optional extra wheel unavailable');
+      }
+      return '';
+    }
+    throw Error(`Unexpected command: ${command} ${args.join(' ')}`);
+  };
+
+  assert.deepEqual(readManualConverterPins(null), MANUAL_CONVERTER_PINS);
+  prepareGameRuntime({root, python: 'fake-python', execRunner: fakeExec({failRobotFull: true}), generationInspector: () => ({})});
+  const gen1 = JSON.parse(readFileSync(path.join(root, 'current.json'), 'utf8')).generation;
+  const r1 = JSON.parse(readFileSync(path.join(root, gen1, 'runtime.json'), 'utf8'));
+  assert.deepEqual(r1.toolchains, {mujoco: true, cadRender: true, robotCode: 'core', manualConverter: true});
+  assert.equal(wheelBuilds, 1);
+
+  // Control: calling again on a complete unified receipt with the same revision/base skips rebuild.
+  const sameResolver = () => ({interpreter: {baseExecutable: 'fake-base-python'}});
+  prepareGameRuntime({root, python: 'fake-python', execRunner: fakeExec(), runtimeResolver: sameResolver, generationInspector: () => ({})});
+  assert.equal(wheelBuilds, 1);
+
+  // Calling with force: true (--refresh-runtime) forces a rebuild even when receipt is complete.
+  prepareGameRuntime({root, python: 'fake-python', force: true, execRunner: fakeExec(), runtimeResolver: sameResolver, generationInspector: () => ({})});
+  const gen2 = JSON.parse(readFileSync(path.join(root, 'current.json'), 'utf8')).generation;
+  assert.notEqual(gen2, gen1);
+  assert.equal(wheelBuilds, 2);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(root, gen2, 'runtime.json'), 'utf8')).toolchains,
+    {mujoco: true, cadRender: true, robotCode: 'full', manualConverter: true});
+
+  // Legacy receipt without toolchains triggers upgrade automatically without --refresh-runtime.
+  const r2Path = path.join(root, gen2, 'runtime.json');
+  const r2Legacy = JSON.parse(readFileSync(r2Path, 'utf8'));
+  delete r2Legacy.toolchains;
+  writeFileSync(r2Path, JSON.stringify(r2Legacy));
+  prepareGameRuntime({root, python: 'fake-python', execRunner: fakeExec(), runtimeResolver: sameResolver, generationInspector: () => ({})});
+  assert.equal(wheelBuilds, 3);
+});
+
+test('pruneGameRuntime removes incomplete generations instead of keeping them as fallback', t => {
+  // Catches partial/broken runtime-* directories occupying the keep:1 fallback slot.
+  // Control: the newest complete superseded generation is still retained.
+  const root = directory(t);
+  const current = path.join(root, 'runtime-current');
+  const validFallback = path.join(root, 'runtime-valid');
+  const brokenNoReceipt = path.join(root, 'runtime-broken-a');
+  const brokenNoWheel = path.join(root, 'runtime-broken-b');
+  for (const dir of [current, validFallback, brokenNoReceipt, brokenNoWheel]) mkdirSync(dir, {recursive: true});
+  writeFileSync(path.join(root, 'current.json'), JSON.stringify({generation: 'runtime-current'}));
+  writeFileSync(path.join(current, 'runtime.json'), JSON.stringify({wheel}));
+  writeFileSync(path.join(current, wheel), 'cur');
+  writeFileSync(path.join(validFallback, 'runtime.json'), JSON.stringify({wheel}));
+  writeFileSync(path.join(validFallback, wheel), 'fb');
+  writeFileSync(path.join(brokenNoWheel, 'runtime.json'), JSON.stringify({wheel}));
+
+  const result = pruneGameRuntime({root, keep: 1, minAgeMs: 0});
+  assert.ok(result.pruned.includes('runtime-broken-a'));
+  assert.ok(result.pruned.includes('runtime-broken-b'));
+  assert.ok(result.skipped.includes('runtime-valid'));
+  assert.equal(result.current, 'runtime-current');
 });

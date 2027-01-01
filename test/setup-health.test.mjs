@@ -1,5 +1,5 @@
 /** @lane merge */
-import test from 'node:test';import assert from 'node:assert/strict';import {inspectEnvironment,parseArgs,selectLibraries} from '../scripts/setup-health.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';import {tmpdir} from 'node:os';import path from 'node:path';import {MANUAL_CONVERTER_PINS,pinnedKernelRevision,supportedKernelFormats} from '../scripts/game-runtime.mjs';import {inspectEnvironment,parseArgs,selectLibraries} from '../scripts/setup-health.mjs';
 function fake(overrides={}){return (_exe,args,options)=>{assert.equal(options.shell,false);assert.equal(options.windowsHide,true);assert.equal(args[0],'-B');const specs=JSON.parse(args.at(-1));return {status:0,stdout:JSON.stringify({interpreter:{executable:'fixture-python',version:'3.14.10',prefix:'env',basePrefix:'base',virtualEnvironment:true},libraries:specs.map(r=>({...r,version:'4.0.1',origin:'fixture',importStatus:'ok',...(overrides[r.distribution]??{})}))})};};}
 test('core never probes optional physics',()=>{const r=inspectEnvironment({task:'core',run:()=>{throw Error('must not execute');}});assert.equal(r.pythonStatus,'not-needed-for-core');assert.deepEqual(r.libraries,[]);});
 test('physics reports chosen interpreter and exact required versions',()=>{const r=inspectEnvironment({task:'physics',python:'selected-python',expected:{mujoco:'4.0.1'},run:fake()});assert.equal(r.ready,true);assert.equal(r.python.virtualEnvironment,true);assert.equal(r.libraries[0].expectedVersion,'4.0.1');});
@@ -83,4 +83,43 @@ test('a failed project doctor is not ready, and project options belong to the ro
   assert.throws(()=>inspectEnvironment({task:'physics',project:'robot'}),/robot-code/);
   assert.throws(()=>selectLibraries('java'),/robot-code/);
   assert.deepEqual(parseArgs(['--task','robot-code','--project','robot','--expect-java','17']),{task:'robot-code',project:'robot',expectedJava:'17',expected:{}});
+});
+test('manual-converter enforces exact pinned PDF package versions and refreshes via unified runtime',()=>{
+  // Catches a manual converter check that passes with drifted package versions.
+  // Control: exact MANUAL_CONVERTER_PINS versions pass; any version drift fails.
+  const makeRun=(versions={})=>fake(Object.fromEntries(Object.entries({...MANUAL_CONVERTER_PINS,...versions}).map(([k,v])=>[k,{version:v}])));
+  const ok=inspectEnvironment({task:'manual-converter',run:makeRun()});
+  assert.equal(ok.ready,true);
+  assert.deepEqual(ok.libraries.map(r=>r.distribution),Object.keys(MANUAL_CONVERTER_PINS));
+  const drifted=inspectEnvironment({task:'manual-converter',run:makeRun({pypdfium2:'9.9.9'})});
+  assert.equal(drifted.ready,false);
+  assert.equal(drifted.libraries.find(r=>r.distribution==='pypdfium2').status,'version-mismatch');
+  assert.match(drifted.nextSteps[0].action,/--prepare-game-runtime --refresh-runtime/);
+});
+test('non-core Python tasks accept --game-runtime and resolve its prepared interpreter by default',t=>{
+  // Catches health tasks ignoring --game-runtime and probing bare system Python instead.
+  // Control: --task core still rejects --game-runtime.
+  assert.throws(()=>inspectEnvironment({task:'core',gameRuntime:'/tmp/rt'}),/--game-runtime requires a Python task/);
+  const root=mkdtempSync(path.join(tmpdir(),'setup-unified-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const gen=path.join(root,'runtime-fixture');
+  const wheel='frc_design_kernel-0.1.0-py3-none-any.whl';
+  mkdirSync(gen,{recursive:true});
+  const bytes=`fixture ${wheel}`;
+  writeFileSync(path.join(gen,wheel),bytes);
+  writeFileSync(path.join(root,'current.json'),JSON.stringify({generation:'runtime-fixture'}));
+  writeFileSync(path.join(gen,'runtime.json'),JSON.stringify({format:'agent-frc/game-runtime@1',revision:pinnedKernelRevision,wheel,artifacts:{[wheel]:createHash('sha256').update(bytes).digest('hex')}}));
+  const expectedPy=path.join(gen,'python',process.platform==='win32'?'Scripts/python.exe':'bin/python');
+  for(const task of ['cad-physics','native-cad','physics','robot-code','manual-converter']){
+    const seen=[];
+    const res=inspectEnvironment({task,gameRuntime:root,run:(exe,args,opts)=>{
+      seen.push(exe);
+      if(exe===expectedPy&&args[2]?.endsWith('python-health.py')&&args[3]==='--game-runtime')return {status:0,stdout:JSON.stringify({interpreter:{executable:expectedPy,version:'3.14.10',virtualEnvironment:true},kernel:{modelVersion:supportedKernelFormats.model,answersVersion:supportedKernelFormats.answers,distributionVersion:'0.1.0'}})};
+      if(exe===expectedPy&&args[2]==='-m'&&args[3]==='game_model')return {status:0,stdout:'2026\n'};
+      const specs=JSON.parse(args[1]==='-c'?args[3]:args.at(-1));
+      return {status:0,stdout:JSON.stringify({interpreter:{executable:exe,version:'3.14.10',prefix:'env',basePrefix:'base',virtualEnvironment:true},libraries:specs.map(r=>({...r,version:'4.0.1',origin:'fixture',importStatus:'ok'}))})};
+    }});
+    assert.ok(seen.includes(expectedPy),`task ${task} should probe ${expectedPy}`);
+    assert.equal(res.pythonStatus,'probed');
+  }
 });

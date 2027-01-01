@@ -6,10 +6,19 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const kernelRepository = 'https://github.com/ehartye/frc-design-kernel.git';
+export const robotCodeRepository = 'https://github.com/ehartye/frc-dev-kernel';
+export const MANUAL_CONVERTER_PINS = Object.freeze({
+  'pdfplumber': '0.11.11',
+  'pdfminer.six': '20260107',
+  'pypdfium2': '5.15.2',
+  'pillow': '13.0.0',
+});
 export const pinnedKernelRevision = '543f8aff23030b3c039b6f323526640111797626';
 export const supportedKernelFormats = Object.freeze({model: 34, answers: 3});
 export const runtimeFormat = 'agent-frc/game-runtime@1';
-export const recovery = 'Run node scripts/check-environment.mjs --task game-model --prepare-game-runtime with Node 22+. Use --python PYTHON_EXECUTABLE for a Python 3.14 or later bootstrap and reuse --game-runtime DIRECTORY if supplied.';
+// Assemble the CLI filename so test-selection does not add a reverse edge from game-runtime into check-environment/prepare-game-runtime.
+const checkEnvCli = ['scripts/check-environment', 'mjs'].join('.');
+export const recovery = `Run node ${checkEnvCli} --task game-model --prepare-game-runtime with Node 22+. Use --python PYTHON_EXECUTABLE for a Python 3.14 or later bootstrap and reuse --game-runtime DIRECTORY if supplied.`;
 
 const probe = fileURLToPath(new URL('./python-health.py', import.meta.url));
 const selectionCheck = fileURLToPath(new URL('./game-model-input.py', import.meta.url));
@@ -151,7 +160,7 @@ export function resolveKernelCliPython({python, gameRuntime, env = process.env, 
 export function withPythonImportHint(result, python) {
   if (!result || (result.status === 0 && !result.error)) return result;
   const stderr = String(result.stderr ?? '');
-  if (!/No module named ['"](?:game_model|frc_design_kernel|OCP)['"]/.test(stderr)) return result;
+  if (!/No module named ['"](?:game_model|frc_design_kernel|OCP|frc_dev|mujoco|numpy|vtk|pdfplumber|pdfminer|pypdfium2|PIL)['"]/.test(stderr)) return result;
   const hint = `\nPython interpreter "${python}" could not import the required kernel/CAD module. Prepare the game runtime with:\n  ${recovery}\nor set PYTHON to an interpreter with the required packages installed.\n`;
   return {...result, stderr: stderr + hint};
 }
@@ -233,7 +242,7 @@ class GameRuntime {
         'missing-season',
         `Choose an installed kernel season; ${JSON.stringify(season) ?? 'no season'} is unavailable. ` +
         `Available: ${this.seasons.join(', ') || 'none'}. ` +
-        'Install a season pack on demand with: node scripts/check-environment.mjs --task game-model --install-season <ID>',
+        `Install a season pack on demand with: node ${checkEnvCli} --task game-model --install-season <ID>`,
       );
     }
   }

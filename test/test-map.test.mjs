@@ -43,11 +43,13 @@ test('a change selects the tests that cover it, and everything when it cannot be
   const script=pick('scripts/atomic-write.mjs');
   assert.equal(script.all,false);
   assert.ok(script.tests.includes('atomic-write.test.mjs')&&script.tests.length<tests.length/2);
+  assert.ok(script.tests.includes('cli-help.test.mjs'),'a changed CLI script runs cli-help.test.mjs');
   assert.ok(pick('test/atomic-write.test.mjs').tests.includes('atomic-write.test.mjs'),'a changed test file runs itself');
 
   const words=pick('README.md','docs/project-ci.md','skills/frc-setup/SKILL.md');
   assert.equal(words.all,false);
   for(const name of lane('docs')) assert.ok(words.tests.includes(name),name+' runs for a documentation change');
+  assert.ok(words.tests.includes('cli-help.test.mjs'),'a changed skill runs cli-help.test.mjs');
   assert.deepEqual(words.tests.filter(name=>lane('kernel').includes(name)),[],'a documentation change runs no CAD kernel test');
 
   // Every document, page and style sheet in the repository, one at a time: none starts a CAD kernel test or the whole suite.

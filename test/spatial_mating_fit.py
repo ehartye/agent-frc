@@ -131,7 +131,7 @@ class SpatialMatingFit(unittest.TestCase):
         second={"centerMm":[0,0,2],"radiusMm":.1}
         commission["forbiddenProbes"].append(second)
         known=[{"centerMm":[0,0,1],"radiusMm":.25}]
-        with patch("interface_consistency.inscribed_balls", side_effect=[(known,.02),RuntimeError("unresolved face")]):
+        with patch("solid_primitives.inscribed_balls", side_effect=[(known,.02),RuntimeError("unresolved face")]):
             observations=fit.placed_forbidden(shapes,pair,commission)
         self.assertEqual([r["sharedInterior"] for r in observations],[True,None])
         self.assertEqual(fit.probe_result(commission,observations),"fail")

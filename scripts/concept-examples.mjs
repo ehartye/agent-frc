@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
+import {resolveKernelCliPython} from './game-runtime.mjs';
 
 const jobs = 'drive acquire retain transfer position deliver endgame sense structure'.split(' ');
 const text = value => typeof value === 'string' && value.trim().length > 0;
@@ -50,7 +51,8 @@ export function lookup(query, provider = process.env.FRC_EXAMPLE_PROVIDER, run =
   if (!provider) return gap('No FRC_EXAMPLE_PROVIDER configured');
   if (!isAbsolute(provider)) return gap('Provider must be an absolute path');
   const words = [query.task, query.piece, query.constraint].join(' ');
-  const result = run('python', ['-B', '-X', 'utf8', provider, 'find', '--hybrid', '--historical',
+  const pythonExe = run === spawnSync ? resolveKernelCliPython() : 'python';
+  const result = run(pythonExe, ['-B', '-X', 'utf8', provider, 'find', '--hybrid', '--historical',
     '--function', query.job, '--before', String(query.before), '--text', words, ...(query.shape ? ['--shape', query.shape] : []),
     ...(query.metric ? ['--metric', query.metric] : []), ...(query.evidence ? ['--evidence', query.evidence] : []), '--limit', '5'],
     {encoding: 'utf8', timeout: 45000, windowsHide: true});

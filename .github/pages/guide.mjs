@@ -231,6 +231,6 @@ export const purpose = {
   'frc-test-strategy': 'Decide what failures to test for, what evidence counts and when each check runs.',
   'frc-project-ci': 'Plan or configure the project’s own automated checks and optional site publishing.',
   'frc-compendium': 'Search past robots, check what each number shows and compare hardware in the workbench. Set up a local provider for private design review. If the Codex sandbox cannot reach Ollama, Codex requests one retry outside the sandbox before using keyword results.',
-  'frc-setup': 'Check readiness for the requested task, including the project JDK and robot-code kernel or the CAD and simulation libraries.',
+  'frc-setup': 'Check readiness for the requested task against the unified managed Python 3.14 runtime (game rules, CAD/physics, robot-code kernel and PDF manual converter) plus the project JDK, or override with --python.',
   'frc-troubleshoot': 'Isolate faults and give the next check. Use Robot Code to retrieve logs when the diagnosis needs them.'
 };

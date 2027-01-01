@@ -195,6 +195,11 @@
       ".testing/**",
       "LICENSE"
     ],
+    "cli-help.test.mjs": [
+      "scripts/*.mjs",
+      "skills/**",
+      "package.json"
+    ],
     "install-manifests.test.mjs": [
       "plugin.json",
       ".claude-plugin/**",

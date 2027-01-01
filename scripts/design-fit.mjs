@@ -15,6 +15,7 @@ import {isDeepStrictEqual} from 'node:util';
 
 import {grids,synthesis,exampleProject,exampleBounds} from './project.mjs';
 import {validateTrade,compareTrade} from './trade.mjs';
+import {resolveKernelCliPython} from './game-runtime.mjs';
 
 const schema = 'design-fit/v1';
 const mechanisms = ['intake','shooter','arm','drive','elevator','climber','turret'];
@@ -259,7 +260,8 @@ export function review(stage, plan, refinement, provider = process.env.FRC_EXAMP
   }
   const gap = reason => ({...base,status:'gap',reason,result:null});
   if (!provider || !isAbsolute(provider)) return gap('Set FRC_EXAMPLE_PROVIDER to a trusted absolute script path or continue from first principles.');
-  const child = run('python',['-B','-X','utf8',provider,'fit','--json'],
+  const pythonExe = run === spawnSync ? resolveKernelCliPython() : 'python';
+  const child = run(pythonExe,['-B','-X','utf8',provider,'fit','--json'],
     {input:JSON.stringify(request),encoding:'utf8',timeout:45000,windowsHide:true,maxBuffer:4*1024*1024});
   if (child.error || child.status !== 0) return gap('Provider unavailable or request rejected. Check Python, fit support and input units.');
   let result,coverage,checks;

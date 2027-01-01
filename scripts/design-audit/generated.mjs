@@ -9,6 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {resolveKernelCliPython} from '../game-runtime.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 /** The fingerprint the library gives a custom code file: of its text with line ends made plain. */
@@ -39,7 +40,8 @@ function ownerOf(output, sources) {
 
 /** Which Python can import the design library, as {python, version} or {reason}. */
 export function findLibrary(python) {
-  const tried = python ? [python] : process.env.PYTHON ? [process.env.PYTHON] : process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
+  const fallbacks = process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python'];
+  const tried = python ? [python] : process.env.PYTHON ? [process.env.PYTHON] : [...new Set([resolveKernelCliPython(), ...fallbacks])];
   let reason = 'no Python was found (tried ' + tried.join(', ') + ')';
   for (const command of tried) {
     const done = spawnSync(command, ['-B', '-c', 'import frc_design_kernel as k, json; print(json.dumps(k.generator()))'], {encoding: 'utf8', timeout: 60000});

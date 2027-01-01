@@ -1,8 +1,9 @@
 // Runs the plugin's tests: everything, one lane, named files or the tests that cover a change.
 import {spawn} from 'node:child_process';
-import {appendFileSync,writeFileSync} from 'node:fs';
+import {appendFileSync,existsSync,writeFileSync} from 'node:fs';
 import {availableParallelism} from 'node:os';
 import path from 'node:path';
+import {resolveKernelCliPython} from './game-runtime.mjs';
 import {allTests,changedFiles,git,mapFile,readJson,root,selectForChange} from './test-selection.mjs';
 
 const usage=`Usage: test-suite.mjs [options] [FILE-OR-NAME-PART...]
@@ -44,13 +45,24 @@ if(args.length){
 }
 const seconds=test=>durations[profile]?.[test]??0;
 selected=[...selected].sort((a,b)=>seconds(b)-seconds(a)||a.localeCompare(b)); // longest first, so the long files overlap the short ones
-console.log(`${selected.length} of ${every.length} test files, ${profile} profile, ${jobs} at once: ${why}`);
+const suiteEnv={...process.env,FRC_TEST_PROFILE:profile,FRC_TEST_JOBS:String(jobs)};
+if(profile==='station'){
+  const resolvedPy=resolveKernelCliPython();
+  if(path.isAbsolute(resolvedPy)&&existsSync(resolvedPy)){
+    suiteEnv.PYTHON=process.env.PYTHON||resolvedPy;
+    const pyDir=path.dirname(suiteEnv.PYTHON);
+    const pathKey=Object.keys(suiteEnv).find(k=>k.toLowerCase()==='path')??'PATH';
+    suiteEnv[pathKey]=suiteEnv[pathKey]?`${pyDir}${path.delimiter}${suiteEnv[pathKey]}`:pyDir;
+  }
+}
+const pyNote=suiteEnv.PYTHON?` [python: ${suiteEnv.PYTHON}]`:'';
+console.log(`${selected.length} of ${every.length} test files, ${profile} profile, ${jobs} at once${pyNote}: ${why}`);
 if(list||!selected.length){selected.forEach(test=>console.log(`  ${test}`));if(!selected.length) console.log('No test covers this selection; nothing to run.');process.exit(0);}
 
 const started=Date.now(),results=[];
 const runOne=test=>new Promise(resolve=>{
   const begun=Date.now(),output=[];
-  const child=spawn(process.execPath,['--test','--test-reporter=spec',...(name?[`--test-name-pattern=${name}`]:[]),path.join(root,'test',test)],{cwd:root,env:{...process.env,FRC_TEST_PROFILE:profile,FRC_TEST_JOBS:String(jobs)},stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,['--test','--test-reporter=spec',...(name?[`--test-name-pattern=${name}`]:[]),path.join(root,'test',test)],{cwd:root,env:suiteEnv,stdio:['ignore','pipe','pipe']});
   child.stdout.on('data',chunk=>output.push(chunk));child.stderr.on('data',chunk=>output.push(chunk));
   child.on('close',status=>{
     const text=Buffer.concat(output).toString(),count=key=>Number(text.match(new RegExp(`^\\S+ ${key} (\\d+)`,'m'))?.[1]??0);

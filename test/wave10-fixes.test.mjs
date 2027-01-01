@@ -59,6 +59,8 @@ test('Wave 10: pruneGameRuntime reports retained fallback reasons clearly', () =
     const gen2 = path.join(dir, 'runtime-cur');
     mkdirSync(gen1, {recursive: true});
     mkdirSync(gen2, {recursive: true});
+    writeFileSync(path.join(gen1, 'runtime.json'), JSON.stringify({wheel: 'frc_design_kernel-0.1.0-py3-none-any.whl'}));
+    writeFileSync(path.join(gen1, 'frc_design_kernel-0.1.0-py3-none-any.whl'), 'fixture');
     const oldTime = new Date(Date.now() - 3600_000);
     utimesSync(gen1, oldTime, oldTime);
     writeFileSync(path.join(dir, 'current.json'), JSON.stringify({generation: 'runtime-cur'}));
