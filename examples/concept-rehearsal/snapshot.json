@@ -1,6 +1,6 @@
 {
  "format": "game_model snapshot",
- "model_version": 33,
+ "model_version": 34,
  "rows": [
   {
    "type": "Document",
@@ -1432,6 +1432,14 @@
    "effect": {
     "word": "PenaltyEffect",
     "name": "POINTS_TO_OPPONENT"
+   },
+   "points_deducted": {
+    "q": "Points",
+    "si": 0.0,
+    "num": 0,
+    "den": 1,
+    "base": "match points",
+    "shown": "match points"
    }
   },
   {
