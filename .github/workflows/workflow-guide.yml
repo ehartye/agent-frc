@@ -33,7 +33,7 @@ jobs:
       - name: Fetch pinned design kernel for portable kernel tests and import checks
         run: |
           git init -q "$RUNNER_TEMP/frc-design-kernel"
-          git -C "$RUNNER_TEMP/frc-design-kernel" fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git bdb1be7cb2ecc7df472d45d0aea21b8fd538e6cd
+          git -C "$RUNNER_TEMP/frc-design-kernel" fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git 21a747d3092c3e3e32f77876cd71f08206978dfc
           git -C "$RUNNER_TEMP/frc-design-kernel" checkout -q FETCH_HEAD
           echo "PYTHONPATH=$RUNNER_TEMP/frc-design-kernel" >> "$GITHUB_ENV"
       - name: Verify Python kernel imports against pinned design kernel
@@ -103,7 +103,7 @@ jobs:
         name: Fetch pinned design kernel
         run: |
           git init -q "$RUNNER_TEMP/frc-design-kernel"
-          git -C "$RUNNER_TEMP/frc-design-kernel" fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git bdb1be7cb2ecc7df472d45d0aea21b8fd538e6cd
+          git -C "$RUNNER_TEMP/frc-design-kernel" fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git 21a747d3092c3e3e32f77876cd71f08206978dfc
           git -C "$RUNNER_TEMP/frc-design-kernel" checkout -q FETCH_HEAD
           python -c "import os, pathlib, site; p = pathlib.Path(site.getsitepackages()[0]) / 'frc-design-kernel.pth'; p.write_text(os.environ['RUNNER_TEMP'] + '/frc-design-kernel\n', encoding='utf-8')"
           echo "PYTHONPATH=$RUNNER_TEMP/frc-design-kernel" >> "$GITHUB_ENV"
@@ -139,7 +139,7 @@ jobs:
       - name: Fetch pinned design kernel source for guide build
         run: |
           git init -q .kernel-practice-source
-          git -C .kernel-practice-source fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git bdb1be7cb2ecc7df472d45d0aea21b8fd538e6cd
+          git -C .kernel-practice-source fetch --quiet --depth=1 https://github.com/ehartye/frc-design-kernel.git 21a747d3092c3e3e32f77876cd71f08206978dfc
           git -C .kernel-practice-source checkout -q FETCH_HEAD
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

@@ -827,3 +827,32 @@ test('concept-showcase surfaces Hopper storage.capacity on candidate and solo ca
   const matches = html.match(/<dt>Hopper<\/dt><dd>24 pcs<\/dd>/g) || [];
   assert.equal(matches.length, 2, 'expected Hopper 24 pcs on both candidate and solo cards');
 });
+
+test('concept_rehearsal forwards alliance from manual stock and extraStock into StockSeed', async () => {
+  // Failure caught: cfg["stock"] / cfg["extraStock"] silently drop alliance when building StockSeed.
+  const { spawnSync } = await import('node:child_process');
+  const pyExe = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const srcPath = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../scripts/concept_rehearsal.py');
+  const pyCode = `
+import ast, json
+from pathlib import Path
+
+tree = ast.parse(Path(${JSON.stringify(srcPath)}).read_text(encoding="utf-8"))
+calls = [
+    n for n in ast.walk(tree)
+    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "StockSeed"
+]
+forwarded = []
+for n in calls:
+    kw = {k.arg: ast.unparse(k.value) for k in n.keywords if k.arg}
+    if any("s['id']" in ast.unparse(a) for a in n.args):
+        forwarded.append(kw.get("alliance"))
+assert len(forwarded) == 2, f"expected 2 manual StockSeed calls (stock + extraStock), got {len(forwarded)}"
+assert all(v == "s.get('alliance')" for v in forwarded), f"expected alliance=s.get('alliance') on both, got {forwarded}"
+print(json.dumps({"forwarded": forwarded}))
+`;
+  const out = spawnSync(pyExe, ['-c', pyCode], { encoding: 'utf8', windowsHide: true });
+  assert.equal(out.status, 0, out.stderr || out.stdout);
+  const data = JSON.parse(out.stdout);
+  assert.deepEqual(data.forwarded, ["s.get('alliance')", "s.get('alliance')"]);
+});

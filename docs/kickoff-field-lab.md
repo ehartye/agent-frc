@@ -34,7 +34,7 @@ A `concept-rehearsal` scenario JSON file binds a native kernel season (or synthe
 | `corridorGraph` | Required | Relative path to a corridor navigation graph JSON (`nodes`, `edges`, optional `ceiling_zones`). Keep graphs coarse (~30–80 nodes) for fast routing. |
 | `nativeAreas` | Recommended | Native zone/area copy keys available to `stock_selector.areas` |
 | `robots` | Required | Array of `{id, alliance, slot, bot, behavior, driver, startXY, startYawRad}` entries |
-| `stock`, `extraStock` | Recommended | `"season"` or an array of `{id, kind, at: [x, y, z], area}` initial field pieces; `extraStock` appends additional pieces on top of `"stock": "season"` |
+| `stock`, `extraStock` | Recommended | `"season"` or an array of `{id, kind, at: [x, y, z], area, alliance?}` initial field pieces (optional `alliance` is `"BLUE"`, `"RED"`, or omitted/`null`); `extraStock` appends additional pieces on top of `"stock": "season"` |
 | `scoringTargets` | Recommended | Map of `BLUE`/`RED` to `{openingKey, centerXYZ, shootXY, sensorKey, ferryXY, returnXM}` (or `"mode": "place"` with `supportKey`). Native field keys follow `"<row.id> <blue|red|none> <copy>"` (for example `"thing.goal-opening blue 1"`). |
 | `endgameTargets` | Optional | `"season"` or map of `BLUE`/`RED` to `{key, approachXY, targetXYZ, endsXYZ, periods, pointsByPeriod, ladderKeys, stepReachM, requiredBumperBottomM, liftBodyBottomM, levelRank, awardIds}` |
 | `routeModes`, `bankingTargets`, `throwSuccess`, `humanThrows` | Optional | Native human delivery modes (`routeModes` / `routeSupplies`), robot-to-buffer `bankingTargets` (`"season"` or per-alliance definitions), and optional human throw success overrides |

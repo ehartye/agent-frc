@@ -748,11 +748,11 @@ def _load_scenario_and_run(
         stock_list = list(season_sup["stock"])
     else:
         stock_list = [
-            StockSeed(str(s["id"]), str(s["kind"]), tuple(float(v) for v in s["at"]), str(s.get("area", "")))
+            StockSeed(str(s["id"]), str(s["kind"]), tuple(float(v) for v in s["at"]), str(s.get("area", "")), alliance=s.get("alliance"))
             for s in (cfg.get("stock") if isinstance(cfg.get("stock"), list) else ())
         ]
     for s in (cfg.get("extraStock") if isinstance(cfg.get("extraStock"), list) else ()):
-        stock_list.append(StockSeed(str(s["id"]), str(s["kind"]), tuple(float(v) for v in s["at"]), str(s.get("area", ""))))
+        stock_list.append(StockSeed(str(s["id"]), str(s["kind"]), tuple(float(v) for v in s["at"]), str(s.get("area", "")), alliance=s.get("alliance")))
 
     if cfg.get("preload") == "season" and season_sup and season_sup.get("preload"):
         p_kind, p_cap = season_sup["preload"]
