@@ -22,7 +22,7 @@ When asked to apply an agreed layout, keep a working GradleRIO project at its ex
 | `sim/` | Authored field and robot simulation scenarios and inputs |
 | `experiments/<study>/` | One design question or tightly coupled historical campaign, with its inputs, results and boundaries |
 | `tests/` and `scripts/` | Regression entry points and project maintenance commands |
-| `docs/` | Student-facing guidance, the unified project hub (`docs/index.html` + `docs/phases.json`), and phase showcases (`docs/concept/`, `docs/preliminary-design/`, `docs/detailed-design/`) |
+| `docs/` | Student-facing guidance, the unified project hub (`docs/index.html` + `docs/phases.json`), the model-native Game Rules Browser (`docs/rules/`), and phase showcases (`docs/concept/`, `docs/preliminary-design/`, `docs/detailed-design/`) |
 | `returns/` | Structured inter-phase return records (`agent-frc/phase-return@1`) when a downstream phase kicks a bound or reservation back upstream |
 | `artifacts/` | Ignored local runs and restricted supplier material, with durable evidence captured before cleanup |
 
@@ -47,7 +47,7 @@ Keep each completed analysis, strategic narrative, constraint register, design r
 
 Full initialization creates `docs/workflow.md`. Its table uses the columns **Agent FRC skill**, **Project output** and **Supporting evidence**. Use the invoked skill name, relative Markdown links to committed outputs, and relevant evidence or an em dash. Link an agreed interface to its design source, implementation and verification evidence. The layout check verifies index references when the index exists. For the standard showcase, add the pinned [workflow link configuration](../../docs/showcase-evidence.md).
 
-Generate or refresh the unified multi-phase entry page and phase manifest with `npm run project:hub -- --project . --site docs` (writes `docs/index.html` and `docs/phases.json` powering the Top Phase Switcher across Conceptual, Preliminary, Detailed and Robot Code). Check advisory cross-phase sync and Git tracking of contract inputs with `npm run handoff:status`. Serve the whole multi-phase Pit Control Deck locally with `npm run showcase:serve -- --dir docs` (auto-discovers `kickoff/`, `cad/preliminary-design/` and `cad/detailed-design/` and mounts `/__kickoff/*`, `/__prelim/*`, `/__detailed/*` and `/__field-cache/*`; pass `--read-only` to match static GitHub Pages).
+Generate or refresh the unified multi-phase entry page and phase manifest with `npm run project:hub -- --project . --site docs` (writes `docs/index.html` and `docs/phases.json` powering the Top Phase Switcher across Game Rules, Conceptual, Preliminary, Detailed and Robot Code). Missing kernel season packs auto-install once against a healthy prepared runtime when invoked via `kickoff:checkpoint catalog`, `kickoff:seed-cast`, `proposal:check`, or `rules:showcase`. Check advisory cross-phase sync and Git tracking of contract inputs with `npm run handoff:status`. Serve the whole multi-phase Pit Control Deck locally with `npm run showcase:serve -- --dir docs` (auto-discovers `kickoff/`, `cad/preliminary-design/` and `cad/detailed-design/` and mounts `/__kickoff/*`, `/__prelim/*`, `/__detailed/*` and `/__field-cache/*`; pass `--read-only` to match static GitHub Pages).
 
 For a publicly downloadable whole robot, bind the student archive to its own reopened component, feature and joint evidence. [Verify the public Fusion handoff](../../docs/public-fusion-handoff.md).
 

@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { framePlan } from './frame-profile.mjs';
 
 export const CONCEPT_SCHEMA='frc-design-kernel/concept@1';
+export const BOT_NICKNAMES_SCHEMA='agent-frc/bot-nicknames@1';
+export const MAX_NICKNAME_LENGTH=60;
 export const LABELS=Object.freeze(['required','assumed','observed']);
 export const FACES=Object.freeze(['front','back','left','right']);
 export const DRIVE_TYPES=Object.freeze(['swerve','differential','tank','mecanum','other']);
@@ -78,6 +80,13 @@ const generic=path=>path.replace(/\[\d+\]/g,'[]').replace(/^storage\.capacity\..
 const canonical=x=>x===null||typeof x!=='object'?JSON.stringify(x):Array.isArray(x)?'['+x.map(canonical).join(',')+']':
   '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}';
 const tidy=n=>Number(n.toPrecision(12));
+
+export function normalizeBotNickname(raw) {
+  if(typeof raw!=='string')throw Error('nickname must be a string.');
+  const cleaned=raw.replace(/[\u0000-\u001f\u007f]+/g,' ').trim().replace(/\s+/g,' ');
+  if(cleaned.length>MAX_NICKNAME_LENGTH)throw Error('nickname must be at most '+MAX_NICKNAME_LENGTH+' characters (got '+cleaned.length+').');
+  return cleaned;
+}
 
 export function factorFor(field,unit) {
   const kind=FIELD_KIND[generic(field)];
@@ -157,10 +166,15 @@ function face(v,path) {
 
 function parse(doc) {
   fields(doc,'',['schema','id','name','basis','body','drive','inputs','storage','outputs'],
-    ['$schema','mass','endgame','concurrency','note']);
+    ['$schema','nickname','mass','endgame','concurrency','note']);
   if(doc.schema!==CONCEPT_SCHEMA)fail('schema','use '+CONCEPT_SCHEMA+'.');
   if(typeof doc.id!=='string'||!/^[a-z0-9][a-z0-9._-]*$/.test(doc.id))fail('id','use lower-case letters, digits, dot, dash or underscore.');
   for(const k of ['name','basis'])if(!text(doc[k]))fail(k,'supply a non-empty string.');
+  let nickname;
+  if(doc.nickname!==undefined){
+    try{const clean=normalizeBotNickname(doc.nickname);if(clean)nickname=clean;}
+    catch(e){fail('nickname',e.message);}
+  }
 
   const b=fields(doc.body,'body',['frameLength','frameWidth','bumper','stowedHeight','maxHeight','maxReach'],['groundClearance','frameProfile','bellyPackaging']);
   const body=Object.fromEntries(['frameLength','frameWidth','bumper','stowedHeight','maxHeight','maxReach']
@@ -363,7 +377,7 @@ function parse(doc) {
       ...(maxStages===undefined?{}:{maxStages}),
     };
   }
-  return {body,frameProfile:b.frameProfile,mass,drive,inputs,storage,outputs,concurrency,...(endgame===undefined?{}:{endgame})};
+  return {body,frameProfile:b.frameProfile,...(nickname===undefined?{}:{nickname}),mass,drive,inputs,storage,outputs,concurrency,...(endgame===undefined?{}:{endgame})};
 }
 
 export function validateConceptBot(doc) {
@@ -372,12 +386,13 @@ export function validateConceptBot(doc) {
 }
 
 export function compileConceptBot(doc) {
-  const {body,frameProfile,...c}=parse(doc);
+  const {body,frameProfile,nickname,...c}=parse(doc);
   return {
     length:body.frameLength,width:body.frameWidth,height:body.stowedHeight,bumper:body.bumper,speed:c.drive.topSpeed,
     ...(frameProfile===undefined?{}:{frameProfile:structuredClone(frameProfile)}),
     concept:{
       id:doc.id,digest:createHash('sha256').update(canonical(doc)).digest('hex'),
+      ...(nickname===undefined?{}:{nickname}),
       drive:c.drive,
       body:{frameLength:body.frameLength,frameWidth:body.frameWidth,bumper:body.bumper,
         stowedHeight:body.stowedHeight,maxHeight:body.maxHeight,maxReach:body.maxReach,

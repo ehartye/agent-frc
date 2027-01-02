@@ -7,7 +7,9 @@ import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {fromSI} from './concept-bot.mjs';
-import {extractGameRuntimeArg, resolveKernelCliPython, withPythonImportHint} from './game-runtime.mjs';
+import {extractGameRuntimeArg, resolveGameRuntime, resolveKernelCliPython, withPythonImportHint} from './game-runtime.mjs';
+import {installSeasonPacks, runKernelPythonWithAutoSeason} from './prepare-game-runtime.mjs';
+import {buildRulesShowcase} from './rules-showcase.mjs';
 import {analyzeMotionCurve, assertUnmixedCurveModes, normalizeCurveMode, verifyMotionNarrative} from './kickoff-knees.mjs';
 import {checkPin, posix, readJson, sha256 as sha256Bytes} from './lib/io-utils.mjs';
 import {ROLE_SELECTION_SCHEMA, writeRoleSelection} from './role-select.mjs';
@@ -1206,15 +1208,60 @@ export function computeCheckpointDelta({dir = 'kickoff'} = {}) {
   return {status, changedCheckpoints, staleCheckpoints, deltaActions, diffNarrative};
 }
 
-function runCatalogCli(args) {
+function maybeBuildRulesBrowserFromArgs(forwardedArgs, {gameRuntime, cwd = process.cwd()} = {}) {
+  if (forwardedArgs.includes('--no-rules-browser')) return null;
+  let season = null;
+  let fromKickoff = null;
+  let outFile = null;
+  for (let i = 0; i < forwardedArgs.length; i++) {
+    const a = forwardedArgs[i];
+    if (a === '--season' && i + 1 < forwardedArgs.length) season = forwardedArgs[++i];
+    else if ((a === '--from-kickoff' || a === '--game-selection') && i + 1 < forwardedArgs.length) fromKickoff = forwardedArgs[++i];
+    else if (a === '--out' && i + 1 < forwardedArgs.length) outFile = forwardedArgs[++i];
+  }
+  const defaultKickoff = path.join(cwd, 'kickoff', 'game-selection.json');
+  if (!fromKickoff && existsSync(defaultKickoff)) fromKickoff = defaultKickoff;
+  if (!season && !fromKickoff) return null;
+  const projectRoot = outFile
+    ? path.dirname(path.dirname(path.resolve(cwd, outFile)))
+    : cwd;
+  const rulesOut = path.join(projectRoot, 'docs', 'rules');
+  try {
+    return buildRulesShowcase({
+      ...(season ? {season} : {fromKickoff}),
+      outDir: rulesOut,
+      gameRuntime: gameRuntime ?? null,
+      cwd,
+    });
+  } catch (err) {
+    process.stderr.write(`kickoff-checkpoints: skipped Game Rules Browser generation (${err.message})\n`);
+    return null;
+  }
+}
+
+export function runCatalogCli(args, {cwd = process.cwd(), spawn, runtimeResolver = resolveGameRuntime, installer = installSeasonPacks} = {}) {
   const {gameRuntime, forwardedArgs} = extractGameRuntimeArg(args);
-  const exe = resolveKernelCliPython({gameRuntime});
+  const skipRules = forwardedArgs.includes('--no-rules-browser');
+  const cleanArgs = forwardedArgs.filter(a => a !== '--no-rules-browser');
+  const exe = resolveKernelCliPython({gameRuntime, runtimeResolver});
   const res = withPythonImportHint(
-    spawnSync(exe, ['-B', PY_MOTIONS, ...forwardedArgs], {encoding: 'utf8', windowsHide: true}),
+    runKernelPythonWithAutoSeason({
+      exe,
+      scriptPath: PY_MOTIONS,
+      forwardedArgs: cleanArgs,
+      gameRuntime,
+      cwd,
+      ...(spawn ? {spawn} : {}),
+      runtimeResolver,
+      installer,
+    }),
     exe,
   );
   if (res.stdout) process.stdout.write(res.stdout);
   if (res.stderr) process.stderr.write(res.stderr);
+  if ((res.status ?? 1) === 0 && !skipRules && !spawn) {
+    maybeBuildRulesBrowserFromArgs(cleanArgs, {gameRuntime, cwd});
+  }
   return res.status ?? 1;
 }
 

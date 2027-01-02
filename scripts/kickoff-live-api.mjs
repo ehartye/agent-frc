@@ -6,7 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {compileConceptBot, fromSI, validateConceptBot} from './concept-bot.mjs';
+import {BOT_NICKNAMES_SCHEMA, compileConceptBot, fromSI, normalizeBotNickname, validateConceptBot} from './concept-bot.mjs';
 import {pinnedKernelRevision} from './game-runtime.mjs';
 import {
   computeCheckpointDelta,
@@ -37,7 +37,9 @@ import {
   sanitizeMessage,
   sendJson,
   toProjectRel,
+  writeJsonAtomicLf,
 } from './ui/workbench-core.mjs';
+import {applyNicknamesToHtml} from './ui/pit-deck-kit.mjs';
 
 export {MAX_JSON_BODY_BYTES};
 export const KICKOFF_LIVE_STATE_SCHEMA = 'agent-frc/kickoff-live-state@1';
@@ -477,6 +479,7 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
         state,
         delta,
         concepts,
+        nicknames: rawState.nicknames || {},
       },
     };
   }
@@ -820,6 +823,97 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
     };
   }
 
+  function handleNicknames(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HttpError(400, 'Expected a JSON object with {id, nickname} or {nicknames: {...}}.');
+    }
+    const updates = {};
+    if (Object.hasOwn(body, 'nicknames')) {
+      if (!body.nicknames || typeof body.nicknames !== 'object' || Array.isArray(body.nicknames)) {
+        throw new HttpError(400, 'nicknames must be an object mapping bot IDs to strings.');
+      }
+      for (const [k, v] of Object.entries(body.nicknames)) {
+        const id = assertSafeId(k, 'bot id');
+        try {
+          updates[id] = normalizeBotNickname(v);
+        } catch (err) {
+          throw new HttpError(400, `bot "${id}" ${err.message}`);
+        }
+      }
+    } else if (Object.hasOwn(body, 'id')) {
+      const id = assertSafeId(body.id, 'bot id');
+      try {
+        updates[id] = normalizeBotNickname(body.nickname ?? '');
+      } catch (err) {
+        throw new HttpError(400, `bot "${id}" ${err.message}`);
+      }
+    } else {
+      throw new HttpError(400, 'Provide {id, nickname} or {nicknames: {...}}.');
+    }
+    if (!Object.keys(updates).length) {
+      throw new HttpError(400, 'Provide at least one bot nickname update.');
+    }
+
+    const nickPath = path.join(kickoffAbs, 'bot-nicknames.json');
+    let existing = {};
+    if (existsSync(nickPath)) {
+      try {
+        const parsed = readJsonFile(nickPath);
+        if (parsed?.nicknames && typeof parsed.nicknames === 'object' && !Array.isArray(parsed.nicknames)) {
+          existing = {...parsed.nicknames};
+        }
+      } catch {
+        existing = {};
+      }
+    }
+    const nextMap = {};
+    for (const [k, v] of Object.entries(existing)) {
+      if (typeof v === 'string' && v.trim()) nextMap[k] = v.trim();
+    }
+    for (const [id, clean] of Object.entries(updates)) {
+      if (clean) nextMap[id] = clean;
+      else delete nextMap[id];
+    }
+    const sorted = Object.fromEntries(Object.entries(nextMap).sort(([a], [b]) => a.localeCompare(b)));
+    const updatedAt = new Date().toISOString();
+    writeJsonAtomicLf(nickPath, {
+      schema: BOT_NICKNAMES_SCHEMA,
+      updatedAt,
+      nicknames: sorted,
+    });
+
+    const {rawState} = buildLiveState();
+    const htmlUpdates = {...rawState.nicknames};
+    for (const [id, clean] of Object.entries(updates)) {
+      htmlUpdates[id] = clean || rawState.nicknames?.[id] || '';
+    }
+    const candidateHtmlFiles = [
+      resolveConceptIndex(resolvedRoot).indexPath,
+      path.join(projectRoot, 'docs', 'concept', 'index.html'),
+      path.join(projectRoot, 'docs', 'index.html'),
+      path.join(resolvedRoot, 'index.html'),
+    ];
+    const seenFiles = new Set();
+    for (const fileAbs of candidateHtmlFiles) {
+      const key = path.resolve(fileAbs);
+      if (seenFiles.has(key) || !existsSync(key) || !isInsideDir(key, projectRoot)) continue;
+      seenFiles.add(key);
+      try {
+        const orig = readFileSync(key, 'utf8');
+        const next = applyNicknamesToHtml(orig, htmlUpdates);
+        if (next !== orig) writeFileSync(key, next, 'utf8');
+      } catch { /* non-fatal HTML sync error */ }
+    }
+
+    return {
+      ok: true,
+      saved: toProjectRel(projectRoot, nickPath),
+      updatedAt,
+      nicknames: rawState.nicknames || sorted,
+      storedNicknames: sorted,
+    };
+  }
+
   async function handleRequest(req, res, decodedPath) {
     try {
       if (decodedPath === '/__kickoff/state') {
@@ -837,6 +931,7 @@ export function createKickoffLiveHandler({rootDir, kickoffDir = null, readOnly =
         '/__kickoff/cp2': handleCp2,
         '/__kickoff/cp3a': handleCp3a,
         '/__kickoff/cp3b': handleCp3b,
+        '/__kickoff/nicknames': handleNicknames,
       };
       const handler = Object.hasOwn(routes, decodedPath) ? routes[decodedPath] : null;
       if (!handler) {

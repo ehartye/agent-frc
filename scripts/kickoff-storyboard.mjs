@@ -10,6 +10,8 @@ import {
   PIT_CONSOLE_CSS,
   PIT_MODAL_CSS,
   PIT_PILLS_CSS,
+  formatRuleIdLink,
+  renderBotNicknameBadge,
   renderPhaseGuideDrawer as renderPitPhaseGuideDrawer,
   renderViewerModalHtml,
   renderViewerModalScript,
@@ -27,6 +29,9 @@ export const STORYBOARD_STYLE = `${PIT_CONSOLE_CSS}${PIT_PILLS_CSS}${PIT_MODAL_C
 .cp-foul-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:3px;font:700 .68rem var(--mono);white-space:nowrap;border:1px solid #d79b68;background:#fae3ce;color:#8a4018}
 .cp-foul-badge--focal{border-color:#d98b7c;background:#fbe1dc;color:#932917}
 .cp-foul-badge--off-focal{border-color:#d79b68;background:#fae3ce;color:#8a4018}
+.cp-foul-badge a.rule-ref-link,.rule-ref-link{color:inherit;text-decoration:underline;text-underline-offset:2px}
+a.cp-tag{text-decoration:none;border-color:#9fc0e6;background:#eaf2fb;color:#14407a}
+a.cp-tag:hover{background:#dce9f8;border-color:#1850b5}
 .cp-supply-box{background:#f3f7fa;border:1px solid #cddbe3;border-left:4px solid var(--blue);padding:11px 14px;border-radius:4px;margin:.7rem 0 1.2rem}
 .cp-supply-box h3{font-size:1.02rem;margin:0 0 6px}
 .cp-supply-list{margin:0;padding-left:1.15rem;display:grid;gap:4px;font-size:.88rem}
@@ -307,6 +312,34 @@ export function loadKickoffCheckpoints({
   const poolEntry = readJsonWithHash(discoverFile(candidatePoolFile, kickoffDir, ['candidate-pool.json']));
   const coverageEntry = readJsonWithHash(discoverFile(null, kickoffDir, ['morphological-coverage.json']));
   const selectionEntry = readJsonWithHash(discoverFile(selectionFile, kickoffDir, ['concept-selection.json']));
+  const nicknamesEntry = readJsonWithHash(discoverFile(null, kickoffDir, ['bot-nicknames.json']));
+  const nicknames = {};
+  const addConceptNickname = (id, ref) => {
+    if (!id || typeof id !== 'string') return;
+    const refFile = typeof ref === 'string' ? ref : ref?.file;
+    if (!refFile) return;
+    try {
+      const baseDir = kickoffDir ? path.resolve(kickoffDir) : process.cwd();
+      const abs = path.isAbsolute(refFile) ? path.resolve(refFile) : path.resolve(baseDir, refFile);
+      if (!existsSync(abs)) return;
+      const doc = JSON.parse(readFileSync(abs, 'utf8').replace(/^\uFEFF/, ''));
+      if (typeof doc?.nickname === 'string' && doc.nickname.trim()) {
+        nicknames[id] = doc.nickname.trim();
+      }
+    } catch { /* ignore unreadable concept files */ }
+  };
+  for (const arch of archetypesEntry?.doc?.archetypes || []) {
+    addConceptNickname(arch?.id, arch?.bot);
+  }
+  for (const cand of poolEntry?.doc?.candidates || []) {
+    addConceptNickname(cand?.id, cand?.concept);
+  }
+  const rawOverlay = nicknamesEntry?.doc?.nicknames;
+  if (rawOverlay && typeof rawOverlay === 'object') {
+    for (const [k, v] of Object.entries(rawOverlay)) {
+      if (typeof v === 'string' && v.trim()) nicknames[k] = v.trim();
+    }
+  }
 
   // Verify SHA-256 upstream pointers directly on read.
   const cp1Stale = [];
@@ -490,6 +523,7 @@ export function loadKickoffCheckpoints({
     candidatePool: poolEntry?.doc ?? null,
     morphologicalCoverage: coverageEntry?.doc ?? null,
     selection: selectionEntry?.doc ?? null,
+    nicknames,
     narrativesStaleReasons: narrativesStale,
     files: {
       motionCatalog: catalogEntry?.file ?? null,
@@ -501,6 +535,7 @@ export function loadKickoffCheckpoints({
       candidatePool: poolEntry?.file ?? null,
       morphologicalCoverage: coverageEntry?.file ?? null,
       selection: selectionEntry?.file ?? null,
+      botNicknames: nicknamesEntry?.file ?? null,
     },
     hashes: {
       motionCatalog: catalogEntry?.sha256 ?? null,
@@ -777,7 +812,7 @@ export function renderCheckpointStepperHtml(state, {hasCp4Section = null, active
   </nav>`;
 }
 
-function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = [], isHidden = false}) {
+function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = [], isHidden = false, rulesHref = null}) {
   const {motionCatalog, motionScope, checkpoints} = state;
   if (!motionCatalog && !motionScope) return '';
   const cp1 = checkpoints.cp1;
@@ -850,7 +885,7 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = [], is
       ? `${num(m.estCycleRangeS[0])}–${num(m.estCycleRangeS[1])} s`
       : '—';
     const cites = Array.isArray(m.ruleCitations) && m.ruleCitations.length
-      ? `<div class="cp-tags">${m.ruleCitations.map(c => `<span class="cp-tag">${esc(c)}</span>`).join('')}</div>`
+      ? `<div class="cp-tags">${m.ruleCitations.map(c => formatRuleIdLink(c, {rulesHref, className: 'cp-tag'})).join('')}</div>`
       : '';
     const tweaksHtml = d?.tweaks && typeof d.tweaks === 'object' && Object.keys(d.tweaks).length
       ? `<div class="cp-tags">${Object.entries(d.tweaks).map(([k, v]) => `<span class="cp-pill cp-pill--tweak" data-param="${esc(`${m.id}.${k}`)}">${esc(k)}=${esc(v)}</span>`).join('')}</div>`
@@ -943,7 +978,7 @@ function renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns = [], is
   </section>`;
 }
 
-function renderRunFoulBadges(run) {
+function renderRunFoulBadges(run, {rulesHref = null} = {}) {
   const markers = Array.isArray(run?.foulMarkers) ? run.foulMarkers : [];
   if (!markers.length) return '';
   const deduped = new Map();
@@ -962,11 +997,12 @@ function renderRunFoulBadges(run) {
     const scope = m.isFocal ? 'focal' : 'off-focal';
     const cls = m.isFocal ? 'cp-foul-badge cp-foul-badge--focal' : 'cp-foul-badge cp-foul-badge--off-focal';
     const title = `${m.rule}${m.count > 1 ? ` ×${m.count}` : ''}${m.points ? ` (+${num(m.points, 1)} pts)` : ''}`;
-    return `<span class="${cls}" data-foul-scope="${scope}" title="${esc(title)}">Foul · ${esc(m.robotId)} (${scope})</span>`;
+    const ruleLink = rulesHref && m.rule && m.rule !== 'foul' ? ` · ${formatRuleIdLink(m.rule, {rulesHref, className: 'rule-ref-link'})}` : '';
+    return `<span class="${cls}" data-foul-scope="${scope}" title="${esc(title)}">Foul · ${esc(m.robotId)} (${scope})${ruleLink}</span>`;
   }).join('')}</div>`;
 }
 
-function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = [], isHidden = false}) {
+function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = [], isHidden = false, rulesHref = null}) {
   const runById = new Map((Array.isArray(allRuns) ? allRuns : []).filter(r => r?.id).map(r => [String(r.id), r]));
   const {motionNarratives, archetypes, checkpoints, narrativesStaleReasons} = state;
   if (!motionNarratives && !archetypes) return '';
@@ -1013,12 +1049,12 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = [], is
       : '';
     const archRun = arch.replayRunId ? runById.get(String(arch.replayRunId)) : null;
     const replayLink = hasReplays && arch.replayRunId
-      ? `<a class="match-link" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(arch.replayRunId)}`)}"><strong>Watch 3D Archetype Replay</strong><small>run=${esc(arch.replayRunId)}</small></a>${renderRunFoulBadges(archRun)}`
+      ? `<a class="match-link" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(arch.replayRunId)}`)}"><strong>Watch 3D Archetype Replay</strong><small>run=${esc(arch.replayRunId)}</small></a>${renderRunFoulBadges(archRun, {rulesHref})}`
       : '';
     return `<article class="cp-archetype-card" data-checkpoint="cp2" data-param="${esc(arch.id)}">
       <div class="cp-card-top">
         <div>
-          <h3>${esc(arch.name || arch.id)}</h3>
+          <h3>${esc(arch.name || arch.id)}${renderBotNicknameBadge(arch.id, state.nicknames?.[arch.id] || null)}</h3>
           <p class="muted" style="margin:2px 0 0"><code>${esc(arch.id)}</code>${arch.driverTier ? ` · driver: ${esc(arch.driverTier)}` : ''}</p>
         </div>
         ${Number.isFinite(Number(arch.soloScorePts)) ? `<span class="rank-badge">${esc(num(arch.soloScorePts))} solo pts</span>` : ''}
@@ -1076,7 +1112,7 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = [], is
           }
           const rcRun = rc.replayRunId ? runById.get(String(rc.replayRunId)) : null;
           const replayHtml = hasReplays && rc.replayRunId
-            ? `<a class="cta cp-watch-btn" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(rc.replayRunId)}&bot=B1`)}" data-motion-title="${esc(rc.title || rc.id)}">▶ Watch 3D</a>${renderRunFoulBadges(rcRun)}`
+            ? `<a class="cta cp-watch-btn" href="${esc(`${replayHrefPrefix}?run=${encodeURIComponent(rc.replayRunId)}&bot=B1`)}" data-motion-title="${esc(rc.title || rc.id)}">▶ Watch 3D</a>${renderRunFoulBadges(rcRun, {rulesHref})}`
             : '<span class="muted">—</span>';
           const rcEngine = rc.mode
             ? (String(rc.mode).toLowerCase() === 'physics3d' ? 'physics3d' : 'kinematic')
@@ -1286,7 +1322,7 @@ export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 
     return `<article class="cp-pool-card" data-checkpoint="cp3b" data-param="${esc(cand.id)}">
       <div class="cp-card-top">
         <div>
-          <h3>${esc(cand.name || cand.id)}</h3>
+          <h3>${esc(cand.name || cand.id)}${renderBotNicknameBadge(cand.id, state.nicknames?.[cand.id] || null)}</h3>
           <p class="muted" style="margin:2px 0 0"><code>${esc(cand.id)}</code>${conceptRef ? ` · ${esc(conceptRef)}` : ''}</p>
         </div>
         ${checkPill}
@@ -1382,7 +1418,7 @@ export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 
   </section>`;
 }
 
-export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayHrefPrefix = 'replays/index.html', allRuns = [], activeCp = null, hasCp4Section = null} = {}) {
+export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayHrefPrefix = 'replays/index.html', allRuns = [], activeCp = null, hasCp4Section = null, rulesHref = null} = {}) {
   if (!state || !state.hasAnyCheckpoints) return '';
   const resolvedActive = activeCp || resolveDefaultActiveCheckpoint(state, {hasCp4Section});
   const sketchMotions = {};
@@ -1745,8 +1781,8 @@ export function renderCheckpointSectionsHtml(state, {hasReplays = false, replayH
       })}`
     : '';
   return [
-    renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp1')}),
-    renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp2')}),
+    renderCp1Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp1'), rulesHref}),
+    renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp2'), rulesHref}),
     renderCp3Section(state, {hasReplays, replayHrefPrefix, allRuns, isHidden: Boolean(resolvedActive && resolvedActive !== 'cp3')}),
     sketchModalHtml,
     modalHtml,

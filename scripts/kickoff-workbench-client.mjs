@@ -28,6 +28,14 @@ export const WORKBENCH_STYLE = `${WORKBENCH_CORE_STYLE}
 .cp-wb-zone--below{background:#eaf2fb;color:var(--blue);border:1px solid #9fc0e6}
 .cp-wb-zone--knee{background:var(--good-bg);color:var(--good);border:1px solid #96ccb4}
 .cp-wb-zone--past{background:#fae3ce;color:#8a4018;border-color:#d79b68}
+.cp-nick-btn{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;margin-left:5px;border-radius:999px;border:1px dashed #b8c8d6;background:#f4f8fb;color:#35506c;font:600 .7rem var(--mono);cursor:pointer;vertical-align:middle}
+.cp-nick-btn:hover{background:#fff0e0;border-color:var(--accent);color:#7c3409}
+.cp-nick-btn:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.cp-nick-form{display:inline-flex;align-items:center;gap:4px;margin-left:5px;vertical-align:middle;flex-wrap:nowrap}
+.cp-nick-input{width:150px;max-width:45vw;padding:2px 6px;border-radius:3px;border:1px solid var(--blue);background:#fff;color:var(--ink);font:600 .76rem var(--body)}
+.cp-nick-save,.cp-nick-cancel{padding:2px 7px;border-radius:3px;font:700 .7rem var(--mono);cursor:pointer;border:1px solid var(--line)}
+.cp-nick-save{background:var(--navy);color:#fff;border-color:var(--navy)}
+.cp-nick-cancel{background:#fff;color:var(--muted)}
 `;
 
 function kickoffWorkbenchClientMain() {
@@ -1045,6 +1053,115 @@ function kickoffWorkbenchClientMain() {
     ]));
   }
 
+  function updateAllNicknameBadges(botId, nextVal) {
+    var clean = String(nextVal || '').trim();
+    var all = document.querySelectorAll('[data-bot-nickname]');
+    for (var i = 0; i < all.length; i++) {
+      var badge = all[i];
+      if (badge.getAttribute('data-bot-nickname') !== botId) continue;
+      badge.setAttribute('data-nickname-value', clean);
+      if (clean) {
+        badge.textContent = '\u201c' + clean + '\u201d';
+        badge.classList.add('has-nickname');
+        badge.removeAttribute('hidden');
+      } else {
+        badge.textContent = '';
+        badge.classList.remove('has-nickname');
+        badge.setAttribute('hidden', '');
+      }
+      var nextBtn = badge.nextElementSibling;
+      if (nextBtn && nextBtn.classList && nextBtn.classList.contains('cp-nick-btn')) {
+        nextBtn.textContent = clean ? '\u270e' : '+ Add nickname';
+        nextBtn.setAttribute('title', clean ? 'Edit bot nickname' : 'Add bot nickname');
+        nextBtn.setAttribute('aria-label', clean ? ('Edit nickname for ' + botId) : ('Add nickname for ' + botId));
+      }
+    }
+  }
+
+  function mountNicknames() {
+    var badges = Array.prototype.slice.call(document.querySelectorAll('[data-bot-nickname]'));
+    var map = (live && live.nicknames && typeof live.nicknames === 'object') ? live.nicknames : {};
+    badges.forEach(function (badge) {
+      var botId = badge.getAttribute('data-bot-nickname');
+      if (!botId) return;
+      if (Object.prototype.hasOwnProperty.call(map, botId)) {
+        updateAllNicknameBadges(botId, map[botId]);
+      }
+      if (badge.dataset.nickBound === '1') return;
+      badge.dataset.nickBound = '1';
+      var curVal = badge.getAttribute('data-nickname-value') || '';
+      var editBtn = el('button', {
+        type: 'button',
+        className: 'cp-nick-btn cp-wb-only',
+        'data-wb-only': 'true',
+        'data-nick-edit': botId,
+        textContent: curVal ? '\u270e' : '+ Add nickname',
+        title: curVal ? 'Edit bot nickname' : 'Add bot nickname',
+        'aria-label': curVal ? ('Edit nickname for ' + botId) : ('Add nickname for ' + botId),
+        onclick: function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (badge.parentNode.querySelector('.cp-nick-form[data-nick-for="' + botId.replace(/"/g, '') + '"]')) return;
+          var startVal = badge.getAttribute('data-nickname-value') || '';
+          var input = el('input', {
+            type: 'text',
+            className: 'cp-nick-input',
+            maxlength: '60',
+            placeholder: 'Bot nickname…',
+            value: startVal,
+            'aria-label': 'Nickname for ' + botId,
+          });
+          var form = el('span', {className: 'cp-nick-form cp-wb-only', 'data-nick-for': botId});
+          function close() {
+            form.remove();
+            editBtn.hidden = false;
+          }
+          function save() {
+            var nextNick = input.value.trim();
+            saveBtn.disabled = true;
+            setToast('Saving nickname…', 'busy');
+            fetch('./__kickoff/nicknames', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              cache: 'no-store',
+              body: JSON.stringify({id: botId, nickname: nextNick}),
+            })
+              .then(function (r) {
+                return r.json().catch(function () { return {ok: false, error: 'HTTP ' + r.status}; }).then(function (b) {
+                  if (!r.ok || !b || b.ok === false) throw new Error((b && b.error) || ('HTTP ' + r.status));
+                  return b;
+                });
+              })
+              .then(function (b) {
+                if (live) live.nicknames = b.nicknames || {};
+                updateAllNicknameBadges(botId, (b.nicknames && b.nicknames[botId]) || '');
+                setToast(nextNick ? ('Saved nickname for ' + botId) : ('Cleared nickname for ' + botId), 'ok');
+                close();
+              })
+              .catch(function (err) {
+                saveBtn.disabled = false;
+                setToast(err && err.message ? err.message : 'Failed to save nickname', 'error');
+              });
+          }
+          var saveBtn = el('button', {type: 'button', className: 'cp-nick-save', textContent: 'Save', onclick: save});
+          var cancelBtn = el('button', {type: 'button', className: 'cp-nick-cancel', textContent: 'Cancel', onclick: close});
+          input.addEventListener('keydown', function (kev) {
+            if (kev.key === 'Enter') { kev.preventDefault(); save(); }
+            else if (kev.key === 'Escape') { kev.preventDefault(); close(); }
+          });
+          form.appendChild(input);
+          form.appendChild(saveBtn);
+          form.appendChild(cancelBtn);
+          editBtn.hidden = true;
+          editBtn.insertAdjacentElement('afterend', form);
+          input.focus();
+          input.select();
+        },
+      });
+      badge.insertAdjacentElement('afterend', editBtn);
+    });
+  }
+
   function mountAll() {
     renderWorkbenchBar();
     mountCp1();
@@ -1054,6 +1171,7 @@ function kickoffWorkbenchClientMain() {
       mountCp3a(cp3);
       mountCp3b(cp3);
     }
+    mountNicknames();
     mounted = true;
   }
 

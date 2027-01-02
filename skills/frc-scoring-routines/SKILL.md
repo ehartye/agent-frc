@@ -20,6 +20,7 @@ Model how one robot completes each scoring, banking, or endgame routine as a clo
    npm run kickoff:checkpoint -- catalog --season <ID> --pack-rough-cuts docs/concept/replays --out kickoff/motions-catalog.json
    npm run concept:showcase -- --kickoff-dir kickoff --replays docs/concept/replays --out docs/concept
    ```
+   On a fresh runtime missing `<ID>`, CLI commands auto-install the season pack once before failing with `NotInstalled`. When `kickoff/game-selection.json` exists, both `catalog` and `concept:showcase` also generate `docs/rules/index.html` + `docs/rules/rules-model.json` (pass `--no-rules-browser` to skip) and turn rule IDs into clickable deep links (`../rules/index.html#<rule-id>`).
 2. **Verify every routine is an obstacle-free closed loop on the real 3D field:**
    - Open the packed rough-cut replays in sketch mode (`?sketch=1`) and inspect each repeating circuit: `Pickup <-> Outbound Corridor <-> Target <-> Return Corridor <-> Pickup`.
    - Confirm exact copy-qualified `game_model` identifiers (`thing.*`, `zone.*`), supply pools, active scoring windows, and clearance envelopes.

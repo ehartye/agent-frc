@@ -16,6 +16,7 @@ import {
   PIT_BASE_CSS,
   PIT_PHASE_SWITCHER_CSS,
   PIT_PILLS_CSS,
+  renderBotNicknameBadge,
   renderPhaseSwitcherHtml,
   renderPill,
 } from './ui/pit-deck-kit.mjs';
@@ -27,6 +28,7 @@ const HUB_STYLE = `
 .hub-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:16px;margin-top:1rem}
 .hub-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--navy);border-radius:4px;padding:16px 18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 2px 10px rgba(15,36,71,.05)}
 .hub-card[data-phase="concept"]{border-top-color:var(--blue)}
+.hub-card[data-phase="rules"]{border-top-color:#3b6b94}
 .hub-card[data-phase="preliminary"]{border-top-color:var(--accent)}
 .hub-card[data-phase="detailed"]{border-top-color:var(--good)}
 .hub-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
@@ -194,6 +196,34 @@ function findActiveDetailedHandoffs(projectRoot, siteAbs) {
   return {detailedPrelimHandoff};
 }
 
+function inspectRulesPhase(siteAbs) {
+  const indexAbs = path.join(siteAbs, 'rules', 'index.html');
+  if (!existsSync(indexAbs)) return null;
+  const modelDoc = safeReadJson(path.join(siteAbs, 'rules', 'rules-model.json'))?.doc ?? null;
+  const year = modelDoc?.game?.year ?? modelDoc?.season ?? null;
+  const docsN = Array.isArray(modelDoc?.documents) ? modelDoc.documents.length : 0;
+  const entryCount = modelDoc?.counts
+    ? Object.entries(modelDoc.counts)
+        .filter(([k]) => !['documents', 'sources'].includes(k))
+        .reduce((acc, [, v]) => acc + (Number.isFinite(Number(v)) ? Number(v) : 0), 0)
+    : null;
+  const summary = modelDoc
+    ? `${entryCount ?? 'Structured'} rule entries across ${docsN} official document${docsN === 1 ? '' : 's'} with verbatim quotes and outbound PDF links.`
+    : 'Searchable model-native official rules reference with deep links and PDF citations.';
+  return {
+    id: 'rules',
+    label: 'Game Rules',
+    title: 'Game Rules Browser',
+    href: 'rules/index.html',
+    present: true,
+    version: year ? String(year) : 'Rules',
+    status: 'effective',
+    statusLabel: 'OFFICIAL',
+    syncState: 'Standalone',
+    summary,
+  };
+}
+
 function inspectConceptPhase(projectRoot, siteAbs, returns, conceptHandoff) {
   const indexAbs = path.join(siteAbs, 'concept', 'index.html');
   const present = existsSync(indexAbs);
@@ -201,6 +231,8 @@ function inspectConceptPhase(projectRoot, siteAbs, returns, conceptHandoff) {
 
   const kickoffDir = path.join(projectRoot, 'kickoff');
   const selection = safeReadJson(path.join(kickoffDir, 'concept-selection.json'));
+  const nicknamesDoc = safeReadJson(path.join(kickoffDir, 'bot-nicknames.json'))?.doc;
+  const nicknameMap = nicknamesDoc?.nicknames && typeof nicknamesDoc.nicknames === 'object' ? nicknamesDoc.nicknames : {};
   const pool = safeReadJson(path.join(kickoffDir, 'candidate-pool.json'));
   const role = safeReadJson(path.join(kickoffDir, 'role-selection.json'));
   const archetypes = safeReadJson(path.join(kickoffDir, 'archetype-approval.json'));
@@ -212,12 +244,18 @@ function inspectConceptPhase(projectRoot, siteAbs, returns, conceptHandoff) {
   let statusLabel = 'IN PROGRESS';
   let summary = 'Kickoff motion scoping and concept exploration.';
 
+  let selectedId = null;
+  let selectedNickname = null;
   if (selection?.doc) {
     version = 'CP4';
     const selStatus = String(selection.doc.status || 'approved').toLowerCase();
     status = selStatus === 'approved' ? 'approved' : 'in-progress';
     statusLabel = status === 'approved' ? 'SELECTED' : 'IN REVIEW';
     const chosen = selection.doc.selected || selection.doc.candidate || selection.doc.role || '';
+    selectedId = chosen ? String(chosen).trim() : null;
+    if (selectedId && typeof nicknameMap[selectedId] === 'string' && nicknameMap[selectedId].trim()) {
+      selectedNickname = nicknameMap[selectedId].trim();
+    }
     summary = chosen
       ? `Selected concept: ${chosen}.`
       : 'Tournament complete and concept selection recorded.';
@@ -262,6 +300,8 @@ function inspectConceptPhase(projectRoot, siteAbs, returns, conceptHandoff) {
     statusLabel,
     syncState,
     summary,
+    ...(selectedId ? {selectedId} : {}),
+    ...(selectedNickname ? {selectedNickname} : {}),
   };
 }
 
@@ -426,7 +466,7 @@ export function renderProjectHubHtml({
             ${renderPill(p.syncState || 'Standalone', syncTone(p.syncState), {'data-sync-badge': 'true'})}
           </div>
         </div>
-        <p class="muted" style="margin:0">${esc(p.summary || '')}</p>
+        <p class="muted" style="margin:0">${esc(p.summary || '')}${p.selectedId ? renderBotNicknameBadge(p.selectedId, p.selectedNickname || null) : ''}</p>
         <dl class="hub-meta">
           <div><dt>Active</dt><dd>${esc(p.version || '—')}</dd></div>
           <div><dt>Contract Sync</dt><dd>${esc(p.syncState || 'Standalone')}</dd></div>
@@ -507,6 +547,7 @@ export function buildProjectHub({
   const returns = loadReturns(rootAbs);
 
   const phases = [
+    inspectRulesPhase(siteAbs),
     inspectConceptPhase(rootAbs, siteAbs, returns, conceptHandoff),
     inspectPreliminaryPhase(rootAbs, siteAbs, returns, conceptHandoff, prelimHandoff, prelimConceptHandoff),
     inspectDetailedPhase(rootAbs, siteAbs, returns, prelimHandoff, detailedPrelimHandoff),

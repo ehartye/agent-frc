@@ -15,10 +15,13 @@ import {computeCoLeaders} from './concept-select.mjs';
 import {
   PIT_BASE_CSS,
   PIT_PHASE_SWITCHER_CSS,
+  formatRuleIdLink,
+  renderBotNicknameBadge,
   renderCheckpointConsoleScript,
   renderPhaseSwitcherHtml,
   renderPhaseSwitcherScript,
 } from './ui/pit-deck-kit.mjs';
+import {buildRulesShowcase} from './rules-showcase.mjs';
 import {replaceBetweenComments} from './ui/workbench-core.mjs';
 import {
   loadKickoffCheckpoints,
@@ -71,6 +74,7 @@ const STYLE = `${PIT_BASE_CSS}${PIT_PHASE_SWITCHER_CSS}
 .foul-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:3px;font:700 .72rem var(--mono);white-space:nowrap;border:1px solid #d79b68;background:#fde9d6;color:#a34812}
 .foul-badge--focal{border-color:#d98b7c;background:#fce3e0;color:#9f2218}
 .foul-badge--off-focal{border-color:#d79b68;background:#fde9d6;color:#a34812}
+.foul-badge a.rule-ref-link,.rule-ref-link{color:inherit;text-decoration:underline;text-underline-offset:2px}
 .opp-table{width:100%;border-collapse:collapse;font-size:.86rem;font-variant-numeric:tabular-nums}
 .opp-table th,.opp-table td{padding:6px 8px;border-bottom:1px solid #e4ecef;text-align:left;vertical-align:top}
 .opp-table th{background:#edf3f8;font:700 .71rem var(--mono);text-transform:uppercase;color:var(--navy)}
@@ -79,9 +83,13 @@ const STYLE = `${PIT_BASE_CSS}${PIT_PHASE_SWITCHER_CSS}
 .opp-table a:hover{text-decoration:underline}
 .co-leaders-banner{background:#fae3ce;border:1px solid #d79b68;border-left:5px solid #8a4018;border-radius:4px;padding:12px 16px;margin:0 0 1.2rem}
 .co-leaders-banner h2{margin:0 0 .35rem;font-size:1.15rem;color:#8a4018}
+.solo-audit-alert{background:#fce3e0;border-color:#d98b7c;border-left-color:#9f2218}
+.solo-audit-alert h2{color:#9f2218}
+.solo-audit-alert--warn{background:#fae3ce;border-color:#d79b68;border-left-color:#8a4018}
+.solo-audit-alert--warn h2{color:#8a4018}
 `;
 
-function formatRunFoulBadges(run) {
+function formatRunFoulBadges(run, {rulesHref = null} = {}) {
   const markers = Array.isArray(run?.foulMarkers) ? run.foulMarkers : [];
   if (!markers.length) {
     const total = Number(run?.violationCount ?? 0);
@@ -117,7 +125,10 @@ function formatRunFoulBadges(run) {
     const scope = m.isFocal ? 'focal' : 'off-focal';
     const cls = m.isFocal ? 'foul-badge foul-badge--focal' : 'foul-badge foul-badge--off-focal';
     const title = `${m.rule}${m.count > 1 ? ` ×${m.count}` : ''}${m.points ? ` (+${num(m.points)} pts)` : ''}${m.firstTimeS != null ? ` @ ${num(m.firstTimeS)}s` : ''}`;
-    return `<span class="${cls}" data-foul-scope="${scope}" title="${esc(title)}">Foul · ${esc(m.robotId)} (${scope})</span>`;
+    const ruleLink = rulesHref && m.rule && m.rule !== 'foul'
+      ? ` · ${formatRuleIdLink(m.rule, {rulesHref, className: 'rule-ref-link'})}`
+      : '';
+    return `<span class="${cls}" data-foul-scope="${scope}" title="${esc(title)}">Foul · ${esc(m.robotId)} (${scope})${ruleLink}</span>`;
   }).join('')}</div>`;
 }
 
@@ -521,9 +532,15 @@ export function renderConceptShowcaseHtml({
   preliminaryHref = null,
   preliminarySummary = null,
   replayHrefBase = 'replays/index.html',
+  rulesHref = null,
+  nicknames = null,
   kickoffState = null,
   hasReplays = true,
 } = {}) {
+  const nickMap = nicknames && typeof nicknames === 'object'
+    ? nicknames
+    : (kickoffState?.nicknames && typeof kickoffState.nicknames === 'object' ? kickoffState.nicknames : {});
+  const nickBadge = id => renderBotNicknameBadge(id, nickMap[id] || null);
   const selectedIds = new Set();
   if (selection) {
     if (selection.selected) selectedIds.add(String(selection.selected));
@@ -533,6 +550,7 @@ export function renderConceptShowcaseHtml({
       for (const id of selection.selectedCandidates) selectedIds.add(String(id));
     }
   }
+  const selectedWithBadges = [...selectedIds].map(id => `${esc(id)}${nickBadge(id)}`).join(', ');
   const hasSelection = selectedIds.size > 0;
   const cp4Badge = kickoffState?.checkpoints?.cp4 || null;
   const selectionStatusRaw = String(selection?.status ?? selection?.approvalStatus ?? selection?.state ?? '').trim().toLowerCase();
@@ -582,7 +600,7 @@ export function renderConceptShowcaseHtml({
     ? `<section class="status-banner selected" id="selection-status">
         <div>
           <span class="status-pill">SELECTED FOR PRELIMINARY DESIGN</span>
-          <p style="margin:.4rem 0 0"><strong>Selected:</strong> ${[...selectedIds].map(esc).join(', ')}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
+          <p style="margin:.4rem 0 0"><strong>Selected:</strong> ${selectedWithBadges}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
           ${prelimNote}
         </div>
         ${bannerCtas}
@@ -591,7 +609,7 @@ export function renderConceptShowcaseHtml({
       ? `<section class="status-banner" id="selection-status">
           <div>
             <span class="status-pill">SELECTION STALE — NEEDS RE-CONFIRM</span>
-            <p style="margin:.4rem 0 0"><strong>Previous selection:</strong> ${[...selectedIds].map(esc).join(', ')} — ${esc((cp4Badge?.staleReasons || []).join('; ') || 'upstream study results changed after selection was recorded')}.</p>
+            <p style="margin:.4rem 0 0"><strong>Previous selection:</strong> ${selectedWithBadges} — ${esc((cp4Badge?.staleReasons || []).join('; ') || 'upstream study results changed after selection was recorded')}.</p>
             ${prelimNote}
           </div>
           ${bannerCtas}
@@ -600,7 +618,7 @@ export function renderConceptShowcaseHtml({
         ? `<section class="status-banner" id="selection-status">
             <div>
               <span class="status-pill">EXPLORATORY SELECTION — NOT APPROVED</span>
-              <p style="margin:.4rem 0 0"><strong>Proposed:</strong> ${[...selectedIds].map(esc).join(', ')}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
+              <p style="margin:.4rem 0 0"><strong>Proposed:</strong> ${selectedWithBadges}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
               ${prelimNote}
             </div>
             ${bannerCtas}
@@ -609,7 +627,7 @@ export function renderConceptShowcaseHtml({
           ? `<section class="status-banner" id="selection-status">
               <div>
                 <span class="status-pill">SELECTION PENDING APPROVAL</span>
-                <p style="margin:.4rem 0 0"><strong>Proposed:</strong> ${[...selectedIds].map(esc).join(', ')}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
+                <p style="margin:.4rem 0 0"><strong>Proposed:</strong> ${selectedWithBadges}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
                 ${prelimNote}
               </div>
               ${bannerCtas}
@@ -632,6 +650,16 @@ export function renderConceptShowcaseHtml({
           ${bannerCtas}
         </section>`;
 
+  const allRunsForLookup = Array.isArray(allRuns) && allRuns.length ? allRuns : [...matchRuns, ...splitSoloRuns];
+  const packedRunIds = new Set(
+    allRunsForLookup
+      .filter(r => r?.id && r.packed !== false)
+      .map(r => String(r.id).trim())
+      .filter(Boolean),
+  );
+  const isRunPacked = runId => Boolean(runId && packedRunIds.has(String(runId).trim()));
+  const unpackedPillHtml = '<span class="opp-pill warn" data-unpacked="true">Unpacked (QC failed)</span>';
+
   const cardsHtml = ordered.map(c => {
     const isSel = hasApprovedSelection && selectedIds.has(c.id);
     const appearances = matchRuns.filter(r => matchPrimaryRunCandidates(r, ordered).some(m => m.id === c.id));
@@ -639,7 +667,10 @@ export function renderConceptShowcaseHtml({
       const slot = focalSlotForRun(r, c.id, 'blue');
       const href = `${replayHrefBase}?run=${encodeURIComponent(r.id)}&bot=${encodeURIComponent(slot)}`;
       const label = formatReplayTitle(r);
-      return `<li><a class="match-link" href="${esc(href)}"><strong>Watch: ${esc(label)}</strong>${formatRunFoulBadges(r)}${r.why ? `<small>${esc(r.why)}</small>` : ''}</a></li>`;
+      const linkPart = isRunPacked(r.id)
+        ? `<a class="match-link" href="${esc(href)}"><strong>Watch: ${esc(label)}</strong>${r.why ? `<small>${esc(r.why)}</small>` : ''}</a>`
+        : `<div class="match-link"><strong>${esc(label)}</strong> ${unpackedPillHtml}${r.why ? `<small>${esc(r.why)}</small>` : ''}</div>`;
+      return `<li>${linkPart}${formatRunFoulBadges(r, {rulesHref})}</li>`;
     }).join('\n');
 
     const soloFoundationPill = c.soloFoundationStatus === 'pass'
@@ -653,7 +684,7 @@ export function renderConceptShowcaseHtml({
     return `<article class="cand-card${isSel ? ' is-selected' : ''}" data-candidate="${esc(c.id)}"${isSel ? ' data-selected="true"' : ''}>
       <div class="cand-head">
         <div>
-          <h3>${esc(c.name || c.id)}</h3>
+          <h3>${esc(c.name || c.id)}${nickBadge(c.id)}</h3>
           <p class="muted" style="margin:2px 0 0"><code>${esc(c.id)}</code>${c.concept && c.concept !== c.id ? ` · ${esc(c.concept)}` : ''}</p>
         </div>
         ${isSel ? '<span class="selected-badge">SELECTED</span>' : (c.rank ? `<span class="rank-badge">RANK #${c.rank}</span>` : '')}
@@ -681,7 +712,10 @@ export function renderConceptShowcaseHtml({
       const slot = focalSlotForRun(r, c.id, 'blue');
       const href = `${replayHrefBase}?run=${encodeURIComponent(r.id)}&bot=${encodeURIComponent(slot)}`;
       const label = formatReplayTitle(r);
-      return `<li><a class="match-link" href="${esc(href)}"><strong>Watch 3D solo: ${esc(label)}</strong>${formatRunFoulBadges(r)}${r.why ? `<small>${esc(r.why)}</small>` : ''}</a></li>`;
+      const linkPart = isRunPacked(r.id)
+        ? `<a class="match-link" href="${esc(href)}"><strong>Watch 3D solo: ${esc(label)}</strong>${r.why ? `<small>${esc(r.why)}</small>` : ''}</a>`
+        : `<div class="match-link"><strong>${esc(label)}</strong> ${unpackedPillHtml}${r.why ? `<small>${esc(r.why)}</small>` : ''}</div>`;
+      return `<li>${linkPart}${formatRunFoulBadges(r, {rulesHref})}</li>`;
     }).join('\n');
     const expStrip = expMatch
       ? (() => {
@@ -705,7 +739,7 @@ export function renderConceptShowcaseHtml({
     return `<article class="cand-card" data-solo-candidate="${esc(c.id)}">
       <div class="cand-head">
         <div>
-          <h3>${esc(c.name || c.id)}</h3>
+          <h3>${esc(c.name || c.id)}${nickBadge(c.id)}</h3>
           <p class="muted" style="margin:2px 0 0"><code>${esc(c.id)}</code></p>
         </div>
         ${c.rank ? `<span class="rank-badge">SOLO #${c.rank}</span>` : '<span class="rank-badge">SOLO</span>'}
@@ -750,14 +784,17 @@ export function renderConceptShowcaseHtml({
             ? `<span class="opp-pill${hp.passed === false ? ' bad' : ''}">HP ${hp.passed === false ? 'FAIL' : 'OK'}</span>`
             : '';
           const href = `${replayHrefBase}?run=${encodeURIComponent(er.runId)}&bot=B1`;
+          const replayCell = isRunPacked(er.runId)
+            ? `<a href="${esc(href)}">Watch 3D</a>`
+            : unpackedPillHtml;
           return `<tr>
-            <td><strong>${esc(er.candidateId || er.runId)}</strong>${er.contextId ? `<br><small class="muted"><code>${esc(er.studyId ? `${er.studyId}/${er.contextId}` : er.contextId)}</code></small>` : (er.studyId ? `<br><small class="muted"><code>${esc(er.studyId)}</code></small>` : '')}</td>
+            <td><strong>${esc(er.candidateId || er.runId)}</strong>${er.candidateId ? nickBadge(er.candidateId) : ''}${er.contextId ? `<br><small class="muted"><code>${esc(er.studyId ? `${er.studyId}/${er.contextId}` : er.contextId)}</code></small>` : (er.studyId ? `<br><small class="muted"><code>${esc(er.studyId)}</code></small>` : '')}</td>
             <td class="n">${esc(rng)}</td>
             <td class="n"><strong>${esc(num(er.actualTotalPts))}</strong> <small class="muted">(${esc(dStr)})</small></td>
             <td>${esc(periodParts.join(' / ') || '—')}</td>
             <td>${esc(lanePath)}</td>
             <td>${badge} ${hpPill} <small class="muted">${esc(er.explanation || '')}</small></td>
-            <td><a href="${esc(href)}">Watch 3D</a></td>
+            <td>${replayCell}</td>
           </tr>`;
         }).join('\n');
         return `<div class="opp-card" id="solo-expectation-audit" style="margin-top:16px">
@@ -790,7 +827,6 @@ export function renderConceptShowcaseHtml({
       </section>`
     : '';
 
-  const allRunsForLookup = Array.isArray(allRuns) && allRuns.length ? allRuns : [...matchRuns, ...splitSoloRuns];
   const oppCardsHtml = opportunityStudies.map(opp => {
     const matchedRuns = matchOpportunityReplays(opp, allRunsForLookup);
     const displayRows = (opp.cells && opp.cells.length) ? opp.cells : (opp.rows || []);
@@ -800,9 +836,11 @@ export function renderConceptShowcaseHtml({
       const meanPts = row.score ? row.score[opp.side || 'blue'] : row.meanMargin;
       const linkRun = matchedRuns.find(r => runMatchesOpportunityCell(opp, r, candId, ctxId));
       const slot = linkRun ? focalSlotForRun(linkRun, candId, opp.side || 'blue') : 'B1';
-      const replayAnchor = linkRun ? `<a href="${esc(`${replayHrefBase}?run=${encodeURIComponent(linkRun.id)}&bot=${encodeURIComponent(slot)}`)}">Watch 3D</a>${formatRunFoulBadges(linkRun)}` : '<span class="muted">—</span>';
+      const replayAnchor = linkRun
+        ? `${isRunPacked(linkRun.id) ? `<a href="${esc(`${replayHrefBase}?run=${encodeURIComponent(linkRun.id)}&bot=${encodeURIComponent(slot)}`)}">Watch 3D</a>` : unpackedPillHtml}${formatRunFoulBadges(linkRun, {rulesHref})}`
+        : '<span class="muted">—</span>';
       return `<tr>
-        <td><strong>${esc(candId)}</strong>${ctxId ? `<br><small class="muted"><code>${esc(ctxId)}</code></small>` : ''}</td>
+        <td><strong>${esc(candId)}</strong>${nickBadge(candId)}${ctxId ? `<br><small class="muted"><code>${esc(ctxId)}</code></small>` : ''}</td>
         <td class="n">${num(meanPts)}</td>
         <td class="n">${num(row.meanRp)}</td>
         <td>${formatOppPills(row.bonusRpRates)}</td>
@@ -842,10 +880,13 @@ export function renderConceptShowcaseHtml({
     const href = `${replayHrefBase}?run=${encodeURIComponent(r.id)}`;
     const scoreTxt = r.score && r.score.blue != null && r.score.red != null ? `Blue ${r.score.blue} – Red ${r.score.red}` : r.mode || 'rehearsal';
     const rpTxt = r.rankingPoints && (r.rankingPoints.blue != null || r.rankingPoints.red != null) ? ` · RP ${r.rankingPoints.blue ?? '—'}–${r.rankingPoints.red ?? '—'}` : '';
+    const linkEl = isRunPacked(r.id)
+      ? `<a href="${esc(href)}">${esc(r.title)}</a>`
+      : `<strong>${esc(r.title)}</strong> ${unpackedPillHtml}`;
     return `<article class="reel-card">
-      <a href="${esc(href)}">${esc(r.title)}</a>
+      ${linkEl}
       <span class="muted">${esc(scoreTxt + rpTxt)}</span>
-      ${formatRunFoulBadges(r)}
+      ${formatRunFoulBadges(r, {rulesHref})}
       ${r.why ? `<p style="margin:0;font-size:.88rem">${esc(r.why)}</p>` : ''}
     </article>`;
   }).join('\n');
@@ -858,7 +899,7 @@ export function renderConceptShowcaseHtml({
   const defaultActiveCp = hasKickoff ? resolveDefaultActiveCheckpoint(kickoffState, {hasCp4Section: hasCp4CandidatesOrMatches}) : null;
   const stepperHtml = hasKickoff ? renderCheckpointStepperHtml(kickoffState, {hasCp4Section: hasCp4CandidatesOrMatches, activeCp: defaultActiveCp}) : '';
   const checkpointSectionsHtml = hasKickoff
-    ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: replayHrefBase, allRuns: allRunsForLookup, activeCp: defaultActiveCp, hasCp4Section: hasCp4CandidatesOrMatches})
+    ? renderCheckpointSectionsHtml(kickoffState, {hasReplays, replayHrefPrefix: replayHrefBase, allRuns: allRunsForLookup, activeCp: defaultActiveCp, hasCp4Section: hasCp4CandidatesOrMatches, rulesHref})
     : '';
   const stepperBlockHtml = hasKickoff
     ? `${STEPPER_MARKER_START}${stepperHtml}${STEPPER_MARKER_END}`
@@ -972,7 +1013,80 @@ export function renderConceptShowcaseHtml({
     </section>`;
   }).join('\n');
 
+  const soloAuditAlertHtml = (() => {
+    let summary = selection?.soloAuditSummary && typeof selection.soloAuditSummary === 'object'
+      ? selection.soloAuditSummary
+      : null;
+    if (!summary && expRuns.length) {
+      const byCand = new Map();
+      for (const er of expRuns) {
+        const cid = String(er.candidateId || er.runId || '').trim();
+        if (!cid) continue;
+        const passed = er.allChecksPassed === true;
+        const codes = Array.isArray(er.failureCodes) && er.failureCodes.length
+          ? er.failureCodes.map(String)
+          : (Array.isArray(er.failures) ? er.failures.map(f => typeof f === 'string' ? f : (f?.code || f?.check || String(f))) : []);
+        const prev = byCand.get(cid);
+        if (!prev || (!passed && prev.passed)) {
+          byCand.set(cid, {
+            id: cid,
+            actualPts: er.actualTotalPts ?? null,
+            expectedRangePts: er.expectedRangePts ?? null,
+            passed,
+            failureCodes: codes,
+          });
+        }
+      }
+      const cands = [...byCand.values()];
+      const total = cands.length;
+      const passedCount = cands.filter(c => c.passed).length;
+      const failedCount = total - passedCount;
+      const selEntry = selection?.selected ? cands.find(c => c.id === selection.selected) : null;
+      summary = {
+        totalCandidates: total,
+        passedCount,
+        failedCount,
+        poolCalibrationFailure: total > 0 && failedCount >= Math.ceil(total / 2),
+        selectedPassed: selEntry ? selEntry.passed : null,
+        candidates: cands,
+      };
+    }
+    if (!summary || (!summary.poolCalibrationFailure && summary.selectedPassed !== false && !(summary.failedCount > 0))) {
+      return '';
+    }
+    const isCritical = Boolean(summary.poolCalibrationFailure || summary.selectedPassed === false);
+    const headline = summary.poolCalibrationFailure
+      ? 'SOLO AUDIT — POOL CALIBRATION FAILURE'
+      : (summary.selectedPassed === false
+        ? 'SOLO AUDIT — SELECTED CANDIDATE FAILED'
+        : 'SOLO AUDIT — CALIBRATION WARNING');
+    const failedRows = (summary.candidates || []).filter(c => c.passed === false);
+    const overrideNote = selection?.soloAuditOverride?.reason
+      ? `<p style="margin:.45rem 0 0;font-size:.86rem"><strong>Override recorded:</strong> ${esc(selection.soloAuditOverride.reason)}</p>`
+      : '';
+    const rowsHtml = failedRows.map(c => {
+      const rng = Array.isArray(c.expectedRangePts) && c.expectedRangePts.length === 2
+        ? `${num(c.expectedRangePts[0])}–${num(c.expectedRangePts[1])}`
+        : '—';
+      const codes = Array.isArray(c.failureCodes) && c.failureCodes.length
+        ? c.failureCodes.map(code => `<code>${esc(code)}</code>`).join(', ')
+        : '<span class="muted">unspecified</span>';
+      return `<tr><td><strong>${esc(c.id)}</strong></td><td class="n">${esc(num(c.actualPts))}</td><td class="n">${esc(rng)}</td><td>${codes}</td></tr>`;
+    }).join('\n');
+    return `<section class="co-leaders-banner solo-audit-alert${isCritical ? '' : ' solo-audit-alert--warn'}" id="solo-audit-alert" role="alert" data-pool-calibration-failure="${summary.poolCalibrationFailure ? 'true' : 'false'}" data-selected-passed="${summary.selectedPassed === null ? 'unknown' : String(summary.selectedPassed)}">
+      <h2>${esc(headline)} (${esc(summary.passedCount)}/${esc(summary.totalCandidates)} PASS)</h2>
+      <p style="margin:.2rem 0 .55rem">${summary.poolCalibrationFailure
+        ? 'Half or more of evaluated candidates failed expected-vs-actual solo checks. Treat rankings as uncalibrated until the root cause is resolved.'
+        : (summary.selectedPassed === false
+          ? 'The selected candidate failed expected-vs-actual solo verification checks.'
+          : 'One or more candidates failed expected-vs-actual solo checks.')}</p>
+      ${rowsHtml ? `<div style="overflow-x:auto"><table class="opp-table"><thead><tr><th>Failed Candidate</th><th class="n">Actual Pts</th><th class="n">Expected Range</th><th>Failure Codes</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : ''}
+      ${overrideNote}
+    </section>`;
+  })();
+
   const cp4BodyParts = [
+    soloAuditAlertHtml,
     coLeadersHtml,
     soloSectionHtml,
     (ordered.length > 0 || hasSelection)
@@ -998,7 +1112,7 @@ export function renderConceptShowcaseHtml({
       ${cp4BodyParts.join('\n      ')}
     </section>`
         : '')
-    : `${coLeadersHtml}${soloSectionHtml}
+    : `${soloAuditAlertHtml}${coLeadersHtml}${soloSectionHtml}
     <h2>Candidate pool</h2>
     <section class="candidate-grid" id="candidates" data-checkpoint="cp4">${cardsHtml || '<p class="muted">No candidates supplied.</p>'}</section>
     ${oppSectionHtml}
@@ -1009,8 +1123,27 @@ export function renderConceptShowcaseHtml({
   const cpNavScript = hasKickoff
     ? renderCheckpointConsoleScript({defaultCheckpoint: defaultActiveCp})
     : '';
-  const phaseSwitcherHtml = renderPhaseSwitcherHtml({activePhase: 'concept', phases: [], basePath: '../'});
-  const phaseSwitcherScript = renderPhaseSwitcherScript({activePhase: 'concept', phasesUrl: '../phases.json'});
+  const staticPhases = rulesHref
+    ? [
+        {
+          id: 'rules',
+          label: 'Game Rules',
+          href: String(rulesHref).replace(/^\.\.\//, '').replace(/^\.\//, ''),
+          status: 'effective',
+          statusLabel: 'OFFICIAL',
+        },
+        {
+          id: 'concept',
+          label: 'Concept',
+          href: String(rulesHref).startsWith('../') ? 'concept/index.html' : 'index.html',
+          status: hasApprovedSelection ? 'approved' : 'in-progress',
+          statusLabel: hasApprovedSelection ? 'SELECTED' : 'IN PROGRESS',
+        },
+      ]
+    : [];
+  const switcherBase = rulesHref && !String(rulesHref).startsWith('../') ? './' : '../';
+  const phaseSwitcherHtml = renderPhaseSwitcherHtml({activePhase: 'concept', phases: staticPhases, basePath: switcherBase});
+  const phaseSwitcherScript = renderPhaseSwitcherScript({activePhase: 'concept', phasesUrl: `${switcherBase}phases.json`});
 
   return `<!doctype html>
 <html lang="en">
@@ -1195,6 +1328,7 @@ export function buildConceptShowcase({
   preliminarySummary = null,
   title = null,
   stageFieldGlb = true,
+  rulesBrowser = true,
   outDir,
 } = {}) {
   if (!outDir) throw Error('Supply --out <dir> for the conceptual design showcase.');
@@ -1614,6 +1748,28 @@ export function buildConceptShowcase({
       coLeaders: computeCoLeaders(doc),
     }));
 
+  const siteRootForRules = path.basename(outAbs).toLowerCase() === 'concept' ? path.dirname(outAbs) : outAbs;
+  const rulesOutDir = path.join(siteRootForRules, 'rules');
+  const rulesIndexAbs = path.join(rulesOutDir, 'index.html');
+  if (rulesBrowser !== false) {
+    const resolvedKickoffDir = kickoffDir ? path.resolve(kickoffDir) : discoverKickoffDirForShowcase(outAbs);
+    const gameSelAbs = resolvedKickoffDir ? path.join(resolvedKickoffDir, 'game-selection.json') : null;
+    if (gameSelAbs && existsSync(gameSelAbs)) {
+      try {
+        buildRulesShowcase({
+          fromKickoff: gameSelAbs,
+          outDir: rulesOutDir,
+          cwd: path.dirname(resolvedKickoffDir),
+        });
+      } catch (err) {
+        process.stderr.write(`concept-showcase: skipped Game Rules Browser generation (${err.message})\n`);
+      }
+    }
+  }
+  const rulesHref = existsSync(rulesIndexAbs)
+    ? path.posix.relative(outAbs.replace(/\\/g, '/'), rulesIndexAbs.replace(/\\/g, '/'))
+    : null;
+
   const html = renderConceptShowcaseHtml({
     title,
     seasonLabel,
@@ -1630,6 +1786,7 @@ export function buildConceptShowcase({
     selection,
     preliminaryHref: resolvedPrelimHref,
     preliminarySummary: resolvedPrelimSummary,
+    rulesHref,
     kickoffState,
     hasReplays,
   });
@@ -1676,6 +1833,7 @@ function parseArgs(argv) {
     else if (a === '--preliminary-summary') opts.preliminarySummary = argv[++i];
     else if (a === '--title') opts.title = argv[++i];
     else if (a === '--no-stage-field-glb') opts.stageFieldGlb = false;
+    else if (a === '--no-rules-browser') opts.rulesBrowser = false;
     else if (a === '--out') opts.outDir = argv[++i];
     else throw Error('Unknown argument: ' + a);
   }

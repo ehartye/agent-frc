@@ -38,7 +38,7 @@ import {computeCoLeaders} from './lib/concept-co-leaders.mjs';
 export {computeCoLeaders};
 
 export const SELECTION_SCHEMA='agent-frc/concept-selection@1';
-const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" RESULTS.json --candidate ID --basis "WHY" --out DIR [--actor-kind students|mentor] [--who "NAME"] [--game-runtime DIRECTORY] [--interface PART=GROUP]...';
+const USAGE='Usage: node "'+fileURLToPath(import.meta.url)+'" RESULTS.json --candidate ID --basis "WHY" --out DIR [--actor-kind students|mentor] [--who "NAME"] [--solo-results FILE] [--allow-solo-audit-failures "REASON"] [--game-runtime DIRECTORY] [--interface PART=GROUP]...';
 
 const label=value=>typeof value==='string' && value.trim().length>0;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -70,8 +70,85 @@ export function interfaceOf(pointer,doc) {
 
 const premiseId=(concept,tag)=>(concept+'.'+tag).replace(/[^A-Za-z0-9._-]/g,'_');
 
+// Build a compact per-candidate solo expected-vs-actual audit summary from a solo-scoring results document.
+export function buildSoloAuditSummary(soloDoc, {selectedCandidate = null, sourceFile = null} = {}) {
+  if (!soloDoc || typeof soloDoc !== 'object') return null;
+  const byCandidate = new Map();
+  const normalizeCodes = raw => {
+    const out = [];
+    if (Array.isArray(raw.failureCodes)) {
+      for (const c of raw.failureCodes) if (c != null && String(c).trim()) out.push(String(c).trim());
+    }
+    if (Array.isArray(raw.failures)) {
+      for (const f of raw.failures) {
+        const val = typeof f === 'string' ? f : (f?.code ?? f?.check ?? f?.name ?? null);
+        if (val != null && String(val).trim()) out.push(String(val).trim());
+      }
+    }
+    if (raw.pathSmoothnessOk === false && !out.some(c => /path/i.test(c))) out.push('path-smoothness');
+    if (raw.humanPlayerQc?.passed === false && !out.some(c => /human|hp/i.test(c))) out.push('human-player-qc');
+    return [...new Set(out)];
+  };
+  const ingest = (cidRaw, entry) => {
+    const id = String(cidRaw ?? '').trim();
+    if (!id || !entry || typeof entry !== 'object') return;
+    const passed = entry.allChecksPassed !== undefined
+      ? Boolean(entry.allChecksPassed)
+      : (entry.passed !== undefined ? Boolean(entry.passed) : (entry.qcPassed !== false));
+    const codes = normalizeCodes(entry);
+    const actualPts = Number.isFinite(Number(entry.actualTotalPts))
+      ? Number(entry.actualTotalPts)
+      : (Number.isFinite(Number(entry.actualPts)) ? Number(entry.actualPts) : null);
+    const expectedRangePts = Array.isArray(entry.expectedRangePts) && entry.expectedRangePts.length === 2
+      ? entry.expectedRangePts.map(Number)
+      : null;
+    const record = {id, actualPts, expectedRangePts, passed, failureCodes: codes};
+    const prev = byCandidate.get(id);
+    if (!prev || (!passed && prev.passed)) {
+      byCandidate.set(id, record);
+    } else if (!passed && !prev.passed) {
+      prev.failureCodes = [...new Set([...prev.failureCodes, ...codes])];
+    }
+  };
+
+  if (Array.isArray(soloDoc.soloExpectation?.runs) && soloDoc.soloExpectation.runs.length) {
+    for (const er of soloDoc.soloExpectation.runs) {
+      ingest(er.candidateId ?? er.role ?? er.id ?? er.runId, er);
+    }
+  } else if (Array.isArray(soloDoc.comparison?.cells)) {
+    for (const cell of soloDoc.comparison.cells) {
+      for (const t of cell?.trials ?? []) {
+        if (t?.soloAudit && typeof t.soloAudit === 'object') {
+          ingest(t.soloAudit.candidateId ?? cell.role, t.soloAudit);
+        }
+      }
+    }
+  } else if (Array.isArray(soloDoc.runs) && soloDoc.runs.length) {
+    for (const er of soloDoc.runs) {
+      ingest(er.candidateId ?? er.role ?? er.id ?? er.runId, er);
+    }
+  }
+  const candidates = [...byCandidate.values()].sort((a, b) => a.id.localeCompare(b.id));
+  if (!candidates.length) return null;
+  const totalCandidates = candidates.length;
+  const passedCount = candidates.filter(c => c.passed).length;
+  const failedCount = totalCandidates - passedCount;
+  const poolCalibrationFailure = failedCount >= Math.ceil(totalCandidates / 2);
+  const selEntry = selectedCandidate ? candidates.find(c => c.id === selectedCandidate) : null;
+  return {
+    schema: 'agent-frc/solo-audit-summary@1',
+    ...(sourceFile ? {sourceFile} : {}),
+    totalCandidates,
+    passedCount,
+    failedCount,
+    poolCalibrationFailure,
+    selectedPassed: selEntry ? selEntry.passed : null,
+    candidates,
+  };
+}
+
 // The selection record and premise records for one candidate. renames maps a default interface name to a group.
-export function conceptSelection({results,resultsRef,conceptRef,document,study,studyFile,candidate,basis,selectionFile,renames=new Map(),actor=null}) {
+export function conceptSelection({results,resultsRef,conceptRef,document,study,studyFile,candidate,basis,selectionFile,renames=new Map(),actor=null,soloAuditSummary=null,soloAuditOverride=null}) {
   if(results?.schema!=='agent-frc/concept-results@1')throw Error('Supply an agent-frc/concept-results@1 file.');
   if(!results.native)throw Error('Rerun concept:study from current native Strategy role evidence.');
   if(results.status!=='complete')throw Error('Resolve the open native study before selecting a candidate.');
@@ -225,6 +302,8 @@ export function conceptSelection({results,resultsRef,conceptRef,document,study,s
     ranking:results.ranking,premises:premises.map(p=>({id:p.id,file:folder+'/premises/'+p.id+'.json'})),
     native:results.native,
     officialLimits,
+    ...(soloAuditSummary?{soloAuditSummary}:{}),
+    ...(soloAuditOverride?{soloAuditOverride}:{}),
     scope:results.scope,
     note:'The ranking is a recommendation from the modelled field; the student made this selection for the basis given.'};
   return {selection,premises,warnings};
@@ -270,7 +349,7 @@ export function stalePremises(folder,written,selectionFile,{candidatePrefix=null
 
 // The command line. Returns the exit code; io injects the project root and output for tests.
 export async function main(args,{cwd=process.cwd(),log=console.log,error=console.error,runtimeResolver=resolveGameRuntime,readScenario}={}) {
-  let resultsArg,candidate,basis,out,gameRuntime,actorKind,who;const renames=new Map();
+  let resultsArg,candidate,basis,out,gameRuntime,actorKind,who,soloResultsArg,allowSoloReason;const renames=new Map();
   try{
     for(let i=0;i<args.length;i++){
       const arg=args[i],value=()=>{const v=args[++i];if(v===undefined || v.startsWith('--'))throw Error(USAGE);return v;};
@@ -279,6 +358,12 @@ export async function main(args,{cwd=process.cwd(),log=console.log,error=console
       else if(arg==='--out' && out===undefined)out=value();
       else if(arg==='--actor-kind' && actorKind===undefined)actorKind=value();
       else if(arg==='--who' && who===undefined)who=value();
+      else if(arg==='--solo-results' && soloResultsArg===undefined)soloResultsArg=value();
+      else if(arg==='--allow-solo-audit-failures' && allowSoloReason===undefined){
+        const r=args[++i];
+        if(r===undefined || r.startsWith('--') || !label(r))throw Error('--allow-solo-audit-failures requires a non-empty reason.');
+        allowSoloReason=r.trim();
+      }
       else if(arg==='--game-runtime' && gameRuntime===undefined)gameRuntime=value();
       else if(arg==='--interface'){
         const [part,group,...rest]=value().split('=');
@@ -363,12 +448,49 @@ export async function main(args,{cwd=process.cwd(),log=console.log,error=console
     await verifyKernelStudyBasis(conceptStudy,native.rules,{
       dir:path.dirname(study.file),projectRoot:root,gameRuntime,runtimeResolver,readScenario,
     });
+    // Discover solo-scoring.json / solo-scoring.results.json (or explicit --solo-results FILE) and gate selection on audit results.
+    const studyDirForSolo=results.study?.file ? path.dirname(path.resolve(base,results.study.file)) : base;
+    let soloResultsFile=null;
+    if(soloResultsArg!==undefined){
+      soloResultsFile=path.resolve(root,soloResultsArg);
+      if(!within(root,soloResultsFile))throw Error('Keep --solo-results inside the project.');
+      if(!existsSync(soloResultsFile))throw Error('Solo results file '+soloResultsArg+' cannot be read.');
+    }else{
+      const candidates=[
+        path.join(base,'solo-scoring.json'),
+        path.join(base,'solo-scoring.results.json'),
+        path.join(studyDirForSolo,'solo-scoring.json'),
+        path.join(studyDirForSolo,'solo-scoring.results.json'),
+      ];
+      soloResultsFile=candidates.find(f=>existsSync(f) && path.resolve(f)!==path.resolve(resultsFile)) ?? null;
+    }
+    let soloAuditSummary=null;
+    let soloAuditOverride=null;
+    if(soloResultsFile){
+      const soloDoc=decode(readFileSync(soloResultsFile));
+      soloAuditSummary=buildSoloAuditSummary(soloDoc,{selectedCandidate:candidate,sourceFile:project(soloResultsFile)});
+      if(soloAuditSummary && (soloAuditSummary.selectedPassed===false || soloAuditSummary.poolCalibrationFailure===true)){
+        const failedList=soloAuditSummary.candidates.filter(c=>c.passed===false)
+          .map(c=>c.id+(c.failureCodes.length?' ['+c.failureCodes.join(', ')+']':'')).join('; ');
+        const reasons=[
+          soloAuditSummary.selectedPassed===false ? 'selected candidate "'+candidate+'" failed solo expected-vs-actual audit' : null,
+          soloAuditSummary.poolCalibrationFailure ? 'pool calibration failure ('+soloAuditSummary.passedCount+'/'+soloAuditSummary.totalCandidates+' passed; >= half failed)' : null,
+        ].filter(Boolean).join(' and ');
+        if(!allowSoloReason){
+          throw Error('CP4 concept:select refused: '+reasons+'. Failed: '+(failedList||'see solo audit')+'. Fix the underlying physics/controller issue and rerun the solo study, or pass --allow-solo-audit-failures "REASON" to record an explicit override.');
+        }
+        soloAuditOverride={reason:allowSoloReason,allowedAt:new Date().toISOString()};
+      }
+    }
     const selectionFile=project(path.join(outDir,'concept-selection.json'));
     const conceptDoc=decode(concept.bytes);
     const {selection,premises,warnings}=conceptSelection({results,document:conceptDoc,study:conceptStudy,studyFile:study.file,
-      candidate,basis,selectionFile,renames,actor,
+      candidate,basis,selectionFile,renames,actor,soloAuditSummary,soloAuditOverride,
       resultsRef:{file:project(resultsFile),sha256:hash(resultsBytes)},
       conceptRef:{id:pin.id,file:project(concept.file),sha256:pin.sha256}});
+    if(soloAuditOverride){
+      warnings.push('Warning: solo audit failure override recorded — '+soloAuditOverride.reason);
+    }
     mkdirSync(path.join(outDir,'premises'),{recursive:true});
     writeFileSync(path.join(outDir,'concept-selection.json'),JSON.stringify(selection,null,2)+'\n');
     for(const p of premises)writeFileSync(path.join(outDir,'premises',p.id+'.json'),JSON.stringify(p,null,2)+'\n');
