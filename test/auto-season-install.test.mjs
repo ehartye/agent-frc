@@ -58,7 +58,7 @@ test('inferSeasonFromArgs and extractMissingSeasonFromStderr handle CLI flags, k
   assert.equal(inferSeasonFromArgs(['--season', '2095']), '2095');
   assert.equal(inferSeasonFromArgs(['--season=2094']), '2094');
   assert.equal(inferSeasonFromArgs(['--from-kickoff', selPath]), '2096');
-  assert.equal(extractMissingSeasonFromStderr('game_model.installed.NotInstalled: no season 2093 is installed; installed: none'), '2093');
+  assert.equal(extractMissingSeasonFromStderr('game_model.installed.NotInstalled: no season demo-c is installed; installed: none'), 'demo-c');
   assert.equal(extractMissingSeasonFromStderr('unrelated syntax error'), null);
 });
 
@@ -100,13 +100,13 @@ test('runKernelPythonWithAutoSeason, seed-cast, and proposal-check retry once af
     installer,
     spawn: () => {
       attempt++;
-      if (attempt === 1) return {status: 1, stdout: '', stderr: 'NotInstalled: no season 2092 is installed; installed: 2091', error: null};
+      if (attempt === 1) return {status: 1, stdout: '', stderr: 'NotInstalled: no season demo-b is installed; installed: demo-a', error: null};
       return {status: 0, stdout: 'retried-ok', stderr: '', error: null};
     },
   });
   assert.equal(res2.status, 0);
   assert.equal(attempt, 2);
-  assert.ok(installed.has('2092'));
+  assert.ok(installed.has('demo-b'));
 
   // seed-cast wrapper triggers auto-install
   const seedRes = runSeedCast(['--season', '2090'], {

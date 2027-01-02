@@ -16,6 +16,7 @@ import {
   PIT_BASE_CSS,
   PIT_PHASE_SWITCHER_CSS,
   formatRuleIdLink,
+  renderBotNicknameBadge,
   renderCheckpointConsoleScript,
   renderPhaseSwitcherHtml,
   renderPhaseSwitcherScript,
@@ -532,9 +533,14 @@ export function renderConceptShowcaseHtml({
   preliminarySummary = null,
   replayHrefBase = 'replays/index.html',
   rulesHref = null,
+  nicknames = null,
   kickoffState = null,
   hasReplays = true,
 } = {}) {
+  const nickMap = nicknames && typeof nicknames === 'object'
+    ? nicknames
+    : (kickoffState?.nicknames && typeof kickoffState.nicknames === 'object' ? kickoffState.nicknames : {});
+  const nickBadge = id => renderBotNicknameBadge(id, nickMap[id] || null);
   const selectedIds = new Set();
   if (selection) {
     if (selection.selected) selectedIds.add(String(selection.selected));
@@ -544,6 +550,7 @@ export function renderConceptShowcaseHtml({
       for (const id of selection.selectedCandidates) selectedIds.add(String(id));
     }
   }
+  const selectedWithBadges = [...selectedIds].map(id => `${esc(id)}${nickBadge(id)}`).join(', ');
   const hasSelection = selectedIds.size > 0;
   const cp4Badge = kickoffState?.checkpoints?.cp4 || null;
   const selectionStatusRaw = String(selection?.status ?? selection?.approvalStatus ?? selection?.state ?? '').trim().toLowerCase();
@@ -593,7 +600,7 @@ export function renderConceptShowcaseHtml({
     ? `<section class="status-banner selected" id="selection-status">
         <div>
           <span class="status-pill">SELECTED FOR PRELIMINARY DESIGN</span>
-          <p style="margin:.4rem 0 0"><strong>Selected:</strong> ${[...selectedIds].map(esc).join(', ')}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
+          <p style="margin:.4rem 0 0"><strong>Selected:</strong> ${selectedWithBadges}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
           ${prelimNote}
         </div>
         ${bannerCtas}
@@ -602,7 +609,7 @@ export function renderConceptShowcaseHtml({
       ? `<section class="status-banner" id="selection-status">
           <div>
             <span class="status-pill">SELECTION STALE — NEEDS RE-CONFIRM</span>
-            <p style="margin:.4rem 0 0"><strong>Previous selection:</strong> ${[...selectedIds].map(esc).join(', ')} — ${esc((cp4Badge?.staleReasons || []).join('; ') || 'upstream study results changed after selection was recorded')}.</p>
+            <p style="margin:.4rem 0 0"><strong>Previous selection:</strong> ${selectedWithBadges} — ${esc((cp4Badge?.staleReasons || []).join('; ') || 'upstream study results changed after selection was recorded')}.</p>
             ${prelimNote}
           </div>
           ${bannerCtas}
@@ -611,7 +618,7 @@ export function renderConceptShowcaseHtml({
         ? `<section class="status-banner" id="selection-status">
             <div>
               <span class="status-pill">EXPLORATORY SELECTION — NOT APPROVED</span>
-              <p style="margin:.4rem 0 0"><strong>Proposed:</strong> ${[...selectedIds].map(esc).join(', ')}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
+              <p style="margin:.4rem 0 0"><strong>Proposed:</strong> ${selectedWithBadges}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
               ${prelimNote}
             </div>
             ${bannerCtas}
@@ -620,7 +627,7 @@ export function renderConceptShowcaseHtml({
           ? `<section class="status-banner" id="selection-status">
               <div>
                 <span class="status-pill">SELECTION PENDING APPROVAL</span>
-                <p style="margin:.4rem 0 0"><strong>Proposed:</strong> ${[...selectedIds].map(esc).join(', ')}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
+                <p style="margin:.4rem 0 0"><strong>Proposed:</strong> ${selectedWithBadges}${selection.reason ? ` — ${esc(selection.reason)}` : ''}</p>
                 ${prelimNote}
               </div>
               ${bannerCtas}
@@ -677,7 +684,7 @@ export function renderConceptShowcaseHtml({
     return `<article class="cand-card${isSel ? ' is-selected' : ''}" data-candidate="${esc(c.id)}"${isSel ? ' data-selected="true"' : ''}>
       <div class="cand-head">
         <div>
-          <h3>${esc(c.name || c.id)}</h3>
+          <h3>${esc(c.name || c.id)}${nickBadge(c.id)}</h3>
           <p class="muted" style="margin:2px 0 0"><code>${esc(c.id)}</code>${c.concept && c.concept !== c.id ? ` · ${esc(c.concept)}` : ''}</p>
         </div>
         ${isSel ? '<span class="selected-badge">SELECTED</span>' : (c.rank ? `<span class="rank-badge">RANK #${c.rank}</span>` : '')}
@@ -732,7 +739,7 @@ export function renderConceptShowcaseHtml({
     return `<article class="cand-card" data-solo-candidate="${esc(c.id)}">
       <div class="cand-head">
         <div>
-          <h3>${esc(c.name || c.id)}</h3>
+          <h3>${esc(c.name || c.id)}${nickBadge(c.id)}</h3>
           <p class="muted" style="margin:2px 0 0"><code>${esc(c.id)}</code></p>
         </div>
         ${c.rank ? `<span class="rank-badge">SOLO #${c.rank}</span>` : '<span class="rank-badge">SOLO</span>'}
@@ -781,7 +788,7 @@ export function renderConceptShowcaseHtml({
             ? `<a href="${esc(href)}">Watch 3D</a>`
             : unpackedPillHtml;
           return `<tr>
-            <td><strong>${esc(er.candidateId || er.runId)}</strong>${er.contextId ? `<br><small class="muted"><code>${esc(er.studyId ? `${er.studyId}/${er.contextId}` : er.contextId)}</code></small>` : (er.studyId ? `<br><small class="muted"><code>${esc(er.studyId)}</code></small>` : '')}</td>
+            <td><strong>${esc(er.candidateId || er.runId)}</strong>${er.candidateId ? nickBadge(er.candidateId) : ''}${er.contextId ? `<br><small class="muted"><code>${esc(er.studyId ? `${er.studyId}/${er.contextId}` : er.contextId)}</code></small>` : (er.studyId ? `<br><small class="muted"><code>${esc(er.studyId)}</code></small>` : '')}</td>
             <td class="n">${esc(rng)}</td>
             <td class="n"><strong>${esc(num(er.actualTotalPts))}</strong> <small class="muted">(${esc(dStr)})</small></td>
             <td>${esc(periodParts.join(' / ') || '—')}</td>
@@ -833,7 +840,7 @@ export function renderConceptShowcaseHtml({
         ? `${isRunPacked(linkRun.id) ? `<a href="${esc(`${replayHrefBase}?run=${encodeURIComponent(linkRun.id)}&bot=${encodeURIComponent(slot)}`)}">Watch 3D</a>` : unpackedPillHtml}${formatRunFoulBadges(linkRun, {rulesHref})}`
         : '<span class="muted">—</span>';
       return `<tr>
-        <td><strong>${esc(candId)}</strong>${ctxId ? `<br><small class="muted"><code>${esc(ctxId)}</code></small>` : ''}</td>
+        <td><strong>${esc(candId)}</strong>${nickBadge(candId)}${ctxId ? `<br><small class="muted"><code>${esc(ctxId)}</code></small>` : ''}</td>
         <td class="n">${num(meanPts)}</td>
         <td class="n">${num(row.meanRp)}</td>
         <td>${formatOppPills(row.bonusRpRates)}</td>

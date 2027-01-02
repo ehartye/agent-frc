@@ -11,6 +11,7 @@ import {
   PIT_MODAL_CSS,
   PIT_PILLS_CSS,
   formatRuleIdLink,
+  renderBotNicknameBadge,
   renderPhaseGuideDrawer as renderPitPhaseGuideDrawer,
   renderViewerModalHtml,
   renderViewerModalScript,
@@ -311,6 +312,34 @@ export function loadKickoffCheckpoints({
   const poolEntry = readJsonWithHash(discoverFile(candidatePoolFile, kickoffDir, ['candidate-pool.json']));
   const coverageEntry = readJsonWithHash(discoverFile(null, kickoffDir, ['morphological-coverage.json']));
   const selectionEntry = readJsonWithHash(discoverFile(selectionFile, kickoffDir, ['concept-selection.json']));
+  const nicknamesEntry = readJsonWithHash(discoverFile(null, kickoffDir, ['bot-nicknames.json']));
+  const nicknames = {};
+  const addConceptNickname = (id, ref) => {
+    if (!id || typeof id !== 'string') return;
+    const refFile = typeof ref === 'string' ? ref : ref?.file;
+    if (!refFile) return;
+    try {
+      const baseDir = kickoffDir ? path.resolve(kickoffDir) : process.cwd();
+      const abs = path.isAbsolute(refFile) ? path.resolve(refFile) : path.resolve(baseDir, refFile);
+      if (!existsSync(abs)) return;
+      const doc = JSON.parse(readFileSync(abs, 'utf8').replace(/^\uFEFF/, ''));
+      if (typeof doc?.nickname === 'string' && doc.nickname.trim()) {
+        nicknames[id] = doc.nickname.trim();
+      }
+    } catch { /* ignore unreadable concept files */ }
+  };
+  for (const arch of archetypesEntry?.doc?.archetypes || []) {
+    addConceptNickname(arch?.id, arch?.bot);
+  }
+  for (const cand of poolEntry?.doc?.candidates || []) {
+    addConceptNickname(cand?.id, cand?.concept);
+  }
+  const rawOverlay = nicknamesEntry?.doc?.nicknames;
+  if (rawOverlay && typeof rawOverlay === 'object') {
+    for (const [k, v] of Object.entries(rawOverlay)) {
+      if (typeof v === 'string' && v.trim()) nicknames[k] = v.trim();
+    }
+  }
 
   // Verify SHA-256 upstream pointers directly on read.
   const cp1Stale = [];
@@ -494,6 +523,7 @@ export function loadKickoffCheckpoints({
     candidatePool: poolEntry?.doc ?? null,
     morphologicalCoverage: coverageEntry?.doc ?? null,
     selection: selectionEntry?.doc ?? null,
+    nicknames,
     narrativesStaleReasons: narrativesStale,
     files: {
       motionCatalog: catalogEntry?.file ?? null,
@@ -505,6 +535,7 @@ export function loadKickoffCheckpoints({
       candidatePool: poolEntry?.file ?? null,
       morphologicalCoverage: coverageEntry?.file ?? null,
       selection: selectionEntry?.file ?? null,
+      botNicknames: nicknamesEntry?.file ?? null,
     },
     hashes: {
       motionCatalog: catalogEntry?.sha256 ?? null,
@@ -1023,7 +1054,7 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = [], is
     return `<article class="cp-archetype-card" data-checkpoint="cp2" data-param="${esc(arch.id)}">
       <div class="cp-card-top">
         <div>
-          <h3>${esc(arch.name || arch.id)}</h3>
+          <h3>${esc(arch.name || arch.id)}${renderBotNicknameBadge(arch.id, state.nicknames?.[arch.id] || null)}</h3>
           <p class="muted" style="margin:2px 0 0"><code>${esc(arch.id)}</code>${arch.driverTier ? ` · driver: ${esc(arch.driverTier)}` : ''}</p>
         </div>
         ${Number.isFinite(Number(arch.soloScorePts)) ? `<span class="rank-badge">${esc(num(arch.soloScorePts))} solo pts</span>` : ''}
@@ -1291,7 +1322,7 @@ export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 
     return `<article class="cp-pool-card" data-checkpoint="cp3b" data-param="${esc(cand.id)}">
       <div class="cp-card-top">
         <div>
-          <h3>${esc(cand.name || cand.id)}</h3>
+          <h3>${esc(cand.name || cand.id)}${renderBotNicknameBadge(cand.id, state.nicknames?.[cand.id] || null)}</h3>
           <p class="muted" style="margin:2px 0 0"><code>${esc(cand.id)}</code>${conceptRef ? ` · ${esc(conceptRef)}` : ''}</p>
         </div>
         ${checkPill}

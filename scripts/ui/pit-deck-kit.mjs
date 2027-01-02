@@ -25,6 +25,36 @@ export function formatRuleIdLink(ruleId, {rulesHref = null, className = 'rule-re
   return `<a class="${safeClass}" href="${esc(`${cleanHref}#${encodeURIComponent(id)}`)}" data-rule-ref="${esc(id)}"${titleAttr}>${esc(id)}</a>`;
 }
 
+// Render a bot nickname badge placeholder updated in-place by the live workbench and static HTML sync.
+export function renderBotNicknameBadge(botId, nickname = null, {extraClass = ''} = {}) {
+  const id = String(botId ?? '').trim();
+  if (!id) return '';
+  const clean = typeof nickname === 'string' ? nickname.trim() : '';
+  const cls = `bot-nickname-badge${clean ? ' has-nickname' : ''}${extraClass ? ` ${extraClass}` : ''}`;
+  return `<span class="${esc(cls)}" data-bot-nickname="${esc(id)}" data-nickname-value="${esc(clean)}"${clean ? '' : ' hidden'}>${clean ? `“${esc(clean)}”` : ''}</span>`;
+}
+
+// Update all rendered [data-bot-nickname="<id>"] badges in an HTML string without mutating unrelated markup.
+export function applyNicknamesToHtml(html, nicknames = {}) {
+  if (typeof html !== 'string' || !html.includes('data-bot-nickname=')) return html;
+  return html.replace(
+    /<span class="([^"]*bot-nickname-badge[^"]*)" data-bot-nickname="([^"]+)" data-nickname-value="[^"]*"(?: hidden)?>([\s\S]*?)<\/span>/g,
+    (full, clsRaw, encodedId) => {
+      const id = encodedId
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'");
+      if (!Object.hasOwn(nicknames, id)) return full;
+      const clean = typeof nicknames[id] === 'string' ? nicknames[id].trim() : '';
+      const baseCls = clsRaw.replace(/\s*has-nickname\b/g, '').trim();
+      const nextCls = clean ? `${baseCls} has-nickname` : baseCls;
+      return `<span class="${nextCls}" data-bot-nickname="${encodedId}" data-nickname-value="${esc(clean)}"${clean ? '' : ' hidden'}>${clean ? `“${esc(clean)}”` : ''}</span>`;
+    },
+  );
+}
+
 export const PIT_BASE_CSS = `:root{
   --ink:#13263e;--muted:#4c6278;--paper:#f2f6f9;--card:#ffffff;--line:#c2d1dc;
   --navy:#0f2447;--rail-bg:rgba(15,36,71,.96);--subnav-bg:#e8eff6;
@@ -72,6 +102,8 @@ export const PIT_PILLS_CSS = `
 .cp-pill--upcoming,.cp-pill--standalone,.cp-pill--superseded{background:#edf2f5;color:var(--muted);border-color:#d0dce2}
 .cp-pill--tweak,.cp-pill--students,.cp-pill--mentor{background:#eaf2fb;color:var(--blue);border-color:#9fc0e6}
 .cp-pill--flat,.cp-pill--agent{background:#edf2f5;color:#3d5163;border-color:#c2d0da}
+.bot-nickname-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;margin-left:6px;border-radius:999px;font:700 .78rem var(--body);font-style:italic;color:#7c3409;background:#fff0e0;border:1px solid #e8a870;vertical-align:middle;white-space:nowrap}
+.bot-nickname-badge[hidden]{display:none}
 `;
 
 export const PIT_PHASE_SWITCHER_CSS = `

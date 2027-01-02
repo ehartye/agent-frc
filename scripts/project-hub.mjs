@@ -16,6 +16,7 @@ import {
   PIT_BASE_CSS,
   PIT_PHASE_SWITCHER_CSS,
   PIT_PILLS_CSS,
+  renderBotNicknameBadge,
   renderPhaseSwitcherHtml,
   renderPill,
 } from './ui/pit-deck-kit.mjs';
@@ -230,6 +231,8 @@ function inspectConceptPhase(projectRoot, siteAbs, returns, conceptHandoff) {
 
   const kickoffDir = path.join(projectRoot, 'kickoff');
   const selection = safeReadJson(path.join(kickoffDir, 'concept-selection.json'));
+  const nicknamesDoc = safeReadJson(path.join(kickoffDir, 'bot-nicknames.json'))?.doc;
+  const nicknameMap = nicknamesDoc?.nicknames && typeof nicknamesDoc.nicknames === 'object' ? nicknamesDoc.nicknames : {};
   const pool = safeReadJson(path.join(kickoffDir, 'candidate-pool.json'));
   const role = safeReadJson(path.join(kickoffDir, 'role-selection.json'));
   const archetypes = safeReadJson(path.join(kickoffDir, 'archetype-approval.json'));
@@ -241,12 +244,18 @@ function inspectConceptPhase(projectRoot, siteAbs, returns, conceptHandoff) {
   let statusLabel = 'IN PROGRESS';
   let summary = 'Kickoff motion scoping and concept exploration.';
 
+  let selectedId = null;
+  let selectedNickname = null;
   if (selection?.doc) {
     version = 'CP4';
     const selStatus = String(selection.doc.status || 'approved').toLowerCase();
     status = selStatus === 'approved' ? 'approved' : 'in-progress';
     statusLabel = status === 'approved' ? 'SELECTED' : 'IN REVIEW';
     const chosen = selection.doc.selected || selection.doc.candidate || selection.doc.role || '';
+    selectedId = chosen ? String(chosen).trim() : null;
+    if (selectedId && typeof nicknameMap[selectedId] === 'string' && nicknameMap[selectedId].trim()) {
+      selectedNickname = nicknameMap[selectedId].trim();
+    }
     summary = chosen
       ? `Selected concept: ${chosen}.`
       : 'Tournament complete and concept selection recorded.';
@@ -291,6 +300,8 @@ function inspectConceptPhase(projectRoot, siteAbs, returns, conceptHandoff) {
     statusLabel,
     syncState,
     summary,
+    ...(selectedId ? {selectedId} : {}),
+    ...(selectedNickname ? {selectedNickname} : {}),
   };
 }
 
@@ -455,7 +466,7 @@ export function renderProjectHubHtml({
             ${renderPill(p.syncState || 'Standalone', syncTone(p.syncState), {'data-sync-badge': 'true'})}
           </div>
         </div>
-        <p class="muted" style="margin:0">${esc(p.summary || '')}</p>
+        <p class="muted" style="margin:0">${esc(p.summary || '')}${p.selectedId ? renderBotNicknameBadge(p.selectedId, p.selectedNickname || null) : ''}</p>
         <dl class="hub-meta">
           <div><dt>Active</dt><dd>${esc(p.version || '—')}</dd></div>
           <div><dt>Contract Sync</dt><dd>${esc(p.syncState || 'Standalone')}</dd></div>

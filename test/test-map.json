@@ -16,6 +16,7 @@
       "backing-fit.test.mjs",
       "bench-tests.test.mjs",
       "body-route-evidence.test.mjs",
+      "bot-nicknames.test.mjs",
       "branch-scan.test.mjs",
       "brief.test.mjs",
       "cad-capture.test.mjs",
