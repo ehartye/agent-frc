@@ -13,7 +13,7 @@ export const MANUAL_CONVERTER_PINS = Object.freeze({
   'pypdfium2': '5.15.2',
   'pillow': '13.0.0',
 });
-export const pinnedKernelRevision = 'a93117f939725398eb705b88a2b6f86ae31c297c';
+export const pinnedKernelRevision = '487bfc5a30216161ce788264e28f4f4c89fc5499';
 export const supportedKernelFormats = Object.freeze({model: 34, answers: 3});
 export const runtimeFormat = 'agent-frc/game-runtime@1';
 // Assemble the CLI filename so test-selection does not add a reverse edge from game-runtime into check-environment/prepare-game-runtime.
