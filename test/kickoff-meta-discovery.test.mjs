@@ -602,3 +602,42 @@ print("CP3A_PACK_OK")
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('meta_discover caps long cp3a replay run_id slugs to <= 64 chars with unique hash suffixes while preserving short slugs', () => {
+  // Catches: Windows MAX_PATH (> 260 chars) failures caused by unbounded auto-combo CP3a replay filenames,
+  // hash collisions between long matchups sharing a prefix, or unnecessary truncation of short readable slugs.
+  const script = `
+import re, sys
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from meta_discover import _build_cp3a_run_id
+
+# Short slugs stay intact and readable.
+assert _build_cp3a_run_id("alpha", "bravo", "default", multi_pressure=False) == "cp3a-alpha-vs-bravo"
+assert _build_cp3a_run_id("alpha", "bravo", "driver=rookie", multi_pressure=True) == "cp3a-driver-rookie-alpha-vs-bravo"
+
+# Exactly 64 chars stays untruncated.
+exact_64 = "cp3a-" + ("a" * 50) + "-vs-" + ("b" * 5)
+assert len(exact_64) == 64
+assert _build_cp3a_run_id("a" * 50, "b" * 5, "default", multi_pressure=False) == exact_64
+
+# Long auto-combo matchups truncate deterministically to <= 64 chars with an 8-char hex SHA-256 suffix.
+long_champ = "auto-combo-specialist-alpha-climber-beta-defender-gamma-v1"
+long_opp_1 = "auto-combo-specialist-alpha-climber-beta-cycler-delta-v1"
+long_opp_2 = "auto-combo-specialist-alpha-climber-beta-cycler-epsilon-v1"
+rid_1a = _build_cp3a_run_id(long_champ, long_opp_1, "driver=rookie", multi_pressure=True)
+rid_1b = _build_cp3a_run_id(long_champ, long_opp_1, "driver=rookie", multi_pressure=True)
+rid_2 = _build_cp3a_run_id(long_champ, long_opp_2, "driver=rookie", multi_pressure=True)
+assert rid_1a == rid_1b, (rid_1a, rid_1b)
+assert len(rid_1a) <= 64, (len(rid_1a), rid_1a)
+assert len(rid_2) <= 64, (len(rid_2), rid_2)
+assert re.search(r"-[0-9a-f]{8}$", rid_1a), rid_1a
+assert re.search(r"-[0-9a-f]{8}$", rid_2), rid_2
+# Negative control: two distinct matchups sharing the entire 55-char prefix get distinct hashes.
+assert rid_1a != rid_2, (rid_1a, rid_2)
+assert rid_1a[:40] == rid_2[:40]
+print("CP3A_RUN_ID_CAP_OK")
+`;
+  const res = spawnSync(PYTHON, ['-B', '-c', script], { encoding: 'utf8' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /CP3A_RUN_ID_CAP_OK/);
+});

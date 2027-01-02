@@ -51,8 +51,25 @@ def _resolve_meta_replay_mode(requested: str | None) -> str:
     return "physics3d" if importlib.util.find_spec("mujoco") is not None else "kinematic"
 
 
+_MAX_CP3A_RUN_ID_LEN = 64
+
+
 def _slugify_token(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "default"
+
+
+def _build_cp3a_run_id(champion_id: str, opponent_id: str, pressure_label: str, *, multi_pressure: bool) -> str:
+    p_slug = _slugify_token(pressure_label)
+    raw = (
+        f"cp3a-{champion_id}-vs-{opponent_id}"
+        if (not multi_pressure and p_slug == "default")
+        else f"cp3a-{p_slug}-{champion_id}-vs-{opponent_id}"
+    )
+    if len(raw) <= _MAX_CP3A_RUN_ID_LEN:
+        return raw
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+    prefix = raw[: _MAX_CP3A_RUN_ID_LEN - 9].rstrip("-_")
+    return f"{prefix}-{digest}"
 
 
 def _prune_stale_cp3a_runs(replay_dir: Path, keep_ids: set[str]) -> None:
@@ -1153,11 +1170,8 @@ def discover_meta(
                     slice_rep["featuredReplays"] = []
                     continue
                 o_id = slice_rep.get("topCounterId") or (alliance_ids[1] if len(alliance_ids) > 1 else c_id)
-                p_slug = _slugify_token(pres["label"])
-                run_id = (
-                    f"cp3a-{c_id}-vs-{o_id}"
-                    if (len(pressures) == 1 and p_slug == "default")
-                    else f"cp3a-{p_slug}-{c_id}-vs-{o_id}"
+                run_id = _build_cp3a_run_id(
+                    c_id, o_id, pres["label"], multi_pressure=len(pressures) > 1
                 )
                 trace = _load_scenario_and_run(
                     scenario_path, eff_replay_mode, seconds, pres["overrides"], [], 1,
