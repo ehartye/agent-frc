@@ -120,6 +120,184 @@ from concept_rehearsal_replay import (
     refresh_replay_viewer,
 )
 
+def _norm_piece_tok(name: str) -> str:
+    return "-".join(str(name).strip().lower().removeprefix("piece.").replace("_", " ").split())
+
+
+def _uses_season_preload(cfg: dict[str, Any]) -> bool:
+    raw = cfg.get("preload")
+    if raw == "season":
+        return True
+    if isinstance(raw, dict) and any(v == "season" for v in raw.values()):
+        return True
+    for row in (cfg.get("robots") or ()):
+        if isinstance(row, dict) and row.get("preload") == "season":
+            return True
+    return False
+
+
+def _select_season_preload_for_robot(spec: Any, season_sup: dict[str, Any] | None) -> tuple[str, int] | None:
+    if not season_sup:
+        return None
+    raw_opts = season_sup.get("preload_options")
+    raw_cap = season_sup.get("preload_cap")
+    options: list[tuple[str, int]] = []
+    if raw_opts:
+        default_cap = int(raw_cap) if raw_cap is not None else 1
+        for kind, cap in raw_opts:
+            if isinstance(kind, str) and kind.strip():
+                eff_cap = int(cap) if cap is not None else default_cap
+                if eff_cap > 0:
+                    options.append((kind.strip(), eff_cap))
+    elif season_sup.get("preload"):
+        p_kind, p_cap = season_sup["preload"]
+        if isinstance(p_kind, str) and p_kind.strip() and int(p_cap) > 0:
+            options.append((p_kind.strip(), int(p_cap)))
+    if not options:
+        return None
+
+    cap_ceiling = int(raw_cap) if (raw_cap is not None and int(raw_cap) > 0) else None
+    compatible = [
+        (kind, min(cap, cap_ceiling) if cap_ceiling is not None else cap)
+        for kind, cap in options
+        if spec.can_hold_piece(kind, ()) and spec.can_output_piece(kind)
+    ]
+    if not compatible:
+        return None
+
+    # Prioritize the robot's primary output piece order when compatible.
+    preferred_toks: list[str] = []
+    for out_port in (getattr(spec, "outputs", ()) or ()):
+        for p in (getattr(out_port, "pieces", ()) or ()):
+            tok = _norm_piece_tok(p)
+            if tok and tok not in preferred_toks:
+                preferred_toks.append(tok)
+    if preferred_toks:
+        for tok in preferred_toks:
+            for kind, cap in compatible:
+                if _norm_piece_tok(kind) == tok:
+                    return (kind, max(0, int(cap)))
+    kind, cap = compatible[0]
+    return (kind, max(0, int(cap)))
+
+
+def _apply_per_robot_preloads(
+    robots: list[Any],
+    stock_list: list[Any],
+    cfg: dict[str, Any],
+    robot_preload_overrides: dict[str, Any],
+    season_sup: dict[str, Any] | None,
+    StockSeed: Any,
+    RobotEntry: Any,
+) -> list[Any]:
+    cfg_preload = cfg.get("preload")
+    preload_map = cfg_preload if isinstance(cfg_preload, dict) else None
+    updated_robots: list[Any] = []
+    for r in robots:
+        if r.preload_ids:
+            updated_robots.append(r)
+            continue
+        if r.id in robot_preload_overrides:
+            directive = robot_preload_overrides[r.id]
+        elif preload_map is not None:
+            if r.id in preload_map:
+                directive = preload_map[r.id]
+            elif "*" in preload_map:
+                directive = preload_map["*"]
+            else:
+                directive = None
+        elif cfg_preload == "season":
+            directive = "season"
+        else:
+            directive = None
+
+        if directive is None or directive is False or directive == "" or directive == "none":
+            updated_robots.append(r)
+            continue
+
+        chosen_kinds: list[str] = []
+        if directive == "season":
+            picked = _select_season_preload_for_robot(r.spec, season_sup)
+            if picked is not None:
+                p_kind, p_cap = picked
+                held: list[str] = []
+                n_max = min(int(p_cap), int(r.spec.capacity))
+                while len(held) < n_max and r.spec.can_hold_piece(p_kind, held):
+                    chosen_kinds.append(p_kind)
+                    held.append(p_kind)
+        else:
+            if isinstance(directive, str):
+                requested = [directive.strip()]
+            elif isinstance(directive, (list, tuple)):
+                requested = [str(x).strip() for x in directive if str(x).strip()]
+            else:
+                raise ScenarioConfigError(f"Invalid preload directive for robot {r.id!r}: {directive!r}")
+            held = []
+            for p_kind in requested:
+                if len(held) >= int(r.spec.capacity):
+                    break
+                if not r.spec.can_hold_piece(p_kind, held):
+                    raise ScenarioConfigError(
+                        f"Explicit preload {p_kind!r} exceeds capacity or is incompatible with robot {r.id!r}."
+                    )
+                if not r.spec.can_output_piece(p_kind):
+                    raise ScenarioConfigError(
+                        f"Explicit preload {p_kind!r} cannot be output by robot {r.id!r}."
+                    )
+                chosen_kinds.append(p_kind)
+                held.append(p_kind)
+
+        if not chosen_kinds:
+            updated_robots.append(r)
+            continue
+        pids: list[str] = []
+        for k, p_kind in enumerate(chosen_kinds):
+            pid = f"preload-{r.id.lower()}-{k + 1}"
+            pids.append(pid)
+            stock_list.append(StockSeed(pid, p_kind, (r.start_xy[0], r.start_xy[1], 0.25), ""))
+        updated_robots.append(RobotEntry(
+            id=r.id, alliance=r.alliance, slot=r.slot, spec=r.spec, policy=r.policy,
+            start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=r.driver, preload_ids=tuple(pids),
+        ))
+    return updated_robots
+
+
+def _parse_initial_placements(
+    cfg: dict[str, Any],
+    season: Any,
+    field: Any,
+    scenario_path: Path,
+    season_sup: dict[str, Any] | None = None,
+) -> tuple[Any, ...]:
+    raw_ip = cfg.get("initialPlacements")
+    if raw_ip is None or raw_ip == [] or raw_ip is False:
+        return ()
+    if raw_ip == "season":
+        if season_sup is not None and "initial_placements" in season_sup:
+            return tuple(season_sup["initial_placements"] or ())
+        from frc_design_kernel.trials.concept_preloads import extract_season_initial_placements
+        return tuple(extract_season_initial_placements(season, field) or ())
+    if not isinstance(raw_ip, list):
+        raise ScenarioConfigError(
+            f"{scenario_path}: initialPlacements must be 'season' or an array of placement objects."
+        )
+    from frc_design_kernel.trials.concept_preloads import InitialPlacementSpec
+    out: list[Any] = []
+    for idx, item in enumerate(raw_ip):
+        if not isinstance(item, dict):
+            raise ScenarioConfigError(f"{scenario_path}: initialPlacements[{idx}] must be an object.")
+        out.append(InitialPlacementSpec(
+            alliance=str(item.get("alliance", "")).upper(),
+            support_key=str(item.get("supportKey", "")),
+            piece_kind=str(item.get("pieceKind", "")),
+            count=int(item.get("count", 1)),
+            scored=bool(item.get("scored", True)),
+            state_id=str(item.get("stateId", "")),
+            state_holds=bool(item.get("stateHolds", True)),
+        ))
+    return tuple(out)
+
+
 def _parse_scoring_target(alliance: str, v: dict[str, Any], ScoringTargetSpec):
     poses = tuple((float(p[0]), float(p[1])) for p in (v.get("shootPosesXY") or ()))
     shoot_xy = (float(v["shootXY"][0]), float(v["shootXY"][1])) if v.get("shootXY") else (poses[0] if poses else (0.0, 0.0))
@@ -447,6 +625,7 @@ def _load_scenario_and_run(
     staffed_supply_interval_s: float | None = None,
     staffed_supply_count: int | None = None,
     solo_bot_id: str | None = None,
+    preload_mode_override: str | None = None,
     return_context: bool = False,
     reuse_static: bool = False,
 ) -> Any:
@@ -574,8 +753,11 @@ def _load_scenario_and_run(
     robots: list[RobotEntry] = []
     resolved_raw: dict[str, tuple[dict[str, Any], Path]] = {}
     raw_bots_by_id: dict[str, dict[str, Any]] = {}
+    robot_preload_overrides: dict[str, Any] = {}
     for row in cfg["robots"]:
         rid = str(row["id"])
+        if "preload" in row and row["preload"] is not None:
+            robot_preload_overrides[rid] = row["preload"]
         alliance_name = row["alliance"].upper()
         slot_num = int(row["slot"])
         eco = eco_slots.get(rid) or eco_slots.get("*") or {}
@@ -723,7 +905,7 @@ def _load_scenario_and_run(
         or (use_season_stock and "staffedSupplies" not in cfg)
     )
     max_zone_pieces = int(cfg["maxZonePieces"]) if cfg.get("maxZonePieces") is not None else None
-    if use_season_stock or use_season_staffed or cfg.get("preload") == "season":
+    if use_season_stock or use_season_staffed or _uses_season_preload(cfg) or preload_mode_override == "season":
         sup_key = (tuple(route_modes) if route_modes is not None else None, max_zone_pieces)
         if cached is not None and sup_key in cached["supplies"]:
             season_sup = cached["supplies"][sup_key]
@@ -754,27 +936,15 @@ def _load_scenario_and_run(
     for s in (cfg.get("extraStock") if isinstance(cfg.get("extraStock"), list) else ()):
         stock_list.append(StockSeed(str(s["id"]), str(s["kind"]), tuple(float(v) for v in s["at"]), str(s.get("area", "")), alliance=s.get("alliance")))
 
-    if cfg.get("preload") == "season" and season_sup and season_sup.get("preload"):
-        p_kind, p_cap = season_sup["preload"]
-        updated_robots: list[RobotEntry] = []
-        for r in robots:
-            if r.preload_ids:
-                updated_robots.append(r)
-                continue
-            if not (r.spec.can_hold_piece(p_kind, ()) and r.spec.can_output_piece(p_kind)):
-                updated_robots.append(r)
-                continue
-            n_pre = min(p_cap, r.spec.capacity)
-            pids = []
-            for k in range(n_pre):
-                pid = f"preload-{r.id.lower()}-{k + 1}"
-                pids.append(pid)
-                stock_list.append(StockSeed(pid, p_kind, (r.start_xy[0], r.start_xy[1], 0.25), ""))
-            updated_robots.append(RobotEntry(
-                id=r.id, alliance=r.alliance, slot=r.slot, spec=r.spec, policy=r.policy,
-                start_xy=r.start_xy, start_yaw_rad=r.start_yaw_rad, driver=r.driver, preload_ids=tuple(pids),
-            ))
-        robots = updated_robots
+    if preload_mode_override is not None:
+        preload_cfg: dict[str, Any] = {**cfg, "preload": preload_mode_override}
+        preload_row_overrides: dict[str, Any] = {}
+    else:
+        preload_cfg = cfg
+        preload_row_overrides = robot_preload_overrides
+    robots = _apply_per_robot_preloads(
+        robots, stock_list, preload_cfg, preload_row_overrides, season_sup, StockSeed, RobotEntry,
+    )
 
     if use_season_staffed and season_sup is not None:
         staffed_supplies = tuple(season_sup["staffed_supplies"])
@@ -867,6 +1037,7 @@ def _load_scenario_and_run(
         if not solo_robots:
             raise ScenarioConfigError(f"{scenario_path}: solo bot {solo_bot_id!r} not found in scenario robots.")
         robots = solo_robots
+    initial_placements = _parse_initial_placements(cfg, season, field, scenario_path, season_sup=season_sup)
     scenario = ConceptMatchScenario(
         id=str(cfg["id"]),
         title=str(cfg.get("title", cfg["id"])),
@@ -887,6 +1058,7 @@ def _load_scenario_and_run(
         clearance_margin_m=clearance_m,
         rate_limits=rate_limits,
         use_field_obstacles=bool(cfg.get("useFieldObstacles", True)),
+        initial_placements=initial_placements,
     )
     is_solo = len(robots) == 1
     sim_save_frames = bool(save_frames or is_solo)

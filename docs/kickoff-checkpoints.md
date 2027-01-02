@@ -32,6 +32,8 @@ Skill ownership flows cleanly from single-robot closed-loop circuits to 6-robot 
 
    `motions-catalog.json` models each candidate scoring or banking routine as an obstacle-free closed-loop field circuit (`Pickup <-> Outbound Corridor <-> Target <-> Return Corridor <-> Pickup`), alongside low-ceiling or ramp traversal regimes and endgame levels, with period, piece types, target key, points, ranking-point contribution, active window notes, supply cap, clearance height, round-trip distance, rough geometric cycle-time bounds, and rule citations.
 
+   `kickoff:checkpoint catalog` also runs `npm run season:compat` (`scripts/season-compatibility.mjs`) and writes `kickoff/season-compatibility.json`, failing on hard simulation incompatibility unless `--exploratory` or `--skip-compat-check` is passed.
+
 2. **Review the closed-loop circuits and 3D field with students.** Walk the room through the catalog and open each packed rough-cut replay in sketch mode (`?sketch=1`) so students can watch the repeating 3D circuit loop on the real field (or run zero-bot `proposal:check` box-score sanity checks on student whiteboard ideas). Ask which circuits are core to the team's goals, which should be deferred until later, and which should be excluded with a clear rule or physical reason.
 
 3. **Record the CP1 scope approval (`kickoff/motion-scope.json`).**

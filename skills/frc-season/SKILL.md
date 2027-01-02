@@ -45,3 +45,13 @@ npm run rules:showcase -- --from-kickoff kickoff/game-selection.json --out docs/
 ```
 
 The browser provides instant search (`/` shortcut, `?q=` URL sync), deep-link hashes (`#<rule-id>`), section tabs (`Overview & Clock`, `Scoring & RPs`, `Robot Limits`, `Match Rules & Fouls`, `Field & Pieces`, `Open Notes`), collapsible verbatim quote drawers, and outbound official PDF page links (`<url>#page=N`). Missing season packs auto-install once against a healthy prepared runtime. `npm run project:hub` adds the **Game Rules** tab to the persistent top phase switcher whenever `docs/rules/index.html` exists.
+
+## Check simulation compatibility
+
+Before starting CP1 rehearsal sweeps on a season pack or local snapshot, run the simulation compatibility gate (`scripts/season-compatibility.mjs`):
+
+```sh
+npm run season:compat -- --season <ID-or-file> [--field-dir DIR] [--no-smoke] [--json] [--strict] --out kickoff/season-compatibility.json
+```
+
+`kickoff:checkpoint catalog` runs this gate automatically and writes `kickoff/season-compatibility.json`, failing on hard incompatibility unless `--exploratory` or `--skip-compat-check` is passed.
