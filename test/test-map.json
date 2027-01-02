@@ -131,6 +131,7 @@
       "wave8-study-and-proposal.test.mjs",
       "wave9-concept-simulator-showcase.test.mjs",
       "wave10-fixes.test.mjs",
+      "wave11-multi-piece-and-no-rp.test.mjs",
       "whitepaper-option-b.test.mjs",
       "workflow-preflight.test.mjs"
     ],

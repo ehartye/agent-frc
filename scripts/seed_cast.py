@@ -26,6 +26,16 @@ if _SCRIPT_DIR not in sys.path:
 from _kickoff_common import _excluded_roles, _roles, _select_robot_mass_limit, _si, _slug
 
 
+def _piece_key_from_answer(piece_row: dict[str, Any]) -> str:
+    """Return canonical piece key from ``trace.rows`` ``piece.<id>`` when present, else slugified ``term``."""
+    for row in (piece_row.get("trace") or {}).get("rows") or ():
+        if isinstance(row, str) and row.startswith("piece."):
+            tok = row.removeprefix("piece.").strip().lower()
+            if tok:
+                return tok
+    return _slug(str(piece_row.get("term", "piece")))
+
+
 def _extract_limits(answers_doc: dict[str, Any], field: Any = None) -> dict[str, Any]:
     clock = answers_doc.get("clock") or {}
     robots_per = max(1, int(round(_si(clock.get("robots_per_alliance"), 3.0) or 3.0)))
@@ -102,22 +112,40 @@ def _extract_limits(answers_doc: dict[str, Any], field: Any = None) -> dict[str,
     # Rank pieces by scoring award frequency so the primary scored piece comes first.
     award_counts: dict[str, int] = {}
     for award in (answers_doc.get("scoring") or {}).get("awards") or ():
+        seen_in_award: set[str] = set()
         for p in award.get("pieces") or ():
-            term = p.get("term") if isinstance(p, dict) else p
-            if isinstance(term, str) and term.strip():
-                k = term.strip().lower()
-                award_counts[k] = award_counts.get(k, 0) + 1
+            if isinstance(p, dict):
+                term = p.get("term")
+                if isinstance(term, str) and term.strip():
+                    seen_in_award.add(term.strip().lower())
+                for row in (p.get("trace") or {}).get("rows") or ():
+                    if isinstance(row, str) and row.startswith("piece."):
+                        seen_in_award.add(row.removeprefix("piece.").strip().lower())
+            elif isinstance(p, str) and p.strip():
+                seen_in_award.add(p.strip().lower())
+        for k in seen_in_award:
+            award_counts[k] = award_counts.get(k, 0) + 1
+
+    def _piece_award_count(piece_row: dict[str, Any]) -> int:
+        term_k = str(piece_row.get("term", "")).strip().lower()
+        id_k = _piece_key_from_answer(piece_row)
+        return max(award_counts.get(term_k, 0), award_counts.get(id_k, 0))
 
     pieces = list((answers_doc.get("supply") or {}).get("pieces") or ())
     secondary_piece_key: str | None = None
+    scored_piece_keys: list[str] = []
     if pieces:
-        pieces.sort(key=lambda p: (-award_counts.get(str(p.get("term", "")).strip().lower(), 0), _slug(str(p.get("term", "")))))
+        pieces.sort(key=lambda p: (-_piece_award_count(p), _piece_key_from_answer(p)))
         primary = pieces[0]
-        piece_key = _slug(str(primary.get("term", "piece")))
-        if len(pieces) >= 2:
-            sec = _slug(str(pieces[1].get("term", "")))
-            if sec and sec != piece_key and award_counts.get(str(pieces[1].get("term", "")).strip().lower(), 0) > 0:
-                secondary_piece_key = sec
+        piece_key = _piece_key_from_answer(primary)
+        for pc in pieces:
+            pk = _piece_key_from_answer(pc)
+            if pk and pk not in scored_piece_keys and _piece_award_count(pc) > 0:
+                scored_piece_keys.append(pk)
+        if not scored_piece_keys:
+            scored_piece_keys = [piece_key]
+        if len(scored_piece_keys) >= 2:
+            secondary_piece_key = scored_piece_keys[1]
         piece_size_m = 0.18
         linear_sizes: list[float] = []
         for sz in primary.get("sizes") or ():
@@ -132,6 +160,7 @@ def _extract_limits(answers_doc: dict[str, Any], field: Any = None) -> dict[str,
             piece_size_m = max(linear_sizes)
     else:
         piece_key = "piece"
+        scored_piece_keys = [piece_key]
         piece_size_m = 0.18
 
     # Separate MATCH_START preload counts from in-play per-robot possession limits.
@@ -154,8 +183,8 @@ def _extract_limits(answers_doc: dict[str, Any], field: Any = None) -> dict[str,
     cell_m3 = max(0.001, (piece_size_m ** 3) / 0.58)
     vol_cap = max(2, min(60, int(round(usable_hopper_m3 / cell_m3))))
 
-    if in_play_caps:
-        in_play_limit = min(in_play_caps)
+    in_play_limit: int | None = min(in_play_caps) if in_play_caps else None
+    if in_play_limit is not None:
         cycler_cap = max(1, min(in_play_limit, vol_cap))
         kit_cap = 1
         cap_basis = f"Bounded by in-play per-robot possession limit ({in_play_limit}) and clear hopper volume"
@@ -177,6 +206,8 @@ def _extract_limits(answers_doc: dict[str, Any], field: Any = None) -> dict[str,
         "max_height_basis": max_height_basis,
         "piece_key": piece_key,
         "secondary_piece_key": secondary_piece_key,
+        "scored_piece_keys": scored_piece_keys,
+        "in_play_limit": in_play_limit,
         "primary_ranged": primary_ranged,
         "piece_size_m": round(piece_size_m, 3),
         "kit_cap": kit_cap,
@@ -213,12 +244,23 @@ def _make_concept(
     drive_type: str = "swerve",
     out_cadence_s: float | None = None,
     out_success: float | None = None,
+    piece_keys: list[str] | None = None,
 ) -> dict[str, Any]:
     if drive_type not in DRIVE_TYPES:
         raise ValueError(f"Unsupported drive_type {drive_type!r}; choose one of {', '.join(DRIVE_TYPES)}.")
     stowed_m = lim["stowed_height_m"]
     max_h_m = lim["max_height_m"]
     side_m = lim["frame_side_m"]
+    port_pieces = list(dict.fromkeys(piece_keys)) if piece_keys else [lim["piece_key"]]
+    if not port_pieces:
+        port_pieces = [lim["piece_key"]]
+    storage_cap: dict[str, Any] = {}
+    for idx, pk in enumerate(port_pieces):
+        if idx == 0:
+            storage_cap[pk] = _qty(float(capacity), "pieces", lim["cap_basis"])
+        else:
+            extra_cap = 1 if lim.get("in_play_limit") is not None else max(1, min(capacity, 2))
+            storage_cap[pk] = _qty(float(extra_cap), "pieces", "Seeded additional scored piece capacity")
     out_port: dict[str, Any]
     if ranged:
         is_front_op = bool(lim.get("primary_front_opening", False))
@@ -241,18 +283,24 @@ def _make_concept(
             "id": "out",
             "face": "front",
             "kind": "ranged",
-            "pieces": [lim["piece_key"]],
+            "pieces": list(port_pieces),
             "secondsPerPiece": _qty(out_cadence_s if out_cadence_s is not None else 0.32, "s", "Seeded ranged cadence"),
             "requiresStop": not fires_while_moving,
             "successFraction": _qty(out_success if out_success is not None else 0.94, "1", "Seeded stationary accuracy"),
             "ranged": ranged_cfg,
         }
     else:
+        rel_min_m = round(
+            min(0.25, max(0.0, float(lim["place_target_min_z_m"]) - 0.05))
+            if lim.get("place_target_min_z_m") is not None
+            else 0.05,
+            3,
+        )
         out_port = {
             "id": "out",
             "face": "front",
             "kind": "place",
-            "pieces": [lim["piece_key"]],
+            "pieces": list(port_pieces),
             "secondsPerPiece": _qty(out_cadence_s if out_cadence_s is not None else 0.45, "s", "Seeded placement cadence"),
             "requiresStop": True,
             "successFraction": _qty(out_success if out_success is not None else 0.96, "1", "Seeded placement reliability"),
@@ -260,10 +308,10 @@ def _make_concept(
                 "standOff": _rng(0.05, 0.25, "m", "Seeded placement standoff"),
                 "headingTolerance": _qty(12.0, "deg", "Seeded placement heading tolerance"),
                 "releaseHeight": _rng(
-                    0.25,
+                    rel_min_m,
                     round(min(max_h_m, max(0.85, 0.96 * max_h_m, float(lim.get("place_target_max_z_m", 0.0)) + 0.10)), 3),
                     "m",
-                    "Seeded placement height band up to extended reach",
+                    "Seeded placement height band covering discovered target heights",
                 ),
                 "liftRate": _qty(1.4, "m/s", "Seeded vertical lift speed"),
             },
@@ -303,7 +351,7 @@ def _make_concept(
             {
                 "id": "in",
                 "face": "front",
-                "pieces": [lim["piece_key"]],
+                "pieces": list(port_pieces),
                 "width": _qty(0.55, "m", "Seeded front intake aperture"),
                 "extension": _qty(0.16, "m", "Seeded intake deployment reach"),
                 "headingTolerance": _qty(40.0, "deg", "Seeded acquisition heading tolerance"),
@@ -313,7 +361,7 @@ def _make_concept(
             }
         ],
         "storage": {
-            "capacity": {lim["piece_key"]: _qty(float(capacity), "pieces", lim["cap_basis"])},
+            "capacity": storage_cap,
             "transferTime": _qty(0.15, "s", "Seeded internal transfer latency"),
         },
         "outputs": [out_port],
@@ -465,6 +513,7 @@ def _refine_reach_limits_from_targets(lim: dict[str, Any], season: Any, field: A
     unbounded = updated.get("in_play_height_m") is None
     max_h = float(updated["max_height_m"])
     place_max_z = 0.0
+    place_min_z: float | None = None
     eg_reach_m = 0.0
 
     try:
@@ -475,7 +524,10 @@ def _refine_reach_limits_from_targets(lim: dict[str, Any], season: Any, field: A
                 continue
             cxyz = getattr(tgt, "center_xyz", None)
             if cxyz and len(cxyz) >= 3 and isfinite(float(cxyz[2])):
-                place_max_z = max(place_max_z, float(cxyz[2]))
+                tz = float(cxyz[2])
+                place_max_z = max(place_max_z, tz)
+                if tz >= 0.0:
+                    place_min_z = tz if place_min_z is None else min(place_min_z, tz)
     except (ImportError, ValueError, TypeError, AttributeError, KeyError):
         pass
 
@@ -491,6 +543,8 @@ def _refine_reach_limits_from_targets(lim: dict[str, Any], season: Any, field: A
     except (ImportError, ValueError, TypeError, AttributeError, KeyError):
         pass
 
+    if place_min_z is not None:
+        updated["place_target_min_z_m"] = round(place_min_z, 3)
     if place_max_z > 0.0:
         updated["place_target_max_z_m"] = round(place_max_z, 3)
         if unbounded and place_max_z + 0.15 > max_h:
@@ -538,6 +592,14 @@ def seed_cast_from_answers(
             pass
     endgame_mod = {"module": "endgame_climb", "priority": 4.0, "params": {"start_remaining_s": 16.0, "expected_points": 10.0, "cycle_points": 2.0}}
 
+    scored_keys = list(lim.get("scored_piece_keys") or [lim["piece_key"]])
+    sec_key = lim.get("secondary_piece_key")
+    place_all_keys = scored_keys if not primary_ranged else [lim["piece_key"]]
+    strong_primary_keys = (
+        [scored_keys[0], *[pk for pk in scored_keys[2:] if pk != sec_key]]
+        if (not primary_ranged and sec_key)
+        else place_all_keys
+    )
     strong_bot = _make_concept(
         "strong-cycler", "Strong Championship Cycler (Seeded Reference)",
         f"High-tempo {drive_type} cycler seeded from native season limits for strong-partner versatility sweeps.",
@@ -545,8 +607,8 @@ def seed_cast_from_answers(
         capacity=lim["cycler_cap"], ranged=primary_ranged, turret=primary_ranged, fires_while_moving=primary_ranged, endgame=True,
         drive_type=drive_type,
         out_cadence_s=0.18 if primary_ranged else 0.35, out_success=0.96,
+        piece_keys=strong_primary_keys,
     )
-    sec_key = lim.get("secondary_piece_key")
     if sec_key:
         strong_bot["storage"]["capacity"][sec_key] = _qty(1.0, "pieces", "Seeded secondary piece capacity")
         strong_bot["inputs"].append({
@@ -578,6 +640,7 @@ def seed_cast_from_answers(
             capacity=lim["kit_cap"], ranged=primary_ranged, turret=False, fires_while_moving=False, endgame=False,
             drive_type=drive_type,
             out_cadence_s=0.45 if primary_ranged else 0.70, out_success=0.82,
+            piece_keys=place_all_keys,
         ),
         "bots/median-cycler.json": _make_concept(
             "median-cycler", "Median Regional Cycler (Seeded Reference)",
@@ -585,6 +648,7 @@ def seed_cast_from_answers(
             lim, mass_frac=(0.82, 0.92), top_speed_mps=4.4, accel_mps2=4.5,
             capacity=lim["cycler_cap"], ranged=primary_ranged, turret=primary_ranged, fires_while_moving=primary_ranged, endgame=True,
             drive_type=drive_type,
+            piece_keys=place_all_keys,
         ),
         "bots/strong-cycler.json": strong_bot,
         "behaviors/independent-cycler.json": _role_policy(
@@ -999,6 +1063,88 @@ def _discover_match_start_zone_ids(season: Any) -> set[str]:
     return found or fallback
 
 
+def _discover_match_start_support_thing_ids(season: Any) -> set[str]:
+    """Return concrete ``thing.*`` starting platform IDs when MATCH_START ``Touches`` excludes ``thing.field``."""
+    from game_model import Requirement
+    from game_model.scoring import Copy, Touches, unwrap
+    from game_model.vocab import Stage, ThingKind
+
+    if season is None or not hasattr(season, "of_type"):
+        return set()
+    try:
+        reqs = list(season.of_type(Requirement))
+    except Exception:
+        return set()
+    seen: set[int] = set()
+    expanded: set[str] = set()
+
+    def _expand(obj: Any) -> None:
+        if obj is None or id(obj) in seen:
+            return
+        seen.add(id(obj))
+        target = unwrap(obj.of if isinstance(obj, Copy) else obj)
+        tid = getattr(target, "id", "")
+        if isinstance(tid, str) and tid.startswith("thing."):
+            if getattr(target, "kind", None) is ThingKind.GROUPING:
+                for mem in getattr(target, "members", ()) or ():
+                    _expand(mem)
+            else:
+                expanded.add(tid)
+
+    found_touch = False
+    for req in reqs:
+        when = getattr(req, "when", ()) or ()
+        if Stage.MATCH_START not in when:
+            continue
+        if getattr(getattr(req, "actor", None), "kind", None) is not ThingKind.ROBOT:
+            continue
+        for dem in getattr(req, "demands", ()) or ():
+            if not isinstance(dem, Touches) or not getattr(dem, "touching", True):
+                continue
+            part = getattr(dem, "part", None)
+            if part is not None and getattr(part, "kind", None) is not ThingKind.ROBOT:
+                continue
+            found_touch = True
+            for th in getattr(dem, "things", ()) or ():
+                _expand(th)
+    if not found_touch or "thing.field" in expanded:
+        return set()
+    return {tid for tid in expanded if not any(tok in tid for tok in ("carpet", "floor", "field"))}
+
+
+def _discover_match_start_forbidden_zone_ids(season: Any) -> set[str]:
+    """Return ``zone.*`` IDs forbidden at MATCH_START via ``InZone(NOT_IN)`` on ROBOT."""
+    from game_model import Requirement
+    from game_model.scoring import Copy, InZone
+    from game_model.vocab import Stage, ThingKind, ZoneTest
+
+    forbidden: set[str] = set()
+    if season is None or not hasattr(season, "of_type"):
+        return forbidden
+    try:
+        reqs = list(season.of_type(Requirement))
+    except Exception:
+        return forbidden
+    for req in reqs:
+        when = getattr(req, "when", ()) or ()
+        if Stage.MATCH_START not in when:
+            continue
+        if getattr(getattr(req, "actor", None), "kind", None) is not ThingKind.ROBOT:
+            continue
+        for dem in getattr(req, "demands", ()) or ():
+            if not isinstance(dem, InZone) or getattr(dem, "test", None) is not ZoneTest.NOT_IN:
+                continue
+            part = getattr(dem, "part", None)
+            if part is not None and getattr(part, "kind", None) is not ThingKind.ROBOT:
+                continue
+            for z in getattr(dem, "zones", ()) or ():
+                target = z.of if isinstance(z, Copy) else z
+                zid = getattr(target, "id", "")
+                if isinstance(zid, str) and zid.startswith("zone."):
+                    forbidden.add(zid)
+    return forbidden
+
+
 def build_starter_scenario_and_graph(
     season_arg: str,
     season: Any,
@@ -1304,6 +1450,8 @@ def build_starter_scenario_and_graph(
         for it in items:
             if it.kind != GeometryKind.OPENING or not isinstance(it.alliance, Alliance) or it.alliance.name != al:
                 continue
+            if not str(it.of).startswith("thing."):
+                continue
             if any(tok in it.of for tok in ("chute", "outpost", "source", "station", "tape")):
                 continue
             center = _item_center_xyz(it)
@@ -1471,11 +1619,28 @@ def build_starter_scenario_and_graph(
         if eg_list:
             endgame_targets[al] = eg_list
 
+    start_support_things = _discover_match_start_support_thing_ids(season)
+    forbidden_start_zones = _discover_match_start_forbidden_zone_ids(season)
     robots_per = max(1, int(round(_si((answers_doc.get("clock") or {}).get("robots_per_alliance"), 3.0) or 3.0)))
     robots: list[dict[str, Any]] = []
     for al in ("BLUE", "RED"):
         al_sign = side_sign[al]
-        start_polys = [
+        support_polys = [
+            [(float(p[0]), float(p[1])) for p in pc.plan]
+            for it in items
+            if it.kind == GeometryKind.SHAPE and isinstance(it.alliance, Alliance) and it.alliance.name == al
+            and it.of in start_support_things
+            for pc in getattr(it, "pieces", ()) if len(pc.plan) >= 3
+        ] if start_support_things else []
+        forbidden_polys = [
+            [(float(p[0]), float(p[1])) for p in pc.plan]
+            for it in items
+            if it.kind == GeometryKind.SHAPE and isinstance(it.alliance, Alliance) and it.alliance.name == al
+            and it.of in forbidden_start_zones
+            for pc in getattr(it, "pieces", ()) if len(pc.plan) >= 3
+        ] if forbidden_start_zones else []
+        on_elevated_platform = bool(support_polys)
+        start_polys = support_polys if on_elevated_platform else [
             [(float(p[0]), float(p[1])) for p in pc.plan]
             for it in items
             if it.kind == GeometryKind.SHAPE and isinstance(it.alliance, Alliance) and it.alliance.name == al
@@ -1498,19 +1663,27 @@ def build_starter_scenario_and_graph(
                     sx_safe = _safe_xy((sample_x, yk), r=0.48)
                     if hypot(sx_safe[0] - sample_x, sx_safe[1] - yk) > 0.08:
                         continue
-                    if ramps and ramp_surface_at((sx_safe[0], sx_safe[1]), ramps, 0.05)[0] > 0.0:
+                    if not on_elevated_platform and ramps and ramp_surface_at((sx_safe[0], sx_safe[1]), ramps, 0.05)[0] > 0.0:
+                        continue
+                    if forbidden_polys and any(point_in_polygon((sx_safe[0], sx_safe[1]), fp) for fp in forbidden_polys):
                         continue
                     if not (sx_safe[0] - 0.38 <= max_sx and sx_safe[0] + 0.38 >= min_sx):
                         continue
                     cand_pts.append(sx_safe)
             else:
                 # Sample a 2D interior grid per polygon so diagonal/multi-polygon start zones keep robots well separated.
+                center_only_pts: list[list[float]] = []
                 for poly in start_polys:
                     pxs = [p[0] for p in poly]
                     pys = [p[1] for p in poly]
-                    px0, px1 = min(pxs) + 0.45, max(pxs) - 0.45
-                    py0, py1 = min(pys) + 0.45, max(pys) - 0.45
+                    pad_m = 0.45
+                    px0, px1 = min(pxs) + pad_m, max(pxs) - pad_m
+                    py0, py1 = min(pys) + pad_m, max(pys) - pad_m
                     if px1 < px0 or py1 < py0:
+                        if on_elevated_platform:
+                            mx, my = 0.5 * (min(pxs) + max(pxs)), 0.5 * (min(pys) + max(pys))
+                            if point_in_polygon((mx, my), poly):
+                                center_only_pts.append([round(mx, 3), round(my, 3)])
                         continue
                     nx_steps = max(1, min(9, int((px1 - px0) / 0.35) + 1))
                     ny_steps = max(1, min(9, int((py1 - py0) / 0.35) + 1))
@@ -1518,10 +1691,15 @@ def build_starter_scenario_and_graph(
                         xk = px0 + (0.5 if nx_steps == 1 else ix / (nx_steps - 1)) * (px1 - px0)
                         for iy in range(ny_steps):
                             yk = py0 + (0.5 if ny_steps == 1 else iy / (ny_steps - 1)) * (py1 - py0)
-                            sx_safe = _safe_xy((xk, yk), r=0.48)
-                            if hypot(sx_safe[0] - xk, sx_safe[1] - yk) > 0.08:
-                                continue
-                            if ramps and ramp_surface_at((sx_safe[0], sx_safe[1]), ramps, 0.05)[0] > 0.0:
+                            if on_elevated_platform:
+                                sx_safe = [round(xk, 3), round(yk, 3)]
+                            else:
+                                sx_safe = _safe_xy((xk, yk), r=0.48)
+                                if hypot(sx_safe[0] - xk, sx_safe[1] - yk) > 0.08:
+                                    continue
+                                if ramps and ramp_surface_at((sx_safe[0], sx_safe[1]), ramps, 0.05)[0] > 0.0:
+                                    continue
+                            if forbidden_polys and any(point_in_polygon((sx_safe[0], sx_safe[1]), fp) for fp in forbidden_polys):
                                 continue
                             corners = (
                                 (sx_safe[0] - 0.44, sx_safe[1] - 0.44),
@@ -1529,9 +1707,17 @@ def build_starter_scenario_and_graph(
                                 (sx_safe[0] + 0.44, sx_safe[1] + 0.44),
                                 (sx_safe[0] - 0.44, sx_safe[1] + 0.44),
                             )
-                            if not all(any(point_in_polygon(c, p) for p in start_polys) for c in corners):
-                                continue
-                            cand_pts.append(sx_safe)
+                            if all(any(point_in_polygon(c, p) for p in start_polys) for c in corners):
+                                cand_pts.append(sx_safe)
+                            elif on_elevated_platform and any(point_in_polygon((sx_safe[0], sx_safe[1]), p) for p in start_polys):
+                                center_only_pts.append(sx_safe)
+                if len(cand_pts) < robots_per and center_only_pts:
+                    seen_cp = {(round(p[0], 3), round(p[1], 3)) for p in cand_pts}
+                    for cp in center_only_pts:
+                        key_cp = (round(cp[0], 3), round(cp[1], 3))
+                        if key_cp not in seen_cp:
+                            cand_pts.append(cp)
+                            seen_cp.add(key_cp)
                 cand_pts.sort(key=lambda pt: (pt[1], pt[0]))
             if len(cand_pts) < robots_per:
                 cand_pts = [
@@ -1541,10 +1727,12 @@ def build_starter_scenario_and_graph(
         else:
             base_x = cx + al_sign * 0.62 * hx
             y_lo, y_hi = cy - hy * 0.55, cy + hy * 0.55
-            cand_pts = [
-                _safe_xy((base_x, y_lo + ((slot / (robots_per + 1)) if robots_per > 1 else 0.5) * max(0.1, y_hi - y_lo)), r=0.48)
-                for slot in range(1, robots_per + 1)
-            ]
+            cand_pts = []
+            for slot in range(1, robots_per + 1):
+                cand = _safe_xy((base_x, y_lo + ((slot / (robots_per + 1)) if robots_per > 1 else 0.5) * max(0.1, y_hi - y_lo)), r=0.48)
+                if forbidden_polys and any(point_in_polygon((cand[0], cand[1]), fp) for fp in forbidden_polys):
+                    cand = _safe_xy((cx + al_sign * 0.72 * hx, cand[1]), r=0.48)
+                cand_pts.append(cand)
         # Select robots_per distinct positions maximizing pairwise separation and vertical span, ordered bottom-to-top.
         picked = _pick_spread_start_points(cand_pts, robots_per)
         yaw = round(pi, 4) if al_sign > 0 else 0.0

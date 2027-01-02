@@ -284,7 +284,17 @@ def _period_label(periods: list[Any], clock_phases: list[dict[str, Any]]) -> str
             elif "end" in low:
                 labels.add("endgame")
             else:
-                labels.add("teleop")
+                matched_str = False
+                for ph in clock_phases:
+                    rows = [str(r).lower() for r in ((ph.get("trace") or {}).get("rows") or ())]
+                    if low in rows:
+                        ctrl = str(ph.get("control") or "").upper()
+                        ps = _si(ph.get("start"))
+                        labels.add("auto" if (ctrl == "AUTONOMOUS" or (ps is not None and ps <= 0.001)) else "teleop")
+                        matched_str = True
+                        break
+                if not matched_str:
+                    labels.add("teleop")
         elif isinstance(p, dict):
             term = str(p.get("term") or "").lower()
             s = _si(p.get("start"))
@@ -300,7 +310,7 @@ def _period_label(periods: list[Any], clock_phases: list[dict[str, Any]]) -> str
                     pe = _si(ph.get("end"))
                     if s is not None and e is not None and ps is not None and pe is not None and s >= ps - 0.1 and e <= pe + 0.1:
                         ctrl = str(ph.get("control") or "").upper()
-                        labels.add("auto" if ctrl == "AUTONOMOUS" else "teleop")
+                        labels.add("auto" if (ctrl == "AUTONOMOUS" or ps <= 0.001) else "teleop")
                         matched = True
                         break
                 if not matched:
@@ -431,7 +441,7 @@ def extract_motions_catalog(
             continue
         pts = _si(val, 0.0)
         pts_num = int(pts) if pts is not None and pts == int(pts) else (round(pts, 2) if pts is not None else 0)
-        aw_pieces = [_slug(_term_text(p) or str(p), "piece") for p in (aw.get("pieces") or ()) if _term_text(p) or isinstance(p, str)]
+        aw_pieces = list(dict.fromkeys(_slug(_term_text(p) or str(p), "piece") for p in (aw.get("pieces") or ()) if _term_text(p) or isinstance(p, str)))
         cites = _citations(aw)
         ach_term = _term_text(ach.get("term")) or _trace_label(ach) or _term_text(aw.get("term")) or _trace_id_slug(aw) or "target"
         aw_term = _term_text(aw.get("term")) or ach_term
