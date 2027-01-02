@@ -93,7 +93,7 @@ pad_1 = SimpleNamespace(id="thing.pad-one", kind=ThingKind.FIXED_STRUCTURE)
 pad_2 = SimpleNamespace(id="thing.pad-two", kind=ThingKind.FIXED_STRUCTURE)
 pad_grp = SimpleNamespace(id="thing.pad-group", kind=ThingKind.GROUPING, members=(pad_1, pad_2))
 field_obj = SimpleNamespace(id="thing.field", kind=ThingKind.FIELD)
-hab_z = SimpleNamespace(id="zone.start-area")
+start_z = SimpleNamespace(id="zone.start-area")
 ban_z = SimpleNamespace(id="zone.no-start")
 
 def make_copy(of, side=Side.OWN):
@@ -127,7 +127,7 @@ class FakeSeason:
 plat_season = FakeSeason((SimpleNamespace(
     when=(Stage.MATCH_START,),
     actor=robot_actor,
-    demands=(make_touches((pad_grp,)), make_in_zone(ZoneTest.PARTLY_IN, (make_copy(hab_z),))),
+    demands=(make_touches((pad_grp,)), make_in_zone(ZoneTest.PARTLY_IN, (make_copy(start_z),))),
 ),))
 carpet_season = FakeSeason((SimpleNamespace(
     when=(Stage.MATCH_START,),

@@ -527,8 +527,12 @@ def _run_meta_match_task(task: dict[str, Any]) -> dict[str, Any]:
     summary = r["summary"]
     b_raw = summary.get("blueMatchPoints")
     r_raw = summary.get("redMatchPoints")
-    b_pts = float(b_raw) if b_raw is not None and math.isfinite(float(b_raw)) else 0.0
-    r_pts = float(r_raw) if r_raw is not None and math.isfinite(float(r_raw)) else 0.0
+    if b_raw is None or r_raw is None:
+        raise ValueError(f"Missing match score in meta match {task.get('bluePath')} vs {task.get('redPath')}: ({b_raw}, {r_raw})")
+    b_pts = float(b_raw)
+    r_pts = float(r_raw)
+    if not (math.isfinite(b_pts) and math.isfinite(r_pts)):
+        raise ValueError(f"Non-finite match score in meta match {task.get('bluePath')} vs {task.get('redPath')}: ({b_pts}, {r_pts})")
     return {
         "pIdx": task["pIdx"],
         "kind": task["kind"],
