@@ -879,6 +879,13 @@ def _pick_solo_bot_id(scenario_doc: dict[str, Any]) -> str:
     return "B1"
 
 
+def _scenario_uses_preload(scenario_doc: dict[str, Any]) -> bool:
+    raw = scenario_doc.get("preload")
+    if isinstance(raw, str):
+        return raw.strip().lower() not in ("", "none", "false")
+    return bool(raw)
+
+
 def _run_combo_eval_task(task: dict[str, Any]) -> dict[str, Any]:
     """Top-level picklable worker executing one solo routine-combination evaluation."""
     from concept_rehearsal import _load_scenario_and_run
@@ -1073,7 +1080,7 @@ def discover_routine_combinations(
         feasible_entries.append({**spec, "botFile": bot_file, "behFile": beh_file})
 
     solo_bot_id = _pick_solo_bot_id(scenario_doc)
-    use_season_preload = bool(scenario_doc.get("preload"))
+    use_season_preload = _scenario_uses_preload(scenario_doc)
     n_screen_seeds = max(1, int(screen_seeds))
     eff_top_k = max(1, min(int(top_k), MAX_TOP_K))
     runner = eval_fn or _run_combo_eval_task

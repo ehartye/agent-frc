@@ -369,6 +369,14 @@ seed_src = Path(${JSON.stringify(path.join(REPO_ROOT, 'scripts', 'seed_cast.py')
 assert '"preload": "season"' in seed_src
 assert '"initialPlacements": "season"' in seed_src
 
+# 6. combine_routines._scenario_uses_preload treats "none"/"false" (case-insensitive) as disabled
+import combine_routines as cbr
+for disabled in (None, False, "", "   ", "none", "NONE", "None", "false", "FALSE", " False ", {}, []):
+    assert cbr._scenario_uses_preload({"preload": disabled}) is False, f"expected False for {disabled!r}"
+for enabled in (True, "season", "SEASON", {"B1": "piece.token-a"}):
+    assert cbr._scenario_uses_preload({"preload": enabled}) is True, f"expected True for {enabled!r}"
+assert cbr._scenario_uses_preload({}) is False
+
 print(json.dumps({"ok": True}))
 `, 'utf8');
 
