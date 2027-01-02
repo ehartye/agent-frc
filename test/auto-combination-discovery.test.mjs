@@ -717,3 +717,129 @@ test('conceptMatchesSignature rejects empty traits.pieces when signature require
     true,
   );
 });
+
+test('combine_routines uses scenario endgameTargets.minReachHeightM, reads centerXYZ[2], respects 1-piece limits, and sizes acquire/endgame params', () => {
+  // Catches:
+  // 1) reading overhead clearanceHeightM (1.981 m) instead of scenario.endgameTargets[].minReachHeightM (L1/L2/L3 pruned)
+  // 2) _target_elevation_m missing centerXYZ[2] (collapsing elevationRegimes to ["standard"] and under-sizing maxHeight)
+  // 3) synthesizing acquireHeight.max=0.10 below piece radius/drop height, ignoring 1-piece possession limits,
+  //    picking ranged for place-only small pieces, or omitting endgame_climb params (start_remaining_s > 0).
+  const pyCode = `
+import sys
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from combine_routines import (
+    _build_bot_and_behavior,
+    _target_elevation_m,
+    enumerate_routine_combinations,
+)
+
+# _target_elevation_m reads centerXYZ[2] and ignores booleans.
+assert _target_elevation_m({"centerXYZ": [2.4, 3.9, 1.97]}) == 1.97
+assert _target_elevation_m({"centerXYZ": [1.0, 2.0, True]}) is None
+assert _target_elevation_m({"targetXYZ": [0.0, 0.0, 0.5588]}) == 0.5588
+
+catalog = {
+    "schema": "agent-frc/kickoff-motions-catalog@1",
+    "clock": {"autoS": 0.0, "teleopS": 150.0, "endgameWindowS": 20.0, "robotsPerAlliance": 3},
+    "robotLimits": {
+        "maxMassKg": 56.7,
+        "maxPerimeterM": 3.048,
+        "startHeightM": 1.219,
+        "inPlayHeightM": None,
+        "inPlayPossessionLimit": 1,
+    },
+    "pieces": [
+        {"id": "sphere-a", "term": "SPHERE A", "shape": "BALL", "narrowMm": 330.2, "massKg": None},
+        {"id": "disc-b", "term": "DISC B", "shape": "RING", "narrowMm": 152.4, "massKg": None},
+    ],
+    "supplyContext": [{"id": "s1", "summary": "Station supply"}],
+    "motions": [
+        {"id": "score-a", "kind": "scoring", "title": "Score A", "period": "match", "pieces": ["sphere-a"], "points": 3, "clearanceHeightM": None},
+        {"id": "score-b", "kind": "scoring", "title": "Score B", "period": "match", "pieces": ["disc-b"], "points": 2, "clearanceHeightM": None},
+        # Auto bonus with overhead ceiling clearanceHeightM=1.981 and no matching endgameTarget -> skipped.
+        {"id": "endgame-auto-1", "kind": "endgame", "title": "Auto Bonus 1", "period": "auto", "targetKey": "wall", "points": 3, "clearanceHeightM": 1.981, "ruleCitations": ["award.auto-1"]},
+        # Real climb tiers carrying overhead ceiling clearanceHeightM=1.981 that MUST be ignored.
+        {"id": "endgame-climb-level-1", "kind": "endgame", "title": "Climb L1", "period": "endgame", "targetKey": "wall", "points": 3, "clearanceHeightM": 1.981, "ruleCitations": ["award.climb-1"]},
+        {"id": "endgame-climb-level-2", "kind": "endgame", "title": "Climb L2", "period": "endgame", "targetKey": "zone", "points": 6, "clearanceHeightM": None, "ruleCitations": ["award.climb-2"]},
+        {"id": "endgame-climb-level-3", "kind": "endgame", "title": "Climb L3", "period": "endgame", "targetKey": "wall", "points": 12, "clearanceHeightM": 1.981, "ruleCitations": ["award.climb-3"]},
+    ],
+}
+scope = {
+    "decisions": [{"motionId": m["id"], "disposition": "analyze"} for m in catalog["motions"]],
+}
+scenario = {
+    "id": "synth-elevated-place",
+    "nativeAreas": ["zone.station blue 1", "zone.field none 1"],
+    "scoringTargets": {
+        "BLUE": [
+            {"centerXYZ": [1.8, 0.0, 0.734], "mode": "place", "pieceKinds": ["piece.sphere-a"], "ferryXY": [4.5, 1.4]},
+            {"centerXYZ": [2.4, 3.9, 0.548], "mode": "place", "pieceKinds": ["piece.sphere-a"]},
+            {"centerXYZ": [2.4, 3.9, 1.970], "mode": "place", "pieceKinds": ["piece.sphere-a"]},
+            {"centerXYZ": [2.4, 3.9, 0.548], "mode": "place", "pieceKinds": ["piece.disc-b"]},
+            {"centerXYZ": [2.4, 3.9, 1.970], "mode": "place", "pieceKinds": ["piece.disc-b"]},
+        ],
+    },
+    "endgameTargets": {
+        "BLUE": [
+            {"key": "thing.step-1 blue 1", "targetXYZ": [6.4, 0.0, 0.0635], "periods": ["TELEOP"], "pointsByPeriod": {"TELEOP": 3.0}, "minReachHeightM": 0.0635, "levelRank": 1, "awardIds": ["award.climb-1"]},
+            {"key": "thing.step-2 blue 1", "targetXYZ": [7.6, 1.0, 0.2286], "periods": ["TELEOP"], "pointsByPeriod": {"TELEOP": 6.0}, "minReachHeightM": 0.2286, "levelRank": 2, "awardIds": ["award.climb-2"]},
+            {"key": "thing.step-3 blue 1", "targetXYZ": [7.6, 0.0, 0.5588], "periods": ["TELEOP"], "pointsByPeriod": {"TELEOP": 12.0}, "minReachHeightM": 0.5588, "levelRank": 3, "awardIds": ["award.climb-3"]},
+        ],
+    },
+}
+
+specs, dims = enumerate_routine_combinations(scope, catalog, scenario)
+assert dims["hasElevatedTargets"] is True
+assert dims["hasLowTargets"] is True
+assert abs(dims["maxTargetElevationM"] - 1.97) < 1e-4
+
+# Endgame tiers match minReachHeightM (never 1.981 m) and skip unmatched auto bonus.
+tiers = {t["levelRank"]: t["minReachHeightM"] for t in dims["endgameTiers"]}
+assert tiers == {1: 0.0635, 2: 0.2286, 3: 0.5588}, tiers
+
+# Both low-reach and full-elevation regimes are emitted.
+elevs = {s["elevationRegime"] for s in specs}
+assert elevs == {"low-reach", "full-elevation"}, elevs
+
+# None of the L1/L2/L3 combinations are falsely pruned as 1.981 m > max_h.
+checked = 0
+for s in specs:
+    bot, beh, err = _build_bot_and_behavior(s, dims, catalog)
+    assert err is None, (s["id"], err)
+    checked += 1
+    if s["elevationRegime"] == "full-elevation":
+        assert bot["body"]["maxHeight"]["value"] >= 1.97 + 0.15 - 1e-3, bot["body"]["maxHeight"]
+    for inp in bot["inputs"]:
+        assert inp["acquireHeight"]["max"] >= 0.45, inp["acquireHeight"]
+    for pk, cap in bot["storage"]["capacity"].items():
+        assert cap["value"] <= 1, (pk, cap)
+    # Place-only targets produce kind=="place" even for small 152.4 mm disc-b.
+    for out in bot["outputs"]:
+        assert out["kind"] == "place", (s["id"], out)
+        assert out["place"]["releaseHeight"]["max"] >= bot["body"]["maxHeight"]["value"] - 1e-3
+    if s["endgameTier"] is not None:
+        eg_mods = [b for b in beh["behaviors"] if b["module"] == "endgame_climb"]
+        assert len(eg_mods) == 1
+        assert eg_mods[0]["params"]["start_remaining_s"] > 0, eg_mods[0]
+        assert eg_mods[0]["params"]["expected_points"] == s["endgameTier"]["points"], eg_mods[0]
+        assert eg_mods[0]["params"]["cycle_points"] > 0, eg_mods[0]
+assert checked == len(specs) and checked > 0
+
+# Control: without endgameTargets, overhead clearanceHeightM=1.981 is STILL never used as climb reach.
+scen_no_eg = dict(scenario, endgameTargets={})
+_, dims_no_eg = enumerate_routine_combinations(scope, catalog, scen_no_eg)
+for t in dims_no_eg["endgameTiers"]:
+    assert t["minReachHeightM"] < 1.9, t
+
+# Control: without inPlayPossessionLimit, volumetric capacity exceeds 1 for small disc-b.
+cat_unlim = dict(catalog, robotLimits={k: v for k, v in catalog["robotLimits"].items() if k != "inPlayPossessionLimit"})
+specs_u, dims_u = enumerate_routine_combinations(scope, cat_unlim, scenario)
+disc_spec = next(s for s in specs_u if s["pieces"] == ["disc-b"] and s["elevationRegime"] == "full-elevation")
+bot_u, _, err_u = _build_bot_and_behavior(disc_spec, dims_u, cat_unlim)
+assert err_u is None and bot_u["storage"]["capacity"]["disc-b"]["value"] > 1, bot_u["storage"]["capacity"]
+print("V02402_FIX_TESTS_OK")
+`;
+  const pyRes = spawnSync(PYTHON, ['-B', '-c', pyCode], {encoding: 'utf8'});
+  assert.equal(pyRes.status, 0, pyRes.stderr);
+  assert.match(pyRes.stdout, /V02402_FIX_TESTS_OK/);
+});

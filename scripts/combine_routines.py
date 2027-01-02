@@ -82,13 +82,177 @@ def _target_elevation_m(target: dict[str, Any]) -> float | None:
         val = target.get(key)
         if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
             return float(val)
-    for key in ("centerM", "targetXYZ", "positionM"):
+    for key in ("centerXYZ", "centerM", "targetXYZ", "positionM"):
         vec = target.get(key)
-        if isinstance(vec, list) and len(vec) >= 3 and isinstance(vec[2], (int, float)):
+        if (
+            isinstance(vec, list)
+            and len(vec) >= 3
+            and isinstance(vec[2], (int, float))
+            and not isinstance(vec[2], bool)
+        ):
             f = float(vec[2])
             if math.isfinite(f):
                 return f
     return None
+
+
+def _flatten_endgame_targets(scenario_doc: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = scenario_doc.get("endgameTargets")
+    if isinstance(raw, dict):
+        # Prefer one alliance bucket so symmetric BLUE/RED entries do not duplicate tiers.
+        for pref in ("BLUE", "RED"):
+            bucket = raw.get(pref)
+            if isinstance(bucket, list) and bucket:
+                return [x for x in bucket if isinstance(x, dict)]
+            if isinstance(bucket, dict):
+                return [bucket]
+        out: list[dict[str, Any]] = []
+        for val in raw.values():
+            if isinstance(val, list):
+                out.extend(x for x in val if isinstance(x, dict))
+            elif isinstance(val, dict):
+                out.append(val)
+        return out
+    if isinstance(raw, list):
+        return [x for x in raw if isinstance(x, dict)]
+    return []
+
+
+def _endgame_target_reach_m(target: dict[str, Any]) -> float | None:
+    for hk in ("minReachHeightM", "reachHeightM", "stepReachM", "heightM", "elevationM"):
+        hv = target.get(hk)
+        if isinstance(hv, (int, float)) and not isinstance(hv, bool) and math.isfinite(float(hv)) and float(hv) >= 0.0:
+            return float(hv)
+    for vk in ("targetXYZ", "centerXYZ", "positionM"):
+        vec = target.get(vk)
+        if (
+            isinstance(vec, list)
+            and len(vec) >= 3
+            and isinstance(vec[2], (int, float))
+            and not isinstance(vec[2], bool)
+        ):
+            f = float(vec[2])
+            if math.isfinite(f) and f >= 0.0:
+                return f
+    return None
+
+
+def _endgame_target_rank(target: dict[str, Any], fallback_idx: int) -> int:
+    raw_rank = target.get("levelRank")
+    if isinstance(raw_rank, (int, float)) and not isinstance(raw_rank, bool) and int(raw_rank) >= 1:
+        return int(raw_rank)
+    text = f"{target.get('key', '')} {target.get('id', '')} {' '.join(str(a) for a in (target.get('awardIds') or ()))}"
+    m = re.search(r"(?:level|tier|rung|l)[-\s_]?(\d+)", text, re.IGNORECASE)
+    if m:
+        return max(1, int(m.group(1)))
+    return fallback_idx
+
+
+def _match_endgame_target(
+    em: dict[str, Any],
+    rank: int,
+    eg_targets: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    if not eg_targets:
+        return None
+    citations = {str(c).strip().lower() for c in (em.get("ruleCitations") or ()) if isinstance(c, str) and c.strip()}
+    if citations:
+        for t in eg_targets:
+            awards = {str(a).strip().lower() for a in (t.get("awardIds") or ()) if isinstance(a, str) and a.strip()}
+            if awards and citations.intersection(awards):
+                return t
+    tkey = str(em.get("targetKey") or "").strip().lower()
+    if tkey:
+        for t in eg_targets:
+            cand_keys = [str(t.get("key") or ""), str(t.get("id") or ""), *(str(k) for k in (t.get("ladderKeys") or ()))]
+            if any(ck and (tkey == ck.lower() or _slugify(tkey) == _slugify(ck)) for ck in cand_keys):
+                return t
+    # Auto-period bonus motions should not fall back by rank onto non-AUTO climb targets.
+    em_period = str(em.get("period") or "").strip().upper()
+    period_eligible = [
+        t for t in eg_targets
+        if em_period != "AUTO" or "AUTO" in {str(p).upper() for p in (t.get("periods") or ())}
+    ]
+    for idx, t in enumerate(period_eligible, 1):
+        if _endgame_target_rank(t, idx) == rank:
+            return t
+    return None
+
+
+def _resolve_possession_limits(
+    catalog_doc: dict[str, Any],
+    scenario_doc: dict[str, Any],
+    scenario_path: Path | None = None,
+) -> dict[str, Any]:
+    """Return {"global": int | None, "byPiece": dict[str, int]} from explicit fields or game_model."""
+    by_piece: dict[str, int] = {}
+    global_caps: list[int] = []
+
+    for src in (catalog_doc.get("robotLimits") or {}, scenario_doc):
+        raw_lim = src.get("inPlayPossessionLimit")
+        if isinstance(raw_lim, (int, float)) and not isinstance(raw_lim, bool) and int(raw_lim) >= 1:
+            global_caps.append(int(raw_lim))
+        raw_map = src.get("inPlayPossessionLimits")
+        if isinstance(raw_map, dict):
+            for k, v in raw_map.items():
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and int(v) >= 1:
+                    pk = _slugify(str(k).removeprefix("piece."))
+                    by_piece[pk] = min(by_piece.get(pk, int(v)), int(v))
+
+    if not global_caps and not by_piece and scenario_doc.get("season") or (
+        not global_caps and not by_piece and scenario_doc.get("seasonSnapshot")
+    ):
+        try:
+            from _kickoff_common import _si
+            from game_model.answers import answers as gm_answers
+            from game_model.installed import load_installed
+            from game_model.snapshots import read_snapshot
+
+            season_obj = None
+            if scenario_doc.get("seasonSnapshot") and scenario_path is not None:
+                snap = (scenario_path.resolve().parent / str(scenario_doc["seasonSnapshot"])).resolve()
+                if snap.is_file():
+                    season_obj = read_snapshot(snap)
+            elif scenario_doc.get("season"):
+                sname = str(scenario_doc["season"])
+                if scenario_path is not None:
+                    local_snap = (scenario_path.resolve().parent / sname / "snapshot.json").resolve()
+                    if local_snap.is_file():
+                        season_obj = read_snapshot(local_snap)
+                if season_obj is None:
+                    season_obj = load_installed(sname)
+
+            if season_obj is not None:
+                ans = gm_answers(season_obj)
+                for row in ((ans.get("limits") or {}).get("piece_counts") or ()):
+                    if not isinstance(row, dict):
+                        continue
+                    per_strs = {p for p in (row.get("per") or ()) if isinstance(p, str)}
+                    if not ("EACH_ITEM" in per_strs or "EACH_ROBOT" in per_strs):
+                        continue
+                    when = row.get("when") or ()
+                    if isinstance(when, list) and when == ["MATCH_START"]:
+                        continue
+                    subj = row.get("subject")
+                    if isinstance(subj, dict) and subj.get("side") == "OPPONENT":
+                        continue
+                    m = _si(row.get("most"))
+                    if m is None or m < 1:
+                        continue
+                    cap_i = int(round(m))
+                    global_caps.append(cap_i)
+                    for pc in (row.get("pieces") or ()):
+                        term = pc.get("term") if isinstance(pc, dict) else (pc if isinstance(pc, str) else None)
+                        if isinstance(term, str) and term.strip():
+                            pk = _slugify(term.removeprefix("piece."))
+                            by_piece[pk] = min(by_piece.get(pk, cap_i), cap_i)
+        except (ImportError, OSError, ValueError, KeyError, RuntimeError, FileNotFoundError, TypeError):
+            pass
+
+    return {
+        "global": min(global_caps) if global_caps else None,
+        "byPiece": by_piece,
+    }
 
 
 def _target_pieces(target: dict[str, Any]) -> list[str]:
@@ -121,6 +285,8 @@ def _extract_motion_dimensions(
     scope_doc: dict[str, Any],
     catalog_doc: dict[str, Any],
     scenario_doc: dict[str, Any],
+    *,
+    scenario_path: Path | None = None,
 ) -> dict[str, Any]:
     catalog_by_id = {
         str(m["id"]): m
@@ -175,6 +341,19 @@ def _extract_motion_dimensions(
     has_low_targets = any(e <= LOW_REACH_THRESHOLD_M for e in target_elevs) if target_elevs else any(
         e <= LOW_REACH_THRESHOLD_M for e in motion_elevs
     )
+    max_target_elev_m = round(max(all_elevs), 4) if all_elevs else None
+    min_target_elev_m = round(min(all_elevs), 4) if all_elevs else None
+
+    target_modes_by_piece: dict[str, set[str]] = {}
+    target_elevs_by_piece: dict[str, list[float]] = {}
+    for t in targets:
+        t_mode = str(t.get("mode") or "").strip().lower()
+        t_elev = _target_elevation_m(t)
+        for pid in _target_pieces(t):
+            if t_mode:
+                target_modes_by_piece.setdefault(pid, set()).add(t_mode)
+            if t_elev is not None:
+                target_elevs_by_piece.setdefault(pid, []).append(t_elev)
 
     has_ferry_xy = any(t.get("ferryXY") is not None for t in targets)
     has_banking = bool(
@@ -193,49 +372,42 @@ def _extract_motion_dimensions(
     ]
     low_clearance_limit_m = round(min(low_clearances), 3) if low_clearances else None
 
-    raw_eg_targets = scenario_doc.get("endgameTargets")
-    eg_heights: list[float] = []
-    if isinstance(raw_eg_targets, dict):
-        for val in raw_eg_targets.values():
-            items = val if isinstance(val, list) else ([val] if isinstance(val, dict) else [])
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                for hk in ("minReachHeightM", "reachHeightM", "heightM", "elevationM"):
-                    hv = item.get(hk)
-                    if isinstance(hv, (int, float)) and math.isfinite(float(hv)):
-                        eg_heights.append(float(hv))
-    elif isinstance(raw_eg_targets, list):
-        for item in raw_eg_targets:
-            if not isinstance(item, dict):
-                continue
-            for hk in ("minReachHeightM", "reachHeightM", "heightM", "elevationM"):
-                hv = item.get(hk)
-                if isinstance(hv, (int, float)) and math.isfinite(float(hv)):
-                    eg_heights.append(float(hv))
-
+    eg_targets = _flatten_endgame_targets(scenario_doc)
     endgame_tiers: list[dict[str, Any]] = []
     seen_tier_keys: set[tuple[int, float]] = set()
     for idx, em in enumerate(endgame_motions, 1):
         rank = _parse_level_rank(em, idx)
-        raw_h = em.get("clearanceHeightM")
-        if isinstance(raw_h, (int, float)) and math.isfinite(float(raw_h)) and float(raw_h) > 0.05:
-            reach_m = round(float(raw_h), 3)
-        elif eg_heights:
-            sorted_h = sorted(set(eg_heights))
-            reach_m = round(sorted_h[min(rank - 1, len(sorted_h) - 1)], 3)
+        matched_target = _match_endgame_target(em, rank, eg_targets)
+        em_period = str(em.get("period") or "").strip().upper()
+        # Skip auto-period bonuses that do not map to any modeled endgame target.
+        if eg_targets and em_period == "AUTO" and matched_target is None:
+            continue
+        if matched_target is not None:
+            rank = _endgame_target_rank(matched_target, rank)
+            matched_h = _endgame_target_reach_m(matched_target)
+            reach_m = round(matched_h, 4) if matched_h is not None else round(min(1.6, 0.35 + 0.40 * (rank - 1)), 4)
         else:
-            reach_m = round(min(1.6, 0.35 + 0.40 * (rank - 1)), 3)
+            # Never fall back to overhead clearanceHeightM for endgame reach.
+            explicit_h = em.get("minReachHeightM") if em.get("minReachHeightM") is not None else em.get("reachHeightM")
+            if isinstance(explicit_h, (int, float)) and not isinstance(explicit_h, bool) and math.isfinite(float(explicit_h)) and float(explicit_h) >= 0.0:
+                reach_m = round(float(explicit_h), 4)
+            else:
+                reach_m = round(min(1.6, 0.35 + 0.40 * (rank - 1)), 4)
         dedup_key = (rank, reach_m)
         if dedup_key in seen_tier_keys:
             continue
         seen_tier_keys.add(dedup_key)
+        pts = float(em.get("points") or 0.0)
+        if pts <= 0.0 and matched_target is not None:
+            pbp = matched_target.get("pointsByPeriod") or {}
+            if isinstance(pbp, dict) and pbp:
+                pts = max(float(v) for v in pbp.values() if isinstance(v, (int, float)))
         endgame_tiers.append({
             "id": _slugify(str(em.get("id") or f"climb-l{rank}")),
             "title": str(em.get("title") or f"Climb L{rank}"),
             "levelRank": rank,
             "minReachHeightM": reach_m,
-            "points": float(em.get("points") or 0.0),
+            "points": pts,
         })
     endgame_tiers.sort(key=lambda t: (t["levelRank"], t["minReachHeightM"], -t["points"], t["id"]))
 
@@ -243,6 +415,20 @@ def _extract_motion_dimensions(
     for p in catalog_doc.get("pieces") or ():
         if isinstance(p, dict) and p.get("id"):
             pieces_meta[_slugify(str(p["id"]))] = p
+
+    scoring_pts = [
+        float(m["points"])
+        for m in scoring_motions
+        if isinstance(m.get("points"), (int, float)) and not isinstance(m.get("points"), bool) and float(m["points"]) > 0
+    ]
+    avg_cycle_pts = round(sum(scoring_pts) / len(scoring_pts), 2) if scoring_pts else 2.5
+    raw_eg_win = (catalog_doc.get("clock") or {}).get("endgameWindowS")
+    endgame_window_s = (
+        float(raw_eg_win)
+        if isinstance(raw_eg_win, (int, float)) and not isinstance(raw_eg_win, bool) and float(raw_eg_win) > 0
+        else 18.0
+    )
+    possession_limits = _resolve_possession_limits(catalog_doc, scenario_doc, scenario_path=scenario_path)
 
     return {
         "analyzedCount": len(analyzed),
@@ -255,9 +441,16 @@ def _extract_motion_dimensions(
         "scoringTargets": targets,
         "hasElevatedTargets": has_elevated_targets,
         "hasLowTargets": has_low_targets,
+        "maxTargetElevationM": max_target_elev_m,
+        "minTargetElevationM": min_target_elev_m,
+        "targetModesByPiece": target_modes_by_piece,
+        "targetElevsByPiece": target_elevs_by_piece,
         "hasBanking": has_banking,
         "lowClearanceLimitM": low_clearance_limit_m,
         "endgameTiers": endgame_tiers,
+        "endgameWindowS": endgame_window_s,
+        "avgCyclePts": avg_cycle_pts,
+        "possessionLimits": possession_limits,
         "nativeAreas": [
             str(a).strip()
             for a in (scenario_doc.get("nativeAreas") or ())
@@ -290,9 +483,11 @@ def enumerate_routine_combinations(
     scope_doc: dict[str, Any],
     catalog_doc: dict[str, Any],
     scenario_doc: dict[str, Any],
+    *,
+    scenario_path: Path | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Enumerate distinct 1-robot whole-match capability and schedule combinations."""
-    dims = _extract_motion_dimensions(scope_doc, catalog_doc, scenario_doc)
+    dims = _extract_motion_dimensions(scope_doc, catalog_doc, scenario_doc, scenario_path=scenario_path)
     piece_types: list[str] = dims["pieceTypes"]
 
     # Non-empty subsets of analyzed piece types (singletons + multi-piece combinations when >= 2)
@@ -397,7 +592,16 @@ def _build_bot_and_behavior(
     max_mass_kg = float(limits.get("maxMassKg") or 52.16)
     max_perim_m = float(limits.get("maxPerimeterM") or 3.048)
     start_h_m = float(limits.get("startHeightM") or 1.067)
-    in_play_h_m = float(limits.get("inPlayHeightM") or max(start_h_m, 1.5))
+    raw_in_play_h = limits.get("inPlayHeightM")
+    in_play_h_m = (
+        float(raw_in_play_h)
+        if isinstance(raw_in_play_h, (int, float))
+        and not isinstance(raw_in_play_h, bool)
+        and math.isfinite(float(raw_in_play_h))
+        and float(raw_in_play_h) > 0.0
+        else None
+    )
+    max_target_z = float(dims.get("maxTargetElevationM") or 0.0)
 
     # Frame sized inside max perimeter minus bumper band.
     bumper_m = 0.0762
@@ -416,17 +620,27 @@ def _build_bot_and_behavior(
         stowed_h_m = round(min(start_h_m - 0.05, 0.72), 3)
 
     if spec["elevationRegime"] == "low-reach":
-        max_h_m = round(min(in_play_h_m, LOW_REACH_THRESHOLD_M, max(stowed_h_m, 0.98)), 3)
+        cap_h = min(in_play_h_m, LOW_REACH_THRESHOLD_M) if in_play_h_m is not None else LOW_REACH_THRESHOLD_M
+        max_h_m = round(min(cap_h, max(stowed_h_m, 0.98)), 3)
         if dims["hasElevatedTargets"] and not dims["hasLowTargets"]:
             return {}, {}, "no_low_reach_scoring_target (all scoring targets exceed 1.05 m)"
     elif spec["elevationRegime"] == "full-elevation":
-        max_h_m = round(max(stowed_h_m + 0.05, min(in_play_h_m, 1.95)), 3)
+        target_need_h = max(1.95, max_target_z + 0.15)
+        if in_play_h_m is not None:
+            max_h_m = round(max(stowed_h_m + 0.05, min(in_play_h_m, target_need_h)), 3)
+        else:
+            max_h_m = round(min(3.0, max(stowed_h_m + 0.05, target_need_h)), 3)
     else:
-        max_h_m = round(max(stowed_h_m + 0.05, min(in_play_h_m, 1.35)), 3)
+        cap_h = in_play_h_m if in_play_h_m is not None else max(start_h_m, 1.5)
+        max_h_m = round(max(stowed_h_m + 0.05, min(cap_h, 1.35)), 3)
 
-    # Volumetric capacity check inside the frame well below stowed height.
+    # Volumetric capacity check bounded by native in-play possession limits when known.
+    poss = dims.get("possessionLimits") or {}
+    poss_global = poss.get("global")
+    poss_by_piece = poss.get("byPiece") or {}
     usable_vol_m3 = 0.55 * frame_len_m * frame_wid_m * max(0.18, stowed_h_m - 0.14)
     capacity_map: dict[str, Any] = {}
+    cap_values: list[int] = []
     for pid in spec["pieces"]:
         pm = dims["piecesMeta"].get(pid)
         p_vol = max(1e-5, _piece_volume_m3(pm))
@@ -434,36 +648,56 @@ def _build_bot_and_behavior(
         if max_fit < 1:
             return {}, {}, f"volumetric_capacity_exceeded ({pid} does not fit inside {stowed_h_m:.2f} m envelope)"
         cap_val = max(1, min(12 if p_vol < 0.004 else 3, max_fit))
+        piece_limit = poss_by_piece.get(pid)
+        if piece_limit is None:
+            piece_limit = poss_global
+        if isinstance(piece_limit, int) and piece_limit >= 1:
+            cap_val = min(cap_val, piece_limit)
+            cap_basis = f"Bounded by native in-play possession limit ({piece_limit}) and volumetric envelope."
+        else:
+            cap_basis = f"Synthesized volumetric estimate inside {frame_len_m:.2f}x{frame_wid_m:.2f}x{stowed_h_m:.2f} m envelope."
+        cap_values.append(cap_val)
         capacity_map[pid] = {
             "value": cap_val,
             "unit": "pieces",
             "label": "assumed",
-            "basis": f"Synthesized volumetric estimate inside {frame_len_m:.2f}x{frame_wid_m:.2f}x{stowed_h_m:.2f} m envelope.",
+            "basis": cap_basis,
         }
 
-    # Output kind: ranged for small/spherical pieces or elevated non-place targets; place otherwise.
-    use_ranged = any(
-        (dims["piecesMeta"].get(pid, {}).get("narrowMm") or 160) <= 180
-        and spec["elevationRegime"] != "low-reach"
-        for pid in spec["pieces"]
-    )
+    # Output kind per piece: match scoring target mode when declared, else fall back to piece size heuristic.
+    modes_by_piece = dims.get("targetModesByPiece") or {}
+    elevs_by_piece = dims.get("targetElevsByPiece") or {}
+    has_elev_supply = bool(catalog_doc.get("supplyContext"))
     release_h = round(min(max_h_m, max(0.45, stowed_h_m * 0.85)), 3)
     inputs: list[dict[str, Any]] = []
     outputs: list[dict[str, Any]] = []
     for idx, pid in enumerate(spec["pieces"]):
         face = "front" if idx == 0 else "back"
+        pm = dims["piecesMeta"].get(pid) or {}
+        narrow_mm = pm.get("narrowMm")
+        piece_dim_m = (float(narrow_mm) / 1000.0) if isinstance(narrow_mm, (int, float)) and float(narrow_mm) > 1.0 else 0.18
+        piece_modes = modes_by_piece.get(pid) or set()
+        if piece_modes:
+            piece_ranged = any(m in ("ranged", "shoot") for m in piece_modes)
+        else:
+            piece_ranged = (narrow_mm or 160) <= 180 and spec["elevationRegime"] != "low-reach"
+
+        # Cover floor pickup radius/drop height and elevated station/chute pickup band when supply context exists.
+        acq_floor_m = max(0.45, piece_dim_m + 0.15)
+        acq_max_m = round(max(acq_floor_m, 1.45 if (has_elev_supply or not piece_ranged) else acq_floor_m), 3)
+
         inputs.append({
             "id": f"intake-{pid}",
             "face": face,
-            "width": {"value": round(min(frame_wid_m - 0.08, 0.52), 3), "unit": "m", "label": "assumed", "basis": "Synthesized intake width."},
-            "extension": {"value": 0.12, "unit": "m", "label": "assumed", "basis": "Synthesized intake extension."},
+            "width": {"value": round(min(frame_wid_m - 0.08, 0.54), 3), "unit": "m", "label": "assumed", "basis": "Synthesized intake width."},
+            "extension": {"value": 0.16, "unit": "m", "label": "assumed", "basis": "Synthesized intake extension."},
             "pieces": [pid],
-            "headingTolerance": {"value": 15, "unit": "deg", "label": "assumed", "basis": "Synthesized intake heading tolerance."},
-            "acquireHeight": {"min": 0, "max": 0.10, "unit": "m", "label": "assumed", "basis": "Floor pickup band."},
-            "secondsPerPiece": {"value": 0.55, "unit": "s", "label": "assumed", "basis": "Synthesized pickup cadence."},
+            "headingTolerance": {"value": 35, "unit": "deg", "label": "assumed", "basis": "Synthesized intake heading tolerance."},
+            "acquireHeight": {"min": 0, "max": acq_max_m, "unit": "m", "label": "assumed", "basis": "Floor and station pickup band sized to piece diameter."},
+            "secondsPerPiece": {"value": 0.45, "unit": "s", "label": "assumed", "basis": "Synthesized pickup cadence."},
             "requiresStop": False,
         })
-        if use_ranged:
+        if piece_ranged:
             outputs.append({
                 "id": f"out-{pid}",
                 "face": face,
@@ -471,7 +705,7 @@ def _build_bot_and_behavior(
                 "pieces": [pid],
                 "secondsPerPiece": {"value": 0.45, "unit": "s", "label": "assumed", "basis": "Synthesized ranged release cadence."},
                 "requiresStop": False,
-                "successFraction": {"value": 0.82, "unit": "1", "label": "assumed", "basis": "Synthesized stationary accuracy."},
+                "successFraction": {"value": 0.85, "unit": "1", "label": "assumed", "basis": "Synthesized stationary accuracy."},
                 "ranged": {
                     "releaseHeight": {"value": release_h, "unit": "m", "label": "assumed", "basis": "Synthesized release height."},
                     "launchSpeed": {"min": 5.0, "max": 10.5, "unit": "m/s", "label": "assumed", "basis": "Synthesized launch speed band."},
@@ -485,19 +719,22 @@ def _build_bot_and_behavior(
                 },
             })
         else:
+            p_elevs = elevs_by_piece.get(pid) or []
+            rel_min_m = round(min(0.20, max(0.0, min(p_elevs) - 0.05)), 3) if p_elevs else 0.20
+            rel_max_m = round(max(rel_min_m + 0.15, max_h_m), 3)
             outputs.append({
                 "id": f"out-{pid}",
                 "face": face,
                 "kind": "place",
                 "pieces": [pid],
-                "secondsPerPiece": {"value": 0.9, "unit": "s", "label": "assumed", "basis": "Synthesized placement cadence."},
+                "secondsPerPiece": {"value": 0.45, "unit": "s", "label": "assumed", "basis": "Synthesized placement cadence."},
                 "requiresStop": True,
-                "successFraction": {"value": 0.90, "unit": "1", "label": "assumed", "basis": "Synthesized placement reliability."},
+                "successFraction": {"value": 0.92, "unit": "1", "label": "assumed", "basis": "Synthesized placement reliability."},
                 "place": {
-                    "standOff": {"min": 0.05, "max": 0.22, "unit": "m", "label": "assumed", "basis": "Synthesized placement stand-off."},
-                    "headingTolerance": {"value": 12, "unit": "deg", "label": "assumed", "basis": "Synthesized alignment tolerance."},
-                    "releaseHeight": {"min": 0.20, "max": round(max(0.40, max_h_m), 3), "unit": "m", "label": "assumed", "basis": "Synthesized vertical placement reach."},
-                    "liftRate": {"value": 1.2, "unit": "m/s", "label": "assumed", "basis": "Synthesized elevator rate."},
+                    "standOff": {"min": 0.04, "max": 0.28, "unit": "m", "label": "assumed", "basis": "Synthesized placement stand-off."},
+                    "headingTolerance": {"value": 15, "unit": "deg", "label": "assumed", "basis": "Synthesized alignment tolerance."},
+                    "releaseHeight": {"min": rel_min_m, "max": rel_max_m, "unit": "m", "label": "assumed", "basis": "Synthesized vertical placement reach."},
+                    "liftRate": {"value": 1.6, "unit": "m/s", "label": "assumed", "basis": "Synthesized elevator rate."},
                 },
             })
 
@@ -530,13 +767,14 @@ def _build_bot_and_behavior(
             "transferTime": {"value": 0.4, "unit": "s", "label": "assumed", "basis": "Synthesized internal transfer time."},
         },
         "outputs": outputs,
-        "concurrency": {"intakeWhileScoring": True},
+        "concurrency": {"intakeWhileScoring": not any(out.get("kind") == "place" for out in outputs)},
     }
 
     eg = spec["endgameTier"]
+    fill_target = max(1, min(cap_values)) if cap_values else 1
     behaviors: list[dict[str, Any]] = [
-        {"module": "collect_stock", "priority": 2.0, "params": {}},
-        {"module": "score_target", "priority": 3.0, "params": {}},
+        {"module": "collect_stock", "priority": 2.0, "params": {"fill_target": fill_target}},
+        {"module": "score_target", "priority": 3.0, "params": {"min_batch": 1, "when_closed": "defer", "stage_lead_s": 2.0}},
     ]
     if spec["banking"]:
         behaviors.append({"module": "ferry_stock", "priority": 2.5, "params": {}})
@@ -549,7 +787,17 @@ def _build_bot_and_behavior(
             "reachHeight": {"value": round(climb_h, 4), "unit": "m", "label": "assumed", "basis": "Synthesized endgame reach height."},
             "liftHeight": {"value": round(min(climb_h, max(0.05, climb_h * 0.75)), 4), "unit": "m", "label": "assumed", "basis": "Synthesized endgame lift height."},
         }
-        behaviors.append({"module": "endgame_climb", "priority": 5.0, "params": {}})
+        eg_win_s = float(dims.get("endgameWindowS") or 18.0)
+        start_rem_s = round(min(20.0, max(12.0, eg_win_s)), 1)
+        behaviors.append({
+            "module": "endgame_climb",
+            "priority": 5.0,
+            "params": {
+                "start_remaining_s": start_rem_s,
+                "expected_points": float(eg.get("points") or 0.0),
+                "cycle_points": float(dims.get("avgCyclePts") or 2.5),
+            },
+        })
 
     native_areas = dims.get("nativeAreas") or []
     stock_selector: dict[str, Any] = {"module": "nearest"}
@@ -653,11 +901,44 @@ def _run_combo_eval_task(task: dict[str, Any]) -> dict[str, Any]:
     )
     summary = trace.get("summary") or {}
     total_pts = float(summary.get("blueMatchPoints") or 0.0)
-    endgame_pts = float(summary.get("blueEndgamePoints") or summary.get("endgamePoints") or 0.0)
+    raw_endgame_pts = summary.get("blueEndgamePoints")
+    if raw_endgame_pts is None:
+        raw_endgame_pts = summary.get("endgamePoints")
+    if raw_endgame_pts is not None:
+        endgame_pts = float(raw_endgame_pts)
+    else:
+        climbs_map = summary.get("climbs") or {}
+        solo_climbs = climbs_map.get(solo_id) if isinstance(climbs_map, dict) else None
+        climb_awards = {
+            str(c.get("awardId"))
+            for c in (solo_climbs or ())
+            if isinstance(c, dict) and c.get("awardId")
+        }
+        mp_lines = ((summary.get("matchPointLines") or {}).get("BLUE")) or ()
+        if climb_awards and mp_lines:
+            endgame_pts = sum(
+                float(ln.get("si") or 0.0)
+                for ln in mp_lines
+                if isinstance(ln, dict) and str(ln.get("row") or "") in climb_awards
+            )
+        elif climb_awards:
+            aw_lines = ((summary.get("awardLines") or {}).get("BLUE")) or {}
+            endgame_pts = sum(float(aw_lines.get(aid) or 0.0) for aid in climb_awards)
+        else:
+            endgame_pts = 0.0
     cycle_pts = total_pts - endgame_pts
     buckets_all = summary.get("timeBuckets") or {}
     buckets = buckets_all.get(solo_id) if isinstance(buckets_all.get(solo_id), dict) else {}
-    banked = int(round(float(summary.get("blueBankedCount") or summary.get("bankedOrFerriedCount") or 0)))
+    raw_banked = summary.get("blueBankedCount")
+    if raw_banked is None:
+        raw_banked = summary.get("bankedOrFerriedCount")
+    if raw_banked is not None:
+        banked = int(round(float(raw_banked)))
+    else:
+        bc = (summary.get("bankedCounts") or {}).get(solo_id, 0)
+        fc = (summary.get("ferryCounts") or {}).get(solo_id, 0)
+        banked = int(round(float(bc or 0) + float(fc or 0)))
+    placed_cnt = int(round(float((summary.get("placedCounts") or {}).get(solo_id, 0) or 0)))
     hint = bottleneck_hint_from_buckets(buckets, None)
     return {
         "comboId": task["comboId"],
@@ -667,6 +948,7 @@ def _run_combo_eval_task(task: dict[str, Any]) -> dict[str, Any]:
         "endgamePts": endgame_pts,
         "cyclePts": cycle_pts,
         "bankedOrFerriedCount": banked,
+        "placedCount": placed_cnt,
         "timeBuckets": buckets,
         "bottleneckHint": hint,
         "trace": trace if task.get("saveFrames") else None,
@@ -717,6 +999,7 @@ def _aggregate_combo_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "endgamePts": round(sum(ends) / n, 2),
         "cyclePts": round(sum(cycles) / n, 2),
         "bankedOrFerriedCount": int(round(sum(int(r.get("bankedOrFerriedCount", 0)) for r in rows) / n)),
+        "placedCount": int(round(sum(int(r.get("placedCount", 0)) for r in rows) / n)),
         "timeBuckets": rep.get("timeBuckets") or {},
         "bottleneckHint": rep.get("bottleneckHint") or "",
         "mode": rep.get("mode") or "kinematic",
@@ -750,7 +1033,7 @@ def discover_routine_combinations(
     catalog_doc = json.loads(catalog_path.resolve().read_text(encoding="utf-8"))
     scenario_doc = json.loads(scenario_abs.read_text(encoding="utf-8"))
 
-    specs, dims = enumerate_routine_combinations(scope_doc, catalog_doc, scenario_doc)
+    specs, dims = enumerate_routine_combinations(scope_doc, catalog_doc, scenario_doc, scenario_path=scenario_abs)
     cand_dir = kickoff_dir / "combo-candidates"
     cand_dir.mkdir(parents=True, exist_ok=True)
 
@@ -904,6 +1187,7 @@ def discover_routine_combinations(
             "cyclePts": round(float(res["cyclePts"]), 2),
             "endgamePts": round(float(res["endgamePts"]), 2),
             "bankedOrFerriedCount": int(res.get("bankedOrFerriedCount", 0)),
+            "placedCount": int(res.get("placedCount", 0)),
             "timeBuckets": res.get("timeBuckets") or {},
             "bottleneckHint": res.get("bottleneckHint") or "",
             "capabilitySignature": rec["capabilitySignature"],
