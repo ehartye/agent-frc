@@ -31,6 +31,7 @@
     "concept:check": "node scripts/concept-check.mjs",
     "concept:coverage": "node scripts/concept-coverage.mjs",
     "concept:study": "node scripts/concept-tournament.mjs",
+    "concept:scrimmage": "node scripts/concept-scrimmage.mjs",
     "concept:showcase": "node scripts/concept-showcase.mjs",
     "rules:showcase": "node scripts/rules-showcase.mjs",
     "showcase:serve": "node scripts/showcase-serve.mjs",

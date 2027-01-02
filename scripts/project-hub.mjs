@@ -28,6 +28,7 @@ const HUB_STYLE = `
 .hub-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:16px;margin-top:1rem}
 .hub-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--navy);border-radius:4px;padding:16px 18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 2px 10px rgba(15,36,71,.05)}
 .hub-card[data-phase="concept"]{border-top-color:var(--blue)}
+.hub-card[data-phase="scrimmage"]{border-top-color:#c96d27}
 .hub-card[data-phase="rules"]{border-top-color:#3b6b94}
 .hub-card[data-phase="preliminary"]{border-top-color:var(--accent)}
 .hub-card[data-phase="detailed"]{border-top-color:var(--good)}
@@ -194,6 +195,37 @@ function findActiveDetailedHandoffs(projectRoot, siteAbs) {
       ])
     : null;
   return {detailedPrelimHandoff};
+}
+
+function inspectScrimmagePhase(projectRoot, siteAbs) {
+  const indexAbs = path.join(siteAbs, 'scrimmage', 'index.html');
+  if (!existsSync(indexAbs)) return null;
+  const results = (
+    safeReadJson(path.join(projectRoot, 'kickoff', 'scrimmage', 'scrimmage-results.json'))
+    ?? safeReadJson(path.join(siteAbs, 'scrimmage', 'scrimmage-results.json'))
+  )?.doc ?? null;
+  const roster = Array.isArray(results?.roster) ? results.roster : [];
+  const ranked = roster.filter(r => Number.isFinite(r?.rank)).sort((a, b) => a.rank - b.rank);
+  const leader = ranked[0] ?? null;
+  const count = roster.length;
+  const replayMode = results?.replay?.available ? String(results.replay.mode || 'replay') : null;
+  const summary = leader
+    ? `Leader: ${leader.nickname ? `“${leader.nickname}”` : leader.origId} (${leader.teamName || leader.label}) across ${count} competing bot${count === 1 ? '' : 's'}${replayMode ? ` · 3v3 ${replayMode} showdown ready` : ''}.`
+    : `${count ? `${count} competing bot${count === 1 ? '' : 's'}` : 'Multi-branch concept scrimmage leaderboard'} and 3v3 showdown viewer.`;
+  return {
+    id: 'scrimmage',
+    label: 'Scrimmage',
+    title: 'Concept Scrimmage',
+    href: 'scrimmage/index.html',
+    present: true,
+    version: count > 0 ? `${count} bots` : 'Arena',
+    status: 'effective',
+    statusLabel: 'SCRIMMAGE',
+    syncState: 'Standalone',
+    summary,
+    ...(leader?.namespacedId ? {selectedId: leader.namespacedId} : {}),
+    ...(leader?.nickname ? {selectedNickname: leader.nickname} : {}),
+  };
 }
 
 function inspectRulesPhase(siteAbs) {
@@ -549,6 +581,7 @@ export function buildProjectHub({
   const phases = [
     inspectRulesPhase(siteAbs),
     inspectConceptPhase(rootAbs, siteAbs, returns, conceptHandoff),
+    inspectScrimmagePhase(rootAbs, siteAbs),
     inspectPreliminaryPhase(rootAbs, siteAbs, returns, conceptHandoff, prelimHandoff, prelimConceptHandoff),
     inspectDetailedPhase(rootAbs, siteAbs, returns, prelimHandoff, detailedPrelimHandoff),
   ].filter(Boolean);

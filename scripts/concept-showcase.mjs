@@ -533,6 +533,7 @@ export function renderConceptShowcaseHtml({
   preliminarySummary = null,
   replayHrefBase = 'replays/index.html',
   rulesHref = null,
+  scrimmageHref = null,
   nicknames = null,
   kickoffState = null,
   hasReplays = true,
@@ -1123,25 +1124,36 @@ export function renderConceptShowcaseHtml({
   const cpNavScript = hasKickoff
     ? renderCheckpointConsoleScript({defaultCheckpoint: defaultActiveCp})
     : '';
-  const staticPhases = rulesHref
-    ? [
-        {
-          id: 'rules',
-          label: 'Game Rules',
-          href: String(rulesHref).replace(/^\.\.\//, '').replace(/^\.\//, ''),
-          status: 'effective',
-          statusLabel: 'OFFICIAL',
-        },
-        {
-          id: 'concept',
-          label: 'Concept',
-          href: String(rulesHref).startsWith('../') ? 'concept/index.html' : 'index.html',
-          status: hasApprovedSelection ? 'approved' : 'in-progress',
-          statusLabel: hasApprovedSelection ? 'SELECTED' : 'IN PROGRESS',
-        },
-      ]
-    : [];
-  const switcherBase = rulesHref && !String(rulesHref).startsWith('../') ? './' : '../';
+  const staticPhases = [];
+  if (rulesHref) {
+    staticPhases.push({
+      id: 'rules',
+      label: 'Game Rules',
+      href: String(rulesHref).replace(/^\.\.\//, '').replace(/^\.\//, ''),
+      status: 'effective',
+      statusLabel: 'OFFICIAL',
+    });
+  }
+  if (rulesHref || scrimmageHref) {
+    const conceptIsNested = String(rulesHref || scrimmageHref).startsWith('../');
+    staticPhases.push({
+      id: 'concept',
+      label: 'Concept',
+      href: conceptIsNested ? 'concept/index.html' : 'index.html',
+      status: hasApprovedSelection ? 'approved' : 'in-progress',
+      statusLabel: hasApprovedSelection ? 'SELECTED' : 'IN PROGRESS',
+    });
+  }
+  if (scrimmageHref) {
+    staticPhases.push({
+      id: 'scrimmage',
+      label: 'Scrimmage',
+      href: String(scrimmageHref).replace(/^\.\.\//, '').replace(/^\.\//, ''),
+      status: 'effective',
+      statusLabel: 'SCRIMMAGE',
+    });
+  }
+  const switcherBase = (rulesHref || scrimmageHref) && !String(rulesHref || scrimmageHref).startsWith('../') ? './' : '../';
   const phaseSwitcherHtml = renderPhaseSwitcherHtml({activePhase: 'concept', phases: staticPhases, basePath: switcherBase});
   const phaseSwitcherScript = renderPhaseSwitcherScript({activePhase: 'concept', phasesUrl: `${switcherBase}phases.json`});
 
@@ -1769,6 +1781,10 @@ export function buildConceptShowcase({
   const rulesHref = existsSync(rulesIndexAbs)
     ? path.posix.relative(outAbs.replace(/\\/g, '/'), rulesIndexAbs.replace(/\\/g, '/'))
     : null;
+  const scrimmageIndexAbs = path.join(siteRootForRules, 'scrimmage', 'index.html');
+  const scrimmageHref = existsSync(scrimmageIndexAbs)
+    ? path.posix.relative(outAbs.replace(/\\/g, '/'), scrimmageIndexAbs.replace(/\\/g, '/'))
+    : null;
 
   const html = renderConceptShowcaseHtml({
     title,
@@ -1787,6 +1803,7 @@ export function buildConceptShowcase({
     preliminaryHref: resolvedPrelimHref,
     preliminarySummary: resolvedPrelimSummary,
     rulesHref,
+    scrimmageHref,
     kickoffState,
     hasReplays,
   });
