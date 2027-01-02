@@ -27,6 +27,7 @@ const HUB_STYLE = `
 .hub-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:16px;margin-top:1rem}
 .hub-card{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--navy);border-radius:4px;padding:16px 18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 2px 10px rgba(15,36,71,.05)}
 .hub-card[data-phase="concept"]{border-top-color:var(--blue)}
+.hub-card[data-phase="rules"]{border-top-color:#3b6b94}
 .hub-card[data-phase="preliminary"]{border-top-color:var(--accent)}
 .hub-card[data-phase="detailed"]{border-top-color:var(--good)}
 .hub-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
@@ -192,6 +193,34 @@ function findActiveDetailedHandoffs(projectRoot, siteAbs) {
       ])
     : null;
   return {detailedPrelimHandoff};
+}
+
+function inspectRulesPhase(siteAbs) {
+  const indexAbs = path.join(siteAbs, 'rules', 'index.html');
+  if (!existsSync(indexAbs)) return null;
+  const modelDoc = safeReadJson(path.join(siteAbs, 'rules', 'rules-model.json'))?.doc ?? null;
+  const year = modelDoc?.game?.year ?? modelDoc?.season ?? null;
+  const docsN = Array.isArray(modelDoc?.documents) ? modelDoc.documents.length : 0;
+  const entryCount = modelDoc?.counts
+    ? Object.entries(modelDoc.counts)
+        .filter(([k]) => !['documents', 'sources'].includes(k))
+        .reduce((acc, [, v]) => acc + (Number.isFinite(Number(v)) ? Number(v) : 0), 0)
+    : null;
+  const summary = modelDoc
+    ? `${entryCount ?? 'Structured'} rule entries across ${docsN} official document${docsN === 1 ? '' : 's'} with verbatim quotes and outbound PDF links.`
+    : 'Searchable model-native official rules reference with deep links and PDF citations.';
+  return {
+    id: 'rules',
+    label: 'Game Rules',
+    title: 'Game Rules Browser',
+    href: 'rules/index.html',
+    present: true,
+    version: year ? String(year) : 'Rules',
+    status: 'effective',
+    statusLabel: 'OFFICIAL',
+    syncState: 'Standalone',
+    summary,
+  };
 }
 
 function inspectConceptPhase(projectRoot, siteAbs, returns, conceptHandoff) {
@@ -507,6 +536,7 @@ export function buildProjectHub({
   const returns = loadReturns(rootAbs);
 
   const phases = [
+    inspectRulesPhase(siteAbs),
     inspectConceptPhase(rootAbs, siteAbs, returns, conceptHandoff),
     inspectPreliminaryPhase(rootAbs, siteAbs, returns, conceptHandoff, prelimHandoff, prelimConceptHandoff),
     inspectDetailedPhase(rootAbs, siteAbs, returns, prelimHandoff, detailedPrelimHandoff),

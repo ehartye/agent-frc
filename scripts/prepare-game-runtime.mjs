@@ -389,3 +389,143 @@ export function prepareGameRuntime({root, python = 'python', kernelRef, seasons 
     }
   });
 }
+
+// Ensure a requested season pack is installed in the prepared game runtime.
+// Calls installSeasonPacks at most once when the runtime is healthy and the season is absent.
+export function ensureSeasonInstalled({
+  root,
+  season,
+  kernelRef,
+  execRunner = exec,
+  runtimeResolver = resolveGameRuntime,
+  installer = installSeasonPacks,
+} = {}) {
+  const wanted = typeof season === 'string' ? season.trim() : '';
+  const runtimeRoot = gameRuntimeRoot(root);
+  const rt = runtimeResolver({root: runtimeRoot});
+  if (!wanted) return {runtime: rt, installed: false};
+  if (!SEASON_ID.test(wanted) || wanted.includes('..')) {
+    throw Error(`Invalid season pack ID ${JSON.stringify(wanted)}; use letters, digits, dots, hyphens or underscores.`);
+  }
+  if (Array.isArray(rt?.seasons) && rt.seasons.includes(wanted)) {
+    return {runtime: rt, installed: false};
+  }
+  installer({
+    root: runtimeRoot,
+    seasons: [wanted],
+    ...(kernelRef !== undefined ? {kernelRef} : {}),
+    execRunner,
+    runtimeResolver,
+  });
+  const refreshed = runtimeResolver({root: runtimeRoot});
+  if (!Array.isArray(refreshed?.seasons) || !refreshed.seasons.includes(wanted)) {
+    throw new GameRuntimeError(
+      'missing-season',
+      `Season pack ${JSON.stringify(wanted)} could not be installed into ${runtimeRoot}. Available: ${(refreshed?.seasons ?? []).join(', ') || 'none'}.`,
+    );
+  }
+  return {runtime: refreshed, installed: true};
+}
+
+export function inferSeasonFromArgs(args = [], {cwd = process.cwd()} = {}) {
+  const readSeasonField = filePath => {
+    try {
+      const abs = path.resolve(cwd, filePath);
+      if (!existsSync(abs)) return null;
+      const doc = JSON.parse(readFileSync(abs, 'utf8').replace(/^\uFEFF/, ''));
+      const candidate = doc?.season ?? doc?.game?.season ?? doc?.rules?.season ?? null;
+      if (candidate !== null && candidate !== undefined) {
+        const str = String(candidate).trim();
+        if (SEASON_ID.test(str) && !str.includes('..')) return str;
+      }
+    } catch {
+      // Ignore unreadable or non-JSON arguments.
+    }
+    return null;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--season' && i + 1 < args.length) {
+      const val = String(args[i + 1] ?? '').trim();
+      if (SEASON_ID.test(val) && !val.includes('..')) return val;
+    } else if (arg.startsWith('--season=')) {
+      const val = arg.slice('--season='.length).trim();
+      if (SEASON_ID.test(val) && !val.includes('..')) return val;
+    } else if ((arg === '--from-kickoff' || arg === '--game-selection') && i + 1 < args.length) {
+      const found = readSeasonField(args[i + 1]);
+      if (found) return found;
+    }
+  }
+  for (const arg of args) {
+    if (typeof arg === 'string' && !arg.startsWith('-') && arg.endsWith('.json')) {
+      const found = readSeasonField(arg);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+export function extractMissingSeasonFromStderr(stderr) {
+  const text = String(stderr ?? '');
+  const m = /no season ['"]?([A-Za-z0-9][A-Za-z0-9._-]{0,31})['"]? is installed/i.exec(text)
+    || /season ['"]?([A-Za-z0-9][A-Za-z0-9._-]{0,31})['"]? is (?:unavailable|not installed)/i.exec(text);
+  return m && !m[1].includes('..') ? m[1] : null;
+}
+
+export function runKernelPythonWithAutoSeason({
+  exe,
+  scriptPath,
+  forwardedArgs = [],
+  gameRuntime,
+  env = process.env,
+  cwd = process.cwd(),
+  spawn = spawnSync,
+  runtimeResolver = resolveGameRuntime,
+  installer = installSeasonPacks,
+  allowAutoInstall = true,
+} = {}) {
+  const runtimeRoot = gameRuntime ?? env?.FRC_GAME_RUNTIME;
+  let effectiveExe = exe;
+  let attemptedSeason = null;
+  if (allowAutoInstall) {
+    const inferred = inferSeasonFromArgs(forwardedArgs, {cwd});
+    if (inferred) {
+      try {
+        const {runtime} = ensureSeasonInstalled({
+          root: runtimeRoot,
+          season: inferred,
+          runtimeResolver,
+          installer,
+        });
+        attemptedSeason = inferred;
+        if (runtime?.python) effectiveExe = runtime.python;
+      } catch (err) {
+        if (!(err instanceof GameRuntimeError && err.code === 'missing-runtime')) {
+          // Leave final failure handling to the subprocess unless install explicitly failed with a season error.
+          if (err instanceof GameRuntimeError && err.code === 'missing-season') {
+            return {status: 2, stdout: '', stderr: err.message + '\n', error: null};
+          }
+        }
+      }
+    }
+  }
+  let res = spawn(effectiveExe, ['-B', scriptPath, ...forwardedArgs], {cwd, encoding: 'utf8', env, windowsHide: true});
+  if (allowAutoInstall && res && res.status !== 0 && !res.error) {
+    const missing = extractMissingSeasonFromStderr(res.stderr);
+    if (missing && missing !== attemptedSeason) {
+      try {
+        const {runtime} = ensureSeasonInstalled({
+          root: runtimeRoot,
+          season: missing,
+          runtimeResolver,
+          installer,
+        });
+        if (runtime?.python) effectiveExe = runtime.python;
+        res = spawn(effectiveExe, ['-B', scriptPath, ...forwardedArgs], {cwd, encoding: 'utf8', env, windowsHide: true});
+      } catch {
+        // Return original subprocess failure if auto-install cannot complete.
+      }
+    }
+  }
+  return res;
+}

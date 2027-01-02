@@ -5,6 +5,7 @@ export const stages = [
     skills: ['frc-season', 'frc-project-setup', 'frc-test-strategy', 'frc-project-ci', 'frc-setup', 'frc-compendium'],
     docs: [
       ['Select a kernel game at Kickoff', 'docs/project-rules-model.md'],
+      ['Build the model-native Game Rules Browser (rules:showcase)', 'scripts/rules-showcase.mjs'],
       ['Open the native rules and source edition', 'skills/frc-season/references/season-documents.md'],
       ['Scan every pushed branch for machine paths and credentials', 'docs/project-ci.md#the-path-and-secret-scan'],
       ['Write the CI a project owns, and audit the project for use of the plugin', 'docs/project-ci.md#audit-the-project-for-use-of-the-plugin'],

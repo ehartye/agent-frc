@@ -14,6 +14,17 @@ export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({
   "'": '&#39;',
 }[c]));
 
+// Render a rule identifier as a clickable deep link into the Game Rules Browser when rulesHref is available.
+export function formatRuleIdLink(ruleId, {rulesHref = null, className = 'rule-ref-link', title = null} = {}) {
+  const id = String(ruleId ?? '').trim();
+  if (!id) return '';
+  const safeClass = esc(className || 'rule-ref-link');
+  const titleAttr = title ? ` title="${esc(title)}"` : '';
+  if (!rulesHref) return `<span class="${safeClass}"${titleAttr}>${esc(id)}</span>`;
+  const cleanHref = String(rulesHref).split('#')[0];
+  return `<a class="${safeClass}" href="${esc(`${cleanHref}#${encodeURIComponent(id)}`)}" data-rule-ref="${esc(id)}"${titleAttr}>${esc(id)}</a>`;
+}
+
 export const PIT_BASE_CSS = `:root{
   --ink:#13263e;--muted:#4c6278;--paper:#f2f6f9;--card:#ffffff;--line:#c2d1dc;
   --navy:#0f2447;--rail-bg:rgba(15,36,71,.96);--subnav-bg:#e8eff6;

@@ -4,7 +4,8 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { extractGameRuntimeArg, resolveKernelCliPython, withPythonImportHint } from './game-runtime.mjs';
+import { extractGameRuntimeArg, resolveGameRuntime, resolveKernelCliPython, withPythonImportHint } from './game-runtime.mjs';
+import { installSeasonPacks, runKernelPythonWithAutoSeason } from './prepare-game-runtime.mjs';
 import { analyzeWindow } from './kickoff-window.mjs';
 
 const PY_SCRIPT = fileURLToPath(new URL('./proposal_check.py', import.meta.url));
@@ -16,10 +17,30 @@ export function checkWindowProposals(windows = []) {
   }));
 }
 
-export function runProposalCheck(args, { python, gameRuntime, env = process.env } = {}) {
+export function runProposalCheck(args, {
+  python,
+  gameRuntime,
+  env = process.env,
+  cwd = process.cwd(),
+  spawn = spawnSync,
+  runtimeResolver = resolveGameRuntime,
+  installer = installSeasonPacks,
+} = {}) {
   const { gameRuntime: cliRuntime, forwardedArgs } = extractGameRuntimeArg(args);
-  const exe = resolveKernelCliPython({ python, gameRuntime: gameRuntime ?? cliRuntime, env });
-  const res = spawnSync(exe, ['-B', PY_SCRIPT, ...forwardedArgs], { encoding: 'utf8', env, windowsHide: true });
+  const chosenRuntime = gameRuntime ?? cliRuntime;
+  const exe = resolveKernelCliPython({ python, gameRuntime: chosenRuntime, env, runtimeResolver });
+  const res = runKernelPythonWithAutoSeason({
+    exe,
+    scriptPath: PY_SCRIPT,
+    forwardedArgs,
+    gameRuntime: chosenRuntime,
+    env,
+    cwd,
+    spawn,
+    runtimeResolver,
+    installer,
+    allowAutoInstall: !python,
+  });
   return withPythonImportHint(res, exe);
 }
 

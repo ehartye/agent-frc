@@ -33,3 +33,15 @@ Deliver a dated decision table with claim, authority, applicability and unresolv
 No hardware operation or deployment is authorized by this skill. Do not infer physical safety, CAD validity or model effectiveness from static review or passing software fixtures. Source/file/dependency licenses must be checked before copying.
 
 Use the [native game selection](../../docs/project-rules-model.md) before selecting components. Link each restriction to its governing edition, locator, applicability and open interpretation.
+
+## Generate the Game Rules Browser
+
+Build a searchable, model-native HTML reference (`docs/rules/index.html` + `docs/rules/rules-model.json`) directly from the selected season pack without embedding or redistributing PDFs:
+
+```sh
+npm run rules:showcase -- --season <ID> --out docs/rules
+# or from kickoff/game-selection.json:
+npm run rules:showcase -- --from-kickoff kickoff/game-selection.json --out docs/rules
+```
+
+The browser provides instant search (`/` shortcut, `?q=` URL sync), deep-link hashes (`#<rule-id>`), section tabs (`Overview & Clock`, `Scoring & RPs`, `Robot Limits`, `Match Rules & Fouls`, `Field & Pieces`, `Open Notes`), collapsible verbatim quote drawers, and outbound official PDF page links (`<url>#page=N`). Missing season packs auto-install once against a healthy prepared runtime. `npm run project:hub` adds the **Game Rules** tab to the persistent top phase switcher whenever `docs/rules/index.html` exists.
