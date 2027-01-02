@@ -157,7 +157,7 @@ const SCRIMMAGE_CSS = `
 .scr-table tr.is-infeasible{background:#fdf6f5}
 .scr-table tr[hidden]{display:none!important}
 .scr-nick{font:700 .96rem var(--body);color:var(--navy)}
-.scr-bot-id{font:500 .72rem var(--mono);color:var(--muted);word-break:break-all}
+.scr-bot-id{font:500 .72rem var(--mono);color:var(--muted);overflow-wrap:anywhere}
 .scr-team-line{font:600 .86rem var(--body);color:var(--ink)}
 .scr-meta-pills{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;align-items:center}
 .scr-sha{font:500 .67rem var(--mono);padding:1px 5px;border-radius:3px;background:#edf3f8;border:1px solid #cfdde8;color:#27425d}
@@ -572,7 +572,8 @@ export function writeNamespacedEntry(entry, outAbs, usedSlugs) {
 
   const cloned = structuredClone(entry.conceptDoc);
   cloned.id = namespacedId;
-  if (entry.nickname) cloned.nickname = entry.nickname;
+  // Strip optional UI-only nickname before writing concept@1 JSON so kernel robot-limit checks accept it cleanly.
+  delete cloned.nickname;
   validateConceptBot(cloned);
 
   const conceptText = JSON.stringify(cloned, null, 2) + '\n';
@@ -970,7 +971,7 @@ export function linkFieldGlbInManifest(replayDir, projectRoot, siteAbs) {
   return found.href;
 }
 
-function buildScrimmageFinalsScenario(hostScenarioPath, matchup, outAbs) {
+export function buildScrimmageFinalsScenario(hostScenarioPath, matchup, outAbs) {
   const cfg = decodeJson(readFileSync(hostScenarioPath));
   const finalsPath = path.join(outAbs, 'scrimmage-finals.json');
   const scenarioDir = path.dirname(hostScenarioPath);
@@ -983,6 +984,8 @@ function buildScrimmageFinalsScenario(hostScenarioPath, matchup, outAbs) {
   if (cfg.seasonSnapshot) cfg.seasonSnapshot = rebasePath(cfg.seasonSnapshot);
   if (cfg.fieldGeometryDir) cfg.fieldGeometryDir = rebasePath(cfg.fieldGeometryDir);
   if (cfg.fieldCadMap) cfg.fieldCadMap = rebasePath(cfg.fieldCadMap);
+  if (typeof cfg.corridorGraph === 'string') cfg.corridorGraph = rebasePath(cfg.corridorGraph);
+  if (typeof cfg.customBehaviorsDir === 'string') cfg.customBehaviorsDir = rebasePath(cfg.customBehaviorsDir);
   cfg.id = 'scrimmage-finals';
 
   const robots = Array.isArray(cfg.robots) ? structuredClone(cfg.robots) : [];
@@ -1002,6 +1005,9 @@ function buildScrimmageFinalsScenario(hostScenarioPath, matchup, outAbs) {
   for (const r of robots) {
     if (r?.bot) r.bot = rebasePath(r.bot);
     if (r?.behavior) r.behavior = rebasePath(r.behavior);
+    if (typeof r?.driver === 'string' && (r.driver.endsWith('.json') || r.driver.includes('/') || r.driver.includes('\\'))) {
+      r.driver = rebasePath(r.driver);
+    }
   }
   assignSide('BLUE', matchup.blue);
   assignSide('RED', matchup.red);
@@ -1206,7 +1212,7 @@ export function renderScrimmageShowcaseHtml(results, {
     const legality = r.feasible
       ? renderPill(r.checked ? 'Legal' : 'Unchecked', r.checked ? 'approved' : 'upcoming')
       : `${renderPill('Infeasible', 'stale')}${r.failedFindings?.length ? `<div class="scr-finding">${esc(r.failedFindings.slice(0, 2).join('; '))}</div>` : ''}`;
-    const action = replay?.available
+    const action = r.feasible && replay?.available
       ? `<a class="scr-watch-btn is-secondary" style="padding:4px 8px;font-size:.76rem;background:var(--navy);color:#fff;border-color:var(--navy)" href="${esc(replay.href)}" data-showdown-title="${esc(`${title} — 3v3 Showdown (${replay.mode})`)}">Showdown 3D</a>`
       : '<span class="muted">—</span>';
     return `<tr class="${r.feasible ? '' : 'is-infeasible'}" data-feasible="${r.feasible ? '1' : '0'}" data-stage="${stageKey}" data-search="${esc(searchBlob)}">

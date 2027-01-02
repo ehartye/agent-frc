@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
+  buildScrimmageFinalsScenario,
   linkFieldGlbInManifest,
   mergeShardedStudyResults,
   parseBotSpec,
@@ -419,11 +420,13 @@ test('multi-branch git scrimmage namespaces colliding IDs, applies bot-nicknames
   assert.ok(ids.includes('pod-beta--starter-bot'));
   assert.ok(ids.includes('pod-gamma--starter-bot'));
 
-  // Verify different speeds preserved in cloned bot files
+  // Verify different speeds preserved and UI-only nickname stripped from cloned concept@1 files (kernel compat)
   const alphaDoc = JSON.parse(readFileSync(path.join(out.outDir, 'bots', 'pod-alpha--starter-bot.json'), 'utf8'));
   const betaDoc = JSON.parse(readFileSync(path.join(out.outDir, 'bots', 'pod-beta--starter-bot.json'), 'utf8'));
   assert.equal(alphaDoc.id, 'pod-alpha--starter-bot');
   assert.equal(betaDoc.id, 'pod-beta--starter-bot');
+  assert.equal(alphaDoc.nickname, undefined);
+  assert.equal(betaDoc.nickname, undefined);
   assert.equal(alphaDoc.drive.topSpeed.value, 155);
   assert.equal(betaDoc.drive.topSpeed.value, 195);
 
@@ -580,6 +583,38 @@ test('showdown matchup supports equitable fill (2-5), top-3 vs next-3 (>= 6), ex
   });
   assert.equal(html.includes('<script>alert(1)</script>'), false);
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+});
+
+test('buildScrimmageFinalsScenario rebases corridorGraph, driver paths, and assigns 3v3 slots', t => {
+  // Catches missing relative path rebasing in scrimmage-finals.json when written into kickoff/scrimmage/.
+  const root = makeTempDir(t, 'scr-finals-');
+  const kickoff = path.join(root, 'kickoff');
+  const outAbs = path.join(kickoff, 'scrimmage');
+  mkdirSync(outAbs, {recursive: true});
+  const hostScen = path.join(kickoff, 'scenario.json');
+  writeJson(hostScen, {
+    id: 'host',
+    season: '9999',
+    corridorGraph: 'corridor-graph.json',
+    customBehaviorsDir: 'custom_behaviors',
+    robots: [
+      {id: 'B1', alliance: 'BLUE', slot: 1, bot: 'b.json', behavior: 'h.json', driver: 'drivers/d1.json'},
+      {id: 'R1', alliance: 'RED', slot: 1, bot: 'b.json', behavior: 'h.json', driver: 'veteran'},
+    ],
+  });
+  const botA = path.join(outAbs, 'bots', 'a--bot.json');
+  const botB = path.join(outAbs, 'bots', 'b--bot.json');
+  const finalsPath = buildScrimmageFinalsScenario(hostScen, {
+    blue: [{conceptFile: botA}],
+    red: [{conceptFile: botB}],
+  }, outAbs);
+  const finals = JSON.parse(readFileSync(finalsPath, 'utf8'));
+  assert.equal(finals.corridorGraph, '../corridor-graph.json');
+  assert.equal(finals.customBehaviorsDir, '../custom_behaviors');
+  assert.equal(finals.robots[0].bot, 'bots/a--bot.json');
+  assert.equal(finals.robots[0].driver, '../drivers/d1.json');
+  assert.equal(finals.robots[1].bot, 'bots/b--bot.json');
+  assert.equal(finals.robots[1].driver, 'veteran');
 });
 
 test('CLI failing controls refuse < 2 entries and unknown git refs cleanly without stack traces', t => {
