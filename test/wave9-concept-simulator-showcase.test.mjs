@@ -221,8 +221,8 @@ test('WP3: buildConceptShowcase excludes partner-only bots when --study is suppl
     const htmlWithStudy = readFileSync(withStudy.indexPath, 'utf8');
     assert.match(htmlWithStudy, /data-candidate="alpha"/);
     assert.match(htmlWithStudy, /data-candidate="beta"/);
-    assert.match(htmlWithStudy, /<h3>Alpha Shooter<\/h3>/);
-    assert.match(htmlWithStudy, /<h3>Beta Placer<\/h3>/);
+    assert.match(htmlWithStudy, /<h3>Alpha Shooter(?:<span class="bot-nickname-badge[^"]*"[^>]*><\/span>)?<\/h3>/);
+    assert.match(htmlWithStudy, /<h3>Beta Placer(?:<span class="bot-nickname-badge[^"]*"[^>]*><\/span>)?<\/h3>/);
     assert.doesNotMatch(htmlWithStudy, /data-candidate="partner-def"/);
     assert.doesNotMatch(htmlWithStudy, /data-candidate="opp-1"/);
 
