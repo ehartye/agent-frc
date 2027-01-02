@@ -53,15 +53,20 @@ Model how one robot completes each scoring, banking, or endgame routine as a clo
    - Run `node "<plugin>/scripts/concept-rehearsal.mjs" isolate --scenario <file> --mode physics3d --bot B1 --strict-qc --text` (and pack 3D replays for student inspection).
    - Confirm zero `robot_path_oscillation` (no frequent back-and-forth movement or uncommanded `>125°` moving reversals), zero `launcher_self_obstruction` (`selfHitCount === 0`), `peakPitchDeg < 35°`, serial port cadence, intended corridor lane and climb docking, and valid same-alliance human-player inward facing (`summary.matchQc.humanPlayers`, `minInwardFacingDot >= 0.25`).
    - Whenever actual 3D scores diverge from `expectedSolo` or fail QC without a verified physical explanation, fix the scenario, corridor graph, or behavior hysteresis and re-run until `allChecksPassed === true`.
-4. **Verify deterministic diminishing-returns narratives and compare whole-match routine combinations (`kickoff/motion-narratives.json`):**
+4. **Discover whole-match routine combinations (`kickoff:combine-routines`), verify narratives, and write `kickoff/motion-narratives.json`:**
    ```sh
+   npm run kickoff:combine-routines -- \
+     --motion-scope kickoff/motion-scope.json \
+     --scenario kickoff/scenario.json \
+     --replays docs/concept/replays \
+     --out kickoff/cp2-routine-combinations.json
    npm run kickoff:checkpoint -- narratives \
      --motion-scope kickoff/motion-scope.json \
      --studies kickoff/cp2-studies.json \
      --combinations kickoff/cp2-routine-combinations.json \
      --out kickoff/motion-narratives.json
    ```
-   Every claimed `thresholdValue` is checked programmatically against the actual swept bracket containing `kneeValue`. Passing `--combinations` adds the whole-match 1-robot routine combinations table (`Auto / Open / Closed / Endgame` schedule, proportional `.cp-tbar` `timeBuckets` clock bar, leading bottleneck, and 3D replay link whose `#phases` and dynamic `#credit-windows` playhead blocks scale 1:1 with elapsed match seconds) right above the Archetype Roster.
+   `kickoff:combine-routines` enumerates distinct 1-robot capability and schedule combinations (piece-set subsets, low-reach vs. full-elevation `scoringTargets`, scoring-only vs. bank/ferry, low-clearance vs. tall envelope, crossed with `no-climb` and each analyzed endgame climb tier), synthesizes valid `concept@1` bots + `role-policy@1` behaviors under `<kickoff-dir>/combo-candidates/`, screens feasible combinations in parallel Tier-1 `kinematic` (`screenedCombinations[]`), and confirms all Pareto-undominated combinations plus top picks up to `--top-k` (default `4`, cap `6`) in Stage 2 (`combinations[]`, Tier-2 `physics3d` when MuJoCo is available and `--confirm-mode` is not `kinematic`, packing `cp2-combo-*` replays without touching non-`cp2-combo-*` runs). Never mix Tier-1 `kinematic` and Tier-2 `physics3d` points. When `motion-scope.json` has `>= 2` non-auto `analyze` motions (non-`--exploratory`), `kickoff:checkpoint narratives` refuses (exit `2`) unless `cp2-routine-combinations.json` has `autoDiscovered: true` (or `--allow-manual-combinations "<reason>"` is recorded). Every claimed `thresholdValue` is verified programmatically against the swept bracket containing `kneeValue`.
 5. **Present 4–6 Archetype Cards, run optional historical archetype search, apply `--tweak` edits, and record CP2 approval:**
    - Optionally run `node scripts/archetype-search.mjs --from-kickoff <kickoff-dir> --before <YYYY> --proposals <kickoff-dir>/cp2-archetypes.json --grades A,B,C` from the installed plugin root ([whole-robot archetype search](../../docs/archetype-search.md)) before finalizing `cp2-archetypes.json` to ground contrasting 4-slot morphological families and flag `"split_across_robots"` co-packaging gaps around resolved CP2 knees. Check `shape_fallback_used`, keep `spec_only` / `cad_component_only` bounds separate from reported operation, keep raw citations private (never copy team names into `kickoff/archetype-approval.json`), and continue from first principles on `status: "gap"`.
    - Pair a calibrated reference concept bot (`swerve` by default; `differential`/`tank` or `mecanum` when a team or historical archetype calls for it, noting any `drivetrainAdvisories[]` and using `--drive-type` when seeding casts with `seed_cast.py`), composable behavior, and driver tier into 4–6 contrasting Hardware + Behavior + Driver Archetype Cards citing verified `kneeCitations` and 3D replays (`?run=<replayRunId>`).

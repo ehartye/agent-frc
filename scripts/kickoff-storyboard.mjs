@@ -1126,12 +1126,17 @@ function renderCp2Section(state, {hasReplays, replayHrefPrefix, allRuns = [], is
             <td style="white-space:nowrap">${replayHtml}</td>
           </tr>`;
         }).join('\n');
+        const comboDisc = motionNarratives?.routineCombinationDiscovery;
+        const comboAutoPill = comboDisc?.autoDiscovered === true
+          ? `<span class="cp-pill cp-pill--approved" data-auto-discovered="cp2">Auto-discovered · ${esc(comboDisc.enumeratedCount ?? combos.length)} enum · ${esc(comboDisc.feasibleCount ?? combos.length)} feasible · ${esc(comboDisc.confirmedCount ?? combos.length)} confirmed</span>`
+          : '';
         return `<div class="cp-combo-block" data-checkpoint="cp2" id="cp2-routine-combinations" data-cp-subnav="Combinations (${combos.length})">
           <div class="cp-card-top">
             <div>
               <p class="eyebrow" style="margin-bottom:2px">Whole-Match 1-Robot Playbooks</p>
               <h3>Routine Combinations Comparison (${combos.length})</h3>
             </div>
+            ${comboAutoPill ? `<div class="cp-tags" style="align-items:center">${comboAutoPill}</div>` : ''}
           </div>
           <p class="muted" style="margin:.35rem 0 0;font-size:.88rem">How individual CP1 circuits combine on one robot across the match clock (Auto → Open/Primary → Closed/Fallback → Endgame) before 6-robot alliance meta.</p>
           <div class="cp-tbar-legend" aria-hidden="true">
@@ -1200,7 +1205,8 @@ export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 
           ? '<span class="cp-pill cp-pill--exploratory">UNSETTLED</span>'
           : '<span class="muted">—</span>';
       const roleClassHtml = row.roleClass ? `<span class="cp-tag">${esc(row.roleClass)}</span>` : '<span class="muted">—</span>';
-      const allianceHtml = `<strong>${esc(row.name || row.role || row.id)}</strong>${row.name && row.id && row.name !== row.id ? `<br><small class="muted"><code>${esc(row.id)}</code></small>` : ''}`;
+      const autoRowPill = row.autoDiscovered === true ? ' <span class="cp-pill cp-pill--approved" data-auto-discovered="cp3a-row">Auto-discovered</span>' : '';
+      const allianceHtml = `<strong>${esc(row.name || row.role || row.id)}</strong>${autoRowPill}${row.name && row.id && row.name !== row.id ? `<br><small class="muted"><code>${esc(row.id)}</code></small>` : ''}`;
       if (!hasExtended) {
         return `<tr>
           <td>#${esc(row.rank ?? idx + 1)}</td>
@@ -1278,8 +1284,16 @@ export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 
           </div>`;
         }).join('\n')}</div>`
       : '';
+    const metaAutoDisc = metaReport?.autoCombinationDiscovery;
+    const metaAutoPill = metaAutoDisc?.enabled === true
+      ? `<span class="cp-pill cp-pill--approved" data-auto-discovered="cp3a">Auto-discovered · ${esc(metaAutoDisc.screenedCombinationsCount ?? 0)}/${esc(metaAutoDisc.totalMultisetCombinations ?? 0)} combos screened</span>`
+      : '';
+    const metaTitle = esc(pr.title || pr.name || pr.id || pr.pressure || 'Pressure scenario');
+    const metaHeadHtml = metaAutoPill
+      ? `<div class="cp-card-top" style="margin-bottom:6px"><h3 style="margin:0">${metaTitle}</h3><div class="cp-tags" style="align-items:center">${metaAutoPill}</div></div>`
+      : `<h3 style="margin-bottom:6px">${metaTitle}</h3>`;
     return `<article class="cp-meta-card" data-checkpoint="cp3a" data-param="${esc(pr.id || pr.name || pr.pressure || '')}">
-      <h3 style="margin-bottom:6px">${esc(pr.title || pr.name || pr.id || pr.pressure || 'Pressure scenario')}</h3>
+      ${metaHeadHtml}
       <div style="overflow-x:auto">
         <table class="opp-table">
           <thead>${headHtml}</thead>
@@ -1335,6 +1349,10 @@ export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 
     </article>`;
   }).join('\n');
 
+  const poolCov = candidatePool?.combinationCoverage ?? morphologicalCoverage?.combinationCoverage ?? null;
+  const poolAutoPill = poolCov && Array.isArray(poolCov.requiredSignatures) && poolCov.requiredSignatures.length
+    ? `<span class="cp-pill ${poolCov.allCovered ? 'cp-pill--approved' : 'cp-pill--exploratory'}" data-auto-discovered="cp3b">Auto-discovered · ${esc((poolCov.coveredSignatures || []).length)}/${esc(poolCov.requiredSignatures.length)} Pareto combos covered</span>`
+    : '';
   const poolHtml = candidatePool
     ? `<div id="cp3b-pool" data-cp-subnav="Candidate Pool (${(candidatePool.candidates || []).length})" data-checkpoint="cp3b" style="margin-top:1.2rem">
         <div class="cp-section-head" style="margin-bottom:.4rem">
@@ -1343,6 +1361,7 @@ export function renderCp3Section(state, {hasReplays = false, replayHrefPrefix = 
             <h3>Candidate Concept Pool (${(candidatePool.candidates || []).length})</h3>
           </div>
           <div class="cp-tags" style="align-items:center">
+            ${poolAutoPill}
             <span class="${pillClass(cp3b.status)}">${esc(cp3b.label)}</span>
             ${cp3b.sha256 ? `<span class="cp-hash">sha256:${esc(shortHash(cp3b.sha256))}</span>` : ''}
           </div>

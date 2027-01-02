@@ -47,6 +47,8 @@ export function buildRoleSelection({
   archetypesFile = null,
   fallbackRole = null,
   patternNarrative = null,
+  requireAutoCombinations = false,
+  allowManualAlliances = null,
 } = {}) {
   if (!role || typeof role !== 'string' || !role.trim()) {
     throw Error('Supply --role <id> naming the chosen match role.');
@@ -59,9 +61,36 @@ export function buildRoleSelection({
   }
   const actor = resolveRoleActor({actorKind, who, exploratory});
   const outDir = path.dirname(path.resolve(outPath));
+  let manualAlliancesOverride = null;
+  const cleanOverride = typeof allowManualAlliances === 'string' ? allowManualAlliances.trim() : '';
   const evidence = evidenceFiles.map(file => {
     const abs = path.resolve(file);
     const bytes = readFileSync(abs);
+    if (requireAutoCombinations && !exploratory && !provisional) {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
+      } catch {
+        parsed = null;
+      }
+      const isMetaReport = Boolean(
+        parsed && typeof parsed === 'object' && (
+          parsed.schema === 'agent-frc/meta-discovery-report@1' ||
+          Array.isArray(parsed.leaderboard) ||
+          Array.isArray(parsed.pressures)
+        ),
+      );
+      if (isMetaReport && parsed.autoCombinationDiscovery?.enabled !== true) {
+        if (!cleanOverride) {
+          throw Error(
+            `Meta discovery report "${path.basename(abs)}" does not have autoCombinationDiscovery.enabled === true. ` +
+            'Re-run meta:discover with --archetypes (without --no-auto-combinations) to screen all C(A+R-1, R) combinations, ' +
+            'or pass --allow-manual-alliances "<reason>" to explicitly override.',
+          );
+        }
+        manualAlliancesOverride = {reason: cleanOverride, recordedAt: new Date().toISOString()};
+      }
+    }
     return {
       file: posix(path.relative(outDir, abs)),
       sha256: sha256(bytes),
@@ -91,6 +120,7 @@ export function buildRoleSelection({
     ...(upstreamArchetypeApproval ? {upstreamArchetypeApproval} : {}),
     ...(fallbackRole && String(fallbackRole).trim() ? {fallbackRole: String(fallbackRole).trim()} : {}),
     ...(patternNarrative && String(patternNarrative).trim() ? {patternNarrative: String(patternNarrative).trim()} : {}),
+    ...(manualAlliancesOverride ? {manualAlliancesOverride} : {}),
     ...(season ? {season: String(season)} : {}),
     rationale: rationale.trim(),
     evidence,
@@ -124,6 +154,7 @@ function parseArgs(argv) {
     else if (a === '--archetypes') opts.archetypesFile = argv[++i];
     else if (a === '--fallback-role') opts.fallbackRole = argv[++i];
     else if (a === '--pattern-narrative') opts.patternNarrative = argv[++i];
+    else if (a === '--allow-manual-alliances') opts.allowManualAlliances = argv[++i];
     else throw Error('Unknown argument: ' + a);
   }
   return opts;
@@ -131,14 +162,15 @@ function parseArgs(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const usage =
-    'Usage: node scripts/role-select.mjs --role <id> --rationale "<why>" --evidence <file> [--evidence <file>...] [--title "<title>"] [--season <id>] [--recorded-by "<who>"] [--actor-kind students|mentor|agent-exploratory] [--who "<name>"] [--archetypes <file>] [--fallback-role <id>] [--pattern-narrative "<text>"] [--provisional] [--exploratory] [--out kickoff/role-selection.json]';
+    'Usage: node scripts/role-select.mjs --role <id> --rationale "<why>" --evidence <file> [--evidence <file>...] [--title "<title>"] [--season <id>] [--recorded-by "<who>"] [--actor-kind students|mentor|agent-exploratory] [--who "<name>"] [--archetypes <file>] [--fallback-role <id>] [--pattern-narrative "<text>"] [--allow-manual-alliances "<reason>"] [--provisional] [--exploratory] [--out kickoff/role-selection.json]';
   try {
     const opts = parseArgs(process.argv.slice(2));
     if (opts.help) {
       console.log(usage);
       process.exitCode = 0;
     } else {
-      const {outPath, document} = writeRoleSelection(opts);
+      const requireAuto = Boolean(opts.archetypesFile && !opts.exploratory && !opts.provisional);
+      const {outPath, document} = writeRoleSelection({...opts, requireAutoCombinations: requireAuto});
       console.log(JSON.stringify({outPath, role: document.role, status: document.status, evidenceCount: document.evidence.length}, null, 2));
     }
   } catch (error) {

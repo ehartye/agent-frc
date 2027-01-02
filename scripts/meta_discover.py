@@ -14,6 +14,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import copy
 import hashlib
 import importlib.util
+import itertools
 import json
 import math
 import os
@@ -330,6 +331,7 @@ def analyze_payoff_matrix(
             "name": info.get("name", aid),
             "authors": info.get("authors", []),
             "basis": info.get("basis", ""),
+            **({"autoDiscovered": True} if info.get("autoDiscovered") is True else {}),
             "nashWeight": nash[i],
             "meanMargin": round(mean_m, 2),
             **({"meanMatchPoints": round(float(mean_pts_by_id[aid]), 2)} if (mean_pts_by_id and aid in mean_pts_by_id and math.isfinite(float(mean_pts_by_id[aid]))) else {}),
@@ -389,7 +391,313 @@ def analyze_payoff_matrix(
     }
 
 
-def discover_alliance_files(alliances_dir: Path | None, explicit: list[Path]) -> list[tuple[str, Path, dict[str, Any]]]:
+def _robots_per_alliance(scenario_path: Path, entries: list[tuple[str, Path, dict[str, Any]]]) -> int:
+    try:
+        sc_doc = json.loads(scenario_path.read_text(encoding="utf-8"))
+        robots = sc_doc.get("robots") or ()
+        blue_cnt = sum(1 for r in robots if isinstance(r, dict) and str(r.get("alliance") or "").upper() == "BLUE")
+        red_cnt = sum(1 for r in robots if isinstance(r, dict) and str(r.get("alliance") or "").upper() == "RED")
+        if blue_cnt >= 1:
+            return blue_cnt
+        if red_cnt >= 1:
+            return red_cnt
+    except (OSError, json.JSONDecodeError):
+        pass
+    for _, _, doc in entries:
+        mems = doc.get("members") or ()
+        if len(mems) >= 1:
+            return len(mems)
+    return 3
+
+
+def _build_synthetic_archetype_alliance(
+    combo_ids: tuple[str, ...],
+    by_id: dict[str, dict[str, Any]],
+    cp2_dir: Path,
+    *,
+    aid: str | None = None,
+    name: str | None = None,
+    auto_discovered: bool = True,
+) -> tuple[str, Path, dict[str, Any]]:
+    sorted_ids = tuple(sorted(combo_ids))
+    slug = _slugify_token("-".join(sorted_ids))
+    eff_id = aid or f"auto-combo-{slug}"
+    counts: dict[str, int] = {}
+    for x in sorted_ids:
+        counts[x] = counts.get(x, 0) + 1
+    label = " + ".join(f"{cnt}x {k}" if cnt > 1 else k for k, cnt in sorted(counts.items()))
+    members: list[dict[str, Any]] = []
+    for slot_idx, arch_id in enumerate(sorted_ids, 1):
+        arch = by_id[arch_id]
+        bot_abs = arch.get("_bot_abs")
+        beh_abs = arch.get("_beh_abs")
+        mem: dict[str, Any] = {
+            "slot": slot_idx,
+            "archetypeId": arch_id,
+            "driver": _normalize_driver(arch.get("driverTier", "veteran")),
+        }
+        if bot_abs is not None:
+            mem["bot"] = Path(bot_abs).resolve().as_posix()
+        if beh_abs is not None:
+            mem["behavior"] = Path(beh_abs).resolve().as_posix()
+        if isinstance(arch.get("overrides"), dict) and arch["overrides"]:
+            mem["overrides"] = dict(arch["overrides"])
+        members.append(mem)
+    doc: dict[str, Any] = {
+        "schema": "agent-frc/concept-alliance@1",
+        "id": eff_id,
+        "name": name or f"Auto Combo: {label}",
+        "authors": ["Auto Combination Discovery"] if auto_discovered else ["Anchor"],
+        "basis": f"Enumerated multiset archetype combination ({label}).",
+        "autoDiscovered": bool(auto_discovered),
+        "members": members,
+    }
+    return eff_id, cp2_dir / f"{eff_id}.json", doc
+
+
+def _select_screen_anchors(
+    by_id: dict[str, dict[str, Any]],
+    authored_entries: list[tuple[str, Path, dict[str, Any]]],
+    robots_per: int,
+    cp2_dir: Path,
+) -> list[tuple[str, Path, dict[str, Any]]]:
+    ranked = sorted(
+        by_id.values(),
+        key=lambda a: (-(float(a["soloScorePts"]) if isinstance(a.get("soloScorePts"), (int, float)) else 0.0), str(a["id"])),
+    )
+    anchors: list[tuple[str, Path, dict[str, Any]]] = []
+    seen_sigs: set[tuple[str, ...]] = set()
+    if ranked:
+        top_id = str(ranked[0]["id"])
+        sig = tuple([top_id] * robots_per)
+        anchors.append(_build_synthetic_archetype_alliance(sig, by_id, cp2_dir, aid=f"anchor-top-{_slugify_token(top_id)}", name=f"Top Anchor ({robots_per}x {top_id})", auto_discovered=False))
+        seen_sigs.add(sig)
+    if len(ranked) >= 2:
+        med_id = str(ranked[len(ranked) // 2]["id"])
+        sig = tuple([med_id] * robots_per)
+        if sig not in seen_sigs:
+            anchors.append(_build_synthetic_archetype_alliance(sig, by_id, cp2_dir, aid=f"anchor-med-{_slugify_token(med_id)}", name=f"Median Anchor ({robots_per}x {med_id})", auto_discovered=False))
+            seen_sigs.add(sig)
+    # Prefer baseline/defense authored anchor.
+    def _anchor_priority(item: tuple[str, Path, dict[str, Any]]) -> tuple[int, str]:
+        aid, _, doc = item
+        text = f"{aid} {doc.get('name', '')}".lower()
+        if doc.get("baselineControl") is True:
+            return (0, aid)
+        if re.search(r"defen|baseline|anchor|stall|warden", text):
+            return (1, aid)
+        return (2, aid)
+    for item in sorted(authored_entries, key=_anchor_priority):
+        aid, apath, adoc = item
+        mids = [m.get("archetypeId") for m in (adoc.get("members") or ()) if isinstance(m, dict)]
+        sig = tuple(sorted(str(x) for x in mids if x)) if len(mids) == robots_per and all(mids) else ()
+        if sig and sig in seen_sigs:
+            continue
+        anchors.append((aid, apath, adoc))
+        if len(anchors) >= 3:
+            break
+    return anchors[:3]
+
+
+def _pareto_rp_margin_indices(rows: list[dict[str, Any]]) -> set[int]:
+    undominated: set[int] = set()
+    for idx, r in enumerate(rows):
+        rp = float(r["screenMeanRp"])
+        mg = float(r["screenMeanMargin"])
+        dominated = False
+        for oidx, o in enumerate(rows):
+            if oidx == idx:
+                continue
+            orp = float(o["screenMeanRp"])
+            omg = float(o["screenMeanMargin"])
+            if orp >= rp - 1e-9 and omg >= mg - 1e-9 and (orp > rp + 1e-9 or omg > mg + 1e-9):
+                dominated = True
+                break
+        if not dominated:
+            undominated.add(idx)
+    return undominated
+
+
+def _run_screen_match_task(task: dict[str, Any]) -> dict[str, Any]:
+    from concept_rehearsal import _load_scenario_and_run
+
+    r = _load_scenario_and_run(
+        Path(task["scenarioPath"]), "kinematic", task["seconds"], [], [], task["seed"],
+        [], [], None,
+        blue_alliance_path=Path(task["bluePath"]), red_alliance_path=Path(task["redPath"]), save_frames=False,
+        reuse_static=True,
+    )
+    summary = r["summary"]
+    b_pts = float(summary.get("blueMatchPoints") or 0.0)
+    r_pts = float(summary.get("redMatchPoints") or 0.0)
+    b_rp = summary.get("blueRankingPoints")
+    r_rp = summary.get("redRankingPoints")
+    if not isinstance(b_rp, (int, float)) or not math.isfinite(float(b_rp)):
+        b_rp = 3.0 if b_pts > r_pts + 1e-6 else (1.0 if abs(b_pts - r_pts) <= 1e-6 else 0.0)
+    if not isinstance(r_rp, (int, float)) or not math.isfinite(float(r_rp)):
+        r_rp = 3.0 if r_pts > b_pts + 1e-6 else (1.0 if abs(r_pts - b_pts) <= 1e-6 else 0.0)
+    return {
+        "candIdx": task["candIdx"],
+        "side": task["side"],
+        "bluePts": b_pts,
+        "redPts": r_pts,
+        "blueRp": float(b_rp),
+        "redRp": float(r_rp),
+    }
+
+
+def discover_auto_alliance_combinations(
+    entries: list[tuple[str, Path, dict[str, Any]]],
+    archetypes_path: Path,
+    scenario_path: Path,
+    *,
+    screen_seeds: int = 2,
+    top_k: int = 6,
+    seconds: float | None = None,
+    workers: int | None = None,
+    screen_fn: Any = None,
+) -> tuple[list[tuple[str, Path, dict[str, Any]]], dict[str, Any]]:
+    """Enumerate C(A+R-1, R) multiset archetype alliances, fast-screen unrepresented ones, and promote Pareto+top-K."""
+    cp2_path = archetypes_path.resolve()
+    cp2_dir = cp2_path.parent
+    cp2_doc = json.loads(cp2_path.read_text(encoding="utf-8"))
+    by_id, _, _ = _index_cp2_archetypes(cp2_doc, cp2_dir)
+    arch_ids = sorted(by_id.keys())
+    robots_per = _robots_per_alliance(scenario_path, entries)
+    if not arch_ids:
+        return [], {
+            "enabled": False,
+            "archetypeCount": 0,
+            "robotsPerAlliance": robots_per,
+            "totalMultisetCombinations": 0,
+            "alreadyAuthoredCombinations": 0,
+            "screenedCombinationsCount": 0,
+            "promotedAllianceIds": [],
+            "topScreened": [],
+        }
+
+    all_combos = list(itertools.combinations_with_replacement(arch_ids, robots_per))
+    authored_sigs: set[tuple[str, ...]] = set()
+    for _, _, doc in entries:
+        mems = doc.get("members") or ()
+        if doc.get("baselineControl") is True:
+            continue
+        mids = [m.get("archetypeId") for m in mems if isinstance(m, dict)]
+        if len(mids) == robots_per and all(isinstance(x, str) and x for x in mids):
+            authored_sigs.add(tuple(sorted(mids)))
+
+    unrepresented = [c for c in all_combos if tuple(sorted(c)) not in authored_sigs]
+    anchors = _select_screen_anchors(by_id, entries, robots_per, cp2_dir)
+    cand_entries = [_build_synthetic_archetype_alliance(c, by_id, cp2_dir) for c in unrepresented]
+
+    n_seeds = max(1, int(screen_seeds))
+    eff_top_k = max(1, int(top_k))
+    screened_rows: list[dict[str, Any]] = []
+    if cand_entries and anchors:
+        with tempfile.TemporaryDirectory(prefix="agent-frc-meta-screen-") as tmp_str:
+            tmp_dir = Path(tmp_str)
+            cand_dir = tmp_dir / "cands"
+            cand_dir.mkdir(parents=True, exist_ok=True)
+            cand_paths = _materialize_alliances(cand_entries, cand_dir)
+            anchor_dir = tmp_dir / "anchors"
+            anchor_dir.mkdir(parents=True, exist_ok=True)
+            anchor_paths = _materialize_alliances(anchors, anchor_dir)
+            tasks: list[dict[str, Any]] = []
+            for ci, (cid, _, _) in enumerate(cand_entries):
+                for anchor_id, _, _ in anchors:
+                    for seed in range(1, n_seeds + 1):
+                        tasks.append({
+                            "candIdx": ci, "side": "blue", "seed": seed,
+                            "scenarioPath": str(scenario_path), "seconds": seconds,
+                            "bluePath": str(cand_paths[cid]), "redPath": str(anchor_paths[anchor_id]),
+                        })
+                        tasks.append({
+                            "candIdx": ci, "side": "red", "seed": seed,
+                            "scenarioPath": str(scenario_path), "seconds": seconds,
+                            "bluePath": str(anchor_paths[anchor_id]), "redPath": str(cand_paths[cid]),
+                        })
+            runner = screen_fn or _run_screen_match_task
+            by_cand: dict[int, list[dict[str, Any]]] = {ci: [] for ci in range(len(cand_entries))}
+            default_workers = min(os.cpu_count() or 4, 8)
+            eff_workers = max(1, min(int(workers) if workers is not None else default_workers, max(1, len(tasks))))
+            if screen_fn is not None or eff_workers == 1 or len(tasks) <= 1:
+                for t in tasks:
+                    res = runner(t)
+                    by_cand[res["candIdx"]].append(res)
+            else:
+                with ProcessPoolExecutor(max_workers=eff_workers) as pool:
+                    for fut in as_completed([pool.submit(runner, t) for t in tasks]):
+                        res = fut.result()
+                        by_cand[res["candIdx"]].append(res)
+
+            for ci, (cid, _, _) in enumerate(cand_entries):
+                rows = by_cand[ci]
+                margins: list[float] = []
+                scores: list[float] = []
+                rps: list[float] = []
+                wins = 0
+                for row in rows:
+                    if row["side"] == "blue":
+                        s_me, s_op = float(row["bluePts"]), float(row["redPts"])
+                        rp_me = float(row["blueRp"])
+                    else:
+                        s_me, s_op = float(row["redPts"]), float(row["bluePts"])
+                        rp_me = float(row["redRp"])
+                    m = s_me - s_op
+                    margins.append(m)
+                    scores.append(s_me)
+                    rps.append(rp_me)
+                    if m > 1e-6:
+                        wins += 1
+                cnt = max(1, len(rows))
+                mean_rp = sum(rps) / cnt
+                mean_m = sum(margins) / cnt
+                mean_s = sum(scores) / cnt
+                win_rate = wins / cnt
+                screened_rows.append({
+                    "id": cid,
+                    "archetypeIds": list(unrepresented[ci]),
+                    "screenMeanRp": round(mean_rp, 3),
+                    "screenMeanMargin": round(mean_m, 2),
+                    "screenMeanScore": round(mean_s, 2),
+                    "screenWinRate": round(win_rate, 3),
+                    "composite": round(mean_rp * 100.0 + mean_m, 3),
+                })
+
+    pareto_idxs = _pareto_rp_margin_indices(screened_rows)
+    for idx, row in enumerate(screened_rows):
+        row["paretoUndominated"] = idx in pareto_idxs
+    screened_rows.sort(key=lambda r: (not r["paretoUndominated"], -r["composite"], -r["screenMeanRp"], -r["screenMeanMargin"], r["id"]))
+
+    cand_by_id = {cid: entry for entry in cand_entries for cid in (entry[0],)}
+    promoted_ids: list[str] = []
+    # Promote every Pareto-undominated trio first, then fill up to eff_top_k by composite.
+    for row in screened_rows:
+        if row["paretoUndominated"]:
+            promoted_ids.append(row["id"])
+    if len(promoted_ids) < eff_top_k:
+        for row in screened_rows:
+            if row["id"] not in promoted_ids:
+                promoted_ids.append(row["id"])
+            if len(promoted_ids) >= eff_top_k:
+                break
+
+    existing_ids = {aid for aid, _, _ in entries}
+    promoted_entries = [cand_by_id[pid] for pid in promoted_ids if pid not in existing_ids]
+    meta_summary = {
+        "enabled": True,
+        "archetypeCount": len(arch_ids),
+        "robotsPerAlliance": robots_per,
+        "totalMultisetCombinations": len(all_combos),
+        "alreadyAuthoredCombinations": len(authored_sigs),
+        "screenedCombinationsCount": len(screened_rows),
+        "promotedAllianceIds": [e[0] for e in promoted_entries],
+        "topScreened": screened_rows[:12],
+    }
+    return promoted_entries, meta_summary
+
+
+def discover_alliance_files(alliances_dir: Path | None, explicit: list[Path], *, allow_fewer: bool = False) -> list[tuple[str, Path, dict[str, Any]]]:
     """Load all ``agent-frc/concept-alliance@1`` files from a folder and/or explicit paths."""
     paths: list[Path] = []
     if alliances_dir is not None:
@@ -408,7 +716,7 @@ def discover_alliance_files(alliances_dir: Path | None, explicit: list[Path]) ->
             continue
         aid = str(doc.get("id") or rp.stem)
         found.append((aid, rp, doc))
-    if len(found) < 2:
+    if len(found) < 2 and not allow_fewer:
         raise ValueError("meta:discover requires at least 2 agent-frc/concept-alliance@1 JSON files")
     return found
 
@@ -789,18 +1097,37 @@ def discover_meta(
     archetypes_path: Path | None = None,
     require_checkpoints: bool = False,
     exploratory: bool = False,
+    no_auto_combinations: bool = False,
+    auto_combinations_screen_seeds: int = 2,
+    auto_combinations_top_k: int = 6,
 ) -> dict[str, Any]:
     """Run the folder-driven K x K alliance tournament across pressure slices."""
     from concept_rehearsal import _load_scenario_and_run, pack_replay_viewer
 
-    entries = discover_alliance_files(alliances_dir, explicit_alliances)
+    allow_fewer = archetypes_path is not None and not no_auto_combinations
+    entries = discover_alliance_files(alliances_dir, explicit_alliances, allow_fewer=allow_fewer)
     archetype_coverage: dict[str, Any] | None = None
+    auto_combo_summary: dict[str, Any] | None = None
     warnings: list[str] = []
     if archetypes_path is not None:
-        entries, archetype_coverage, arch_warnings = resolve_alliances_with_archetypes(
-            entries, archetypes_path, require_checkpoints=require_checkpoints, exploratory=exploratory,
-        )
-        warnings.extend(arch_warnings)
+        if entries:
+            entries, archetype_coverage, arch_warnings = resolve_alliances_with_archetypes(
+                entries, archetypes_path, require_checkpoints=require_checkpoints, exploratory=exploratory,
+            )
+            warnings.extend(arch_warnings)
+        if not no_auto_combinations:
+            promoted_entries, auto_combo_summary = discover_auto_alliance_combinations(
+                entries, archetypes_path, scenario_path,
+                screen_seeds=auto_combinations_screen_seeds,
+                top_k=auto_combinations_top_k,
+                seconds=seconds,
+                workers=workers,
+            )
+            entries = [*entries, *promoted_entries]
+            if len(entries) < 2:
+                raise ValueError("meta:discover requires at least 2 alliances after automatic archetype combination discovery")
+        elif len(entries) < 2:
+            raise ValueError("meta:discover requires at least 2 agent-frc/concept-alliance@1 JSON files")
 
     alliance_ids = [aid for aid, _, _ in entries]
     alliance_files = {aid: (p, doc) for aid, p, doc in entries}
@@ -890,6 +1217,7 @@ def discover_meta(
         "exportedEcosystems": exported,
         "packedReplayDir": replay_packed,
         **({"archetypeCoverage": archetype_coverage} if archetype_coverage is not None else {}),
+        **({"autoCombinationDiscovery": auto_combo_summary} if auto_combo_summary is not None else {}),
         **({"warnings": warnings} if warnings else {}),
     }
 
@@ -932,6 +1260,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pack-top-replays", "--pack-replays", dest="pack_top_replays", type=Path, default=None, help="Directory to pack featured CP3a champion-vs-counter replay(s) into the viewer")
     parser.add_argument("--replay-mode", choices=("physics3d", "kinematic"), default=None, help="Simulation mode for packed CP3a replays (default: physics3d if MuJoCo is installed, else kinematic)")
     parser.add_argument("--archetypes", type=Path, default=None, help="Optional CP2 kickoff/archetype-approval.json")
+    parser.add_argument("--no-auto-combinations", action="store_true", help="Disable automatic C(A+R-1, R) archetype combination discovery")
+    parser.add_argument("--auto-combinations-screen-seeds", type=int, default=2, help="Tier-1 kinematic screen seeds per unrepresented multiset trio (default: 2)")
+    parser.add_argument("--auto-combinations-top-k", type=int, default=6, help="Maximum auto-discovered multiset trios promoted beyond Pareto frontier (default: 6)")
     parser.add_argument("--require-checkpoints", action="store_true", help="Require approved non-stale CP1->CP2 checkpoints")
     parser.add_argument("--exploratory", action="store_true", help="Allow exploratory CP1->CP2 checkpoints and stamp report exploratory")
     parser.add_argument("--checkpoint-status", default=None, help="Internal checkpoint status stamped by wrapper")
@@ -949,6 +1280,9 @@ def main(argv: list[str] | None = None) -> int:
         replay_mode=args.replay_mode,
         archetypes_path=args.archetypes, require_checkpoints=args.require_checkpoints,
         exploratory=args.exploratory,
+        no_auto_combinations=args.no_auto_combinations,
+        auto_combinations_screen_seeds=args.auto_combinations_screen_seeds,
+        auto_combinations_top_k=args.auto_combinations_top_k,
     )
     if args.checkpoint_status:
         report["checkpointStatus"] = args.checkpoint_status

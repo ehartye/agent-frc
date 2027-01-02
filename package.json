@@ -1,6 +1,6 @@
 {
   "name": "agent-frc",
-  "version": "0.239.1",
+  "version": "0.240.0",
   "private": true,
   "type": "module",
   "description": "Season-aware high-school FRC engineering guidance with explicit evidence and optional local vault grounding.",
@@ -23,6 +23,7 @@
     "simulation:check": "node scripts/simulation-checks.mjs",
     "proposal:check": "node scripts/proposal-check.mjs",
     "kickoff:checkpoint": "node scripts/kickoff-checkpoints.mjs",
+    "kickoff:combine-routines": "node scripts/kickoff-checkpoints.mjs combine-routines",
     "kickoff:blind-seal": "node scripts/kickoff-blind-seal.mjs",
     "kickoff:seed-cast": "node scripts/seed-cast.mjs",
     "meta:discover": "node scripts/meta-discover.mjs",
