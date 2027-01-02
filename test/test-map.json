@@ -41,6 +41,7 @@
       "concept-replay-guardrails-and-qc.test.mjs",
       "concept-replay-parity-trace.test.mjs",
       "concept-replay-parity-ui.test.mjs",
+      "concept-scrimmage.test.mjs",
       "concept-select.test.mjs",
       "brand-mark.test.mjs",
       "concept-study.test.mjs",
