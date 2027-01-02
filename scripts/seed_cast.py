@@ -1909,6 +1909,7 @@ def build_starter_scenario_and_graph(
         "stock": "season",
         "staffedSupplies": "season",
         "preload": "season",
+        "initialPlacements": "season",
         "scoringTargets": scoring_targets,
     }
     if route_modes or banking_targets:

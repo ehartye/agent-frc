@@ -114,6 +114,7 @@
       "route-inventory.test.mjs",
       "rules-browser.test.mjs",
       "runtime-identity.test.mjs",
+      "season-compat-and-preloads.test.mjs",
       "season-packs.test.mjs",
       "sensor-observability.test.mjs",
       "setup-health.test.mjs",

@@ -10,6 +10,7 @@ import {fromSI} from './concept-bot.mjs';
 import {extractGameRuntimeArg, resolveGameRuntime, resolveKernelCliPython, withPythonImportHint} from './game-runtime.mjs';
 import {installSeasonPacks, runKernelPythonWithAutoSeason} from './prepare-game-runtime.mjs';
 import {buildRulesShowcase} from './rules-showcase.mjs';
+import {hasHardIncompatibility, runSeasonCompatibility} from './season-compatibility.mjs';
 import {analyzeMotionCurve, assertUnmixedCurveModes, normalizeCurveMode, verifyMotionNarrative} from './kickoff-knees.mjs';
 import {checkPin, posix, readJson, sha256 as sha256Bytes} from './lib/io-utils.mjs';
 import {ROLE_SELECTION_SCHEMA, writeRoleSelection} from './role-select.mjs';
@@ -1382,10 +1383,29 @@ function maybeBuildRulesBrowserFromArgs(forwardedArgs, {gameRuntime, cwd = proce
   }
 }
 
-export function runCatalogCli(args, {cwd = process.cwd(), spawn, runtimeResolver = resolveGameRuntime, installer = installSeasonPacks} = {}) {
+function extractCatalogCompatInputs(forwardedArgs, cwd = process.cwd()) {
+  let season = null;
+  let fieldDir = null;
+  let outFile = null;
+  for (let i = 0; i < forwardedArgs.length; i++) {
+    const a = forwardedArgs[i];
+    if (a === '--season' && i + 1 < forwardedArgs.length) season = forwardedArgs[++i];
+    else if (a === '--snapshot' && i + 1 < forwardedArgs.length) season = forwardedArgs[++i];
+    else if (a === '--field-dir' && i + 1 < forwardedArgs.length) fieldDir = forwardedArgs[++i];
+    else if (a === '--out' && i + 1 < forwardedArgs.length) outFile = forwardedArgs[++i];
+  }
+  const compatOut = outFile
+    ? path.join(path.dirname(path.resolve(cwd, outFile)), 'season-compatibility.json')
+    : path.resolve(cwd, 'kickoff', 'season-compatibility.json');
+  return {season, fieldDir, compatOut};
+}
+
+export function runCatalogCli(args, {cwd = process.cwd(), spawn, compatRunner = null, runtimeResolver = resolveGameRuntime, installer = installSeasonPacks} = {}) {
   const {gameRuntime, forwardedArgs} = extractGameRuntimeArg(args);
   const skipRules = forwardedArgs.includes('--no-rules-browser');
-  const cleanArgs = forwardedArgs.filter(a => a !== '--no-rules-browser');
+  const skipCompat = forwardedArgs.includes('--skip-compat-check');
+  const exploratory = forwardedArgs.includes('--exploratory');
+  const cleanArgs = forwardedArgs.filter(a => a !== '--no-rules-browser' && a !== '--skip-compat-check' && a !== '--exploratory');
   const exe = resolveKernelCliPython({gameRuntime, runtimeResolver});
   const res = withPythonImportHint(
     runKernelPythonWithAutoSeason({
@@ -1402,7 +1422,34 @@ export function runCatalogCli(args, {cwd = process.cwd(), spawn, runtimeResolver
   );
   if (res.stdout) process.stdout.write(res.stdout);
   if (res.stderr) process.stderr.write(res.stderr);
-  if ((res.status ?? 1) === 0 && !skipRules && !spawn) {
+  if ((res.status ?? 1) !== 0) {
+    return res.status ?? 1;
+  }
+  if (!skipCompat && (compatRunner || !spawn)) {
+    const {season, fieldDir, compatOut} = extractCatalogCompatInputs(cleanArgs, cwd);
+    if (season) {
+      const compatArgs = [
+        '--season', season,
+        ...(fieldDir ? ['--field-dir', fieldDir] : []),
+        '--json',
+        '--out', compatOut,
+        ...(gameRuntime ? ['--game-runtime', gameRuntime] : []),
+      ];
+      const execCompat = compatRunner ?? ((a, opts) => runSeasonCompatibility(a, opts));
+      const compatRes = execCompat(compatArgs, {cwd, runtimeResolver, installer});
+      const hardBlocked = (compatRes?.status ?? 0) !== 0 || hasHardIncompatibility(compatRes?.report);
+      if (hardBlocked) {
+        const msg = `kickoff-checkpoints: season compatibility check reported hard incompatibility (saved to ${compatOut}).`;
+        if (exploratory) {
+          process.stderr.write(`${msg} Continuing because --exploratory was passed.\n`);
+        } else {
+          process.stderr.write(`${msg} Pass --exploratory or --skip-compat-check to bypass.\n`);
+          return (compatRes?.status && compatRes.status !== 0) ? compatRes.status : 1;
+        }
+      }
+    }
+  }
+  if (!skipRules && !spawn) {
     maybeBuildRulesBrowserFromArgs(cleanArgs, {gameRuntime, cwd});
   }
   return res.status ?? 1;

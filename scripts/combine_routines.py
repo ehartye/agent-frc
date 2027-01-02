@@ -896,6 +896,7 @@ def _run_combo_eval_task(task: dict[str, Any]) -> dict[str, Any]:
         [],
         None,
         solo_bot_id=solo_id,
+        preload_mode_override="season" if task.get("useSeasonPreload") else None,
         save_frames=bool(task.get("saveFrames", False)),
         reuse_static=True,
     )
@@ -1072,6 +1073,7 @@ def discover_routine_combinations(
         feasible_entries.append({**spec, "botFile": bot_file, "behFile": beh_file})
 
     solo_bot_id = _pick_solo_bot_id(scenario_doc)
+    use_season_preload = bool(scenario_doc.get("preload"))
     n_screen_seeds = max(1, int(screen_seeds))
     eff_top_k = max(1, min(int(top_k), MAX_TOP_K))
     runner = eval_fn or _run_combo_eval_task
@@ -1082,6 +1084,7 @@ def discover_routine_combinations(
             "comboId": entry["id"],
             "scenarioPath": str(scenario_abs),
             "soloBotId": solo_bot_id,
+            "useSeasonPreload": use_season_preload,
             "botPath": str(entry["botFile"]),
             "behaviorPath": str(entry["behFile"]),
             "mode": "kinematic",
@@ -1169,6 +1172,7 @@ def discover_routine_combinations(
             "comboId": rec["id"],
             "scenarioPath": str(scenario_abs),
             "soloBotId": solo_bot_id,
+            "useSeasonPreload": use_season_preload,
             "botPath": str(entry["botFile"]),
             "behaviorPath": str(entry["behFile"]),
             "mode": resolved_confirm_mode,
