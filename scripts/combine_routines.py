@@ -258,6 +258,11 @@ def _extract_motion_dimensions(
         "hasBanking": has_banking,
         "lowClearanceLimitM": low_clearance_limit_m,
         "endgameTiers": endgame_tiers,
+        "nativeAreas": [
+            str(a).strip()
+            for a in (scenario_doc.get("nativeAreas") or ())
+            if isinstance(a, str) and str(a).strip()
+        ],
         "robotLimits": catalog_doc.get("robotLimits") or {},
     }
 
@@ -536,21 +541,29 @@ def _build_bot_and_behavior(
     if spec["banking"]:
         behaviors.append({"module": "ferry_stock", "priority": 2.5, "params": {}})
     if eg is not None:
-        climb_h = max(0.25, float(eg["minReachHeightM"]))
+        climb_h = max(0.05, float(eg["minReachHeightM"]))
         if climb_h > max_h_m + 1e-6:
             return {}, {}, f"endgame_reach_exceeds_max_height ({climb_h:.3f} m > {max_h_m:.3f} m)"
         bot_doc["endgame"] = {
             "climbTime": {"value": round(3.0 + 2.0 * eg["levelRank"], 1), "unit": "s", "label": "assumed", "basis": "Synthesized climb duration."},
-            "reachHeight": {"value": round(climb_h, 3), "unit": "m", "label": "assumed", "basis": "Synthesized endgame reach height."},
-            "liftHeight": {"value": round(max(0.20, climb_h * 0.75), 3), "unit": "m", "label": "assumed", "basis": "Synthesized endgame lift height."},
+            "reachHeight": {"value": round(climb_h, 4), "unit": "m", "label": "assumed", "basis": "Synthesized endgame reach height."},
+            "liftHeight": {"value": round(min(climb_h, max(0.05, climb_h * 0.75)), 4), "unit": "m", "label": "assumed", "basis": "Synthesized endgame lift height."},
         }
         behaviors.append({"module": "endgame_climb", "priority": 5.0, "params": {}})
+
+    native_areas = dims.get("nativeAreas") or []
+    stock_selector: dict[str, Any] = {"module": "nearest"}
+    if native_areas:
+        stock_selector["areas"] = {
+            area_id: {"priority": 1.0, "max_route_m": 28.0}
+            for area_id in native_areas
+        }
 
     beh_doc: dict[str, Any] = {
         "schema": ROLE_POLICY_SCHEMA,
         "format": 1,
         "label": spec["id"],
-        "stock_selector": {"strategy": "nearest"},
+        "stock_selector": stock_selector,
         "behaviors": behaviors,
         "arbiter": {"decision_interval_s": 0.25, "commitment_s": 0.5},
     }

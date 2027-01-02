@@ -24,12 +24,17 @@ import {
   writeMotionScope,
 } from '../scripts/kickoff-checkpoints.mjs';
 import {analyzeMotionCurve} from '../scripts/kickoff-knees.mjs';
-import {evaluateMorphologicalCoverage} from '../scripts/concept-coverage.mjs';
+import {conceptMatchesSignature, evaluateMorphologicalCoverage} from '../scripts/concept-coverage.mjs';
 import {writeRoleSelection} from '../scripts/role-select.mjs';
 import {loadKickoffCheckpoints, renderCheckpointSectionsHtml} from '../scripts/kickoff-storyboard.mjs';
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PYTHON = process.env.PYTHON || 'python';
+
+function hasKernelRoleAi() {
+  const probe = spawnSync(PYTHON, ['-c', 'from frc_design_kernel.trials.role_ai import load_role_policy'], {encoding: 'utf8'});
+  return probe.status === 0;
+}
 
 function makeSynthCatalog() {
   return {
@@ -618,4 +623,97 @@ test('CP3b concept-coverage & candidates gate require Pareto CP2 signatures, and
   assert.match(html, /data-auto-discovered="cp3a"/);
   assert.match(html, /data-auto-discovered="cp3a-row"/);
   assert.match(html, /data-auto-discovered="cp3b"/);
+});
+
+test('combine_routines emits load_role_policy-valid behaviors and preserves distinct low vs mid endgame reach', {
+  skip: process.env.FRC_TEST_REQUIRE_LIBRARY !== '1' && !hasKernelRoleAi() && 'installed frc_design_kernel.trials.role_ai not available',
+}, () => {
+  // Catches: stock_selector schema mismatch ("strategy" instead of "module" or missing native areas)
+  // and clamping lower stepped endgame tiers above mid tiers (0.0635 m clamped >= 0.2286 m).
+  const pyCode = `
+import sys
+sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'scripts'))})
+from combine_routines import _build_bot_and_behavior
+from frc_design_kernel.trials.role_ai import load_role_policy
+
+catalog = {
+    "robotLimits": {"maxMassKg": 52.0, "maxPerimeterM": 3.048, "startHeightM": 1.067, "inPlayHeightM": 2.0},
+    "pieces": [{"id": "orb", "shape": "SPHERE", "narrowMm": 150}],
+}
+native_areas = ["zone.supply blue 1", "zone.field none 1"]
+dims = {
+    "robotLimits": catalog["robotLimits"],
+    "piecesMeta": {"orb": catalog["pieces"][0]},
+    "lowClearanceLimitM": None,
+    "hasElevatedTargets": True,
+    "hasLowTargets": True,
+    "nativeAreas": native_areas,
+}
+def make_spec(cid, rank, reach_m):
+    return {
+        "id": cid,
+        "title": cid,
+        "pieces": ["orb"],
+        "elevationRegime": "full-elevation",
+        "scheduleMode": "scoring-only",
+        "banking": False,
+        "clearanceMode": "standard",
+        "lowClearance": False,
+        "featureCount": 2 + rank,
+        "endgameTier": {"id": cid, "title": cid, "levelRank": rank, "minReachHeightM": reach_m, "points": 3.0 * rank},
+        "capabilitySignature": {"id": f"sig-{cid}"},
+    }
+
+low_bot, low_beh, low_err = _build_bot_and_behavior(make_spec("tier-low", 1, 0.0635), dims, catalog)
+mid_bot, mid_beh, mid_err = _build_bot_and_behavior(make_spec("tier-mid", 2, 0.2286), dims, catalog)
+assert low_err is None and mid_err is None, (low_err, mid_err)
+
+assert low_beh["stock_selector"]["module"] == "nearest", low_beh["stock_selector"]
+assert set(low_beh["stock_selector"]["areas"]) == set(native_areas), low_beh["stock_selector"]
+policy = load_role_policy(low_beh, native_areas=native_areas, capabilities=("drive", "intake", "output", "climber"))
+assert policy.retrieval == "nearest"
+assert set(policy.areas) == set(native_areas)
+# Also verify mid behavior validates with real load_role_policy.
+mid_policy = load_role_policy(mid_beh, native_areas=native_areas, capabilities=("drive", "intake", "output", "climber"))
+assert mid_policy.retrieval == "nearest"
+
+# Negative control: legacy "strategy" key fails load_role_policy.
+bad_beh = dict(low_beh)
+bad_beh["stock_selector"] = {"strategy": "nearest"}
+try:
+    load_role_policy(bad_beh, native_areas=native_areas, capabilities=("drive", "intake", "output", "climber"))
+    raise AssertionError("expected load_role_policy to reject stock_selector.strategy")
+except ValueError as exc:
+    assert "stock_selector.module" in str(exc), exc
+
+low_reach = low_bot["endgame"]["reachHeight"]["value"]
+mid_reach = mid_bot["endgame"]["reachHeight"]["value"]
+assert low_reach < mid_reach, (low_reach, mid_reach)
+assert abs(low_reach - 0.0635) < 1e-4, low_reach
+assert abs(mid_reach - 0.2286) < 1e-4, mid_reach
+assert low_bot["endgame"]["liftHeight"]["value"] <= low_reach, low_bot["endgame"]
+print("KERNEL_ROLE_POLICY_AND_REACH_OK")
+`;
+  const pyRes = spawnSync(PYTHON, ['-B', '-c', pyCode], {encoding: 'utf8'});
+  assert.equal(pyRes.status, 0, pyRes.stderr);
+  assert.match(pyRes.stdout, /KERNEL_ROLE_POLICY_AND_REACH_OK/);
+});
+
+test('conceptMatchesSignature rejects empty traits.pieces when signature requires pieces', () => {
+  // Catches: conceptMatchesSignature skipping sig.pieces checks when traits.pieces is empty.
+  assert.equal(
+    conceptMatchesSignature(
+      {clearance: 'low', elevation: 'full-elevation', pieces: [], banking: false, endgame: 'climb'},
+      {id: 'low+orb+climb', clearance: 'low', elevation: 'full-elevation', pieces: ['orb'], banking: false, endgame: 'climb'},
+    ),
+    false,
+  );
+  // Positive control: matching pieces still succeeds.
+  assert.equal(
+    conceptMatchesSignature(
+      {clearance: 'low', elevation: 'full-elevation', pieces: ['orb'], banking: false, endgame: 'climb'},
+      {id: 'low+orb+climb', clearance: 'low', elevation: 'full-elevation', pieces: ['orb'], banking: false, endgame: 'climb'},
+    ),
+    true,
+  );
 });
