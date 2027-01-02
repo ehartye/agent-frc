@@ -303,6 +303,7 @@ def analyze_payoff_matrix(
     diag_by_id: dict[str, dict[str, float]],
     se_matrix: list[list[float]] | None = None,
     n_seeds: int = 1,
+    mean_pts_by_id: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Compute clone-resistant Nash standings, W-L-T record, SE uncertainty, regret, counters and role labels."""
     n = len(alliance_ids)
@@ -331,6 +332,7 @@ def analyze_payoff_matrix(
             "basis": info.get("basis", ""),
             "nashWeight": nash[i],
             "meanMargin": round(mean_m, 2),
+            **({"meanMatchPoints": round(float(mean_pts_by_id[aid]), 2)} if (mean_pts_by_id and aid in mean_pts_by_id and math.isfinite(float(mean_pts_by_id[aid]))) else {}),
             "meanSe": round(mean_se, 2),
             "headToHeadSe": 0.0,
             "settled": False,
@@ -523,14 +525,18 @@ def _run_meta_match_task(task: dict[str, Any]) -> dict[str, Any]:
         reuse_static=True,
     )
     summary = r["summary"]
+    b_raw = summary.get("blueMatchPoints")
+    r_raw = summary.get("redMatchPoints")
+    b_pts = float(b_raw) if b_raw is not None and math.isfinite(float(b_raw)) else 0.0
+    r_pts = float(r_raw) if r_raw is not None and math.isfinite(float(r_raw)) else 0.0
     return {
         "pIdx": task["pIdx"],
         "kind": task["kind"],
         "i": task["i"],
         "j": task["j"],
         "seed": task["seed"],
-        "bluePts": float(summary["blueMatchPoints"]),
-        "redPts": float(summary["redMatchPoints"]),
+        "bluePts": b_pts,
+        "redPts": r_pts,
         "timeBuckets": summary.get("timeBuckets") or {},
     }
 
@@ -658,19 +664,33 @@ def _aggregate_pressure_reports(
                     acc["n"] += 1
 
         pair_sides: dict[tuple[int, int, int], dict[str, float]] = {}
+        pts_sum = {aid: 0.0 for aid in alliance_ids}
+        pts_cnt = {aid: 0 for aid in alliance_ids}
         for row in by_pressure[p_idx]:
             i, j, kind = row["i"], row["j"], row["kind"]
             ai_id, aj_id = alliance_ids[i], alliance_ids[j]
+            b_val = float(row["bluePts"])
+            r_val = float(row["redPts"])
+            if not (math.isfinite(b_val) and math.isfinite(r_val)):
+                raise ValueError(f"Non-finite match score for {ai_id} vs {aj_id}: ({b_val}, {r_val})")
             if kind == "self":
                 _acc_diag(ai_id, row["timeBuckets"], "B")
             elif kind == "fwd":
                 _acc_diag(ai_id, row["timeBuckets"], "B")
                 _acc_diag(aj_id, row["timeBuckets"], "R")
-                pair_sides.setdefault((i, j, row["seed"]), {})["fwd"] = row["bluePts"] - row["redPts"]
+                pts_sum[ai_id] += b_val
+                pts_cnt[ai_id] += 1
+                pts_sum[aj_id] += r_val
+                pts_cnt[aj_id] += 1
+                pair_sides.setdefault((i, j, row["seed"]), {})["fwd"] = b_val - r_val
             else:
                 _acc_diag(ai_id, row["timeBuckets"], "R")
                 _acc_diag(aj_id, row["timeBuckets"], "B")
-                pair_sides.setdefault((i, j, row["seed"]), {})["rev"] = row["redPts"] - row["bluePts"]
+                pts_sum[ai_id] += r_val
+                pts_cnt[ai_id] += 1
+                pts_sum[aj_id] += b_val
+                pts_cnt[aj_id] += 1
+                pair_sides.setdefault((i, j, row["seed"]), {})["rev"] = r_val - b_val
 
         for i in range(n):
             for j in range(i + 1, n):
@@ -702,9 +722,11 @@ def _aggregate_pressure_reports(
             }
             for aid, d in diag_acc.items()
         }
+        mean_pts_by_id = {aid: pts_sum[aid] / pts_cnt[aid] for aid in alliance_ids if pts_cnt[aid] > 0}
         analyzed = analyze_payoff_matrix(
             alliance_ids, meta_by_id, matrix, wins, ties, diag_avg,
             se_matrix=se_matrix, n_seeds=n_seeds,
+            mean_pts_by_id=mean_pts_by_id,
         )
         pressure_reports.append({"pressure": pres["label"], **analyzed})
     return pressure_reports

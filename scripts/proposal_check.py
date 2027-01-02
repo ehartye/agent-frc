@@ -165,8 +165,8 @@ def _classify_awards_from_answers(answers_doc: dict[str, Any]) -> tuple[set[str]
 
 
 def _analyze_season_scoring(season: Any, answers_doc: dict[str, Any]) -> dict[str, Any]:
-    """Extract exact paid period maps, condition dependencies, passive/establishment sets, and CreditLead splits."""
-    from game_model import Achievement, Award, CreditLead
+    """Extract exact paid period maps, condition dependencies, passive/establishment sets, cap upgrades, and CreditLead splits."""
+    from game_model import Achievement, Award, Cap, Count, CreditLead
     from game_model.scoring import unwrap
     from game_model.stores import Store
 
@@ -228,6 +228,27 @@ def _analyze_season_scoring(season: Any, answers_doc: dict[str, Any]) -> dict[st
                 base_id = ach.id[: -len(suffix)]
                 base_to_splits.setdefault(base_id, set()).add(ach.id)
 
+    cap_upgrades: list[dict[str, Any]] = []
+    for cap in season.of_type(Cap):
+        most = getattr(cap, "most", None)
+        over = getattr(cap, "over", ()) or ()
+        if not isinstance(most, Count) or int(round(float(most.si))) != 1 or len(over) < 2:
+            continue
+        ranked: dict[str, float] = {}
+        for aw_ref in over:
+            aw = unwrap(aw_ref)
+            ach = unwrap(getattr(aw, "achievement", None))
+            aid = getattr(ach, "id", "")
+            val = getattr(aw, "value", None)
+            pts = float(val.si) if val is not None and hasattr(val, "si") else 0.0
+            if aid:
+                ranked[aid] = max(ranked.get(aid, 0.0), pts)
+        if len(ranked) >= 2:
+            cap_upgrades.append({
+                "per": getattr(getattr(cap, "per", None), "name", "EACH_ALLIANCE"),
+                "values": ranked,
+            })
+
     return {
         "paidPeriods": paid_periods,
         "creditLeadIds": credit_lead_ids,
@@ -235,6 +256,7 @@ def _analyze_season_scoring(season: Any, answers_doc: dict[str, Any]) -> dict[st
         "establishmentIds": establishment_ids,
         "conditionDependents": condition_dependents,
         "baseToSplits": base_to_splits,
+        "capUpgrades": cap_upgrades,
     }
 
 
@@ -358,6 +380,7 @@ def check_proposal_against_answers(
         passive_ids, establishment_ids = _classify_awards_from_answers(answers_doc)
     condition_dependents: dict[str, set[str]] = (season_index or {}).get("conditionDependents") or {}
     base_to_splits: dict[str, set[str]] = (season_index or {}).get("baseToSplits") or {}
+    cap_upgrades: list[dict[str, Any]] = list((season_index or {}).get("capUpgrades") or ())
 
     free_speed = max(0.5, float(assump.get("freeSpeedMps", 4.2)))
     eff = max(0.2, min(1.0, float(assump.get("efficiencyFactor", 0.72))))
@@ -382,15 +405,38 @@ def check_proposal_against_answers(
         total_req_s = 0.0
         per_robot_s: dict[int, float] = {}
         per_period_s: dict[str, float] = {}
-        logged_achs = {str(r.get("achievement", "")) for r in (entry.get("happened") or ()) if int(r.get("count", 0)) > 0}
-        for row in entry.get("happened") or ():
+        rows = list(entry.get("happened") or ())
+        logged_achs = {str(r.get("achievement", "")) for r in rows if int(r.get("count", 0)) > 0}
+        superseded_idxs: set[int] = set()
+        for cap_grp in cap_upgrades:
+            vals = cap_grp.get("values") or {}
+            per_robot = cap_grp.get("per") == "EACH_ROBOT"
+            best_by_scope: dict[Any, float] = {}
+            for r in rows:
+                aid = str(r.get("achievement", ""))
+                if int(r.get("count", 0)) <= 0 or aid not in vals:
+                    continue
+                scope = r.get("robot") if per_robot else None
+                best_by_scope[scope] = max(best_by_scope.get(scope, float("-inf")), float(vals[aid]))
+            for idx_r, r in enumerate(rows):
+                aid = str(r.get("achievement", ""))
+                if int(r.get("count", 0)) <= 0 or aid not in vals:
+                    continue
+                scope = r.get("robot") if per_robot else None
+                if float(vals[aid]) < best_by_scope.get(scope, float("-inf")):
+                    superseded_idxs.add(idx_r)
+        for idx_r, row in enumerate(rows):
             ach_id = str(row.get("achievement", ""))
             cnt = int(row.get("count", 0))
             if cnt <= 0:
                 continue
+            if idx_r in superseded_idxs:
+                continue
+            deemed_by = row.get("deemed_by")
+            is_deemed = isinstance(deemed_by, str) and bool(deemed_by.strip())
             period_id = row.get("period")
             paid_periods = award_periods.get(ach_id)
-            is_condition_satisfied = (ach_id in credit_lead_ids) or bool(condition_dependents.get(ach_id, set()) & logged_achs)
+            is_condition_satisfied = is_deemed or (ach_id in credit_lead_ids) or bool(condition_dependents.get(ach_id, set()) & logged_achs)
             if award_periods and not is_condition_satisfied and (paid_periods is None or ("*" not in paid_periods and isinstance(period_id, str) and period_id not in paid_periods)):
                 hint_parts: list[str] = []
                 related = sorted(p for p in (paid_periods or ()) if p != "*")
@@ -415,7 +461,7 @@ def check_proposal_against_answers(
             is_est = ach_id in establishment_ids
             if "consumesPiece" in ov:
                 is_piece = bool(ov["consumesPiece"])
-            elif is_passive:
+            elif is_passive or is_deemed:
                 is_piece = False
             else:
                 is_piece = (ach_id in piece_achs) or is_est or (not piece_achs and cnt > 1)
@@ -431,7 +477,7 @@ def check_proposal_against_answers(
             elif is_piece:
                 trips = max(1, int((cnt + ppt - 1) // ppt)) if ppt > 1.0 else cnt
                 need_s = trips * (rt_m / (free_speed * eff) + h_s) + cnt * pp_s
-            elif is_passive:
+            elif is_passive or is_deemed:
                 need_s = float(ov.get("fixedS", 0.0)) * cnt
             else:
                 need_s = float(ov.get("fixedS", 2.5)) * cnt
