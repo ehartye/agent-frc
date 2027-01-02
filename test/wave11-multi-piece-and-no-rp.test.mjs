@@ -350,3 +350,179 @@ print(json.dumps({"leaderboard": rep[0]["leaderboard"], "badFailed": bad_failed}
   assert.equal(out.ranking[0].meanMargin, 40);
   assert.ok(Number.isFinite(out.ranking[0].meanMargin));
 });
+
+test('seed_cast seeds wall-backed startXY flush against MATCH_START required wall and clear of forbidden zones',
+  {skip: process.env.FRC_TEST_PROFILE === 'portable' && 'Run the CAD kernel checks at the qualified station'}, () => {
+  // Catches robots placed off a required MATCH_START alliance wall or with bumper corners overlapping a forbidden zone.
+  const pyCode = `
+import json, math, sys
+from types import SimpleNamespace
+sys.path.insert(0, ${JSON.stringify(path.join(ROOT, 'scripts'))})
+import seed_cast
+from game_model import Requirement
+from game_model.field import Thing
+from game_model.geometry_types import GeometryKind
+from game_model.scoring import Copy, InZone, Touches
+from game_model.vocab import Alliance, Belonging, Must, Side, Stage, Support, ThingKind, ZoneTest
+import frc_design_kernel.trials.spatial_oracle as so
+import frc_design_kernel.trials.concept_endgame as ceg
+import frc_design_kernel.trials.concept_field as cf
+import frc_design_kernel.trials.concept_geometry as cg
+import frc_design_kernel.trials.concept_human_transport as cht
+from frc_design_kernel.trials.start_wall import polygon_distance_2d, robot_start_wall_touches
+
+def make_thing(tid, kind, belongs=Belonging.EACH_ALLIANCE):
+    obj = object.__new__(Thing)
+    object.__setattr__(obj, "id", tid)
+    object.__setattr__(obj, "kind", kind)
+    object.__setattr__(obj, "belongs", belongs)
+    return obj
+
+robot_actor = make_thing("thing.robot", ThingKind.ROBOT, Belonging.EACH_ROBOT)
+wall_thing = make_thing("thing.end-wall", ThingKind.FIXED_STRUCTURE, Belonging.EACH_ALLIANCE)
+ban_zone = SimpleNamespace(id="zone.restricted-slot")
+
+def make_copy(of, side=Side.OWN):
+    obj = object.__new__(Copy)
+    object.__setattr__(obj, "of", of)
+    object.__setattr__(obj, "side", side)
+    return obj
+
+def make_touches(things, support=Support.CONTACT, touching=True):
+    obj = object.__new__(Touches)
+    object.__setattr__(obj, "robot", SimpleNamespace())
+    object.__setattr__(obj, "part", robot_actor)
+    object.__setattr__(obj, "things", things)
+    object.__setattr__(obj, "support", support)
+    object.__setattr__(obj, "touching", touching)
+    return obj
+
+def make_in_zone(test, zones):
+    obj = object.__new__(InZone)
+    object.__setattr__(obj, "robot", SimpleNamespace())
+    object.__setattr__(obj, "part", robot_actor)
+    object.__setattr__(obj, "test", test)
+    object.__setattr__(obj, "zones", zones)
+    return obj
+
+class FakeSeason:
+    def __init__(self, reqs):
+        self._reqs = reqs
+    def of_type(self, cls):
+        return self._reqs if cls is Requirement else ()
+
+class FakePiece:
+    def __init__(self, plan, band=(0.0, 1.5)):
+        self.plan = plan
+        self.band = band
+
+def rect(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+wall_req = SimpleNamespace(
+    must=Must.MUST,
+    when=(Stage.MATCH_START,),
+    actor=robot_actor,
+    demands=(
+        make_touches((make_copy(wall_thing),), support=Support.CONTACT, touching=True),
+        make_in_zone(ZoneTest.NOT_IN, (make_copy(ban_zone),)),
+    ),
+)
+# Failing control: Support.SOME (not CONTACT) must NOT trigger wall-backed start placement.
+ctrl_req = SimpleNamespace(
+    must=Must.MUST,
+    when=(Stage.MATCH_START,),
+    actor=robot_actor,
+    demands=(
+        make_touches((make_copy(wall_thing),), support=Support.SOME, touching=True),
+    ),
+)
+
+wall_season = FakeSeason((wall_req,))
+ctrl_season = FakeSeason((ctrl_req,))
+
+blue_ban = rect(7.2, -1.5, 8.2, -0.2)
+red_ban = rect(-8.2, 0.2, -7.2, 1.5)
+fake_field = SimpleNamespace(
+    boundary=rect(-8.2, -4.0, 8.2, 4.0),
+    items=(
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="thing.end-wall", alliance=Alliance.BLUE, copy=1, pieces=(FakePiece(rect(8.2, -3.5, 8.6, 3.5)),)),
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="thing.end-wall", alliance=Alliance.RED, copy=1, pieces=(FakePiece(rect(-8.6, -3.5, -8.2, 3.5)),)),
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="zone.restricted-slot", alliance=Alliance.BLUE, copy=1, pieces=(FakePiece(blue_ban, (0.0, 3.0)),)),
+        SimpleNamespace(kind=GeometryKind.SHAPE, of="zone.restricted-slot", alliance=Alliance.RED, copy=1, pieces=(FakePiece(red_ban, (0.0, 3.0)),)),
+    ),
+)
+
+orig_disc = so.discover_scoring_targets_from_field
+orig_eg = ceg.discover_endgame_targets
+orig_guards = cf.extract_launch_zone_guards
+orig_sup = cg.extract_season_supplies
+orig_after = cht.intuit_after_score_by_opening
+try:
+    so.discover_scoring_targets_from_field = lambda s, f, graph=None: ()
+    ceg.discover_endgame_targets = lambda s, f: {}
+    cf.extract_launch_zone_guards = lambda s, f: {}
+    cg.extract_season_supplies = lambda s, f: {"staffed_supplies": ()}
+    cht.intuit_after_score_by_opening = lambda s, f, sup: {}
+    ans = {"clock": {"robots_per_alliance": {"si": 3}}}
+    built = seed_cast.build_starter_scenario_and_graph("synth-wall", wall_season, fake_field, ans, ["zone.field none 1"])
+    built_ctrl = seed_cast.build_starter_scenario_and_graph("synth-wall", ctrl_season, fake_field, ans, ["zone.field none 1"])
+finally:
+    so.discover_scoring_targets_from_field = orig_disc
+    ceg.discover_endgame_targets = orig_eg
+    cf.extract_launch_zone_guards = orig_guards
+    cg.extract_season_supplies = orig_sup
+    cht.intuit_after_score_by_opening = orig_after
+
+wall_targets = seed_cast._discover_start_wall_targets(wall_season, fake_field)
+ctrl_targets = seed_cast._discover_start_wall_targets(ctrl_season, fake_field)
+robots = built["scenario.json"]["robots"]
+ctrl_blue_xs = [r["startXY"][0] for r in built_ctrl["scenario.json"]["robots"] if r["alliance"] == "BLUE"]
+print(json.dumps({
+    "robots": robots,
+    "ctrlBlueXs": ctrl_blue_xs,
+    "ctrlHasWallTargets": bool(ctrl_targets),
+    "blueTouches": [
+        robot_start_wall_touches(wall_targets, r["alliance"], tuple(r["startXY"]), r["startYawRad"], 0.43, 0.43)
+        for r in robots
+    ],
+    "blueBanDists": [
+        round(polygon_distance_2d(
+            ((r["startXY"][0]-0.43, r["startXY"][1]-0.43), (r["startXY"][0]+0.43, r["startXY"][1]-0.43),
+             (r["startXY"][0]+0.43, r["startXY"][1]+0.43), (r["startXY"][0]-0.43, r["startXY"][1]+0.43)),
+            blue_ban if r["alliance"] == "BLUE" else red_ban
+        ), 4)
+        for r in robots
+    ],
+}))
+`;
+  const res = spawnSync(PYTHON, ['-B', '-c', pyCode], {encoding: 'utf8', windowsHide: true});
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const data = JSON.parse(res.stdout);
+
+  // Failing control: without Support.CONTACT, wall-backed placement is not triggered.
+  assert.equal(data.ctrlHasWallTargets, false);
+  assert.ok(data.ctrlBlueXs.every(x => x < 7.0), `control without CONTACT should not snap to wall: ${JSON.stringify(data.ctrlBlueXs)}`);
+
+  // Positive check: all 6 robots backed within 0.02 m of wall face, emit CONTACT, and stay strictly outside forbidden zone.
+  assert.equal(data.robots.length, 6);
+  for (let i = 0; i < data.robots.length; i++) {
+    const r = data.robots[i];
+    const expectedAbsX = 8.2 - 0.44;
+    assert.ok(Math.abs(Math.abs(r.startXY[0]) - expectedAbsX) <= 0.02, `${r.id} start x=${r.startXY[0]} not flush with wall`);
+    assert.equal(data.blueTouches[i].length, 1, `${r.id} must emit CONTACT with required start wall`);
+    assert.equal(data.blueTouches[i][0].kind, 'CONTACT');
+    assert.ok(data.blueBanDists[i] > 0.0, `${r.id} bumper corners must stay strictly outside forbidden zone`);
+  }
+
+  for (const al of ['BLUE', 'RED']) {
+    const grp = data.robots.filter(r => r.alliance === al);
+    assert.ok(grp[0].startXY[1] < grp[1].startXY[1] && grp[1].startXY[1] < grp[2].startXY[1], `${al} robots must be ordered by y`);
+    for (let a = 0; a < grp.length; a++) {
+      for (let b = a + 1; b < grp.length; b++) {
+        const d = Math.hypot(grp[a].startXY[0] - grp[b].startXY[0], grp[a].startXY[1] - grp[b].startXY[1]);
+        assert.ok(d >= 1.25, `${al} robots ${grp[a].id}/${grp[b].id} too close: ${d}`);
+      }
+    }
+  }
+});

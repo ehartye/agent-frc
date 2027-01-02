@@ -1109,7 +1109,7 @@ def _discover_match_start_support_thing_ids(season: Any) -> set[str]:
                 _expand(th)
     if not found_touch or "thing.field" in expanded:
         return set()
-    return {tid for tid in expanded if not any(tok in tid for tok in ("carpet", "floor", "field"))}
+    return {tid for tid in expanded if not any(tok in tid for tok in ("carpet", "floor", "field", "wall"))}
 
 
 def _discover_match_start_forbidden_zone_ids(season: Any) -> set[str]:
@@ -1143,6 +1143,110 @@ def _discover_match_start_forbidden_zone_ids(season: Any) -> set[str]:
                 if isinstance(zid, str) and zid.startswith("zone."):
                     forbidden.add(zid)
     return forbidden
+
+
+def _discover_start_wall_targets(season: Any, field: Any) -> dict[str, tuple[Any, ...]]:
+    """Return alliance-keyed ``Stage.MATCH_START`` required wall targets via kernel helper."""
+    from game_model import Requirement
+    from frc_design_kernel.trials.start_wall import discover_start_wall_contacts
+
+    if season is None or field is None or not hasattr(season, "of_type"):
+        return {}
+    try:
+        reqs = list(season.of_type(Requirement))
+    except Exception:
+        return {}
+    if not reqs or any(not hasattr(r, "must") for r in reqs):
+        return {}
+    for r in reqs:
+        for d in getattr(r, "demands", ()) or ():
+            if type(d).__name__ == "Touches" and not hasattr(d, "support"):
+                return {}
+    return discover_start_wall_contacts(season, field)
+
+
+def _sample_wall_backed_starts(
+    wall_targets: tuple[Any, ...],
+    *,
+    al_sign: float,
+    min_x: float,
+    max_x: float,
+    min_y: float,
+    max_y: float,
+    cx: float,
+    bumper_half_m: float,
+    forbidden_polys: list[list[tuple[float, float]]],
+    polygons: list[Any],
+    ramps: list[Any],
+    boundary: list[Any],
+    point_in_polygon: Any,
+    ramp_surface_at: Any,
+    polygon_distance_2d: Any,
+    is_in_field_xy: Any,
+) -> list[list[float]]:
+    """Sample robot centers backed flush against required ``MATCH_START`` alliance wall(s)."""
+    wall_keys = {str(getattr(tgt, "key", "")) for tgt in wall_targets if getattr(tgt, "key", "")}
+    wall_polys = [poly for tgt in wall_targets for poly in (getattr(tgt, "polygons", ()) or ()) if len(poly) >= 3]
+    if wall_polys:
+        all_wall_xs = [float(p[0]) for poly in wall_polys for p in poly]
+        wall_face_x = min(all_wall_xs, key=lambda x: abs(x - cx))
+        y_lo_raw = min(float(p[1]) for poly in wall_polys for p in poly)
+        y_hi_raw = max(float(p[1]) for poly in wall_polys for p in poly)
+    else:
+        fx_vals = [float(tgt.fallback_x) for tgt in wall_targets if getattr(tgt, "fallback_x", None) is not None]
+        wall_face_x = min(fx_vals, key=lambda x: abs(x - cx)) if fx_vals else (max_x if al_sign > 0 else min_x)
+        y_lo_raw, y_hi_raw = min_y, max_y
+
+    wall_offset_m = bumper_half_m + 0.01
+    target_x = wall_face_x - al_sign * wall_offset_m
+    clamp_pad_x = bumper_half_m + 0.01
+    target_x = max(min_x + clamp_pad_x, min(max_x - clamp_pad_x, target_x))
+    rx = round(float(target_x), 3)
+
+    corner_pad = bumper_half_m + 0.005
+    pad_y = bumper_half_m + 0.03
+    y_lo = max(min_y + pad_y, y_lo_raw + pad_y)
+    y_hi = min(max_y - pad_y, y_hi_raw - pad_y)
+    if y_hi < y_lo:
+        return []
+
+    obs_polys: list[list[tuple[float, float]]] = []
+    for obs in polygons:
+        obs_key = str(obs.get("key", "") if isinstance(obs, dict) else getattr(obs, "key", ""))
+        if obs_key and obs_key in wall_keys:
+            continue
+        plan = obs.get("plan") if isinstance(obs, dict) else getattr(obs, "plan", obs)
+        if not plan or len(plan) < 3:
+            continue
+        pts = [(float(p[0]), float(p[1])) for p in plan]
+        if not obs_key and wall_polys and any(polygon_distance_2d(pts, wp) <= 1e-6 for wp in wall_polys):
+            continue
+        obs_polys.append(pts)
+
+    n_steps = 81
+    cand_pts: list[list[float]] = []
+    for k in range(n_steps):
+        yk = round(y_lo + (k / (n_steps - 1)) * (y_hi - y_lo), 3)
+        if len(boundary) >= 3 and not is_in_field_xy((rx, yk), 0.0):
+            continue
+        corners = (
+            (rx - corner_pad, yk - corner_pad),
+            (rx + corner_pad, yk - corner_pad),
+            (rx + corner_pad, yk + corner_pad),
+            (rx - corner_pad, yk + corner_pad),
+        )
+        if len(boundary) >= 3 and not all(point_in_polygon(c, boundary) for c in corners):
+            continue
+        if forbidden_polys and any(polygon_distance_2d(corners, fp) <= 0.01 for fp in forbidden_polys):
+            continue
+        if obs_polys and any(polygon_distance_2d(corners, op) <= 0.0 for op in obs_polys):
+            continue
+        if ramps and ramp_surface_at((rx, yk), ramps, 0.05)[0] > 0.0:
+            continue
+        if wall_polys and min(polygon_distance_2d(corners, wp) for wp in wall_polys) > 0.025:
+            continue
+        cand_pts.append([rx, yk])
+    return cand_pts
 
 
 def build_starter_scenario_and_graph(
@@ -1621,10 +1725,20 @@ def build_starter_scenario_and_graph(
 
     start_support_things = _discover_match_start_support_thing_ids(season)
     forbidden_start_zones = _discover_match_start_forbidden_zone_ids(season)
+    start_wall_targets = _discover_start_wall_targets(season, field)
+    start_wall_thing_ids = {
+        str(tgt.key).split(" ", 1)[0]
+        for targets in start_wall_targets.values()
+        for tgt in targets
+        if getattr(tgt, "key", "")
+    }
+    if start_wall_thing_ids:
+        start_support_things = start_support_things - start_wall_thing_ids
     robots_per = max(1, int(round(_si((answers_doc.get("clock") or {}).get("robots_per_alliance"), 3.0) or 3.0)))
     robots: list[dict[str, Any]] = []
     for al in ("BLUE", "RED"):
         al_sign = side_sign[al]
+        wall_targets = start_wall_targets.get(al, ())
         support_polys = [
             [(float(p[0]), float(p[1])) for p in pc.plan]
             for it in items
@@ -1640,6 +1754,28 @@ def build_starter_scenario_and_graph(
             for pc in getattr(it, "pieces", ()) if len(pc.plan) >= 3
         ] if forbidden_start_zones else []
         on_elevated_platform = bool(support_polys)
+        wall_cand_pts: list[list[float]] = []
+        if wall_targets:
+            from frc_design_kernel.trials.start_wall import polygon_distance_2d
+
+            wall_cand_pts = _sample_wall_backed_starts(
+                wall_targets,
+                al_sign=al_sign,
+                min_x=min_x,
+                max_x=max_x,
+                min_y=min_y,
+                max_y=max_y,
+                cx=cx,
+                bumper_half_m=0.5 * bot_width_m,
+                forbidden_polys=forbidden_polys,
+                polygons=polygons,
+                ramps=ramps,
+                boundary=boundary,
+                point_in_polygon=point_in_polygon,
+                ramp_surface_at=ramp_surface_at,
+                polygon_distance_2d=polygon_distance_2d,
+                is_in_field_xy=_is_in_field_xy,
+            )
         start_polys = support_polys if on_elevated_platform else [
             [(float(p[0]), float(p[1])) for p in pc.plan]
             for it in items
@@ -1647,7 +1783,9 @@ def build_starter_scenario_and_graph(
             and it.of in match_start_zones
             for pc in getattr(it, "pieces", ()) if len(pc.plan) >= 3
         ]
-        if start_polys:
+        if len(wall_cand_pts) >= robots_per:
+            cand_pts = wall_cand_pts
+        elif start_polys:
             sxs = [p[0] for poly in start_polys for p in poly]
             sys_ = [p[1] for poly in start_polys for p in poly]
             min_sx, max_sx = min(sxs), max(sxs)
