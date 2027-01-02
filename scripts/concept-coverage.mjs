@@ -11,6 +11,7 @@ import {lookup as lookupExamples} from './concept-examples.mjs';
 
 export const MORPHOLOGICAL_COVERAGE_SCHEMA = 'agent-frc/morphological-coverage@1';
 export const LOW_CLEARANCE_THRESHOLD_M = 0.66;
+export const FULL_ELEVATION_THRESHOLD_M = 1.05;
 
 export const AXES = Object.freeze({
   clearance: Object.freeze(['low', 'tall']),
@@ -20,7 +21,157 @@ export const AXES = Object.freeze({
   endgame: Object.freeze(['climb', 'no-climb']),
 });
 
-function classifyConcept(doc, fileName) {
+const normSigToken = s => String(s ?? '').trim().toLowerCase().replace(/^piece\./, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+
+function conceptHandlesBanking(rawDoc, compiledConcept, behaviorDoc = null) {
+  if (rawDoc?.banking === true) return true;
+  if (Array.isArray(rawDoc?.capabilities) && rawDoc.capabilities.some(x => /^(bank|ferry|pass)/i.test(String(x)))) return true;
+  if (behaviorDoc && Array.isArray(behaviorDoc.behaviors)) {
+    if (behaviorDoc.behaviors.some(b => b && (b.module === 'ferry_stock' || b.module === 'bank_stock'))) return true;
+  }
+  return false;
+}
+
+export function classifyConceptSignatureTraits(doc, {behaviorDoc = null} = {}) {
+  const compiled = compileConceptBot(doc);
+  const c = compiled.concept;
+  const stowedH = c.body.stowedHeight;
+  const maxH = c.body.maxHeight;
+  const clearance = stowedH <= LOW_CLEARANCE_THRESHOLD_M + 1e-9 ? 'low' : 'tall';
+  const hasHighPlace = c.outputs.some(o => o.kind === 'place' && Number(o.place?.releaseHeight?.max ?? 0) > FULL_ELEVATION_THRESHOLD_M);
+  const hasRanged = c.outputs.some(o => o.kind === 'ranged');
+  const elevation = (maxH > FULL_ELEVATION_THRESHOLD_M || hasHighPlace || hasRanged) ? 'full-elevation' : 'low-reach';
+  const pieces = new Set();
+  for (const inp of c.inputs ?? []) for (const p of inp.pieces ?? []) pieces.add(normSigToken(p));
+  for (const out of c.outputs ?? []) for (const p of out.pieces ?? []) pieces.add(normSigToken(p));
+  const endgame = c.endgame?.enabled ? 'climb' : 'no-climb';
+  const banking = conceptHandlesBanking(doc, c, behaviorDoc);
+  return {
+    id: c.id,
+    clearance,
+    elevation,
+    pieces: [...pieces].filter(Boolean).sort(),
+    banking,
+    endgame,
+  };
+}
+
+function normalizeSignatureSpec(raw) {
+  if (typeof raw === 'string') {
+    const id = raw.trim();
+    const toks = id.toLowerCase().split('+').map(t => t.trim()).filter(Boolean);
+    const sig = {id};
+    for (const t of toks) {
+      if (t === 'low' || t === 'tall') sig.clearance = t;
+      else if (t === 'low-reach' || t === 'full-elevation' || t === 'standard') sig.elevation = t;
+      else if (t === 'bank' || t === 'score-plus-bank') sig.banking = true;
+      else if (t === 'scoring-only' || t === 'no-bank') sig.banking = false;
+      else if (t === 'no-climb') sig.endgame = 'no-climb';
+      else if (t === 'climb' || /^l\d+$/.test(t)) sig.endgame = 'climb';
+    }
+    return sig;
+  }
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id ?? raw.signatureId ?? '').trim();
+  if (!id) return null;
+  return {
+    id,
+    ...(raw.clearance ? {clearance: String(raw.clearance).toLowerCase()} : {}),
+    ...(raw.elevation ? {elevation: String(raw.elevation).toLowerCase()} : {}),
+    ...(Array.isArray(raw.pieces) ? {pieces: raw.pieces.map(normSigToken).filter(Boolean)} : {}),
+    ...(typeof raw.banking === 'boolean' ? {banking: raw.banking} : {}),
+    ...(raw.endgame ? {endgame: String(raw.endgame).toLowerCase()} : {}),
+    ...(raw.climbTier ? {climbTier: String(raw.climbTier).toLowerCase()} : {}),
+    ...(Number.isFinite(Number(raw.levelRank)) ? {levelRank: Number(raw.levelRank)} : {}),
+  };
+}
+
+export function deriveParetoSignaturesFromNarratives(narDoc) {
+  if (!narDoc || typeof narDoc !== 'object') return [];
+  const explicit = narDoc.routineCombinationDiscovery?.paretoCapabilitySignatures;
+  if (Array.isArray(explicit) && explicit.length) {
+    return explicit.map(normalizeSignatureSpec).filter(Boolean);
+  }
+  const combos = Array.isArray(narDoc.routineCombinations) ? narDoc.routineCombinations : [];
+  if (!combos.length) return [];
+  const tagged = combos.filter(c => c?.paretoUndominated === true && c?.capabilitySignature);
+  let chosen = tagged;
+  if (!chosen.length) {
+    const withSig = combos.filter(c => c?.capabilitySignature);
+    if (!withSig.length) return [];
+    const vec = c => [
+      Number(c.totalSoloPts ?? c.soloScorePts ?? 0),
+      Number(c.endgamePts ?? c.climbPts ?? 0),
+      -Number(c.featureCount ?? 0),
+      c.lowClearance ? 1 : 0,
+    ];
+    chosen = withSig.filter((c, i) => {
+      const v = vec(c);
+      return !withSig.some((o, j) => {
+        if (i === j) return false;
+        const ov = vec(o);
+        return ov.every((val, k) => val >= v[k] - 1e-9) && ov.some((val, k) => val > v[k] + 1e-9);
+      });
+    });
+  }
+  const seen = new Set();
+  const out = [];
+  for (const c of chosen) {
+    const sig = normalizeSignatureSpec(c.capabilitySignature);
+    if (sig && !seen.has(sig.id)) {
+      seen.add(sig.id);
+      out.push(sig);
+    }
+  }
+  return out;
+}
+
+export function conceptMatchesSignature(traits, sig) {
+  if (!traits || !sig) return false;
+  if (sig.clearance && sig.clearance !== 'any' && sig.clearance !== 'standard' && traits.clearance !== sig.clearance) {
+    return false;
+  }
+  if (sig.elevation && sig.elevation !== 'any' && sig.elevation !== 'standard' && traits.elevation !== sig.elevation) {
+    return false;
+  }
+  if (sig.endgame && sig.endgame !== 'any' && traits.endgame !== sig.endgame) {
+    return false;
+  }
+  if (typeof sig.banking === 'boolean' && sig.banking && !traits.banking) {
+    return false;
+  }
+  if (Array.isArray(sig.pieces) && sig.pieces.length > 0 && traits.pieces.length > 0) {
+    for (const reqPiece of sig.pieces) {
+      if (!traits.pieces.includes(reqPiece)) return false;
+    }
+  }
+  return true;
+}
+
+export function evaluateCombinationCoverage(conceptEntries, requiredSignatures = []) {
+  const req = (Array.isArray(requiredSignatures) ? requiredSignatures : []).map(normalizeSignatureSpec).filter(Boolean);
+  const coveredSignatures = [];
+  const uncoveredSignatures = [];
+  for (const sig of req) {
+    const matchedBy = [];
+    for (const entry of conceptEntries) {
+      if (conceptMatchesSignature(entry.traits, sig)) matchedBy.push(entry.id);
+    }
+    if (matchedBy.length) {
+      coveredSignatures.push({id: sig.id, signature: sig, matchedBy});
+    } else {
+      uncoveredSignatures.push({id: sig.id, signature: sig});
+    }
+  }
+  return {
+    requiredSignatures: req,
+    coveredSignatures,
+    uncoveredSignatures,
+    allCovered: uncoveredSignatures.length === 0,
+  };
+}
+
+function classifyConcept(doc, fileName, {behaviorDoc = null} = {}) {
   const compiled = compileConceptBot(doc);
   const c = compiled.concept;
   const stowedH = c.body.stowedHeight;
@@ -59,6 +210,7 @@ function classifyConcept(doc, fileName) {
     packaging,
     endgame,
     signature: `${clearance} + ${aiming} + ${scoringFaces} + ${packaging.join('/')} + ${endgame}`,
+    traits: classifyConceptSignatureTraits(doc, {behaviorDoc}),
   };
 }
 
@@ -84,6 +236,7 @@ export function evaluateMorphologicalCoverage({
   conceptsDir,
   dir = null,
   before = null,
+  narrativesFile = null,
   provider = process.env.FRC_EXAMPLE_PROVIDER,
   exampleLookup = lookupExamples,
 } = {}) {
@@ -228,6 +381,37 @@ export function evaluateMorphologicalCoverage({
     );
   }
 
+  // Auto-discover motion-narratives.json to verify CP2 Pareto capability combination coverage.
+  let combinationCoverage = null;
+  const candidateNarrativesPaths = [
+    narrativesFile ? path.resolve(narrativesFile) : null,
+    dir ? path.resolve(dir, 'motion-narratives.json') : null,
+    resolvedConceptsDir ? path.resolve(path.dirname(resolvedConceptsDir), 'motion-narratives.json') : null,
+  ].filter(Boolean);
+  const foundNarPath = candidateNarrativesPaths.find(p => existsSync(p)) ?? null;
+  if (foundNarPath) {
+    try {
+      const narDoc = JSON.parse(readFileSync(foundNarPath, 'utf8').replace(/^\uFEFF/, ''));
+      const reqSigs = deriveParetoSignaturesFromNarratives(narDoc);
+      if (reqSigs.length) {
+        combinationCoverage = evaluateCombinationCoverage(concepts, reqSigs);
+        for (const uncov of combinationCoverage.uncoveredSignatures) {
+          missingHighValue.push({
+            id: `combo:${uncov.id}`,
+            signatureId: uncov.id,
+            source: 'cp2-pareto-combination',
+            label: `CP2 Pareto combination: ${uncov.id}`,
+            priority: 'high',
+            rationale: `No feasible candidate in the CP3b pool covers Pareto-undominated CP2 capability signature "${uncov.id}".`,
+          });
+          recommendations.push(`Add a feasible candidate matching CP2 Pareto signature "${uncov.id}" or explicitly exclude it with a documented reason.`);
+        }
+      }
+    } catch {
+      combinationCoverage = null;
+    }
+  }
+
   let historicalCheck = null;
   if (before !== null) {
     if (provider) {
@@ -269,6 +453,7 @@ export function evaluateMorphologicalCoverage({
     missingHighValue,
     recommendations,
     complete: highPriorityGaps === 0,
+    ...(combinationCoverage ? {combinationCoverage} : {}),
     ...(historicalCheck ? {historicalCheck} : {}),
     ...(invalidFiles.length ? {invalidFiles} : {}),
   };

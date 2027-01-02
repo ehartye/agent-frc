@@ -13,15 +13,18 @@ import {buildRulesShowcase} from './rules-showcase.mjs';
 import {analyzeMotionCurve, assertUnmixedCurveModes, normalizeCurveMode, verifyMotionNarrative} from './kickoff-knees.mjs';
 import {checkPin, posix, readJson, sha256 as sha256Bytes} from './lib/io-utils.mjs';
 import {ROLE_SELECTION_SCHEMA, writeRoleSelection} from './role-select.mjs';
+import {classifyConceptSignatureTraits, deriveParetoSignaturesFromNarratives, evaluateCombinationCoverage} from './concept-coverage.mjs';
 
 export const MOTIONS_CATALOG_SCHEMA = 'agent-frc/kickoff-motions-catalog@1';
 export const MOTION_SCOPE_SCHEMA = 'agent-frc/kickoff-motion-scope@1';
 export const MOTION_NARRATIVES_SCHEMA = 'agent-frc/kickoff-motion-narratives@1';
+export const ROUTINE_COMBINATIONS_SCHEMA = 'agent-frc/cp2-routine-combinations@1';
 export const ARCHETYPE_APPROVAL_SCHEMA = 'agent-frc/kickoff-archetype-approval@1';
 export const CANDIDATE_POOL_SCHEMA = 'agent-frc/kickoff-candidate-pool@1';
 export {ROLE_SELECTION_SCHEMA};
 
 const PY_MOTIONS = fileURLToPath(new URL('./kickoff_motions.py', import.meta.url));
+const PY_COMBINE_ROUTINES = fileURLToPath(new URL('./combine_routines.py', import.meta.url));
 const VALID_ACTOR_KINDS = new Set(['students', 'mentor', 'agent-exploratory']);
 const VALID_DISPOSITIONS = new Set(['analyze', 'defer', 'exclude']);
 const PLACEHOLDER_WHO = /^(agent|ai|bot|llm|assistant|auto|placeholder|tbd|n\/a|none|unknown|agent-exploratory)$/i;
@@ -113,11 +116,42 @@ export function writeMotionScope({
   return {outPath: outAbs, document: doc};
 }
 
+function countNonAutoAnalyzeMotions(scopeDoc, scopeDir) {
+  const decisions = Array.isArray(scopeDoc?.decisions) ? scopeDoc.decisions : [];
+  const analyzeIds = decisions
+    .filter(d => d && d.disposition === 'analyze' && typeof d.motionId === 'string' && d.motionId.trim())
+    .map(d => d.motionId.trim());
+  if (!analyzeIds.length) return 0;
+  let catById = null;
+  if (scopeDoc?.catalog?.file && scopeDir) {
+    const catAbs = path.isAbsolute(scopeDoc.catalog.file)
+      ? path.resolve(scopeDoc.catalog.file)
+      : path.resolve(scopeDir, scopeDoc.catalog.file);
+    if (existsSync(catAbs)) {
+      try {
+        const catDoc = readJson(catAbs);
+        catById = new Map((catDoc.motions ?? []).filter(m => m?.id).map(m => [String(m.id), m]));
+      } catch {
+        catById = null;
+      }
+    }
+  }
+  return analyzeIds.filter(mid => {
+    const m = catById?.get(mid);
+    if (m && typeof m.period === 'string') return m.period.trim().toLowerCase() !== 'auto';
+    return !/\bauto\b/i.test(mid);
+  }).length;
+}
+
 export function writeMotionNarratives({
   outPath = 'kickoff/motion-narratives.json',
   motionScopeFile,
   studies = [],
   routineCombinations = [],
+  routineCombinationsDoc = null,
+  routineCombinationDiscovery = null,
+  requireCombinations = false,
+  allowManualCombinations = null,
 } = {}) {
   if (!motionScopeFile) throw Error('writeMotionNarratives requires --motion-scope <file>.');
   if (!Array.isArray(studies) || !studies.length) throw Error('writeMotionNarratives requires at least one study entry.');
@@ -187,7 +221,10 @@ export function writeMotionNarratives({
     if (ref?.file && /^[a-f0-9]{64}$/.test(ref.sha256 ?? '')) return ref;
     return undefined;
   };
-  const normalizedCombos = (Array.isArray(routineCombinations) ? routineCombinations : []).map(rc => {
+  const rawCombosSource = (routineCombinationsDoc?.schema === ROUTINE_COMBINATIONS_SCHEMA && Array.isArray(routineCombinationsDoc.combinations))
+    ? routineCombinationsDoc.combinations
+    : (Array.isArray(routineCombinations) ? routineCombinations : []);
+  const normalizedCombos = rawCombosSource.map(rc => {
     const id = String(rc?.id ?? '').trim();
     if (!id) throw Error('Every routineCombination entry requires a non-empty id.');
     const totalSoloPts = Number(rc.totalSoloPts ?? rc.soloScorePts);
@@ -222,13 +259,47 @@ export function writeMotionNarratives({
       ...(rc.timeBuckets && typeof rc.timeBuckets === 'object' ? {timeBuckets: rc.timeBuckets} : {}),
       ...(rc.bottleneckHint ? {bottleneckHint: String(rc.bottleneckHint)} : {}),
       ...(rc.replayRunId ? {replayRunId: String(rc.replayRunId)} : {}),
+      ...(rc.capabilitySignature && typeof rc.capabilitySignature === 'object' ? {capabilitySignature: rc.capabilitySignature} : {}),
+      ...(typeof rc.paretoUndominated === 'boolean' ? {paretoUndominated: rc.paretoUndominated} : {}),
+      ...(Number.isFinite(Number(rc.featureCount)) ? {featureCount: Number(rc.featureCount)} : {}),
+      ...(typeof rc.lowClearance === 'boolean' ? {lowClearance: rc.lowClearance} : {}),
     };
   });
+  let resolvedDiscovery = null;
+  if (routineCombinationsDoc?.schema === ROUTINE_COMBINATIONS_SCHEMA) {
+    resolvedDiscovery = {
+      autoDiscovered: Boolean(routineCombinationsDoc.autoDiscovered),
+      enumeratedCount: Number(routineCombinationsDoc.enumeratedCount ?? 0),
+      feasibleCount: Number(routineCombinationsDoc.feasibleCount ?? 0),
+      confirmedCount: Number(routineCombinationsDoc.confirmedCount ?? normalizedCombos.length),
+      confirmedMode: routineCombinationsDoc.confirmedMode ? normalizeCurveMode(routineCombinationsDoc.confirmedMode) : 'kinematic',
+      paretoCapabilitySignatures: Array.isArray(routineCombinationsDoc.paretoCapabilitySignatures)
+        ? routineCombinationsDoc.paretoCapabilitySignatures
+        : [],
+    };
+  } else if (routineCombinationDiscovery && typeof routineCombinationDiscovery === 'object') {
+    resolvedDiscovery = {...routineCombinationDiscovery};
+  }
+  const cleanManualOverride = typeof allowManualCombinations === 'string' ? allowManualCombinations.trim() : '';
+  let manualCombinationsOverride = null;
+  if (requireCombinations && (normalizedCombos.length === 0 || resolvedDiscovery?.autoDiscovered !== true)) {
+    if (!cleanManualOverride) {
+      throw Error(
+        'CP2 motion-scope has >= 2 non-auto "analyze" motions, so motion-narratives.json requires auto-discovered ' +
+        'routine combinations (agent-frc/cp2-routine-combinations@1 with autoDiscovered: true). ' +
+        'Run `kickoff:combine-routines` and pass `--combinations kickoff/cp2-routine-combinations.json`, ' +
+        'or pass `--allow-manual-combinations "<reason>"` to explicitly override.',
+      );
+    }
+    manualCombinationsOverride = {reason: cleanManualOverride, recordedAt: new Date().toISOString()};
+  }
   const doc = {
     schema: MOTION_NARRATIVES_SCHEMA,
     upstreamMotionScope: pinFile(scopeAbs, outDir),
     studies: normalizedStudies,
     ...(normalizedCombos.length ? {routineCombinations: normalizedCombos} : {}),
+    ...(resolvedDiscovery ? {routineCombinationDiscovery: resolvedDiscovery} : {}),
+    ...(manualCombinationsOverride ? {manualCombinationsOverride} : {}),
   };
   mkdirSync(outDir, {recursive: true});
   writeFileSync(outAbs, JSON.stringify(doc, null, 2) + '\n', 'utf8');
@@ -591,6 +662,9 @@ export function writeCandidatePool({
   exploratory = false,
   rationale,
   candidates = [],
+  excludedCombinations = [],
+  requireCombinationCoverage = false,
+  motionNarrativesFile = null,
 } = {}) {
   if (!roleSelectionFile) throw Error('writeCandidatePool requires --role-selection <file>.');
   if (!rationale || !String(rationale).trim()) throw Error('writeCandidatePool requires non-empty --rationale.');
@@ -633,6 +707,73 @@ export function writeCandidatePool({
       ...(Array.isArray(c.kneeCitations) && c.kneeCitations.length ? {kneeCitations: c.kneeCitations} : {}),
     };
   });
+  const normalizedExclusions = (Array.isArray(excludedCombinations) ? excludedCombinations : []).map(item => {
+    const signatureId = String(item?.signatureId ?? item?.id ?? '').trim();
+    const reason = String(item?.reason ?? '').trim();
+    if (!signatureId || !reason) {
+      throw Error('Every excludedCombination entry requires non-empty signatureId and reason.');
+    }
+    return {signatureId, reason};
+  });
+  const excludedIds = new Set(normalizedExclusions.map(e => e.signatureId));
+
+  // Locate motion-narratives.json to check CP2 Pareto capability combination coverage.
+  let narDoc = null;
+  const narCandidates = [];
+  if (motionNarrativesFile) narCandidates.push(path.resolve(motionNarrativesFile));
+  narCandidates.push(path.join(outDir, 'motion-narratives.json'));
+  if (roleDoc?.upstreamArchetypeApproval?.file) {
+    const archAbs = path.resolve(path.dirname(roleAbs), roleDoc.upstreamArchetypeApproval.file);
+    if (existsSync(archAbs)) {
+      try {
+        const archDoc = readJson(archAbs);
+        if (archDoc?.motionNarratives?.file) {
+          narCandidates.push(path.resolve(path.dirname(archAbs), archDoc.motionNarratives.file));
+        }
+      } catch { /* ignore unreadable upstream */ }
+    }
+  }
+  const foundNar = narCandidates.find(p => existsSync(p)) ?? null;
+  if (foundNar) {
+    try {
+      const parsedNar = readJson(foundNar);
+      if (parsedNar?.schema === MOTION_NARRATIVES_SCHEMA) narDoc = parsedNar;
+    } catch {
+      narDoc = null;
+    }
+  }
+
+  let combinationCoverage = null;
+  const requiredSigs = narDoc ? deriveParetoSignaturesFromNarratives(narDoc) : [];
+  if (requiredSigs.length) {
+    const feasibleTraitEntries = [];
+    for (const c of normalizedCandidates) {
+      if (c.checkReceipt && c.checkReceipt.feasible === false) continue;
+      const conceptAbs = path.isAbsolute(c.concept.file) ? c.concept.file : path.resolve(outDir, c.concept.file);
+      if (!existsSync(conceptAbs)) continue;
+      try {
+        const cDoc = readJson(conceptAbs);
+        let bDoc = null;
+        if (c.behavior?.file) {
+          const bAbs = path.isAbsolute(c.behavior.file) ? c.behavior.file : path.resolve(outDir, c.behavior.file);
+          if (existsSync(bAbs)) bDoc = readJson(bAbs);
+        }
+        feasibleTraitEntries.push({
+          id: c.id,
+          traits: classifyConceptSignatureTraits(cDoc, {behaviorDoc: bDoc}),
+        });
+      } catch { /* skip unreadable concept */ }
+    }
+    combinationCoverage = evaluateCombinationCoverage(feasibleTraitEntries, requiredSigs);
+    const unresolved = combinationCoverage.uncoveredSignatures.filter(u => !excludedIds.has(u.id));
+    if (requireCombinationCoverage && !exploratory && unresolved.length > 0) {
+      throw Error(
+        `CP3b candidate pool leaves Pareto-undominated CP2 capability signature(s) uncovered: ${unresolved.map(u => u.id).join(', ')}. ` +
+        'Add feasible candidate(s) covering those signatures or pass --exclude-combination <sigId>="<reason>" to justify omitting them.',
+      );
+    }
+  }
+
   const doc = {
     schema: CANDIDATE_POOL_SCHEMA,
     status,
@@ -641,6 +782,8 @@ export function writeCandidatePool({
     upstreamRoleSelection: pinFile(roleAbs, outDir),
     rationale: String(rationale).trim(),
     candidates: normalizedCandidates,
+    ...(combinationCoverage ? {combinationCoverage} : {}),
+    ...(normalizedExclusions.length ? {excludedCombinations: normalizedExclusions} : {}),
   };
   mkdirSync(outDir, {recursive: true});
   writeFileSync(outAbs, JSON.stringify(doc, null, 2) + '\n', 'utf8');
@@ -1265,7 +1408,28 @@ export function runCatalogCli(args, {cwd = process.cwd(), spawn, runtimeResolver
   return res.status ?? 1;
 }
 
-const USAGE = `Usage: node scripts/kickoff-checkpoints.mjs <catalog|motions|narratives|archetypes|role|candidates|status> [options]`;
+export function runCombineRoutinesCli(args, {cwd = process.cwd(), spawn, runtimeResolver = resolveGameRuntime, installer = installSeasonPacks} = {}) {
+  const {gameRuntime, forwardedArgs} = extractGameRuntimeArg(args);
+  const exe = resolveKernelCliPython({gameRuntime, runtimeResolver});
+  const res = withPythonImportHint(
+    runKernelPythonWithAutoSeason({
+      exe,
+      scriptPath: PY_COMBINE_ROUTINES,
+      forwardedArgs,
+      gameRuntime,
+      cwd,
+      ...(spawn ? {spawn} : {}),
+      runtimeResolver,
+      installer,
+    }),
+    exe,
+  );
+  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stderr) process.stderr.write(res.stderr);
+  return res.status ?? 1;
+}
+
+const USAGE = `Usage: node scripts/kickoff-checkpoints.mjs <catalog|combine-routines|motions|narratives|archetypes|role|candidates|status> [options]`;
 
 export function main(argv = process.argv.slice(2)) {
   const [sub, ...rest] = argv;
@@ -1275,6 +1439,7 @@ export function main(argv = process.argv.slice(2)) {
   }
   try {
     if (sub === 'catalog') return runCatalogCli(rest);
+    if (sub === 'combine-routines') return runCombineRoutinesCli(rest);
 
     if (sub === 'motions') {
       const opts = {outPath: 'kickoff/motion-scope.json', exploratory: false, proposalCheckFiles: []};
@@ -1302,11 +1467,15 @@ export function main(argv = process.argv.slice(2)) {
       const opts = {outPath: 'kickoff/motion-narratives.json', routineCombinations: []};
       let studiesFile = null;
       let combosFile = null;
+      let exploratory = false;
+      let allowManualCombinations = null;
       for (let i = 0; i < rest.length; i++) {
         const a = rest[i];
         if (a === '--motion-scope') opts.motionScopeFile = rest[++i];
         else if (a === '--studies' || a === '--input') studiesFile = rest[++i];
         else if (a === '--combinations') combosFile = rest[++i];
+        else if (a === '--exploratory') exploratory = true;
+        else if (a === '--allow-manual-combinations') allowManualCombinations = rest[++i];
         else if (a === '--out') opts.outPath = rest[++i];
         else throw Error('Unknown argument: ' + a);
       }
@@ -1315,21 +1484,36 @@ export function main(argv = process.argv.slice(2)) {
       if (loadedStudies && !Array.isArray(loadedStudies) && Array.isArray(loadedStudies.studies)) {
         opts.studies = loadedStudies.studies;
         if (Array.isArray(loadedStudies.routineCombinations)) opts.routineCombinations = loadedStudies.routineCombinations;
+        if (loadedStudies.routineCombinationDiscovery && typeof loadedStudies.routineCombinationDiscovery === 'object') {
+          opts.routineCombinationDiscovery = loadedStudies.routineCombinationDiscovery;
+        }
       } else {
         opts.studies = loadedStudies;
       }
       if (combosFile) {
         const loadedCombos = readJson(path.resolve(combosFile));
-        opts.routineCombinations = Array.isArray(loadedCombos)
-          ? loadedCombos
-          : (Array.isArray(loadedCombos?.combinations) ? loadedCombos.combinations : (Array.isArray(loadedCombos?.routineCombinations) ? loadedCombos.routineCombinations : []));
+        if (loadedCombos?.schema === ROUTINE_COMBINATIONS_SCHEMA) {
+          opts.routineCombinationsDoc = loadedCombos;
+        } else {
+          opts.routineCombinations = Array.isArray(loadedCombos)
+            ? loadedCombos
+            : (Array.isArray(loadedCombos?.combinations) ? loadedCombos.combinations : (Array.isArray(loadedCombos?.routineCombinations) ? loadedCombos.routineCombinations : []));
+        }
       }
+      if (opts.motionScopeFile && existsSync(path.resolve(opts.motionScopeFile))) {
+        const scopeAbs = path.resolve(opts.motionScopeFile);
+        const scopeDoc = readJson(scopeAbs);
+        const nonAutoCount = countNonAutoAnalyzeMotions(scopeDoc, path.dirname(scopeAbs));
+        opts.requireCombinations = !exploratory && nonAutoCount >= 2;
+      }
+      if (allowManualCombinations !== null) opts.allowManualCombinations = allowManualCombinations;
       const {outPath, document} = writeMotionNarratives(opts);
       console.log(JSON.stringify({
         outPath,
         schema: document.schema,
         studies: document.studies.length,
         ...(document.routineCombinations ? {routineCombinations: document.routineCombinations.length} : {}),
+        ...(document.routineCombinationDiscovery ? {routineCombinationDiscovery: document.routineCombinationDiscovery} : {}),
       }, null, 2));
       return 0;
     }
@@ -1375,15 +1559,17 @@ export function main(argv = process.argv.slice(2)) {
         else if (a === '--archetypes') opts.archetypesFile = rest[++i];
         else if (a === '--fallback-role') opts.fallbackRole = rest[++i];
         else if (a === '--pattern-narrative') opts.patternNarrative = rest[++i];
+        else if (a === '--allow-manual-alliances') opts.allowManualAlliances = rest[++i];
         else throw Error('Unknown argument: ' + a);
       }
+      opts.requireAutoCombinations = Boolean(opts.archetypesFile && !opts.exploratory && !opts.provisional);
       const {outPath, document} = writeRoleSelection(opts);
       console.log(JSON.stringify({outPath, schema: document.schema, role: document.role, status: document.status}, null, 2));
       return 0;
     }
 
     if (sub === 'candidates') {
-      const opts = {outPath: 'kickoff/candidate-pool.json', exploratory: false};
+      const opts = {outPath: 'kickoff/candidate-pool.json', exploratory: false, excludedCombinations: []};
       let candidatesFile = null;
       for (let i = 0; i < rest.length; i++) {
         const a = rest[i];
@@ -1393,13 +1579,37 @@ export function main(argv = process.argv.slice(2)) {
         else if (a === '--exploratory') opts.exploratory = true;
         else if (a === '--rationale') opts.rationale = rest[++i];
         else if (a === '--candidates' || a === '--input') candidatesFile = rest[++i];
+        else if (a === '--motion-narratives') opts.motionNarrativesFile = rest[++i];
+        else if (a === '--exclude-combination') {
+          const raw = String(rest[++i] ?? '');
+          const eq = raw.indexOf('=');
+          if (eq <= 0 || eq === raw.length - 1) {
+            throw Error(`Invalid --exclude-combination "${raw}": expected <sigId>="<reason>".`);
+          }
+          opts.excludedCombinations.push({signatureId: raw.slice(0, eq).trim(), reason: raw.slice(eq + 1).trim()});
+        }
         else if (a === '--out') opts.outPath = rest[++i];
         else throw Error('Unknown argument: ' + a);
       }
       if (!candidatesFile) throw Error('candidates requires --candidates <json-file>.');
-      opts.candidates = readJson(path.resolve(candidatesFile));
+      const loadedPool = readJson(path.resolve(candidatesFile));
+      if (loadedPool && !Array.isArray(loadedPool) && Array.isArray(loadedPool.candidates)) {
+        opts.candidates = loadedPool.candidates;
+        if (Array.isArray(loadedPool.excludedCombinations)) {
+          opts.excludedCombinations = [...loadedPool.excludedCombinations, ...opts.excludedCombinations];
+        }
+      } else {
+        opts.candidates = loadedPool;
+      }
+      opts.requireCombinationCoverage = !opts.exploratory;
       const {outPath, document} = writeCandidatePool(opts);
-      console.log(JSON.stringify({outPath, schema: document.schema, status: document.status, candidates: document.candidates.length}, null, 2));
+      console.log(JSON.stringify({
+        outPath,
+        schema: document.schema,
+        status: document.status,
+        candidates: document.candidates.length,
+        ...(document.combinationCoverage ? {combinationCoverage: document.combinationCoverage} : {}),
+      }, null, 2));
       return 0;
     }
 

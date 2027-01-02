@@ -12,6 +12,7 @@
       "assembly-native-mass.test.mjs",
       "atomic-write.test.mjs",
       "auto-allocation.test.mjs",
+      "auto-combination-discovery.test.mjs",
       "auto-season-install.test.mjs",
       "backing-fit.test.mjs",
       "bench-tests.test.mjs",
