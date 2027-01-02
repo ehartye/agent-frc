@@ -140,7 +140,7 @@ export function conceptMatchesSignature(traits, sig) {
   if (typeof sig.banking === 'boolean' && sig.banking && !traits.banking) {
     return false;
   }
-  if (Array.isArray(sig.pieces) && sig.pieces.length > 0 && traits.pieces.length > 0) {
+  if (Array.isArray(sig.pieces) && sig.pieces.length > 0) {
     for (const reqPiece of sig.pieces) {
       if (!traits.pieces.includes(reqPiece)) return false;
     }
